@@ -1,19 +1,32 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { FolderPlus } from 'lucide-react';
+import logoMark from '../public/assets/aistudio/logo-mark.png';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { Sidebar } from '@/components/Sidebar';
 import { KanbanBoard } from '@/components/KanbanBoard';
 import { WorkspaceDndProvider } from '@/components/WorkspaceDndProvider';
-import { AddLinkModal } from '@/components/AddLinkModal';
-import { ChromeTabGroupModal } from '@/components/ChromeTabGroupModal';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { AuthControl } from '@/components/AuthControl';
 import { LinkStatus } from '@/lib/types';
+
+const AddLinkModal = dynamic(
+  () => import('@/components/AddLinkModal').then((m) => m.AddLinkModal),
+  { ssr: false }
+);
+
+const ChromeTabGroupModal = dynamic(
+  () =>
+    import('@/components/ChromeTabGroupModal').then(
+      (m) => m.ChromeTabGroupModal
+    ),
+  { ssr: false }
+);
 
 export default function HomePage() {
   const { setActiveFolderId, fetchInitialData } = useLinkStore();
@@ -54,17 +67,18 @@ export default function HomePage() {
           }}
           className="inline-flex items-center gap-2 sm:gap-2.5 text-sm sm:text-base font-bold tracking-tight text-[var(--tf-text)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded-lg"
         >
-          <span className="relative w-7 h-7 sm:w-8 sm:h-8 shrink-0 flex items-center justify-center">
-            <Image
-              src="/assets/aistudio/logo-mark.png"
-              alt="TabFlow Logo"
-              fill
-              priority
-              sizes="32px"
-              referrerPolicy="no-referrer"
-              className="object-contain"
-            />
-          </span>
+          <Image
+            src={logoMark}
+            alt="TabFlow Logo"
+            width={32}
+            height={32}
+            priority
+            loading="eager"
+            fetchPriority="high"
+            sizes="(max-width: 640px) 28px, 32px"
+            referrerPolicy="no-referrer"
+            className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 object-contain"
+          />
           <span>TabFlow</span>
         </a>
 
@@ -99,18 +113,22 @@ export default function HomePage() {
       </WorkspaceDndProvider>
 
       {/* Accessible Save Link Modal */}
-      <AddLinkModal
-        isOpen={isAddModalOpen}
-        defaultStatus={modalDefaultStatus}
-        defaultFolderId={modalDefaultFolderId}
-        onClose={() => setIsAddModalOpen(false)}
-      />
+      {isAddModalOpen && (
+        <AddLinkModal
+          isOpen={isAddModalOpen}
+          defaultStatus={modalDefaultStatus}
+          defaultFolderId={modalDefaultFolderId}
+          onClose={() => setIsAddModalOpen(false)}
+        />
+      )}
 
       {/* Chrome Tab Group Import & Extension Bridge Modal */}
-      <ChromeTabGroupModal
-        isOpen={isImportGroupModalOpen}
-        onClose={() => setIsImportGroupModalOpen(false)}
-      />
+      {isImportGroupModalOpen && (
+        <ChromeTabGroupModal
+          isOpen={isImportGroupModalOpen}
+          onClose={() => setIsImportGroupModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

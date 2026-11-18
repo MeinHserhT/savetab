@@ -13,8 +13,11 @@ export default function nextConfig(phase: string): NextConfig {
     typescript: {
       ignoreBuildErrors: false,
     },
-    // Allow access to remote image placeholder.
+    // Allow access to remote image placeholder and generate exact compact sizes for logos/icons.
     images: {
+      formats: ['image/avif', 'image/webp'],
+      imageSizes: [16, 20, 24, 28, 32, 48, 64],
+      deviceSizes: [320, 420, 640, 768, 1024, 1280],
       remotePatterns: [
         {
           protocol: 'https',

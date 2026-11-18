@@ -11,6 +11,7 @@ const plusJakarta = Plus_Jakarta_Sans({
   weight: ['600', '700'],
   variable: '--font-display',
   display: 'swap',
+  preload: false,
 });
 
 const beVietnamPro = Be_Vietnam_Pro({
@@ -25,6 +26,7 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ['400', '500'],
   variable: '--font-mono',
   display: 'swap',
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -69,6 +71,23 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`dark ${plusJakarta.variable} ${beVietnamPro.variable} ${jetbrainsMono.variable}`}
     >
+      <head>
+        <link
+          rel="preconnect"
+          href="https://cotuong-d864b.firebaseapp.com"
+          crossOrigin="anonymous"
+        />
+        <link
+          rel="preconnect"
+          href="https://apis.google.com"
+          crossOrigin="anonymous"
+        />
+        <link
+          rel="preconnect"
+          href="https://www.googleapis.com"
+          crossOrigin="anonymous"
+        />
+      </head>
       <body
         suppressHydrationWarning
         className="min-h-screen bg-[var(--tf-canvas)] font-sans text-[var(--tf-text)] antialiased"

@@ -820,13 +820,16 @@ function TabLinkRow({
     onUpdateLinkMeta,
   ]);
 
-  const faviconUrl =
+  const rawFaviconUrl =
     link.favicon ||
     (link.domain
       ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
           link.domain
-        )}&sz=32`
+        )}&sz=24`
       : '');
+  const faviconUrl = rawFaviconUrl.includes('google.com/s2/favicons')
+    ? rawFaviconUrl.replace(/([?&]sz=)\d+/i, '$124')
+    : rawFaviconUrl;
 
   const rowRef = useRef<HTMLElement | null>(null);
   const [hoverRect, setHoverRect] = useState<{
@@ -877,12 +880,18 @@ function TabLinkRow({
     effectiveVideoDuration ||
     t.board.readingEstimateLabel(link.reading_minutes || 5);
 
-  const primaryImageUrl =
+  const rawPrimaryImageUrl =
     link.image_url ||
-    (ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null);
+    (ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/mqdefault.jpg` : null);
+  const primaryImageUrl = rawPrimaryImageUrl
+    ? rawPrimaryImageUrl.replace(
+        /\/(maxresdefault|sddefault|hqdefault)\.jpg(\?.*)?$/i,
+        '/mqdefault.jpg$2'
+      )
+    : null;
   const screenshotFallbackUrl = `https://s.wordpress.com/mshots/v1/${encodeURIComponent(
     link.url
-  )}?w=600&h=340`;
+  )}?w=360&h=200`;
   const activePreviewImageUrl =
     primaryImageUrl && !coverImageFailed
       ? primaryImageUrl
@@ -961,6 +970,10 @@ function TabLinkRow({
                   <img
                     src={faviconUrl}
                     alt=""
+                    width={12}
+                    height={12}
+                    loading="lazy"
+                    decoding="async"
                     draggable={false}
                     referrerPolicy="no-referrer"
                     onError={() => setFaviconFailed(true)}
@@ -1072,6 +1085,10 @@ function TabLinkRow({
                 <img
                   src={activePreviewImageUrl}
                   alt=""
+                  width={300}
+                  height={144}
+                  loading="lazy"
+                  decoding="async"
                   draggable={false}
                   referrerPolicy="no-referrer"
                   onError={() => {
@@ -1201,8 +1218,16 @@ function TabSubGroupBlock({
             <span className="w-3.5 h-3.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden">
               {!iconFailed && subGroup.favicon ? (
                 <img
-                  src={subGroup.favicon}
+                  src={
+                    subGroup.favicon.includes('google.com/s2/favicons')
+                      ? subGroup.favicon.replace(/([?&]sz=)\d+/i, '$124')
+                      : subGroup.favicon
+                  }
                   alt=""
+                  width={10}
+                  height={10}
+                  loading="lazy"
+                  decoding="async"
                   draggable={false}
                   referrerPolicy="no-referrer"
                   onError={() => setIconFailed(true)}
@@ -2098,7 +2123,7 @@ export function KanbanBoard({
         }}
         className="p-3 sm:p-4 lg:p-6 pb-20 sm:pb-24 flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0"
       >
-        {!isLoading && visibleGroups.length === 0 && (
+        {visibleGroups.length === 0 && (
           <div
             data-testid="empty-board-state"
             className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-xl border border-dashed transition-colors p-6 ${

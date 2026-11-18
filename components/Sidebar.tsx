@@ -606,7 +606,7 @@ export function Sidebar() {
   };
 
   return (
-    <>
+    <div className="relative h-full shrink-0 w-11 sm:w-12 md:w-auto">
       {!isCollapsed && (
         <div
           aria-hidden="true"
@@ -620,7 +620,7 @@ export function Sidebar() {
           isCollapsed
             ? 'w-11 sm:w-12'
             : 'max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-2xl w-[200px] md:w-[196px] lg:w-[212px] xl:w-[224px]'
-        } h-full shrink-0 border-r border-[var(--tf-border)] bg-[var(--tf-surface)] flex flex-col justify-between select-none transition-all duration-200 ease-in-out overflow-hidden`}
+        } h-full shrink-0 border-r border-[var(--tf-border)] bg-[var(--tf-surface)] flex flex-col justify-between select-none transition-colors duration-200 overflow-hidden`}
       >
         <div
           className={`flex-1 min-h-0 flex flex-col ${
@@ -945,6 +945,6 @@ export function Sidebar() {
           </div>
         )}
       </aside>
-    </>
+    </div>
   );
 }

@@ -287,8 +287,16 @@ export function WorkspaceDndProvider({
                 <span className="w-4 h-4 mt-0.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden">
                   {activeLink.favicon ? (
                     <img
-                      src={activeLink.favicon}
+                      src={
+                        activeLink.favicon.includes('google.com/s2/favicons')
+                          ? activeLink.favicon.replace(/([?&]sz=)\d+/i, '$124')
+                          : activeLink.favicon
+                      }
                       alt=""
+                      width={12}
+                      height={12}
+                      loading="eager"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-3 h-3 object-contain"
                     />

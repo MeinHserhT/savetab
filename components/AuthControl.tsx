@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import Image from 'next/image';
+import logoMark from '../public/assets/aistudio/logo-mark.png';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -34,6 +35,7 @@ import {
 import {
   auth,
   googleProvider,
+  browserPopupRedirectResolver,
   MAX_DISPLAY_NAME_LENGTH,
 } from '@/lib/firebase';
 import { useLinkStore } from '@/store/useLinkStore';
@@ -44,8 +46,18 @@ type AuthMode = 'login' | 'register';
 const FIREBASE_AUTHORIZED_DOMAINS_URL =
   'https://console.firebase.google.com/project/cotuong-d864b/authentication/settings';
 
+function getSizedAvatarUrl(rawUrl: string, displayPx: number): string {
+  const targetPx = displayPx * 2;
+  if (rawUrl.includes('googleusercontent.com')) {
+    if (/=s\d+-c/.test(rawUrl)) {
+      return rawUrl.replace(/=s\d+-c/, `=s${targetPx}-c`);
+    }
+  }
+  return rawUrl;
+}
+
 export function AuthControl() {
-  const { authUser, isAuthReady, isCloudSynced, syncAuthUser } = useLinkStore();
+  const { authUser, isCloudSynced, syncAuthUser } = useLinkStore();
   const { t } = useLanguageStore();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -136,7 +148,11 @@ export function AuthControl() {
     setAuthSuccess(null);
     setUnauthorizedDomain(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithPopup(
+        auth,
+        googleProvider,
+        browserPopupRedirectResolver
+      );
       setIsModalOpen(false);
     } catch (err: unknown) {
       const code =
@@ -422,12 +438,7 @@ export function AuthControl() {
   return (
     <>
       <div className="flex items-center gap-2">
-        {!isAuthReady ? (
-          <div className="h-8 px-2.5 rounded-md border border-[var(--tf-border)] bg-[var(--tf-card)] flex items-center gap-1.5 text-xs text-[var(--tf-text-muted)]">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span className="hidden sm:inline">{t.auth.loading}</span>
-          </div>
-        ) : authUser ? (
+        {authUser ? (
           <div className="relative" ref={menuRef}>
             <button
               type="button"
@@ -440,13 +451,17 @@ export function AuthControl() {
             >
               {authUser.photoURL ? (
                 <img
-                  src={authUser.photoURL}
+                  src={getSizedAvatarUrl(authUser.photoURL, 20)}
                   alt=""
+                  width={20}
+                  height={20}
+                  loading="eager"
+                  decoding="async"
                   referrerPolicy="no-referrer"
-                  className="w-5 h-5 rounded-full object-cover border border-[var(--tf-border)]"
+                  className="w-5 h-5 rounded-full object-cover border border-[var(--tf-border)] shrink-0"
                 />
               ) : (
-                <span className="w-5 h-5 rounded-full bg-[var(--tf-text)] text-[var(--tf-canvas)] flex items-center justify-center text-[10px] font-bold uppercase">
+                <span className="w-5 h-5 rounded-full bg-[var(--tf-text)] text-[var(--tf-canvas)] flex items-center justify-center text-[10px] font-bold uppercase shrink-0">
                   {userLabel.slice(0, 1)}
                 </span>
               )}
@@ -472,8 +487,12 @@ export function AuthControl() {
                 <div className="flex items-start gap-2.5 pb-2.5 border-b border-[var(--tf-border)]">
                   {authUser.photoURL ? (
                     <img
-                      src={authUser.photoURL}
+                      src={getSizedAvatarUrl(authUser.photoURL, 32)}
                       alt=""
+                      width={32}
+                      height={32}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-8 h-8 rounded-full object-cover border border-[var(--tf-border)] shrink-0"
                     />
@@ -652,16 +671,16 @@ export function AuthControl() {
             {/* Modal Header */}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-card)]">
               <div className="flex items-center gap-2">
-                <span className="relative w-5 h-5 shrink-0 flex items-center justify-center">
-                  <Image
-                    src="/assets/aistudio/logo-mark.png"
-                    alt="TabFlow Logo"
-                    fill
-                    sizes="20px"
-                    referrerPolicy="no-referrer"
-                    className="object-contain"
-                  />
-                </span>
+                <Image
+                  src={logoMark}
+                  alt="TabFlow Logo"
+                  width={20}
+                  height={20}
+                  loading="eager"
+                  sizes="20px"
+                  referrerPolicy="no-referrer"
+                  className="w-5 h-5 shrink-0 object-contain"
+                />
                 <h2 id="auth-modal-title" className="text-sm font-semibold">
                   {t.auth.modalTitle}
                 </h2>

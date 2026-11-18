@@ -451,7 +451,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         isCloudSynced: false,
         activeFolderId: null,
       });
-      await get().fetchInitialData();
+      if (wasLoggedIn) {
+        await get().fetchInitialData();
+      }
       return;
     }
 
@@ -675,7 +677,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
               : null,
           favicon: ytId
             ? 'https://www.youtube.com/favicon.ico'
-            : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=64`,
+            : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`,
           status: payload.status ?? LinkStatus.UNREAD,
           tags: Array.isArray(payload.tags) ? payload.tags : [],
           reading_minutes: 5,
