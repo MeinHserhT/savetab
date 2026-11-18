@@ -1,6 +1,0 @@
-{
-  "summary": "Implementation plan for TabFlow's AI OpenGraph Category Tagging utility covering hybrid workspace-aware tag generation (2–3 lowercase tags per link), automatic tagging on link save/drop, live tag preview in the Add Link modal, and one-click AI re-tagging on existing cards.",
-  "updatedAt": "2026-11-04T03:38:30.847268112Z",
-  "requestFeedback": true,
-  "userFacing": true
-}

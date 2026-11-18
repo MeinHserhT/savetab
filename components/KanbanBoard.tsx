@@ -1166,11 +1166,16 @@ function TabSubGroupBlock({
   ) => void;
 }) {
   const [iconFailed, setIconFailed] = useState(false);
+  const { mode } = useThemeStore();
 
   return (
     <div
       data-testid={`tab-subgroup-${subGroup.key}`}
-      className="rounded-md border border-[var(--tf-border)] bg-[var(--tf-elevated)]/55 p-1.5 space-y-1.5"
+      className={`rounded-md border p-1.5 space-y-1.5 transition-colors ${
+        mode === 'light'
+          ? 'bg-[#DFEAF7] border-[#B6CBE6]'
+          : 'bg-[#1C2230] border-[#323A4E]'
+      }`}
     >
       <div
         onDragOver={(e) => {

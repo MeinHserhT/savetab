@@ -53,6 +53,9 @@ export const metadata: Metadata = {
       'Swiss Minimalist Save-Links-for-Later research board with defensive OpenGraph scraping, multi-lane Kanban workflow, and high-thinking synthesis.',
     images: ['/assets/aistudio/logo-mark.png'],
   },
+  verification: {
+    google: 'RLIWmsbnyOTcNw59b7CUbrgByNodr7ukh73RMvqivzI',
+  },
 };
 
 export default function RootLayout({
