@@ -8,11 +8,13 @@ import {
   extractYouTubeVideoIdFromUrl,
   findDuplicateLinkByUrl,
   findExistingGroupForLinkSource,
+  getLinkSourceBucketKey,
   isPlaceholderLikeTitle,
   moveAndReorderGroupLinks,
   normalizeLinkSourceDomain,
   normalizeLinkUrlKey,
   resolveYouTubeChannelFromLink,
+  sortGroupLinks,
 } from '@/lib/kanban-rules';
 import {
   getOrCreateClientUserId,
@@ -30,6 +32,7 @@ import {
   deleteFolderInFirestore,
   createLinkInFirestore,
   updateLinkInFirestore,
+  syncReorderedLinksInFirestore,
   deleteLinkInFirestore,
 } from '@/lib/firebase';
 
@@ -75,7 +78,19 @@ function getUserHeaders(includeJsonContentType = false): Record<string, string> 
 
 let activeFirestoreUnsubscribe: (() => void) | null = null;
 const manuallyMovedLinkIds = new Set<string>();
+const explicitlyDeletedLinkIds = new Set<string>();
+const restoredMissingCloudLinkIds = new Set<string>();
 const inFlightAddByUrlKey = new Map<string, Promise<LinkItem | null>>();
+const pendingReorderOverrides = new Map<
+  string,
+  {
+    item: LinkItem;
+    folder_id?: string | null;
+    order_index: number;
+    minHoldUntil: number;
+    expiresAt: number;
+  }
+>();
 
 const VIDEO_META_STORAGE_KEY = 'tabflow_video_meta_v1';
 const WORKSPACE_SNAPSHOT_STORAGE_KEY = 'tabflow_workspace_snapshot_v1';
@@ -281,7 +296,9 @@ async function persistConsolidatedState(
   if (removedDuplicateLinks.length > 0) {
     await Promise.all(
       removedDuplicateLinks.map(async (dup) => {
+        explicitlyDeletedLinkIds.add(dup.id);
         manuallyMovedLinkIds.delete(dup.id);
+        pendingReorderOverrides.delete(dup.id);
         if (authUser && canSyncWithFirestore(authUser)) {
           try {
             await deleteLinkInFirestore(dup.id);
@@ -581,43 +598,168 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         activeFirestoreUnsubscribe = subscribeToUserWorkspace(
           user.uid,
           (cloudFolders) => {
+            const activePinnedIds = new Set<string>([
+              ...manuallyMovedLinkIds,
+              ...pendingReorderOverrides.keys(),
+            ]);
             const consolidated = consolidateLinksAcrossGroups(
               get().links,
               cloudFolders,
-              manuallyMovedLinkIds
+              activePinnedIds
             );
             set({
               folders: cloudFolders,
               links: consolidated.links,
               isCloudSynced: true,
             });
-            if (
-              consolidated.movedLinks.length > 0 ||
-              consolidated.removedDuplicateLinks.length > 0 ||
-              consolidated.updatedKeptLinks.length > 0
-            ) {
-              void persistConsolidatedState(consolidated, get().authUser);
-            }
           },
-          (cloudLinks) => {
-            const merged = mergeCachedVideoDuration(cloudLinks, get().links);
+          (cloudLinks, meta) => {
+            const now = Date.now();
+            const cloudIds = new Set(cloudLinks.map((item) => item.id));
+            const cloudUrlKeys = new Set(
+              cloudLinks
+                .map((item) => normalizeLinkUrlKey(item.url))
+                .filter(Boolean)
+            );
+
+            const canClearConfirmedOverrides =
+              !meta?.hasPendingWrites && !meta?.fromCache;
+
+            const mappedCloudLinks =
+              pendingReorderOverrides.size > 0
+                ? cloudLinks.map((item) => {
+                    const pending = pendingReorderOverrides.get(item.id);
+                    if (!pending) return item;
+                    if (now > pending.expiresAt) {
+                      pendingReorderOverrides.delete(item.id);
+                      return item;
+                    }
+                    const folderMatched =
+                      pending.folder_id === undefined ||
+                      item.folder_id === pending.folder_id;
+                    const orderMatched =
+                      item.order_index === pending.order_index;
+                    if (
+                      folderMatched &&
+                      orderMatched &&
+                      canClearConfirmedOverrides &&
+                      now >= pending.minHoldUntil
+                    ) {
+                      pendingReorderOverrides.delete(item.id);
+                      return item;
+                    }
+                    return {
+                      ...item,
+                      ...(pending.folder_id !== undefined
+                        ? { folder_id: pending.folder_id }
+                        : {}),
+                      order_index: pending.order_index,
+                    };
+                  })
+                : [...cloudLinks];
+
+            // 1. Retain any link currently in an active pendingReorderOverrides window even if a transient snapshot omitted it
+            for (const [pendingId, pending] of pendingReorderOverrides.entries()) {
+              if (now > pending.expiresAt) {
+                pendingReorderOverrides.delete(pendingId);
+                continue;
+              }
+              if (
+                !cloudIds.has(pendingId) &&
+                !explicitlyDeletedLinkIds.has(pendingId)
+              ) {
+                mappedCloudLinks.push({
+                  ...pending.item,
+                  ...(pending.folder_id !== undefined
+                    ? { folder_id: pending.folder_id }
+                    : {}),
+                  order_index: pending.order_index,
+                });
+                cloudIds.add(pendingId);
+                const uKey = normalizeLinkUrlKey(pending.item.url);
+                if (uKey) cloudUrlKeys.add(uKey);
+              }
+            }
+
+            // 2. Keep any user link present in local workspace state visible until it is confirmed in Firestore
+            const currentFolders = get().folders;
+            const validFolderIds = new Set(currentFolders.map((f) => f.id));
+            const localLinks = get().links;
+            const linksToRestoreToCloud: LinkItem[] = [];
+
+            for (const localItem of localLinks) {
+              if (
+                explicitlyDeletedLinkIds.has(localItem.id) ||
+                cloudIds.has(localItem.id)
+              ) {
+                continue;
+              }
+              const localUrlKey = normalizeLinkUrlKey(localItem.url);
+              if (localUrlKey && cloudUrlKeys.has(localUrlKey)) {
+                continue;
+              }
+              const pending = pendingReorderOverrides.get(localItem.id);
+              const effectiveLocalItem: LinkItem = pending
+                ? {
+                    ...localItem,
+                    ...(pending.folder_id !== undefined
+                      ? { folder_id: pending.folder_id }
+                      : {}),
+                    order_index: pending.order_index,
+                  }
+                : localItem;
+
+              if (
+                effectiveLocalItem.folder_id &&
+                validFolderIds.size > 0 &&
+                validFolderIds.has(effectiveLocalItem.folder_id)
+              ) {
+                mappedCloudLinks.push(effectiveLocalItem);
+                cloudIds.add(effectiveLocalItem.id);
+                if (localUrlKey) cloudUrlKeys.add(localUrlKey);
+                if (!restoredMissingCloudLinkIds.has(effectiveLocalItem.id)) {
+                  restoredMissingCloudLinkIds.add(effectiveLocalItem.id);
+                  linksToRestoreToCloud.push(effectiveLocalItem);
+                }
+              }
+            }
+
+            if (linksToRestoreToCloud.length > 0) {
+              const fallbackFid =
+                currentFolders[0]?.id || `fld-${user.uid.slice(0, 8)}-default`;
+              for (const itemToRestore of linksToRestoreToCloud) {
+                const targetFolderObj = currentFolders.find(
+                  (f) => f.id === itemToRestore.folder_id
+                );
+                void createLinkInFirestore(
+                  user.uid,
+                  itemToRestore,
+                  itemToRestore.folder_id || fallbackFid,
+                  targetFolderObj
+                ).catch(() => {
+                  restoredMissingCloudLinkIds.delete(itemToRestore.id);
+                });
+              }
+            }
+
+            const merged = mergeCachedVideoDuration(
+              mappedCloudLinks,
+              get().links
+            );
+            const activePinnedIds = new Set<string>([
+              ...manuallyMovedLinkIds,
+              ...pendingReorderOverrides.keys(),
+            ]);
             const consolidated = consolidateLinksAcrossGroups(
               merged,
               get().folders,
-              manuallyMovedLinkIds
+              activePinnedIds
             );
             set({
               links: consolidated.links,
               isCloudSynced: true,
               isLoading: false,
             });
-            if (
-              consolidated.movedLinks.length > 0 ||
-              consolidated.removedDuplicateLinks.length > 0 ||
-              consolidated.updatedKeptLinks.length > 0
-            ) {
-              void persistConsolidatedState(consolidated, get().authUser);
-            }
           }
         );
       } catch (error) {
@@ -655,6 +797,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       });
       const previousLinks = get().links;
       const previousFolders = get().folders;
+      const normalizedPayloadFolderId =
+        payload.folder_id && payload.folder_id !== '__ungrouped__'
+          ? payload.folder_id
+          : null;
+
       const preExistingDuplicate = findDuplicateLinkByUrl(
         payload.url,
         previousLinks,
@@ -662,6 +809,30 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       );
 
       if (preExistingDuplicate) {
+        if (
+          normalizedPayloadFolderId &&
+          preExistingDuplicate.folder_id !== normalizedPayloadFolderId
+        ) {
+          await get().reorderLink(
+            preExistingDuplicate.id,
+            normalizedPayloadFolderId,
+            payload.target_link_id ?? null,
+            payload.position ?? 'after'
+          );
+          const movedDuplicate =
+            get().links.find((item) => item.id === preExistingDuplicate.id) ?? {
+              ...preExistingDuplicate,
+              folder_id: normalizedPayloadFolderId,
+            };
+          set({
+            isScraping: false,
+            highlightedLinkId: movedDuplicate.id,
+            activeFolderId: normalizedPayloadFolderId,
+            workspaceNotice: null,
+          });
+          return movedDuplicate;
+        }
+
         const immediateConsolidated = consolidateLinksAcrossGroups(
           previousLinks,
           previousFolders,
@@ -698,10 +869,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       }
 
     try {
-      const normalizedPayloadFolderId =
-        payload.folder_id && payload.folder_id !== '__ungrouped__'
-          ? payload.folder_id
-          : null;
 
       let data: {
         link?: LinkItem;
@@ -883,16 +1050,19 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       }
 
       // Case 2: Brand-new link in the user's workspace
-      const matchedExistingFolderId = findExistingGroupForLinkSource(
-        createdLink,
-        previousLinks,
-        effectiveFolders,
-        createdLink.id
-      );
+      // Only auto-route to an existing group if no explicit target folder_id was specified
+      const matchedExistingFolderId = normalizedPayloadFolderId
+        ? null
+        : findExistingGroupForLinkSource(
+            createdLink,
+            previousLinks,
+            effectiveFolders,
+            createdLink.id
+          );
 
       const rawFallbackFolderId =
-        matchedExistingFolderId ||
         normalizedPayloadFolderId ||
+        matchedExistingFolderId ||
         currentFolders[0]?.id ||
         createdLink.folder_id ||
         serverFolders[0]?.id ||
@@ -946,13 +1116,29 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         finalCreatedLink,
       ];
 
+      let effectiveTargetLinkId = payload.target_link_id ?? null;
+      let effectivePosition: 'before' | 'after' = payload.position ?? 'after';
+      if (!effectiveTargetLinkId) {
+        const finalBucketKey = getLinkSourceBucketKey(finalCreatedLink);
+        const sameFolderLinks = sortGroupLinks(
+          previousLinks.filter((item) => item.folder_id === fallbackFolderId)
+        );
+        for (let i = sameFolderLinks.length - 1; i >= 0; i--) {
+          if (getLinkSourceBucketKey(sameFolderLinks[i]) === finalBucketKey) {
+            effectiveTargetLinkId = sameFolderLinks[i].id;
+            effectivePosition = 'after';
+            break;
+          }
+        }
+      }
+
       const positionedCandidateLinks = moveAndReorderGroupLinks(
         rawCandidateLinks,
         {
           linkId: finalCreatedLink.id,
           targetFolderId: fallbackFolderId,
-          targetLinkId: payload.target_link_id ?? null,
-          position: payload.position ?? 'after',
+          targetLinkId: effectiveTargetLinkId,
+          position: effectivePosition,
         }
       );
 
@@ -1063,28 +1249,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       });
     }
 
-    const updatedCandidate: LinkItem = {
-      ...targetLink,
-      ...patch,
-    };
-
-    // If background scraping just resolved channel_name or description, check if an earlier group already owns this source
-    const autoMatchedFolderId =
-      patch.folder_id === undefined &&
-      !manuallyMovedLinkIds.has(id) &&
-      (patch.channel_name !== undefined || patch.description !== undefined)
-        ? findExistingGroupForLinkSource(
-            updatedCandidate,
-            previousLinks,
-            currentFolders,
-            id
-          )
-        : null;
-
+    const pendingOverride = pendingReorderOverrides.get(id);
     const effectivePatch = {
       ...patch,
-      ...(autoMatchedFolderId && autoMatchedFolderId !== targetLink.folder_id
-        ? { folder_id: autoMatchedFolderId }
+      ...(patch.folder_id === undefined &&
+      pendingOverride?.folder_id !== undefined
+        ? { folder_id: pendingOverride.folder_id }
+        : {}),
+      ...(patch.order_index === undefined &&
+      pendingOverride?.order_index !== undefined
+        ? { order_index: pendingOverride.order_index }
         : {}),
     };
 
@@ -1093,20 +1267,24 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     );
 
     if (
-      effectivePatch.folder_id !== undefined &&
-      effectivePatch.folder_id !== targetLink.folder_id
+      patch.folder_id !== undefined &&
+      patch.folder_id !== targetLink.folder_id
     ) {
       nextLinks = moveAndReorderGroupLinks(nextLinks, {
         linkId: id,
-        targetFolderId: effectivePatch.folder_id,
+        targetFolderId: patch.folder_id,
         position: 'after',
       });
     }
 
+    const activePinnedIds = new Set<string>([
+      ...manuallyMovedLinkIds,
+      ...pendingReorderOverrides.keys(),
+    ]);
     const consolidated = consolidateLinksAcrossGroups(
       nextLinks,
       currentFolders,
-      manuallyMovedLinkIds
+      activePinnedIds
     );
     nextLinks = consolidated.links;
 
@@ -1137,12 +1315,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     }
 
     const hasFirestoreFields =
-      effectivePatch.title !== undefined ||
-      effectivePatch.description !== undefined ||
-      (effectivePatch.folder_id !== undefined &&
-        effectivePatch.folder_id !== null) ||
-      effectivePatch.status !== undefined ||
-      effectivePatch.order_index !== undefined;
+      patch.title !== undefined ||
+      patch.description !== undefined ||
+      (patch.folder_id !== undefined && patch.folder_id !== null) ||
+      patch.status !== undefined ||
+      patch.order_index !== undefined;
 
     try {
       const authUser = get().authUser;
@@ -1174,7 +1351,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         }
       }
     } catch (error) {
-      if (hasFirestoreFields) {
+      if (patch.folder_id !== undefined || patch.status !== undefined) {
         set({
           links: previousLinks,
           errorMessage:
@@ -1199,21 +1376,39 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     const movingLink = previousLinks.find((item) => item.id === linkId);
     if (!movingLink) return;
 
-    const nextLinks = moveAndReorderGroupLinks(previousLinks, {
+    const prevById = new Map(previousLinks.map((item) => [item.id, item]));
+    const rawReorderedLinks = moveAndReorderGroupLinks(previousLinks, {
       linkId,
       targetFolderId,
       targetLinkId,
       position,
     });
 
-    const prevById = new Map(previousLinks.map((item) => [item.id, item]));
+    // Explicitly ensure remaining items (item.id !== linkId) never have their source folder_id mutated
+    const nextLinks = rawReorderedLinks.map((item) => {
+      if (item.id === linkId) {
+        return item;
+      }
+      const prevItem = prevById.get(item.id);
+      if (prevItem && prevItem.folder_id !== item.folder_id) {
+        return {
+          ...item,
+          folder_id: prevItem.folder_id,
+        };
+      }
+      return item;
+    });
+
     const changedLinks = nextLinks.filter((nextItem) => {
       const prevItem = prevById.get(nextItem.id);
       if (!prevItem) return false;
-      return (
-        prevItem.folder_id !== nextItem.folder_id ||
-        prevItem.order_index !== nextItem.order_index
-      );
+      if (nextItem.id === linkId) {
+        return (
+          prevItem.folder_id !== nextItem.folder_id ||
+          prevItem.order_index !== nextItem.order_index
+        );
+      }
+      return prevItem.order_index !== nextItem.order_index;
     });
 
     const isSameOrderAndFolder =
@@ -1226,40 +1421,64 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       return;
     }
 
-    set({ links: nextLinks, errorMessage: null });
+    const now = Date.now();
+    const minHoldUntil = now + 4000;
+    const expiresAt = now + 15000;
+    for (const item of changedLinks) {
+      if (item.id === linkId) {
+        pendingReorderOverrides.set(item.id, {
+          item,
+          folder_id: item.folder_id,
+          order_index: item.order_index,
+          minHoldUntil,
+          expiresAt,
+        });
+      } else {
+        pendingReorderOverrides.set(item.id, {
+          item,
+          order_index: item.order_index,
+          minHoldUntil,
+          expiresAt,
+        });
+      }
+    }
+
+    set({
+      links: nextLinks,
+      errorMessage: null,
+    });
+
+    const clearPendingOverrides = () => {
+      const currentNow = Date.now();
+      for (const item of changedLinks) {
+        const current = pendingReorderOverrides.get(item.id);
+        if (
+          current &&
+          current.order_index === item.order_index &&
+          currentNow >= current.expiresAt
+        ) {
+          pendingReorderOverrides.delete(item.id);
+        }
+      }
+    };
 
     try {
       const authUser = get().authUser;
-      const folderIdSet = new Set(get().folders.map((f) => f.id));
+      const updatedMovingLink = nextLinks.find((item) => item.id === linkId);
 
       if (authUser && canSyncWithFirestore(authUser)) {
-        await Promise.all(
-          changedLinks.map((item) => {
-            const prevItem = prevById.get(item.id);
-            const patch: Partial<
-              Pick<LinkItem, 'folder_id' | 'order_index'>
-            > = {};
-
-            if (
-              item.folder_id &&
-              folderIdSet.has(item.folder_id) &&
-              prevItem?.folder_id !== item.folder_id
-            ) {
-              patch.folder_id = item.folder_id;
-            }
-            if (prevItem?.order_index !== item.order_index) {
-              patch.order_index = item.order_index;
-            }
-
-            if (Object.keys(patch).length === 0) {
-              return Promise.resolve();
-            }
-            return updateLinkInFirestore(item.id, patch);
-          })
-        );
+        try {
+          await syncReorderedLinksInFirestore(
+            authUser.uid,
+            linkId,
+            changedLinks,
+            get().folders
+          );
+        } catch (cloudError) {
+          console.warn('Cloud reorder sync warning:', cloudError);
+        }
       }
 
-      const updatedMovingLink = nextLinks.find((item) => item.id === linkId);
       const response = await fetch(`/api/links/${encodeURIComponent(linkId)}`, {
         method: 'PUT',
         credentials: 'same-origin',
@@ -1272,9 +1491,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         }),
       });
 
-      if (!response.ok && !get().isCloudSynced) {
-        throw new Error('Failed to reorder link.');
-      }
       if (response.ok && !get().isCloudSynced) {
         const data = await response.json();
         if (Array.isArray(data.links)) {
@@ -1284,16 +1500,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         }
       }
     } catch (error) {
-      set({
-        links: previousLinks,
-        errorMessage:
-          error instanceof Error ? error.message : 'Failed to reorder link.',
-      });
+      console.warn('Local reorder sync warning:', error);
+    } finally {
+      setTimeout(clearPendingOverrides, 15100);
     }
   },
 
   deleteLink: async (id) => {
+    explicitlyDeletedLinkIds.add(id);
     manuallyMovedLinkIds.delete(id);
+    pendingReorderOverrides.delete(id);
     const previousLinks = get().links;
     set({ links: previousLinks.filter((item) => item.id !== id) });
 
@@ -1318,6 +1534,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         }
       }
     } catch (error) {
+      explicitlyDeletedLinkIds.delete(id);
       set({
         links: previousLinks,
         errorMessage:
@@ -1576,6 +1793,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   deleteFolder: async (id) => {
     const prevFolders = get().folders;
     const prevLinks = get().links;
+    for (const l of prevLinks) {
+      if (l.folder_id === id) {
+        explicitlyDeletedLinkIds.add(l.id);
+        pendingReorderOverrides.delete(l.id);
+      }
+    }
     set({
       folders: prevFolders.filter((f) => f.id !== id),
       links: prevLinks.filter((l) => l.folder_id !== id),

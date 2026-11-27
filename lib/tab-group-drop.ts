@@ -938,10 +938,7 @@ async function processSingleDroppedFile(
       return;
     }
 
-    const isHtmlFile =
-      /\.html?$/i.test(file.name) ||
-      file.type.includes('html') ||
-      /<a\b[^>]*href=/i.test(content);
+    const isHtmlFile = isHtmlBookmarkFile(file, content);
 
     const parsedFile = parseTabGroupFromTextOrHtml(
       content,
@@ -1172,3 +1169,187 @@ export function inferDefaultGroupName(
 
   return fallbackLabel;
 }
+
+export function isHtmlBookmarkFile(file: File, content: string): boolean {
+  return (
+    /\.html?$/i.test(file.name) ||
+    file.type.includes('html') ||
+    /<a\b[^>]*href=/i.test(content)
+  );
+}
+
+export async function readBookmarkFileText(
+  file: File
+): Promise<{ text: string; isHtml: boolean } | null> {
+  try {
+    const text = await file.text();
+    if (!text || !text.trim()) return null;
+    return { text, isHtml: isHtmlBookmarkFile(file, text) };
+  } catch {
+    return null;
+  }
+}
+
+export async function createFoldersFromParsedDrop(options: {
+  parsed: ParsedTabGroupDrop;
+  defaultGroupName: string;
+  customGroupName?: string;
+  fallbackColor?: TabGroupColor;
+  getFolderCount: () => number;
+  createFolderWithLinks: (input: {
+    name: string;
+    color?: TabGroupColor;
+    tabs: ParsedTabItem[];
+    focusInlineRename?: boolean;
+  }) => Promise<unknown>;
+  onFirstEmptyCandidate?: (
+    firstSection: ParsedTabGroupSection,
+    resolvedName: string
+  ) => Promise<void>;
+}): Promise<boolean> {
+  const {
+    parsed,
+    defaultGroupName,
+    customGroupName = '',
+    fallbackColor,
+    getFolderCount,
+    createFolderWithLinks,
+    onFirstEmptyCandidate,
+  } = options;
+  const trimmedCustom = customGroupName.trim();
+  const sections =
+    !trimmedCustom && parsed.groups && parsed.groups.length > 1
+      ? parsed.groups.filter((g) => g.tabs.length > 0)
+      : [];
+
+  if (sections.length > 1) {
+    let anyCreated = false;
+    for (let i = 0; i < sections.length; i++) {
+      const section = sections[i];
+      const sectionDrop: ParsedTabGroupDrop = {
+        groupName: section.groupName,
+        color: section.color,
+        tabs: section.tabs,
+        isGroupPayload: true,
+        isFolderPayload: true,
+      };
+      const resolvedName = inferDefaultGroupName(
+        sectionDrop,
+        `${defaultGroupName} ${i + 1}`
+      );
+      if (i === 0 && onFirstEmptyCandidate) {
+        await onFirstEmptyCandidate(section, resolvedName);
+        anyCreated = true;
+        continue;
+      }
+      const color = section.color ?? pickNextTabGroupColor(getFolderCount());
+      const created = await createFolderWithLinks({
+        name: resolvedName,
+        color,
+        tabs: section.tabs,
+        focusInlineRename: i === sections.length - 1,
+      });
+      if (created) anyCreated = true;
+    }
+    return anyCreated;
+  }
+
+  if (parsed.tabs.length === 0) return false;
+  const effectiveName =
+    trimmedCustom.slice(0, 100) ||
+    inferDefaultGroupName(parsed, defaultGroupName);
+  const effectiveColor =
+    parsed.color ?? fallbackColor ?? pickNextTabGroupColor(getFolderCount());
+  const created = await createFolderWithLinks({
+    name: effectiveName,
+    color: effectiveColor,
+    tabs: parsed.tabs,
+    focusInlineRename: !trimmedCustom,
+  });
+  return Boolean(created);
+}
+
+export function findDraggedInternalLink<T extends { id: string }>(
+  dataTransfer: DataTransfer,
+  links: T[],
+  fallbackDraggedLinkId?: string | null
+): T | undefined {
+  const internalLinkId =
+    dataTransfer.getData('application/x-tabflow-link-id') ||
+    fallbackDraggedLinkId ||
+    '';
+  const plainText = dataTransfer.getData('text/plain').trim();
+  return links.find((l) => l.id === internalLinkId || l.id === plainText);
+}
+
+export async function moveLinkToNewDefaultGroup(options: {
+  linkId: string;
+  defaultGroupName: string;
+  folderCount: number;
+  createFolder: (
+    name: string,
+    parentId: string | null,
+    color?: TabGroupColor
+  ) => Promise<{ id: string } | null>;
+  reorderLink: (
+    linkId: string,
+    targetFolderId: string | null,
+    targetLinkId?: string | null,
+    position?: 'before' | 'after'
+  ) => Promise<void>;
+  onCreatedGroup: (groupId: string) => void;
+}): Promise<void> {
+  const nextColor = pickNextTabGroupColor(options.folderCount);
+  const created = await options.createFolder(
+    options.defaultGroupName,
+    null,
+    nextColor
+  );
+  if (created) {
+    await options.reorderLink(options.linkId, created.id, null, 'after');
+    options.onCreatedGroup(created.id);
+  }
+}
+
+export function scrollToBoardColumn(
+  folderId: string | null | undefined,
+  cardId?: string | null
+): void {
+  if (typeof document === 'undefined' || !folderId) return;
+  const colEl = document.getElementById(`tab-group-col-${folderId}`);
+  colEl?.scrollIntoView({
+    behavior: 'smooth',
+    inline: 'center',
+    block: 'nearest',
+  });
+  if (cardId) {
+    const cardEl = document.getElementById(
+      `tab-link-card-${cardId}`
+    ) as HTMLElement | null;
+    if (cardEl) {
+      cardEl.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+        inline: 'nearest',
+      });
+      cardEl.focus({ preventScroll: true });
+    }
+  }
+}
+
+export function formatFaviconUrl(
+  favicon?: string | null,
+  domain?: string | null
+): string {
+  const raw =
+    favicon ||
+    (domain
+      ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
+          domain
+        )}&sz=24`
+      : '');
+  return raw.includes('google.com/s2/favicons')
+    ? raw.replace(/([?&]sz=)\d+/i, '$124')
+    : raw;
+}
+

@@ -13,19 +13,20 @@ import {
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
-import { COLOR_KEYS, getTabGroupStyles } from '@/components/KanbanBoard';
+import { getTabGroupStyles } from '@/components/KanbanBoard';
 import {
   findDuplicateLinkByUrl,
   normalizeLinkUrlKey,
 } from '@/lib/kanban-rules';
 import {
-  inferDefaultGroupName,
+  createFoldersFromParsedDrop,
   ParsedTabGroupDrop,
   parseTabGroupFromDataTransferAsync,
   parseTabGroupFromTextOrHtml,
   pickNextTabGroupColor,
+  readBookmarkFileText,
 } from '@/lib/tab-group-drop';
-import { TabGroupColor } from '@/lib/types';
+import { TAB_GROUP_COLORS, TabGroupColor } from '@/lib/types';
 
 interface ChromeTabGroupModalProps {
   isOpen: boolean;
@@ -125,59 +126,18 @@ export function ChromeTabGroupModal({
 
   if (!isOpen) return null;
 
-  const createGroupsFromPayload = async (
+  const createGroupsFromPayload = (
     payload: ParsedTabGroupDrop,
     customGroupNameTrimmed: string
-  ): Promise<boolean> => {
-    const sections =
-      !customGroupNameTrimmed && payload.groups && payload.groups.length > 1
-        ? payload.groups.filter((g) => g.tabs.length > 0)
-        : [];
-
-    if (sections.length > 1) {
-      let anyCreated = false;
-      for (let i = 0; i < sections.length; i++) {
-        const sec = sections[i];
-        const secDrop: ParsedTabGroupDrop = {
-          groupName: sec.groupName,
-          color: sec.color,
-          tabs: sec.tabs,
-          isGroupPayload: true,
-          isFolderPayload: true,
-        };
-        const resolvedName = inferDefaultGroupName(
-          secDrop,
-          `${t.board.defaultNewGroupName} ${i + 1}`
-        );
-        const resolvedColor =
-          sec.color ??
-          pickNextTabGroupColor(useLinkStore.getState().folders.length);
-        const created = await createFolderWithLinks({
-          name: resolvedName,
-          color: resolvedColor,
-          tabs: sec.tabs,
-          focusInlineRename: i === sections.length - 1,
-        });
-        if (created) {
-          anyCreated = true;
-        }
-      }
-      return anyCreated;
-    }
-
-    const effectiveName =
-      customGroupNameTrimmed.slice(0, 100) ||
-      inferDefaultGroupName(payload, t.board.defaultNewGroupName);
-    const effectiveColor = payload.color ?? selectedColor;
-
-    const created = await createFolderWithLinks({
-      name: effectiveName,
-      color: effectiveColor,
-      tabs: payload.tabs,
-      focusInlineRename: !customGroupNameTrimmed,
+  ) =>
+    createFoldersFromParsedDrop({
+      parsed: payload,
+      defaultGroupName: t.board.defaultNewGroupName,
+      customGroupName: customGroupNameTrimmed,
+      fallbackColor: selectedColor,
+      getFolderCount: () => useLinkStore.getState().folders.length,
+      createFolderWithLinks,
     });
-    return Boolean(created);
-  };
 
   const handlePasteFromClipboard = async () => {
     setLocalError(null);
@@ -200,21 +160,13 @@ export function ChromeTabGroupModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    try {
-      const text = await file.text();
-      if (!text || !text.trim()) {
-        setLocalError(t.chromeImport.errNoValidUrls);
-        return;
-      }
-      const isHtml =
-        /\.html?$/i.test(file.name) ||
-        file.type.includes('html') ||
-        /<a\b[^>]*href=/i.test(text);
-      setRawInput(text);
-      setRawHtml(isHtml ? text : undefined);
-    } catch {
+    const loaded = await readBookmarkFileText(file);
+    if (!loaded) {
       setLocalError(t.chromeImport.errNoValidUrls);
+      return;
     }
+    setRawInput(loaded.text);
+    setRawHtml(loaded.isHtml ? loaded.text : undefined);
   };
 
   const handleDropInBox = async (e: React.DragEvent<HTMLDivElement>) => {
@@ -321,7 +273,7 @@ export function ChromeTabGroupModal({
                   {t.chromeImport.colorLabel}
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {COLOR_KEYS.map((cKey) => (
+                  {TAB_GROUP_COLORS.map((cKey) => (
                     <button
                       key={cKey}
                       type="button"

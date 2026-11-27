@@ -13,6 +13,7 @@ import { Folder, TabGroupColor } from '@/lib/types';
 import { getTabGroupStyles } from '@/components/KanbanBoard';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
+import { parseTabGroupFromTextOrHtml } from '@/lib/tab-group-drop';
 
 interface EmptyLaneStateProps {
   group: Folder;
@@ -38,20 +39,18 @@ export function EmptyLaneState({
   const colorKey: TabGroupColor = group.color ?? 'blue';
   const style = groupStyles[colorKey] ?? groupStyles.blue;
 
-  const isLikelyUrl = (text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed || /\s/.test(trimmed)) return false;
-    return /^(https?:\/\/)?[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(\/.*)?$/.test(trimmed);
-  };
-
   const handleClipboardPaste = async () => {
     setFeedbackError(null);
     try {
       if (navigator.clipboard && navigator.clipboard.readText) {
         const clipText = await navigator.clipboard.readText();
-        if (clipText && isLikelyUrl(clipText)) {
+        const firstValidUrl =
+          clipText && !/\s/.test(clipText.trim())
+            ? parseTabGroupFromTextOrHtml(clipText).tabs[0]?.url
+            : undefined;
+        if (firstValidUrl) {
           setIsSaving(true);
-          const ok = await onQuickSaveUrl(clipText.trim(), group.id);
+          const ok = await onQuickSaveUrl(firstValidUrl, group.id);
           setIsSaving(false);
           if (ok) return;
         } else if (clipText && clipText.trim()) {

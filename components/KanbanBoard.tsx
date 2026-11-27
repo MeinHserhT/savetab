@@ -10,7 +10,6 @@ import {
   ClipboardPaste,
   Clock,
   ExternalLink,
-  Eye,
   FolderPlus,
   Globe,
   GripVertical,
@@ -25,9 +24,7 @@ import { useDroppable } from '@dnd-kit/core';
 import {
   SortableContext,
   useSortable,
-  verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -51,11 +48,16 @@ import {
 } from '@/lib/types';
 import { EmptyLaneState } from '@/components/EmptyLaneState';
 import {
-  inferDefaultGroupName,
+  createFoldersFromParsedDrop,
+  findDraggedInternalLink,
+  formatFaviconUrl,
+  moveLinkToNewDefaultGroup,
   ParsedTabGroupDrop,
   parseTabGroupFromDataTransferAsync,
   parseTabGroupFromTextOrHtml,
   pickNextTabGroupColor,
+  readBookmarkFileText,
+  scrollToBoardColumn,
 } from '@/lib/tab-group-drop';
 import { containsCJK } from '@/lib/cjk-translate';
 
@@ -483,8 +485,6 @@ export function getTabGroupStyles(
   return mode === 'light' ? LIGHT_TAB_GROUP_STYLES : TAB_GROUP_STYLES;
 }
 
-export const COLOR_KEYS: TabGroupColor[] = [...TAB_GROUP_COLORS];
-
 function isVideoUrl(url: string): boolean {
   const lower = url.toLowerCase();
   return (
@@ -632,7 +632,7 @@ function BottomNavFolderButton({
       }`}
     >
       <span className={`w-2 h-2 rounded-full shrink-0 ${style.dot}`} />
-      <span className="max-w-[110px] sm:max-w-[140px] truncate">
+      <span className="font-group-name max-w-[110px] sm:max-w-[140px] truncate">
         {group.name}
       </span>
       <span className="font-mono text-[10px] tabular-nums opacity-75">
@@ -703,8 +703,6 @@ const TabLinkRow = React.memo(function TabLinkRow({
     attributes,
     listeners,
     setNodeRef,
-    transform,
-    transition,
     isDragging: isDndDragging,
   } = useSortable({
     id: link.id,
@@ -716,11 +714,16 @@ const TabLinkRow = React.memo(function TabLinkRow({
   });
 
   const effectiveIsDragging = isDragging || isDndDragging;
-  const effectiveDropPosition = dropPosition;
 
   const rowRef = useRef<HTMLElement | null>(null);
+  const setLinkWrapperRef = useCallback(
+    (node: HTMLElement | null) => {
+      rowRef.current = node;
+      setNodeRef(node);
+    },
+    [setNodeRef]
+  );
   const hoverTimerRef = useRef<number | null>(null);
-  const [isPreviewPinned, setIsPreviewPinned] = useState(false);
   const [hoverRect, setHoverRect] = useState<{
     top: number;
     bottom: number;
@@ -743,13 +746,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
   }, [clearHoverTimer]);
 
   const sortableStyle: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    contentVisibility:
-      effectiveIsDragging || isHighlighted || hoverRect !== null
-        ? 'visible'
-        : 'auto',
-    containIntrinsicSize: 'auto 68px',
+    touchAction: 'manipulation',
   };
 
   const effectiveVideoDuration = link.video_duration || resolvedDuration;
@@ -895,16 +892,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
     onUpdateLinkMeta,
   ]);
 
-  const rawFaviconUrl =
-    link.favicon ||
-    (link.domain
-      ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
-          link.domain
-        )}&sz=24`
-      : '');
-  const faviconUrl = rawFaviconUrl.includes('google.com/s2/favicons')
-    ? rawFaviconUrl.replace(/([?&]sz=)\d+/i, '$124')
-    : rawFaviconUrl;
+  const faviconUrl = formatFaviconUrl(link.favicon, link.domain);
 
   const updateHoverPosition = useCallback(() => {
     if (effectiveIsDragging) return;
@@ -927,7 +915,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
   }, [effectiveIsDragging]);
 
   const scheduleHoverOpen = useCallback(() => {
-    if (effectiveIsDragging || isPreviewPinned) return;
+    if (effectiveIsDragging) return;
     clearHoverTimer();
     if (typeof window !== 'undefined') {
       hoverTimerRef.current = window.setTimeout(() => {
@@ -935,62 +923,25 @@ const TabLinkRow = React.memo(function TabLinkRow({
         updateHoverPosition();
       }, 180);
     }
-  }, [effectiveIsDragging, isPreviewPinned, clearHoverTimer, updateHoverPosition]);
+  }, [effectiveIsDragging, clearHoverTimer, updateHoverPosition]);
 
   const handleMouseLeaveCard = useCallback(() => {
     clearHoverTimer();
-    if (!isPreviewPinned) {
-      setHoverRect(null);
-    }
-  }, [clearHoverTimer, isPreviewPinned]);
-
-  const handleToggleQuickPreview = useCallback(
-    (e: React.MouseEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      e.stopPropagation();
-      clearHoverTimer();
-      if (isPreviewPinned || hoverRect !== null) {
-        setIsPreviewPinned(false);
-        setHoverRect(null);
-      } else {
-        setIsPreviewPinned(true);
-        updateHoverPosition();
-      }
-    },
-    [clearHoverTimer, isPreviewPinned, hoverRect, updateHoverPosition]
-  );
+    setHoverRect(null);
+  }, [clearHoverTimer]);
 
   useEffect(() => {
     if (!hoverRect) return;
     const handleScrollOrResize = () => {
-      setIsPreviewPinned(false);
       setHoverRect(null);
-    };
-    const handlePointerDownOutside = (e: MouseEvent) => {
-      if (rowRef.current && !rowRef.current.contains(e.target as Node)) {
-        setIsPreviewPinned(false);
-        setHoverRect(null);
-      }
-    };
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsPreviewPinned(false);
-        setHoverRect(null);
-      }
     };
     window.addEventListener('scroll', handleScrollOrResize, true);
     window.addEventListener('resize', handleScrollOrResize);
-    if (isPreviewPinned) {
-      document.addEventListener('mousedown', handlePointerDownOutside);
-      window.addEventListener('keydown', handleEscape);
-    }
     return () => {
       window.removeEventListener('scroll', handleScrollOrResize, true);
       window.removeEventListener('resize', handleScrollOrResize);
-      document.removeEventListener('mousedown', handlePointerDownOutside);
-      window.removeEventListener('keydown', handleEscape);
     };
-  }, [hoverRect, isPreviewPinned]);
+  }, [hoverRect]);
 
   const cleanDomain = (link.domain || '').replace(/^www\./i, '');
   const domainLabel =
@@ -1019,8 +970,8 @@ const TabLinkRow = React.memo(function TabLinkRow({
       : null;
 
   return (
-    <div ref={setNodeRef} style={sortableStyle} className="relative">
-      {effectiveDropPosition === 'before' && (
+    <div style={sortableStyle} className="relative">
+      {dropPosition === 'before' && (
         <div
           aria-hidden="true"
           data-testid={`link-drop-indicator-before-${link.id}`}
@@ -1033,16 +984,25 @@ const TabLinkRow = React.memo(function TabLinkRow({
 
       <article
         id={`tab-link-card-${link.id}`}
-        ref={rowRef}
+        ref={setLinkWrapperRef}
         {...attributes}
         {...listeners}
-        data-testid={`tab-link-card-${link.id}`}
-        draggable
-        onDragStart={(e) => {
+        onPointerDown={(e) => {
+          e.stopPropagation();
           clearHoverTimer();
-          setIsPreviewPinned(false);
           setHoverRect(null);
-          onDragStart(e, link);
+          listeners?.onPointerDown?.(e);
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          listeners?.onKeyDown?.(e);
+        }}
+        data-testid={`tab-link-card-${link.id}`}
+        data-dnd-link-wrapper={link.id}
+        onDragStart={(e) => {
+          e.preventDefault();
+          clearHoverTimer();
+          setHoverRect(null);
         }}
         onDragEnd={onDragEnd}
         onDragOver={(e) => onDragOverLink(e, link, groupId)}
@@ -1050,12 +1010,12 @@ const TabLinkRow = React.memo(function TabLinkRow({
         onMouseEnter={scheduleHoverOpen}
         onMouseLeave={handleMouseLeaveCard}
         aria-label={link.title}
-        className={`group relative rounded-md border transition-colors duration-150 cursor-grab active:cursor-grabbing overflow-hidden focus:outline-none ${
+        className={`group relative select-none touch-none rounded-md border transition-colors duration-150 cursor-grab active:cursor-grabbing overflow-hidden focus:outline-none ${
           effectiveIsDragging
             ? 'opacity-40 scale-[0.98] border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
             : isHighlighted
             ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] shadow-lg scale-[1.01] z-10'
-            : effectiveDropPosition
+            : dropPosition
             ? 'border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
             : 'border-[var(--tf-border)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)]'
         }`}
@@ -1106,45 +1066,24 @@ const TabLinkRow = React.memo(function TabLinkRow({
               </span>
 
               <div className="min-w-0 flex-1">
-                <h3 className="text-[11px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-snug line-clamp-2">
+                <h3 className="font-web-title text-[11px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-snug line-clamp-2">
                   {link.title}
                 </h3>
               </div>
             </a>
 
-            {/* Quick Preview Toggle (Eye) & Close/Delete Tab Buttons */}
+            {/* Close/Delete Tab Button */}
             <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                data-testid={`tab-preview-toggle-${link.id}`}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={handleToggleQuickPreview}
-                title={t.board.previewLinkTitle}
-                aria-label={t.board.previewLinkAria(link.title)}
-                aria-expanded={hoverRect !== null}
-                className={`p-0.5 rounded transition-colors ${
-                  isPreviewPinned || hoverRect !== null
-                    ? 'text-[var(--tf-accent)] bg-[var(--tf-surface)]'
-                    : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)]'
-                }`}
-              >
-                <Eye className="w-3 h-3" />
-              </button>
-
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onMouseEnter={(e) => {
                   e.stopPropagation();
                   clearHoverTimer();
-                  if (!isPreviewPinned) {
-                    setHoverRect(null);
-                  }
+                  setHoverRect(null);
                 }}
                 onMouseLeave={() => {
-                  if (!isPreviewPinned) {
-                    scheduleHoverOpen();
-                  }
+                  scheduleHoverOpen();
                 }}
                 onClick={() => onDelete(link.id)}
                 aria-label={t.board.deleteLinkAria(link.title)}
@@ -1160,7 +1099,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
             <span
               data-testid="link-domain-pill"
               title={domainLabel}
-              className="inline-flex items-center px-1.5 py-0.5 rounded-xs text-[10px] font-mono bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] truncate max-w-[145px]"
+              className="font-web-link inline-flex items-center px-1.5 py-0.5 rounded-xs text-[10px] bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] truncate max-w-[145px]"
             >
               {domainLabel}
             </span>
@@ -1176,7 +1115,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
         </div>
       </article>
 
-      {effectiveDropPosition === 'after' && (
+      {dropPosition === 'after' && (
         <div
           aria-hidden="true"
           data-testid={`link-drop-indicator-after-${link.id}`}
@@ -1206,11 +1145,11 @@ const TabLinkRow = React.memo(function TabLinkRow({
             className="z-[120] pointer-events-none rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl overflow-hidden transition-opacity duration-100"
           >
             <div className="px-3.5 py-2.5">
-              <p className="text-[12px] font-semibold text-[var(--tf-text)] leading-snug whitespace-normal break-words">
+              <p className="font-web-title text-[12px] font-semibold text-[var(--tf-text)] leading-snug whitespace-normal break-words">
                 {link.title}
               </p>
               <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--tf-text-muted)]">
-                <span className="truncate">
+                <span className="font-web-link truncate">
                   {isYt && effectiveChannelName
                     ? `${cleanDomain || 'youtube.com'} • ${effectiveChannelName}`
                     : cleanDomain || link.domain}
@@ -1331,27 +1270,14 @@ const TabSubGroupBlock = React.memo(function TabSubGroupBlock({
   return (
     <div
       data-testid={`tab-subgroup-${subGroup.key}`}
+      data-dnd-group-container="true"
       className={`rounded-md border p-1.5 space-y-1.5 transition-colors ${
         mode === 'light'
           ? 'bg-[#DFEAF7] border-[#B6CBE6]'
           : 'bg-[#1C2230] border-[#323A4E]'
       }`}
     >
-      <div
-        onDragOver={(e) => {
-          const firstLink = subGroup.links[0];
-          if (firstLink) {
-            onDragOverLink(e, firstLink, groupId);
-          }
-        }}
-        onDrop={(e) => {
-          const firstLink = subGroup.links[0];
-          if (firstLink) {
-            onDropOnLink(e, firstLink, groupId);
-          }
-        }}
-        className="px-1 py-0.5 flex items-center justify-between gap-1.5"
-      >
+      <div className="px-1 py-0.5 flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           {subGroup.kind === 'youtube-channel' ? (
             <span className="w-3.5 h-3.5 rounded bg-red-500/15 border border-red-500/30 flex items-center justify-center shrink-0 text-red-500">
@@ -1361,11 +1287,7 @@ const TabSubGroupBlock = React.memo(function TabSubGroupBlock({
             <span className="w-3.5 h-3.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden">
               {!iconFailed && subGroup.favicon ? (
                 <img
-                  src={
-                    subGroup.favicon.includes('google.com/s2/favicons')
-                      ? subGroup.favicon.replace(/([?&]sz=)\d+/i, '$124')
-                      : subGroup.favicon
-                  }
+                  src={formatFaviconUrl(subGroup.favicon)}
                   alt=""
                   width={10}
                   height={10}
@@ -1383,7 +1305,7 @@ const TabSubGroupBlock = React.memo(function TabSubGroupBlock({
           )}
           <span
             title={subGroup.label}
-            className="text-[11px] font-semibold text-[var(--tf-text-secondary)] truncate"
+            className="font-web-link text-[11px] font-semibold text-[var(--tf-text-secondary)] truncate"
           >
             {subGroup.label}
           </span>
@@ -1479,7 +1401,6 @@ export function KanbanBoard({
   } | null>(null);
   const [openColorPickerId, setOpenColorPickerId] = useState<string | null>(null);
   const [openActionsMenuId, setOpenActionsMenuId] = useState<string | null>(null);
-  const [focusedGroupId, setFocusedGroupId] = useState<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState('');
   const [bookmarkDropAssist, setBookmarkDropAssist] = useState<{
@@ -1501,39 +1422,26 @@ export function KanbanBoard({
   }, []);
 
   useEffect(() => {
-    setFocusedGroupId(activeFolderId);
     if (!activeFolderId) return;
-    const rafId = requestAnimationFrame(() => {
-      const colEl = document.getElementById(`tab-group-col-${activeFolderId}`);
-      colEl?.scrollIntoView({
-        behavior: 'smooth',
-        inline: 'center',
-        block: 'nearest',
-      });
-    });
+    const rafId = requestAnimationFrame(() =>
+      scrollToBoardColumn(activeFolderId)
+    );
     return () => cancelAnimationFrame(rafId);
   }, [activeFolderId]);
 
   useEffect(() => {
     if (!workspaceNotice?.id) return;
     if (workspaceNotice.folderId) {
-      setFocusedGroupId(workspaceNotice.folderId);
-      requestAnimationFrame(() => {
-        const colEl = document.getElementById(
-          `tab-group-col-${workspaceNotice.folderId}`
-        );
-        colEl?.scrollIntoView({
-          behavior: 'smooth',
-          inline: 'center',
-          block: 'nearest',
-        });
-      });
+      setActiveFolderId(workspaceNotice.folderId);
+      requestAnimationFrame(() =>
+        scrollToBoardColumn(workspaceNotice.folderId)
+      );
     }
     const timer = window.setTimeout(() => {
       clearNotice();
     }, 9000);
     return () => window.clearTimeout(timer);
-  }, [workspaceNotice?.id, workspaceNotice?.folderId, clearNotice]);
+  }, [workspaceNotice?.id, workspaceNotice?.folderId, clearNotice, setActiveFolderId]);
 
   // Automatically scroll to, focus, and highlight newly added tabs at their exact board position
   useEffect(() => {
@@ -1543,27 +1451,12 @@ export function KanbanBoard({
       .links.find((l) => l.id === highlightedLinkId);
     const targetFolderId = targetLink?.folder_id ?? '__ungrouped__';
 
-    setFocusedGroupId(targetFolderId);
+    if (targetFolderId !== '__ungrouped__') {
+      setActiveFolderId(targetFolderId);
+    }
 
     const focusAndScrollTimer = window.setTimeout(() => {
-      const colEl = document.getElementById(`tab-group-col-${targetFolderId}`);
-      colEl?.scrollIntoView({
-        behavior: 'smooth',
-        inline: 'center',
-        block: 'nearest',
-      });
-
-      const cardEl = document.getElementById(
-        `tab-link-card-${highlightedLinkId}`
-      ) as HTMLElement | null;
-      if (cardEl) {
-        cardEl.scrollIntoView({
-          behavior: 'smooth',
-          block: 'center',
-          inline: 'nearest',
-        });
-        cardEl.focus({ preventScroll: true });
-      }
+      scrollToBoardColumn(targetFolderId, highlightedLinkId);
     }, 50);
 
     const clearTimer = window.setTimeout(() => {
@@ -1574,7 +1467,7 @@ export function KanbanBoard({
       window.clearTimeout(focusAndScrollTimer);
       window.clearTimeout(clearTimer);
     };
-  }, [highlightedLinkId, clearHighlightedLinkId]);
+  }, [highlightedLinkId, clearHighlightedLinkId, setActiveFolderId]);
 
   // Auto-scroll and focus + select the inline rename input whenever a new Tab Group is created via drop/import
   useEffect(() => {
@@ -1582,19 +1475,12 @@ export function KanbanBoard({
     const targetFolder = folders.find((f) => f.id === newlyCreatedGroupId);
     if (!targetFolder) return;
 
-    setFocusedGroupId(newlyCreatedGroupId);
+    setActiveFolderId(newlyCreatedGroupId);
     setEditingGroupId(newlyCreatedGroupId);
     setEditingGroupName(targetFolder.name);
 
     const timerId = window.setTimeout(() => {
-      const colEl = document.getElementById(
-        `tab-group-col-${newlyCreatedGroupId}`
-      );
-      colEl?.scrollIntoView({
-        behavior: 'smooth',
-        inline: 'center',
-        block: 'nearest',
-      });
+      scrollToBoardColumn(newlyCreatedGroupId);
 
       const inputEl = document.getElementById(
         `tab-group-title-input-${newlyCreatedGroupId}`
@@ -1607,55 +1493,16 @@ export function KanbanBoard({
     }, 60);
 
     return () => window.clearTimeout(timerId);
-  }, [newlyCreatedGroupId, folders, clearNewlyCreatedGroupId]);
+  }, [newlyCreatedGroupId, folders, clearNewlyCreatedGroupId, setActiveFolderId]);
 
   const handleCreateGroupFromParsedPayload = useCallback(
     async (parsed: ParsedTabGroupDrop) => {
       setBookmarkDropAssist(null);
-      const sections =
-        parsed.groups && parsed.groups.length > 1
-          ? parsed.groups.filter((g) => g.tabs.length > 0)
-          : [];
-
-      if (sections.length > 1) {
-        for (let i = 0; i < sections.length; i++) {
-          const section = sections[i];
-          const sectionDrop: ParsedTabGroupDrop = {
-            groupName: section.groupName,
-            color: section.color,
-            tabs: section.tabs,
-            isGroupPayload: true,
-            isFolderPayload: true,
-          };
-          const groupName = inferDefaultGroupName(
-            sectionDrop,
-            `${t.board.defaultNewGroupName} ${i + 1}`
-          );
-          const color =
-            section.color ??
-            pickNextTabGroupColor(useLinkStore.getState().folders.length);
-          await createFolderWithLinks({
-            name: groupName,
-            color,
-            tabs: section.tabs,
-            focusInlineRename: i === sections.length - 1,
-          });
-        }
-        return;
-      }
-
-      if (parsed.tabs.length === 0) return;
-      const groupName = inferDefaultGroupName(
+      await createFoldersFromParsedDrop({
         parsed,
-        t.board.defaultNewGroupName
-      );
-      const color =
-        parsed.color ?? pickNextTabGroupColor(useLinkStore.getState().folders.length);
-      await createFolderWithLinks({
-        name: groupName,
-        color,
-        tabs: parsed.tabs,
-        focusInlineRename: true,
+        defaultGroupName: t.board.defaultNewGroupName,
+        getFolderCount: () => useLinkStore.getState().folders.length,
+        createFolderWithLinks,
       });
     },
     [createFolderWithLinks, t.board.defaultNewGroupName]
@@ -1741,10 +1588,7 @@ export function KanbanBoard({
       const state = useLinkStore.getState();
 
       const candidateEmptyFolderId =
-        bookmarkDropAssist?.folderId ??
-        focusedGroupId ??
-        state.activeFolderId ??
-        null;
+        bookmarkDropAssist?.folderId ?? state.activeFolderId ?? null;
       const candidateEmptyFolder =
         candidateEmptyFolderId && candidateEmptyFolderId !== '__ungrouped__'
           ? state.folders.find((f) => f.id === candidateEmptyFolderId) ?? null
@@ -1753,54 +1597,37 @@ export function KanbanBoard({
         Boolean(candidateEmptyFolder) &&
         !state.links.some((l) => l.folder_id === candidateEmptyFolder?.id);
 
-      const sections =
-        parsed.groups && parsed.groups.length > 1
-          ? parsed.groups.filter((g) => g.tabs.length > 0)
-          : [];
+      const hasMultipleSections =
+        Boolean(parsed.groups) &&
+        (parsed.groups?.filter((g) => g.tabs.length > 0).length ?? 0) > 1;
 
-      if (sections.length > 1) {
+      if (hasMultipleSections) {
         setBookmarkDropAssist(null);
-        for (let i = 0; i < sections.length; i++) {
-          const sec = sections[i];
-          const secDrop: ParsedTabGroupDrop = {
-            groupName: sec.groupName,
-            color: sec.color,
-            tabs: sec.tabs,
-            isGroupPayload: true,
-            isFolderPayload: true,
-          };
-          const resolvedName = inferDefaultGroupName(
-            secDrop,
-            `${t.board.defaultNewGroupName} ${i + 1}`
-          );
-          if (i === 0 && isCandidateEmpty && candidateEmptyFolder) {
-            if (resolvedName !== candidateEmptyFolder.name) {
-              await updateFolder(candidateEmptyFolder.id, {
-                name: resolvedName,
-              });
-            }
-            for (const tab of sec.tabs) {
-              await addLink({
-                url: tab.url,
-                title: tab.title,
-                folder_id: candidateEmptyFolder.id,
-                tags: ['saved-tab'],
-                status: LinkStatus.UNREAD,
-              });
-            }
-          } else {
-            const color =
-              sec.color ??
-              pickNextTabGroupColor(useLinkStore.getState().folders.length);
-            await createFolderWithLinks({
-              name: resolvedName,
-              color,
-              tabs: sec.tabs,
-              focusInlineRename: i === sections.length - 1,
-            });
-          }
-        }
-        return true;
+        return createFoldersFromParsedDrop({
+          parsed,
+          defaultGroupName: t.board.defaultNewGroupName,
+          getFolderCount: () => useLinkStore.getState().folders.length,
+          createFolderWithLinks,
+          onFirstEmptyCandidate:
+            isCandidateEmpty && candidateEmptyFolder
+              ? async (firstSec, resolvedName) => {
+                  if (resolvedName !== candidateEmptyFolder.name) {
+                    await updateFolder(candidateEmptyFolder.id, {
+                      name: resolvedName,
+                    });
+                  }
+                  for (const tab of firstSec.tabs) {
+                    await addLink({
+                      url: tab.url,
+                      title: tab.title,
+                      folder_id: candidateEmptyFolder.id,
+                      tags: ['saved-tab'],
+                      status: LinkStatus.UNREAD,
+                    });
+                  }
+                }
+              : undefined,
+        });
       }
 
       if (isCandidateEmpty && candidateEmptyFolder) {
@@ -1836,10 +1663,7 @@ export function KanbanBoard({
       }
 
       const targetFolderId =
-        state.activeFolderId ??
-        focusedGroupId ??
-        state.folders[0]?.id ??
-        null;
+        state.activeFolderId ?? state.folders[0]?.id ?? null;
       await addLink({
         url: parsed.tabs[0].url,
         title: parsed.tabs[0].title,
@@ -1851,7 +1675,6 @@ export function KanbanBoard({
     },
     [
       bookmarkDropAssist?.folderId,
-      focusedGroupId,
       t.board.defaultNewGroupName,
       updateFolder,
       addLink,
@@ -2152,6 +1975,7 @@ export function KanbanBoard({
       targetLink: LinkItem,
       targetGroupId: string
     ) => {
+      if (dndActiveLink) return;
       const types = Array.from(e.dataTransfer?.types ?? []);
       if (types.includes('application/x-tabflow-folder-id')) return;
       e.preventDefault();
@@ -2165,12 +1989,10 @@ export function KanbanBoard({
         targetGroupId === '__ungrouped__' ? null : targetGroupId;
 
       const storeState = useLinkStore.getState();
-      const internalLinkId =
-        e.dataTransfer.getData('application/x-tabflow-link-id') ||
-        draggedLinkId;
-      const plainText = e.dataTransfer.getData('text/plain').trim();
-      const matchedLink = storeState.links.find(
-        (l) => l.id === internalLinkId || l.id === plainText
+      const matchedLink = findDraggedInternalLink(
+        e.dataTransfer,
+        storeState.links,
+        draggedLinkId
       );
 
       setDraggedLinkId(null);
@@ -2179,6 +2001,17 @@ export function KanbanBoard({
       setIsExternalBoardDragOver(false);
 
       if (matchedLink) {
+        const movedSourceFolderId = matchedLink.folder_id ?? null;
+        const remainingSourceIds = new Set(
+          storeState.links
+            .filter(
+              (item) =>
+                item.id !== matchedLink.id &&
+                (item.folder_id ?? null) === movedSourceFolderId
+            )
+            .map((item) => item.id)
+        );
+
         if (e.altKey || e.ctrlKey || e.metaKey) {
           await addLink({
             url: matchedLink.url,
@@ -2197,6 +2030,24 @@ export function KanbanBoard({
             targetLink.id,
             position
           );
+          if (remainingSourceIds.size > 0) {
+            const latestLinks = useLinkStore.getState().links;
+            if (
+              latestLinks.some(
+                (item) =>
+                  remainingSourceIds.has(item.id) &&
+                  (item.folder_id ?? null) !== movedSourceFolderId
+              )
+            ) {
+              useLinkStore.setState({
+                links: latestLinks.map((item) =>
+                  remainingSourceIds.has(item.id)
+                    ? { ...item, folder_id: movedSourceFolderId }
+                    : item
+                ),
+              });
+            }
+          }
         }
         return;
       }
@@ -2230,6 +2081,7 @@ export function KanbanBoard({
       await handleEmptyBookmarkFolderDrop(parsed.groupName, null);
     },
     [
+      dndActiveLink,
       draggedLinkId,
       addLink,
       reorderLink,
@@ -2242,6 +2094,7 @@ export function KanbanBoard({
     e: React.DragEvent<HTMLElement>,
     targetFolderId: string
   ) => {
+    if (dndActiveLink) return;
     e.preventDefault();
     e.stopPropagation();
     setIsExternalBoardDragOver(false);
@@ -2275,11 +2128,11 @@ export function KanbanBoard({
     const resolvedTargetFolderId =
       targetFolderId === '__ungrouped__' ? null : targetFolderId;
 
-    const internalLinkId =
-      e.dataTransfer.getData('application/x-tabflow-link-id') || draggedLinkId;
-    const plainText = e.dataTransfer.getData('text/plain').trim();
-    const matchedLink = links.find(
-      (l) => l.id === internalLinkId || l.id === plainText
+    const currentLinksSnapshot = useLinkStore.getState().links;
+    const matchedLink = findDraggedInternalLink(
+      e.dataTransfer,
+      currentLinksSnapshot,
+      draggedLinkId
     );
 
     const activeTargetForLane =
@@ -2290,6 +2143,17 @@ export function KanbanBoard({
     setDragOverGroupId(null);
 
     if (matchedLink) {
+      const movedSourceFolderId = matchedLink.folder_id ?? null;
+      const remainingSourceIds = new Set(
+        currentLinksSnapshot
+          .filter(
+            (item) =>
+              item.id !== matchedLink.id &&
+              (item.folder_id ?? null) === movedSourceFolderId
+          )
+          .map((item) => item.id)
+      );
+
       if (e.altKey || e.ctrlKey || e.metaKey) {
         await addLink({
           url: matchedLink.url,
@@ -2307,6 +2171,24 @@ export function KanbanBoard({
           activeTargetForLane?.linkId ?? null,
           activeTargetForLane?.position ?? 'after'
         );
+        if (remainingSourceIds.size > 0) {
+          const latestLinks = useLinkStore.getState().links;
+          if (
+            latestLinks.some(
+              (item) =>
+                remainingSourceIds.has(item.id) &&
+                (item.folder_id ?? null) !== movedSourceFolderId
+            )
+          ) {
+            useLinkStore.setState({
+              links: latestLinks.map((item) =>
+                remainingSourceIds.has(item.id)
+                  ? { ...item, folder_id: movedSourceFolderId }
+                  : item
+              ),
+            });
+          }
+        }
       }
       return;
     }
@@ -2363,11 +2245,10 @@ export function KanbanBoard({
       return;
     }
 
-    const internalLinkId =
-      e.dataTransfer.getData('application/x-tabflow-link-id') || draggedLinkId;
-    const plainText = e.dataTransfer.getData('text/plain').trim();
-    const matchedLink = links.find(
-      (l) => l.id === internalLinkId || l.id === plainText
+    const matchedLink = findDraggedInternalLink(
+      e.dataTransfer,
+      links,
+      draggedLinkId
     );
 
     setDraggedLinkId(null);
@@ -2376,19 +2257,18 @@ export function KanbanBoard({
 
     // If user dragged an existing internal tab card onto "Drop to create new Tab Group"
     if (matchedLink) {
-      const nextColor = pickNextTabGroupColor(folders.length);
-      const created = await createFolder(
-        t.board.defaultNewGroupName,
-        null,
-        nextColor
-      );
-      if (created) {
-        await reorderLink(matchedLink.id, created.id, null, 'after');
-        useLinkStore.setState({
-          activeFolderId: null,
-          newlyCreatedGroupId: created.id,
-        });
-      }
+      await moveLinkToNewDefaultGroup({
+        linkId: matchedLink.id,
+        defaultGroupName: t.board.defaultNewGroupName,
+        folderCount: folders.length,
+        createFolder,
+        reorderLink,
+        onCreatedGroup: (groupId) =>
+          useLinkStore.setState({
+            activeFolderId: null,
+            newlyCreatedGroupId: groupId,
+          }),
+      });
       return;
     }
 
@@ -2445,22 +2325,14 @@ export function KanbanBoard({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    try {
-      const content = await file.text();
-      if (!content || !content.trim()) return;
-      const isHtml =
-        /\.html?$/i.test(file.name) ||
-        file.type.includes('html') ||
-        /<a\b[^>]*href=/i.test(content);
-      const parsed = parseTabGroupFromTextOrHtml(
-        content,
-        isHtml ? content : undefined
-      );
-      if (parsed.tabs.length > 0) {
-        await populateOrCreateFromParsedPayload(parsed);
-      }
-    } catch {
-      // Ignore file read errors
+    const loaded = await readBookmarkFileText(file);
+    if (!loaded) return;
+    const parsed = parseTabGroupFromTextOrHtml(
+      loaded.text,
+      loaded.isHtml ? loaded.text : undefined
+    );
+    if (parsed.tabs.length > 0) {
+      await populateOrCreateFromParsedPayload(parsed);
     }
   };
 
@@ -2470,27 +2342,9 @@ export function KanbanBoard({
     });
   };
 
-  const handleSelectBottomTab = (groupId: string | null) => {
-    if (groupId === null) {
-      setActiveFolderId(null);
-      setFocusedGroupId(null);
-      boardScrollRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
-      return;
-    }
-
+  const handleSelectBottomTab = (groupId: string) => {
     setActiveFolderId(groupId);
-    setFocusedGroupId(groupId);
-
-    requestAnimationFrame(() => {
-      const colEl = document.getElementById(`tab-group-col-${groupId}`);
-      if (colEl) {
-        colEl.scrollIntoView({
-          behavior: 'smooth',
-          inline: 'center',
-          block: 'nearest',
-        });
-      }
-    });
+    requestAnimationFrame(() => scrollToBoardColumn(groupId));
   };
 
   const handleScrollBoardBy = (deltaX: number) => {
@@ -2538,6 +2392,13 @@ export function KanbanBoard({
   return (
     <motion.div
       onWheel={handleBoardWheel}
+      onDragEnterCapture={(e) => {
+        if (isExternalDragEvent(e)) {
+          if (!isExternalBoardDragOver) {
+            setIsExternalBoardDragOver(true);
+          }
+        }
+      }}
       onDragOverCapture={(e) => {
         if (isExternalDragEvent(e)) {
           e.dataTransfer.dropEffect = 'copy';
@@ -2564,9 +2425,9 @@ export function KanbanBoard({
         scale: isExternalBoardDragOver ? 0.992 : 1,
         boxShadow: isExternalBoardDragOver
           ? mode === 'light'
-            ? 'inset 0 0 0 2px rgba(62, 146, 204, 0.45), 0 20px 48px -12px rgba(10, 36, 99, 0.18)'
-            : 'inset 0 0 0 2px rgba(56, 189, 248, 0.45), 0 24px 56px -12px rgba(14, 165, 233, 0.25)'
-          : 'inset 0 0 0 0px rgba(0, 0, 0, 0), 0 0px 0px 0px rgba(0, 0, 0, 0)',
+            ? 'inset 0 0 0 2px rgba(62, 146, 204, 0.5), inset 0 0 42px rgba(62, 146, 204, 0.16), 0 20px 48px -12px rgba(10, 36, 99, 0.2)'
+            : 'inset 0 0 0 2px rgba(56, 189, 248, 0.55), inset 0 0 48px rgba(14, 165, 233, 0.2), 0 24px 56px -12px rgba(14, 165, 233, 0.28)'
+          : 'inset 0 0 0 0px rgba(0, 0, 0, 0), inset 0 0 0px rgba(0, 0, 0, 0), 0 0px 0px 0px rgba(0, 0, 0, 0)',
       }}
       transition={{
         type: 'spring',
@@ -2574,11 +2435,13 @@ export function KanbanBoard({
         damping: 30,
         mass: 0.7,
       }}
+      data-testid="kanban-workspace-container"
+      data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
       data-external-drag-active={isExternalBoardDragOver ? 'true' : 'false'}
-      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-colors duration-200 origin-center ${
+      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-all duration-200 origin-center ${
         isExternalBoardDragOver
-          ? 'bg-[var(--tf-accent-soft)]/35 rounded-xl'
-          : 'bg-[var(--tf-canvas)]'
+          ? 'drag-over bg-[var(--tf-accent-soft)]/35 rounded-xl border-2 border-dashed border-[var(--tf-accent)] ring-4 ring-[var(--tf-accent)]/20'
+          : 'border-2 border-transparent bg-[var(--tf-canvas)]'
       }`}
     >
       {/* Visual Drop Zone Indicator framing the Kanban board background on external drag */}
@@ -2592,7 +2455,7 @@ export function KanbanBoard({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.99 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-xl border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]/25 ring-4 ring-[var(--tf-accent)]/15 flex flex-col items-center justify-start pt-3 sm:pt-4 px-3"
+            className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-xl border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]/25 ring-4 ring-[var(--tf-accent)]/15 shadow-[inset_0_0_36px_rgba(56,189,248,0.16)] flex flex-col items-center justify-start pt-3 sm:pt-4 px-3"
           >
             <motion.div
               initial={{ y: -8, opacity: 0, scale: 0.96 }}
@@ -2758,6 +2621,8 @@ export function KanbanBoard({
       {/* Google Chrome Tab Groups Board */}
       <div
         ref={boardScrollRef}
+        data-testid="kanban-board-drop-area"
+        data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
         onDragOver={(e) => {
           e.preventDefault();
           if (boardScrollRef.current) {
@@ -2818,8 +2683,10 @@ export function KanbanBoard({
           }
           void handleDropToCreateNewGroup(e);
         }}
-        className={`p-3 sm:p-4 lg:p-6 pb-20 sm:pb-24 flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ${
-          isExternalBoardDragOver ? 'bg-[var(--tf-accent-soft)]/25' : ''
+        className={`p-3 sm:p-4 lg:p-6 pb-20 sm:pb-24 flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-all duration-150 ${
+          isExternalBoardDragOver
+            ? 'drag-over bg-[var(--tf-accent-soft)]/25 shadow-[inset_0_0_32px_rgba(56,189,248,0.14)]'
+            : ''
         }`}
       >
         {visibleGroups.length === 0 && (
@@ -2894,8 +2761,7 @@ export function KanbanBoard({
               const reorderPosition = isGroupReorderTarget
                 ? folderDropTarget?.position
                 : null;
-              const isFocused =
-                focusedGroupId === group.id || activeFolderId === group.id;
+              const isFocused = activeFolderId === group.id;
               const isEditingName = editingGroupId === group.id;
 
               return (
@@ -2903,7 +2769,6 @@ export function KanbanBoard({
                   key={group.id}
                   group={group}
                   onClick={() => {
-                    setFocusedGroupId(group.id);
                     if (group.id !== '__ungrouped__') {
                       setActiveFolderId(group.id);
                     }
@@ -3020,7 +2885,7 @@ export function KanbanBoard({
                       }}
                       aria-label={t.sidebar.editGroupNameAria(group.name)}
                       title={t.board.editGroupTitle}
-                      className="w-full min-w-0 bg-transparent text-xs font-semibold text-inherit truncate rounded px-1 -mx-0.5 border border-transparent focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
+                      className="font-group-name w-full min-w-0 bg-transparent text-xs font-semibold text-inherit truncate rounded px-1 -mx-0.5 border border-transparent focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
                     />
                   </div>
 
@@ -3051,7 +2916,7 @@ export function KanbanBoard({
                       onClick={(e) => e.stopPropagation()}
                       className="absolute right-0 top-8 z-30 p-3 rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl grid grid-cols-6 gap-2.5 w-max"
                     >
-                      {COLOR_KEYS.map((cKey) => (
+                      {TAB_GROUP_COLORS.map((cKey) => (
                         <button
                           key={cKey}
                           type="button"
@@ -3189,7 +3054,7 @@ export function KanbanBoard({
                 ) : (
                   <SortableContext
                     items={groupItemIds}
-                    strategy={verticalListSortingStrategy}
+                    strategy={() => null}
                   >
                     {clusteredItems.map((entry) =>
                       entry.type === 'subgroup' ? (
@@ -3336,8 +3201,7 @@ export function KanbanBoard({
               const style = groupStyles[colorKey] ?? groupStyles.blue;
               const count =
                 groupedClusterMap.get(group.id)?.groupLinks.length ?? 0;
-              const isSelected =
-                activeFolderId === group.id || focusedGroupId === group.id;
+              const isSelected = activeFolderId === group.id;
               const isNativeDropTarget = dragOverGroupId === group.id;
 
               return (

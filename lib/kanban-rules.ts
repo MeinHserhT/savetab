@@ -439,7 +439,8 @@ export interface DeduplicateLinksResult {
  */
 export function deduplicateLinks(
   allLinks: LinkItem[],
-  folders: Folder[] = []
+  folders: Folder[] = [],
+  pinnedLinkIds?: ReadonlySet<string>
 ): DeduplicateLinksResult {
   if (allLinks.length <= 1) {
     return { links: allLinks, removedLinks: [], updatedKeptLinks: [] };
@@ -452,7 +453,14 @@ export function deduplicateLinks(
 
   const sortedByAppearance = allLinks
     .slice()
-    .sort((a, b) => compareLinksByFirstAppearance(a, b, folderOrderMap));
+    .sort((a, b) => {
+      const aPinned = Boolean(pinnedLinkIds?.has(a.id));
+      const bPinned = Boolean(pinnedLinkIds?.has(b.id));
+      if (aPinned !== bPinned) {
+        return aPinned ? -1 : 1;
+      }
+      return compareLinksByFirstAppearance(a, b, folderOrderMap);
+    });
 
   const keptByUrlKey = new Map<string, LinkItem>();
   const changedKeptIds = new Set<string>();
@@ -596,10 +604,9 @@ export interface ConsolidateLinksResult {
 }
 
 /**
- * Deduplicates identical URLs (removing old and new duplicates) and consolidates
- * tabs across groups so that any tabs sharing the same YouTube channel
- * or website domain are grouped together into the existing group where that channel
- * or domain appeared first.
+ * Deduplicates identical URLs (removing old and new duplicates) while keeping
+ * each distinct link in its assigned Tab Group so dragging a single link out of
+ * a sub-group never pulls the rest of the sub-group into the new Tab Group.
  */
 export function consolidateLinksAcrossGroups(
   allLinks: LinkItem[],
@@ -615,93 +622,10 @@ export function consolidateLinksAcrossGroups(
     };
   }
 
-  const deduplicated = deduplicateLinks(allLinks, folders);
-  const workingLinks = deduplicated.links;
-
-  if (workingLinks.length <= 1) {
-    return {
-      links: workingLinks,
-      movedLinks: [],
-      removedDuplicateLinks: deduplicated.removedLinks,
-      updatedKeptLinks: deduplicated.updatedKeptLinks,
-    };
-  }
-
-  const validFolderIds = new Set(folders.map((f) => f.id));
-  const folderOrderMap = new Map<string, number>();
-  folders.forEach((folder, idx) => {
-    folderOrderMap.set(folder.id, folder.order_index ?? idx);
-  });
-
-  const buckets = new Map<string, LinkItem[]>();
-  for (const link of workingLinks) {
-    if (!link.folder_id || !link.folder_id.trim()) continue;
-    if (validFolderIds.size > 0 && !validFolderIds.has(link.folder_id)) continue;
-
-    const bucketKey = getLinkSourceBucketKey(link);
-    if (!isConsolidatableSourceBucketKey(bucketKey)) continue;
-
-    const list = buckets.get(bucketKey);
-    if (list) {
-      list.push(link);
-    } else {
-      buckets.set(bucketKey, [link]);
-    }
-  }
-
-  const targetFolderByLinkId = new Map<string, string>();
-  const movedLinks: Array<{
-    linkId: string;
-    fromFolderId: string | null;
-    toFolderId: string;
-  }> = [];
-
-  for (const bucketLinks of buckets.values()) {
-    if (bucketLinks.length < 2) continue;
-
-    const sortedByAppearance = bucketLinks
-      .slice()
-      .sort((a, b) => compareLinksByFirstAppearance(a, b, folderOrderMap));
-
-    const canonicalFolderId = sortedByAppearance[0]?.folder_id;
-    if (!canonicalFolderId) continue;
-
-    for (const item of sortedByAppearance.slice(1)) {
-      if (pinnedLinkIds?.has(item.id)) continue;
-      if (item.folder_id && item.folder_id !== canonicalFolderId) {
-        targetFolderByLinkId.set(item.id, canonicalFolderId);
-        movedLinks.push({
-          linkId: item.id,
-          fromFolderId: item.folder_id,
-          toFolderId: canonicalFolderId,
-        });
-      }
-    }
-  }
-
-  if (movedLinks.length === 0) {
-    return {
-      links: workingLinks,
-      movedLinks: [],
-      removedDuplicateLinks: deduplicated.removedLinks,
-      updatedKeptLinks: deduplicated.updatedKeptLinks,
-    };
-  }
-
-  let nextLinks = workingLinks.slice();
-  for (const move of movedLinks) {
-    const destFolderId = targetFolderByLinkId.get(move.linkId);
-    if (!destFolderId) continue;
-    nextLinks = moveAndReorderGroupLinks(nextLinks, {
-      linkId: move.linkId,
-      targetFolderId: destFolderId,
-      position: 'after',
-    });
-  }
-
+  const deduplicated = deduplicateLinks(allLinks, folders, pinnedLinkIds);
   return {
-    links: nextLinks,
-    movedLinks,
+    links: deduplicated.links,
+    movedLinks: [],
     removedDuplicateLinks: deduplicated.removedLinks,
     updatedKeptLinks: deduplicated.updatedKeptLinks,
   };
@@ -780,50 +704,35 @@ export function moveAndReorderGroupLinks(
   };
 
   let insertIndex = destList.length;
+  const isCrossFolderMove =
+    getFolderLaneKey(movingLink.folder_id) !== targetLaneKey;
 
   if (options.targetLinkId && options.targetLinkId !== options.linkId) {
     const rawTargetIdx = destList.findIndex(
       (item) => item.id === options.targetLinkId
     );
     if (rawTargetIdx !== -1) {
-      const targetLink = destList[rawTargetIdx];
-      const targetBucketKey = getLinkSourceBucketKey(targetLink);
-      const movingBucketKey = getLinkSourceBucketKey(transitionedLink);
-      const bucketMatchesInDest = destList.filter(
-        (item) => getLinkSourceBucketKey(item) === targetBucketKey
-      );
-
-      // If targetLink belongs to a multi-link sub-group and the moving link has a different source bucket,
-      // place the moving link cleanly before the first item or after the last item of that sub-group
-      // so visual order matches the rendered sub-group block.
-      if (
-        bucketMatchesInDest.length >= 2 &&
-        movingBucketKey !== targetBucketKey
-      ) {
-        if (options.position === 'before') {
-          const firstIdx = destList.findIndex(
-            (item) => getLinkSourceBucketKey(item) === targetBucketKey
-          );
-          insertIndex = firstIdx !== -1 ? firstIdx : rawTargetIdx;
-        } else {
-          let lastIdx = rawTargetIdx;
-          for (let i = destList.length - 1; i >= 0; i--) {
-            if (getLinkSourceBucketKey(destList[i]) === targetBucketKey) {
-              lastIdx = i;
-              break;
-            }
-          }
-          insertIndex = lastIdx + 1;
-        }
-      } else {
-        insertIndex =
-          options.position === 'after' ? rawTargetIdx + 1 : rawTargetIdx;
-      }
+      insertIndex =
+        options.position === 'after' ? rawTargetIdx + 1 : rawTargetIdx;
     } else if (options.position === 'before') {
       insertIndex = 0;
     }
   } else if (typeof options.targetIndex === 'number') {
     insertIndex = Math.max(0, Math.min(destList.length, options.targetIndex));
+  } else if (isCrossFolderMove && destList.length > 0) {
+    const movingBucketKey = describeLinkSourceBucket(movingLink).bucketKey;
+    let lastSameSourceIdx = -1;
+    for (let i = destList.length - 1; i >= 0; i--) {
+      if (describeLinkSourceBucket(destList[i]).bucketKey === movingBucketKey) {
+        lastSameSourceIdx = i;
+        break;
+      }
+    }
+    if (lastSameSourceIdx !== -1) {
+      insertIndex = lastSameSourceIdx + 1;
+    } else if (options.position === 'before') {
+      insertIndex = 0;
+    }
   } else if (options.position === 'before') {
     insertIndex = 0;
   }
@@ -831,12 +740,20 @@ export function moveAndReorderGroupLinks(
   destList.splice(insertIndex, 0, transitionedLink);
   laneMap.set(targetLaneKey, destList);
 
+  const originalFolderById = new Map<string, string | null>(
+    allLinks.map((item) => [item.id, item.folder_id ?? null])
+  );
+
   const normalizedById = new Map<string, LinkItem>();
   for (const key of laneKeys) {
     const list = laneMap.get(key) ?? [];
     list.forEach((item, idx) => {
+      const isMovedItem = item.id === options.linkId;
       normalizedById.set(item.id, {
         ...item,
+        folder_id: isMovedItem
+          ? resolvedTargetFolderId
+          : (originalFolderById.get(item.id) ?? item.folder_id ?? null),
         order_index: idx,
       });
     });
@@ -857,114 +774,112 @@ export function moveAndReorderGroupLinks(
   return result;
 }
 
+function describeLinkSourceBucket(link: LinkItem): {
+  bucketKey: string;
+  label: string;
+  kind: 'youtube-channel' | 'domain';
+  favicon: string | null;
+  domain: string;
+} {
+  const isYt = isYouTubeLink(link.url, link.domain);
+  if (isYt) {
+    const channelName = resolveYouTubeChannelFromLink(link);
+    if (channelName) {
+      return {
+        bucketKey: `yt-channel:${channelName.toLowerCase()}`,
+        label: channelName,
+        kind: 'youtube-channel',
+        favicon: link.favicon || 'https://www.youtube.com/favicon.ico',
+        domain: 'youtube.com',
+      };
+    }
+    const urlKey = normalizeLinkUrlKey(link.url);
+    return {
+      bucketKey: urlKey ? `yt-url:${urlKey}` : `yt-unresolved:${link.id}`,
+      label: link.title || link.domain || 'youtube.com',
+      kind: 'youtube-channel',
+      favicon: link.favicon || 'https://www.youtube.com/favicon.ico',
+      domain: 'youtube.com',
+    };
+  }
+  const normDomain = normalizeLinkSourceDomain(link);
+  return {
+    bucketKey: `domain:${normDomain}`,
+    label: normDomain,
+    kind: 'domain',
+    favicon: link.favicon || null,
+    domain: normDomain,
+  };
+}
+
 /**
- * Clusters tabs inside a single Tab Group column into Sub-Groups when there are
- * >= 2 tabs from the same YouTube channel/video (for YouTube links) or the same website domain
- * (for general web links). Sub-groups are always sorted to the top of `items` above
- * single-occurrence `standaloneLinks`.
+ * Clusters contiguous (adjacent) tabs inside a single Tab Group column into Sub-Groups
+ * when there are >= 2 adjacent tabs from the same YouTube channel/video or website domain,
+ * preserving the exact `order_index` sequence of items so dragging a single link never
+ * pulls its non-dragged sibling links to the new position.
  */
 export function clusterGroupLinksBySource(
   groupLinks: LinkItem[]
 ): ClusteredGroupResult {
   const sortedLinks = sortGroupLinks(groupLinks);
-  const buckets = new Map<
-    string,
-    {
-      key: string;
-      label: string;
-      kind: 'youtube-channel' | 'domain';
-      favicon: string | null;
-      domain: string;
-      links: LinkItem[];
-    }
-  >();
+  const runs: Array<{
+    bucketKey: string;
+    label: string;
+    kind: 'youtube-channel' | 'domain';
+    favicon: string | null;
+    domain: string;
+    links: LinkItem[];
+  }> = [];
 
   for (const link of sortedLinks) {
-    const isYt = isYouTubeLink(link.url, link.domain);
-    if (isYt) {
-      const channelName = resolveYouTubeChannelFromLink(link);
-      if (channelName) {
-        const normalizedKey = `yt-channel:${channelName.toLowerCase()}`;
-        const existing = buckets.get(normalizedKey);
-        if (existing) {
-          existing.links.push(link);
-        } else {
-          buckets.set(normalizedKey, {
-            key: normalizedKey,
-            label: channelName,
-            kind: 'youtube-channel',
-            favicon: link.favicon || 'https://www.youtube.com/favicon.ico',
-            domain: 'youtube.com',
-            links: [link],
-          });
-        }
-      } else {
-        // Group identical YouTube URLs even if channel metadata is not resolved yet
-        const urlKey = normalizeLinkUrlKey(link.url);
-        const bucketKey = urlKey ? `yt-url:${urlKey}` : `yt-unresolved:${link.id}`;
-        const existing = buckets.get(bucketKey);
-        if (existing) {
-          existing.links.push(link);
-        } else {
-          buckets.set(bucketKey, {
-            key: bucketKey,
-            label: link.title || link.domain || 'youtube.com',
-            kind: 'youtube-channel',
-            favicon: link.favicon || 'https://www.youtube.com/favicon.ico',
-            domain: 'youtube.com',
-            links: [link],
-          });
-        }
+    const meta = describeLinkSourceBucket(link);
+    const prevRun = runs[runs.length - 1];
+    if (prevRun && prevRun.bucketKey === meta.bucketKey) {
+      prevRun.links.push(link);
+      if (!prevRun.favicon && meta.favicon) {
+        prevRun.favicon = meta.favicon;
       }
     } else {
-      const normDomain = normalizeLinkSourceDomain(link);
-      const domainKey = `domain:${normDomain}`;
-      const existing = buckets.get(domainKey);
-      if (existing) {
-        existing.links.push(link);
-        if (!existing.favicon && link.favicon) {
-          existing.favicon = link.favicon;
-        }
-      } else {
-        buckets.set(domainKey, {
-          key: domainKey,
-          label: normDomain,
-          kind: 'domain',
-          favicon: link.favicon || null,
-          domain: normDomain,
-          links: [link],
-        });
-      }
+      runs.push({
+        ...meta,
+        links: [link],
+      });
     }
   }
 
   const subGroups: TabSubGroup[] = [];
   const standaloneLinks: LinkItem[] = [];
+  const items: ClusteredGroupItem[] = [];
+  const keyCounts = new Map<string, number>();
 
-  for (const bucket of buckets.values()) {
-    if (bucket.links.length >= 2) {
-      subGroups.push(bucket);
-    } else if (bucket.links.length === 1) {
-      standaloneLinks.push(bucket.links[0]);
-    }
-  }
-
-  // Sort sub-groups (same YouTube channel or same domain/link) to the top,
-  // followed by standalone single links below.
-  const items: ClusteredGroupItem[] = [
-    ...subGroups.map(
-      (subGroup): ClusteredGroupItem => ({
+  for (const run of runs) {
+    if (run.links.length >= 2) {
+      const seenCount = keyCounts.get(run.bucketKey) ?? 0;
+      keyCounts.set(run.bucketKey, seenCount + 1);
+      const uniqueKey =
+        seenCount === 0 ? run.bucketKey : `${run.bucketKey}#${seenCount}`;
+      const subGroup: TabSubGroup = {
+        key: uniqueKey,
+        label: run.label,
+        kind: run.kind,
+        favicon: run.favicon,
+        domain: run.domain,
+        links: run.links,
+      };
+      subGroups.push(subGroup);
+      items.push({
         type: 'subgroup',
         subGroup,
-      })
-    ),
-    ...standaloneLinks.map(
-      (link): ClusteredGroupItem => ({
+      });
+    } else if (run.links.length === 1) {
+      const singleLink = run.links[0];
+      standaloneLinks.push(singleLink);
+      items.push({
         type: 'link',
-        link,
-      })
-    ),
-  ];
+        link: singleLink,
+      });
+    }
+  }
 
   return { subGroups, standaloneLinks, items };
 }

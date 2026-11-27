@@ -26,17 +26,19 @@ import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
 import {
-  COLOR_KEYS,
   getTabGroupStyles,
   TabGroupStyleEntry,
 } from '@/components/KanbanBoard';
-import { Folder, LinkStatus, TabGroupColor } from '@/lib/types';
+import { Folder, LinkStatus, TAB_GROUP_COLORS, TabGroupColor } from '@/lib/types';
 import { getDescendantFolderIds } from '@/lib/kanban-rules';
 import {
-  inferDefaultGroupName,
+  createFoldersFromParsedDrop,
+  findDraggedInternalLink,
+  moveLinkToNewDefaultGroup,
   ParsedTabGroupDrop,
   parseTabGroupFromDataTransferAsync,
   pickNextTabGroupColor,
+  scrollToBoardColumn,
 } from '@/lib/tab-group-drop';
 
 interface SidebarFolderRowProps {
@@ -234,7 +236,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
             }}
             aria-label={editGroupNameAria}
             title={editGroupNameTitle}
-            className="w-full min-w-0 bg-transparent text-xs font-medium text-inherit truncate rounded px-1 py-0.5 -mx-0.5 border border-transparent hover:border-[var(--tf-border)] focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
+            className="font-group-name w-full min-w-0 bg-transparent text-xs font-medium text-inherit truncate rounded px-1 py-0.5 -mx-0.5 border border-transparent hover:border-[var(--tf-border)] focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
           />
         </span>
         <span className="font-mono text-[10px] tabular-nums text-[var(--tf-text-muted)] ml-1.5 shrink-0">
@@ -392,53 +394,38 @@ export function Sidebar() {
     await updateFolder(folderId, { name: trimmed });
   };
 
-  const createGroupsFromParsedDrop = async (parsed: ParsedTabGroupDrop) => {
-    const sections =
-      parsed.groups && parsed.groups.length > 1
-        ? parsed.groups.filter((g) => g.tabs.length > 0)
-        : [];
-
-    if (sections.length > 1) {
-      for (let i = 0; i < sections.length; i++) {
-        const section = sections[i];
-        const sectionDrop: ParsedTabGroupDrop = {
-          groupName: section.groupName,
-          color: section.color,
-          tabs: section.tabs,
-          isGroupPayload: true,
-          isFolderPayload: true,
-        };
-        const groupName = inferDefaultGroupName(
-          sectionDrop,
-          `${t.board.defaultNewGroupName} ${i + 1}`
-        );
-        const color =
-          section.color ??
-          pickNextTabGroupColor(useLinkStore.getState().folders.length);
-        await createFolderWithLinks({
-          name: groupName,
-          color,
-          tabs: section.tabs,
-          focusInlineRename: i === sections.length - 1,
-        });
-      }
-      return;
-    }
-
-    if (parsed.tabs.length === 0) return;
-    const groupName = inferDefaultGroupName(
+  const createGroupsFromParsedDrop = (parsed: ParsedTabGroupDrop) =>
+    createFoldersFromParsedDrop({
       parsed,
-      t.board.defaultNewGroupName
-    );
-    const color =
-      parsed.color ??
-      pickNextTabGroupColor(useLinkStore.getState().folders.length);
-    await createFolderWithLinks({
-      name: groupName,
-      color,
-      tabs: parsed.tabs,
-      focusInlineRename: true,
+      defaultGroupName: t.board.defaultNewGroupName,
+      getFolderCount: () => useLinkStore.getState().folders.length,
+      createFolderWithLinks,
     });
+
+  const createEmptyBookmarkGroupFromSidebar = async (
+    suggestedName?: string
+  ) => {
+    const nextColor = pickNextTabGroupColor(
+      useLinkStore.getState().folders.length
+    );
+    const created = await createFolder(
+      (suggestedName && suggestedName.trim()) || t.board.defaultNewGroupName,
+      null,
+      nextColor
+    );
+    if (created) {
+      useLinkStore.setState({
+        activeFolderId: null,
+        newlyCreatedGroupId: created.id,
+      });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('tabflow:bookmark-folder-empty-drop', {
+            detail: { folderId: created.id, folderName: created.name },
+          })
+        );
+      }
+    }
   };
 
   const handleDropOnSidebarGroup = async (
@@ -463,11 +450,7 @@ export function Sidebar() {
       return;
     }
 
-    const internalLinkId = e.dataTransfer.getData('application/x-tabflow-link-id');
-    const plainText = e.dataTransfer.getData('text/plain').trim();
-    const matchedLink = links.find(
-      (l) => l.id === internalLinkId || l.id === plainText
-    );
+    const matchedLink = findDraggedInternalLink(e.dataTransfer, links);
 
     if (matchedLink) {
       if (matchedLink.folder_id !== targetFolderId) {
@@ -498,28 +481,7 @@ export function Sidebar() {
       return;
     }
 
-    const nextColor = pickNextTabGroupColor(
-      useLinkStore.getState().folders.length
-    );
-    const created = await createFolder(
-      (parsed.groupName && parsed.groupName.trim()) ||
-        t.board.defaultNewGroupName,
-      null,
-      nextColor
-    );
-    if (created) {
-      useLinkStore.setState({
-        activeFolderId: null,
-        newlyCreatedGroupId: created.id,
-      });
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('tabflow:bookmark-folder-empty-drop', {
-            detail: { folderId: created.id, folderName: created.name },
-          })
-        );
-      }
-    }
+    await createEmptyBookmarkGroupFromSidebar(parsed.groupName);
   };
 
   const handleDropToCreateSidebarGroup = async (
@@ -529,26 +491,21 @@ export function Sidebar() {
     e.stopPropagation();
     setDragOverFolderId(null);
 
-    const internalLinkId = e.dataTransfer.getData('application/x-tabflow-link-id');
-    const plainText = e.dataTransfer.getData('text/plain').trim();
-    const matchedLink = links.find(
-      (l) => l.id === internalLinkId || l.id === plainText
-    );
+    const matchedLink = findDraggedInternalLink(e.dataTransfer, links);
 
     if (matchedLink) {
-      const nextColor = pickNextTabGroupColor(folders.length);
-      const created = await createFolder(
-        t.board.defaultNewGroupName,
-        null,
-        nextColor
-      );
-      if (created) {
-        await reorderLink(matchedLink.id, created.id, null, 'after');
-        useLinkStore.setState({
-          activeFolderId: null,
-          newlyCreatedGroupId: created.id,
-        });
-      }
+      await moveLinkToNewDefaultGroup({
+        linkId: matchedLink.id,
+        defaultGroupName: t.board.defaultNewGroupName,
+        folderCount: folders.length,
+        createFolder,
+        reorderLink,
+        onCreatedGroup: (groupId) =>
+          useLinkStore.setState({
+            activeFolderId: null,
+            newlyCreatedGroupId: groupId,
+          }),
+      });
       return;
     }
 
@@ -558,40 +515,12 @@ export function Sidebar() {
       return;
     }
 
-    const nextColor = pickNextTabGroupColor(
-      useLinkStore.getState().folders.length
-    );
-    const created = await createFolder(
-      (parsed.groupName && parsed.groupName.trim()) ||
-        t.board.defaultNewGroupName,
-      null,
-      nextColor
-    );
-    if (created) {
-      useLinkStore.setState({
-        activeFolderId: null,
-        newlyCreatedGroupId: created.id,
-      });
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('tabflow:bookmark-folder-empty-drop', {
-            detail: { folderId: created.id, folderName: created.name },
-          })
-        );
-      }
-    }
+    await createEmptyBookmarkGroupFromSidebar(parsed.groupName);
   };
 
   const handleFocusGroupOnBoard = (folderId: string) => {
     setActiveFolderId(folderId);
-    requestAnimationFrame(() => {
-      const colEl = document.getElementById(`tab-group-col-${folderId}`);
-      colEl?.scrollIntoView({
-        behavior: 'smooth',
-        inline: 'center',
-        block: 'nearest',
-      });
-    });
+    requestAnimationFrame(() => scrollToBoardColumn(folderId));
   };
 
   const renderFolderNode = (folder: Folder, depth: number) => {
@@ -835,7 +764,7 @@ export function Sidebar() {
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {COLOR_KEYS.map((cKey) => (
+                  {TAB_GROUP_COLORS.map((cKey) => (
                     <button
                       key={cKey}
                       type="button"

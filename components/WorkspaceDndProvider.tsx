@@ -12,6 +12,7 @@ import {
   PointerSensor,
   closestCorners,
   pointerWithin,
+  rectIntersection,
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
@@ -20,7 +21,10 @@ import { Globe, GripVertical, Layers } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { Folder, LinkItem } from '@/lib/types';
-import { pickNextTabGroupColor } from '@/lib/tab-group-drop';
+import {
+  formatFaviconUrl,
+  moveLinkToNewDefaultGroup,
+} from '@/lib/tab-group-drop';
 
 interface WorkspaceDndContextValue {
   activeLink: LinkItem | null;
@@ -45,8 +49,94 @@ export function useWorkspaceDnd() {
 }
 
 const customCollisionDetection: CollisionDetection = (args) => {
+  const activeType = args.active.data.current?.type;
+  const activeIdStr = String(args.active.id);
+  const containerById = new Map(
+    args.droppableContainers.map((container) => [
+      String(container.id),
+      container,
+    ])
+  );
+
+  const filterCollisionsForLink = (
+    collisions: ReturnType<CollisionDetection>
+  ) => {
+    const hoveredFolderIds = new Set<string>();
+    for (const collision of collisions) {
+      const container = containerById.get(String(collision.id));
+      const data = container?.data.current;
+      if (
+        (data?.type === 'folder' ||
+          data?.type === 'folder-column' ||
+          data?.type === 'sidebar-folder') &&
+        data.folderId
+      ) {
+        hoveredFolderIds.add(String(data.folderId));
+      }
+    }
+
+    const linkCollisions = collisions.filter((collision) => {
+      const cid = String(collision.id);
+      if (cid === activeIdStr) return false;
+      const container = containerById.get(cid);
+      const data = container?.data.current;
+      if (data?.type !== 'link') return false;
+      if (hoveredFolderIds.size > 0) {
+        const linkGroupId = String(
+          data.groupId ?? data.link?.folder_id ?? '__ungrouped__'
+        );
+        return hoveredFolderIds.has(linkGroupId);
+      }
+      return true;
+    });
+
+    if (linkCollisions.length > 0) {
+      return linkCollisions;
+    }
+
+    const nonSelfCollisions = collisions.filter(
+      (collision) => String(collision.id) !== activeIdStr
+    );
+    if (nonSelfCollisions.length > 0) {
+      return nonSelfCollisions;
+    }
+    return [];
+  };
+
   const pointerCollisions = pointerWithin(args);
-  return pointerCollisions.length > 0 ? pointerCollisions : closestCorners(args);
+  if (pointerCollisions.length > 0) {
+    if (activeType === 'link') {
+      const filtered = filterCollisionsForLink(pointerCollisions);
+      if (filtered.length > 0) {
+        return filtered;
+      }
+    } else {
+      return pointerCollisions;
+    }
+  }
+
+  const rectCollisions = rectIntersection(args);
+  if (rectCollisions.length > 0) {
+    if (activeType === 'link') {
+      const filtered = filterCollisionsForLink(rectCollisions);
+      if (filtered.length > 0) {
+        return filtered;
+      }
+    } else {
+      return rectCollisions;
+    }
+  }
+
+  const cornerCollisions = closestCorners(args);
+  if (activeType === 'link') {
+    const nonSelfCorners = cornerCollisions.filter(
+      (collision) => String(collision.id) !== activeIdStr
+    );
+    if (nonSelfCorners.length > 0) {
+      return nonSelfCorners;
+    }
+  }
+  return cornerCollisions;
 };
 
 export function WorkspaceDndProvider({
@@ -158,13 +248,14 @@ export function WorkspaceDndProvider({
 
   const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
+    const lastOverFolderId = overFolderId;
+    const lastOverLinkId = overLinkId;
     const currentOverPosition = overPosition;
+    const lastIsOverNewGroupZone = isOverNewGroupZone;
     resetDragState();
 
-    if (!over) return;
-
     const activeData = active.data.current;
-    const overData = over.data.current;
+    const overData = over?.data.current;
 
     // 1. Folder reordering
     if (
@@ -175,6 +266,7 @@ export function WorkspaceDndProvider({
       const targetFolderId = String(
         overData?.folderId ||
           (overData?.type === 'link' ? overData?.groupId : '') ||
+          lastOverFolderId ||
           ''
       );
       if (
@@ -197,26 +289,76 @@ export function WorkspaceDndProvider({
 
     // 2. Link Card Drag & Drop
     if (activeData?.type !== 'link') return;
+    const activeLinkId = String(active.id);
+    const currentLinksSnapshot = useLinkStore.getState().links;
     const draggedLink =
-      links.find((l) => l.id === String(active.id)) ??
+      currentLinksSnapshot.find((item) => item.id === activeLinkId) ??
+      links.find((item) => item.id === activeLinkId) ??
       (activeData.link as LinkItem | undefined);
     if (!draggedLink) return;
 
-    // 2a. Dropped onto "Create New Tab Group" zone
-    if (overData?.type === 'new-group') {
-      const nextColor = pickNextTabGroupColor(folders.length);
-      const created = await createFolder(
-        t.board.defaultNewGroupName,
-        null,
-        nextColor
-      );
-      if (created) {
-        await reorderLink(draggedLink.id, created.id, null, 'after');
-        useLinkStore.setState({
-          activeFolderId: null,
-          newlyCreatedGroupId: created.id,
-        });
+    const sourceFolderId =
+      activeData.groupId && activeData.groupId !== '__ungrouped__'
+        ? String(activeData.groupId)
+        : (draggedLink.folder_id ?? null);
+
+    // Explicitly partition the source group's remaining tabs (excluding the single moved item)
+    const remainingSourceLinkIds = new Set(
+      currentLinksSnapshot
+        .filter(
+          (item) =>
+            item.id !== draggedLink.id &&
+            (item.folder_id ?? null) === sourceFolderId
+        )
+        .map((item) => item.id)
+    );
+
+    const executeIsolatedLinkMove = async (
+      targetFolderId: string | null,
+      targetLinkId: string | null,
+      position: 'before' | 'after'
+    ) => {
+      await reorderLink(draggedLink.id, targetFolderId, targetLinkId, position);
+
+      // Post-move invariant guard: ensure remaining source items keep their original sourceFolderId
+      if (remainingSourceLinkIds.size > 0) {
+        const latestLinks = useLinkStore.getState().links;
+        const accidentallyShifted = latestLinks.some(
+          (item) =>
+            remainingSourceLinkIds.has(item.id) &&
+            (item.folder_id ?? null) !== sourceFolderId
+        );
+        if (accidentallyShifted) {
+          useLinkStore.setState({
+            links: latestLinks.map((item) =>
+              remainingSourceLinkIds.has(item.id)
+                ? { ...item, folder_id: sourceFolderId }
+                : item
+            ),
+          });
+        }
       }
+    };
+
+    // 2a. Dropped onto "Create New Tab Group" zone
+    if (overData?.type === 'new-group' || (!over && lastIsOverNewGroupZone)) {
+      await moveLinkToNewDefaultGroup({
+        linkId: draggedLink.id,
+        defaultGroupName: t.board.defaultNewGroupName,
+        folderCount: folders.length,
+        createFolder,
+        reorderLink: (id, targetFolderId, targetLinkId, pos) =>
+          executeIsolatedLinkMove(
+            targetFolderId,
+            targetLinkId ?? null,
+            pos ?? 'after'
+          ),
+        onCreatedGroup: (groupId) =>
+          useLinkStore.setState({
+            activeFolderId: null,
+            newlyCreatedGroupId: groupId,
+          }),
+      });
       return;
     }
 
@@ -230,7 +372,7 @@ export function WorkspaceDndProvider({
       const rawFolderId = String(overData.folderId);
       const resolvedFolderId =
         rawFolderId === '__ungrouped__' ? null : rawFolderId;
-      await reorderLink(draggedLink.id, resolvedFolderId, null, 'after');
+      await executeIsolatedLinkMove(resolvedFolderId, null, 'after');
       return;
     }
 
@@ -243,17 +385,44 @@ export function WorkspaceDndProvider({
       const resolvedFolderId =
         rawGroupId === '__ungrouped__' ? null : rawGroupId;
 
-      if (
-        draggedLink.id === targetLink.id &&
-        draggedLink.folder_id === resolvedFolderId
-      ) {
+      if (draggedLink.id === targetLink.id) {
+        if (
+          lastOverFolderId &&
+          (lastOverFolderId === '__ungrouped__' ? null : lastOverFolderId) !==
+            sourceFolderId
+        ) {
+          const fallbackFolderId =
+            lastOverFolderId === '__ungrouped__' ? null : lastOverFolderId;
+          await executeIsolatedLinkMove(
+            fallbackFolderId,
+            lastOverLinkId && lastOverLinkId !== draggedLink.id
+              ? lastOverLinkId
+              : null,
+            currentOverPosition
+          );
+        }
         return;
       }
 
-      await reorderLink(
-        draggedLink.id,
+      await executeIsolatedLinkMove(
         resolvedFolderId,
         targetLink.id,
+        currentOverPosition
+      );
+      return;
+    }
+
+    // 2d. Fallback if over was lost on pointer release right after hovering a target folder/card
+    if (lastOverFolderId) {
+      const resolvedFolderId =
+        lastOverFolderId === '__ungrouped__' ? null : lastOverFolderId;
+      const resolvedTargetLinkId =
+        lastOverLinkId && lastOverLinkId !== draggedLink.id
+          ? lastOverLinkId
+          : null;
+      await executeIsolatedLinkMove(
+        resolvedFolderId,
+        resolvedTargetLinkId,
         currentOverPosition
       );
     }
@@ -306,11 +475,7 @@ export function WorkspaceDndProvider({
                 <span className="w-4 h-4 mt-0.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden">
                   {activeLink.favicon ? (
                     <img
-                      src={
-                        activeLink.favicon.includes('google.com/s2/favicons')
-                          ? activeLink.favicon.replace(/([?&]sz=)\d+/i, '$124')
-                          : activeLink.favicon
-                      }
+                      src={formatFaviconUrl(activeLink.favicon)}
                       alt=""
                       width={12}
                       height={12}
@@ -324,11 +489,11 @@ export function WorkspaceDndProvider({
                   )}
                 </span>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-[11px] font-semibold text-[var(--tf-text)] truncate leading-snug">
+                  <p className="font-web-title text-[11px] font-semibold text-[var(--tf-text)] truncate leading-snug">
                     {activeLink.title}
                   </p>
                   <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--tf-text-muted)]">
-                    <span className="truncate text-[var(--tf-text-secondary)]">
+                    <span className="font-web-link truncate text-[var(--tf-text-secondary)]">
                       {activeLink.domain}
                     </span>
                     <span aria-hidden="true">·</span>

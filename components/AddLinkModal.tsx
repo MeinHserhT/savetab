@@ -31,15 +31,9 @@ export function AddLinkModal({
     defaultFolderId ?? activeFolderId ?? folders[0]?.id ?? null;
 
   useEffect(() => {
-    if (isOpen) {
-      setValidationError(null);
-      setIsDragOver(false);
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape') {
         onClose();
       }
     };

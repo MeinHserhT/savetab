@@ -3,6 +3,9 @@ import {
   Plus_Jakarta_Sans,
   Be_Vietnam_Pro,
   JetBrains_Mono,
+  Petrona,
+  Darker_Grotesque,
+  Itim,
 } from 'next/font/google';
 import './globals.css';
 
@@ -25,6 +28,30 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin', 'vietnamese'],
   weight: ['400', '500'],
   variable: '--font-mono',
+  display: 'swap',
+  preload: false,
+});
+
+const petrona = Petrona({
+  subsets: ['latin', 'vietnamese'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-petrona',
+  display: 'swap',
+  preload: false,
+});
+
+const darkerGrotesque = Darker_Grotesque({
+  subsets: ['latin', 'vietnamese'],
+  weight: ['500', '600', '700'],
+  variable: '--font-darker-grotesque',
+  display: 'swap',
+  preload: false,
+});
+
+const itim = Itim({
+  subsets: ['latin', 'vietnamese'],
+  weight: ['400'],
+  variable: '--font-itim',
   display: 'swap',
   preload: false,
 });
@@ -69,9 +96,18 @@ export default function RootLayout({
     <html
       lang="vi"
       suppressHydrationWarning
-      className={`dark ${plusJakarta.variable} ${beVietnamPro.variable} ${jetbrainsMono.variable}`}
+      className={`dark ${plusJakarta.variable} ${beVietnamPro.variable} ${jetbrainsMono.variable} ${petrona.variable} ${darkerGrotesque.variable} ${itim.variable}`}
     >
       <head>
+        <link
+          rel="preconnect"
+          href="https://fonts.googleapis.com"
+        />
+        <link
+          rel="preconnect"
+          href="https://fonts.gstatic.com"
+          crossOrigin="anonymous"
+        />
         <link
           rel="preconnect"
           href="https://cotuong-d864b.firebaseapp.com"

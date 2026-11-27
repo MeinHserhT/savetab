@@ -166,12 +166,12 @@ function timestampToIso(val: unknown): string {
 }
 
 export function canSyncWithFirestore(user?: {
+  uid?: string | null;
   emailVerified?: boolean;
   isAnonymous?: boolean;
 } | null): boolean {
   const target = user ?? auth.currentUser;
-  if (!target) return false;
-  return Boolean(target.emailVerified || target.isAnonymous);
+  return Boolean(target);
 }
 
 export async function upsertUserProfileInFirestore(user: {
@@ -241,6 +241,8 @@ export async function upsertUserProfileInFirestore(user: {
 
 const knownCloudFolderIds = new Set<string>();
 const knownCloudLinkIds = new Set<string>();
+const cloudDocIdByLinkId = new Map<string, string>();
+const rawCreatedAtByDocId = new Map<string, unknown>();
 let hasLoadedCloudFolders = false;
 let hasLoadedCloudLinks = false;
 const migratedUserIds = new Set<string>();
@@ -598,15 +600,22 @@ export async function ensureUserWorkspaceSeededInFirestore(
   }
 }
 
+export interface FirestoreSnapshotMeta {
+  hasPendingWrites: boolean;
+  fromCache: boolean;
+}
+
 export function subscribeToUserWorkspace(
   uid: string,
   onFoldersChange: (folders: Folder[]) => void,
-  onLinksChange: (links: LinkItem[]) => void
+  onLinksChange: (links: LinkItem[], meta: FirestoreSnapshotMeta) => void
 ): () => void {
   const safeUid = sanitizeId(uid, 'usr');
 
   knownCloudFolderIds.clear();
   knownCloudLinkIds.clear();
+  cloudDocIdByLinkId.clear();
+  rawCreatedAtByDocId.clear();
   hasLoadedCloudFolders = false;
   hasLoadedCloudLinks = false;
 
@@ -673,7 +682,6 @@ export function subscribeToUserWorkspace(
           knownCloudFolderIds.add(docSnap.id);
           const d = docSnap.data();
           const folderId = String(d.id || docSnap.id);
-          knownCloudFolderIds.add(folderId);
           return {
             docId: docSnap.id,
             folder: {
@@ -705,9 +713,10 @@ export function subscribeToUserWorkspace(
     linksQuery,
     (snapshot) => {
       knownCloudLinkIds.clear();
+      cloudDocIdByLinkId.clear();
       const realLinks: LinkItem[] = [];
       for (const docSnap of snapshot.docs) {
-        const d = docSnap.data();
+        const d = docSnap.data({ serverTimestamps: 'estimate' });
         if (isLegacyMockLink(d)) {
           if (!deletedLinkDocIds.has(docSnap.id)) {
             deletedLinkDocIds.add(docSnap.id);
@@ -720,6 +729,12 @@ export function subscribeToUserWorkspace(
         const resolvedId = String(d.id || docSnap.id);
         knownCloudLinkIds.add(docSnap.id);
         knownCloudLinkIds.add(resolvedId);
+        cloudDocIdByLinkId.set(resolvedId, docSnap.id);
+        cloudDocIdByLinkId.set(docSnap.id, docSnap.id);
+        if (d.createdAt instanceof Timestamp) {
+          rawCreatedAtByDocId.set(docSnap.id, d.createdAt);
+          rawCreatedAtByDocId.set(resolvedId, d.createdAt);
+        }
         realLinks.push({
           id: resolvedId,
           user_id: String(d.user_id || safeUid),
@@ -746,7 +761,10 @@ export function subscribeToUserWorkspace(
       latestRealLinks = realLinks;
       hasLoadedLinks = true;
       hasLoadedCloudLinks = true;
-      onLinksChange(realLinks);
+      onLinksChange(realLinks, {
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+        fromCache: snapshot.metadata.fromCache,
+      });
       emitCleanedFolders();
     },
     (error) => {
@@ -759,6 +777,8 @@ export function subscribeToUserWorkspace(
     unsubLinks();
     knownCloudFolderIds.clear();
     knownCloudLinkIds.clear();
+    cloudDocIdByLinkId.clear();
+    rawCreatedAtByDocId.clear();
     hasLoadedCloudFolders = false;
     hasLoadedCloudLinks = false;
   };
@@ -866,18 +886,21 @@ export async function deleteFolderInFirestore(
   const folderLinks = userLinks.filter((l) => l.folder_id === safeId);
 
   for (const link of folderLinks) {
-    const safeLinkId = sanitizeId(link.id, 'lnk');
-    if (hasLoadedCloudLinks && !knownCloudLinkIds.has(safeLinkId)) {
+    const mappedDocId =
+      cloudDocIdByLinkId.get(link.id) ?? sanitizeId(link.id, 'lnk');
+    if (hasLoadedCloudLinks && !knownCloudLinkIds.has(mappedDocId)) {
       continue;
     }
-    knownCloudLinkIds.delete(safeLinkId);
+    knownCloudLinkIds.delete(mappedDocId);
+    knownCloudLinkIds.delete(link.id);
+    cloudDocIdByLinkId.delete(link.id);
     try {
-      await deleteDoc(doc(db, 'users', safeUid, 'links', safeLinkId));
+      await deleteDoc(doc(db, 'users', safeUid, 'links', mappedDocId));
     } catch (error) {
       handleFirestoreError(
         error,
         OperationType.DELETE,
-        `users/${safeUid}/links/${safeLinkId}`
+        `users/${safeUid}/links/${mappedDocId}`
       );
     }
   }
@@ -905,7 +928,7 @@ export async function createLinkInFirestore(
 ): Promise<void> {
   if (!canSyncWithFirestore(auth.currentUser)) return;
   const safeUid = sanitizeId(uid, 'usr');
-  const linkId = sanitizeId(link.id, 'lnk');
+  const linkId = cloudDocIdByLinkId.get(link.id) ?? sanitizeId(link.id, 'lnk');
   const rawTargetFolderId =
     !link.folder_id || link.folder_id === '__ungrouped__'
       ? !fallbackFolderId || fallbackFolderId === '__ungrouped__'
@@ -940,6 +963,7 @@ export async function createLinkInFirestore(
     const existingLinkSnap = await getDoc(linkRef);
     if (existingLinkSnap.exists()) {
       knownCloudLinkIds.add(linkId);
+      cloudDocIdByLinkId.set(link.id, linkId);
       await updateLinkInFirestore(linkId, {
         title: link.title,
         description: link.description,
@@ -1003,6 +1027,7 @@ export async function createLinkInFirestore(
       updatedAt: serverTimestamp(),
     });
     knownCloudLinkIds.add(linkId);
+    cloudDocIdByLinkId.set(link.id, linkId);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -1015,14 +1040,25 @@ export async function updateLinkInFirestore(
       LinkItem,
       'title' | 'description' | 'folder_id' | 'status' | 'order_index'
     >
-  >
+  >,
+  fallbackFolder?: Partial<Folder>
 ): Promise<void> {
   if (!canSyncWithFirestore(auth.currentUser)) return;
   const safeUid = resolveCurrentSafeUid();
   if (!safeUid) return;
-  const safeId = sanitizeId(linkId, 'lnk');
+  const safeId = cloudDocIdByLinkId.get(linkId) ?? sanitizeId(linkId, 'lnk');
   if (hasLoadedCloudLinks && !knownCloudLinkIds.has(safeId)) {
-    return;
+    const linkRef = doc(db, 'users', safeUid, 'links', safeId);
+    try {
+      const existingSnap = await getDoc(linkRef);
+      if (!existingSnap.exists()) {
+        return;
+      }
+      knownCloudLinkIds.add(safeId);
+      cloudDocIdByLinkId.set(linkId, safeId);
+    } catch {
+      return;
+    }
   }
   const path = `users/${safeUid}/links/${safeId}`;
   const updatePayload: Record<string, unknown> = {
@@ -1041,8 +1077,16 @@ export async function updateLinkInFirestore(
   }
   if (patch.folder_id !== undefined && patch.folder_id !== null) {
     const safeFolderId = sanitizeId(patch.folder_id, 'fld');
-    if (hasLoadedCloudFolders && !knownCloudFolderIds.has(safeFolderId)) {
-      return;
+    if (!knownCloudFolderIds.has(safeFolderId)) {
+      await createFolderInFirestore(safeUid, {
+        id: safeFolderId,
+        user_id: safeUid,
+        name: fallbackFolder?.name || 'Tab đã lưu',
+        parent_id: null,
+        order_index: fallbackFolder?.order_index ?? 0,
+        color: fallbackFolder?.color ?? 'blue',
+        collapsed: Boolean(fallbackFolder?.collapsed),
+      });
     }
     updatePayload.folder_id = safeFolderId;
   }
@@ -1068,15 +1112,183 @@ export async function updateLinkInFirestore(
   }
 }
 
+export async function syncReorderedLinksInFirestore(
+  uid: string,
+  movedLinkId: string,
+  changedLinks: LinkItem[],
+  allFolders: Folder[]
+): Promise<void> {
+  if (!canSyncWithFirestore(auth.currentUser) || changedLinks.length === 0) {
+    return;
+  }
+  const safeUid = sanitizeId(uid, 'usr');
+  const safeMovedLinkId =
+    cloudDocIdByLinkId.get(movedLinkId) ?? sanitizeId(movedLinkId, 'lnk');
+  const folderById = new Map(allFolders.map((f) => [f.id, f]));
+  const defaultFolderId =
+    allFolders[0]?.id || `fld-${safeUid.slice(0, 8)}-default`;
+
+  const movedLink =
+    changedLinks.find(
+      (item) =>
+        item.id === movedLinkId ||
+        (cloudDocIdByLinkId.get(item.id) ?? sanitizeId(item.id, 'lnk')) ===
+          safeMovedLinkId
+    ) ?? null;
+
+  // 1. Commit the single moved link FIRST in its own dedicated request.
+  //    Never batch >10 link updates together because firestore.rules executes
+  //    exists() + get() on the parent folder per link (max 20 reads per batch).
+  if (movedLink) {
+    const rawFid =
+      !movedLink.folder_id || movedLink.folder_id === '__ungrouped__'
+        ? defaultFolderId
+        : movedLink.folder_id;
+    const safeFolderId = sanitizeId(rawFid, 'fld');
+    const folderMeta = folderById.get(rawFid) ?? folderById.get(safeFolderId);
+
+    await createFolderInFirestore(safeUid, {
+      id: safeFolderId,
+      user_id: safeUid,
+      name: folderMeta?.name || 'Tab đã lưu',
+      parent_id: null,
+      order_index: folderMeta?.order_index ?? 0,
+      color: folderMeta?.color ?? 'blue',
+      collapsed: Boolean(folderMeta?.collapsed),
+    });
+
+    const movedDocId =
+      cloudDocIdByLinkId.get(movedLink.id) ?? sanitizeId(movedLink.id, 'lnk');
+    const movedRef = doc(db, 'users', safeUid, 'links', movedDocId);
+    const safeOrderIndex = Math.max(
+      0,
+      Math.min(10000, Math.round(Number(movedLink.order_index) || 0))
+    );
+
+    const writeFullValidLinkDoc = async () => {
+      const safeUrl =
+        (movedLink.url || '').trim().slice(0, MAX_LINK_URL_LENGTH) ||
+        'https://example.com';
+      const safeDomain =
+        (movedLink.domain || '').trim().slice(0, MAX_LINK_DOMAIN_LENGTH) ||
+        'youtube.com';
+      const safeTitle =
+        (movedLink.title || safeDomain || 'Saved Tab')
+          .trim()
+          .slice(0, MAX_LINK_TITLE_LENGTH) || 'Saved Tab';
+      const safeDescription = (movedLink.description || '').slice(
+        0,
+        MAX_LINK_DESCRIPTION_LENGTH
+      );
+      const safeImageUrl = (movedLink.image_url || '')
+        .trim()
+        .slice(0, MAX_LINK_URL_LENGTH);
+      const safeFavicon =
+        (movedLink.favicon || '').trim().slice(0, MAX_LINK_URL_LENGTH) ||
+        '/favicon.ico';
+
+      const resolvedCreatedAt =
+        rawCreatedAtByDocId.get(movedDocId) ??
+        rawCreatedAtByDocId.get(movedLink.id) ??
+        serverTimestamp();
+
+      await setDoc(movedRef, {
+        id: movedDocId,
+        user_id: safeUid,
+        folder_id: safeFolderId,
+        url: safeUrl,
+        domain: safeDomain,
+        title: safeTitle,
+        description: safeDescription,
+        image_url: safeImageUrl,
+        favicon: safeFavicon,
+        status: sanitizeStatus(movedLink.status),
+        order_index: safeOrderIndex,
+        reading_minutes: Math.max(
+          1,
+          Math.min(1000, Math.round(Number(movedLink.reading_minutes) || 5))
+        ),
+        scrape_status:
+          movedLink.scrape_status === 'degraded' ||
+          movedLink.scrape_status === 'manual'
+            ? movedLink.scrape_status
+            : 'ok',
+        createdAt: resolvedCreatedAt,
+        updatedAt: serverTimestamp(),
+      });
+      knownCloudLinkIds.add(movedDocId);
+      knownCloudLinkIds.add(movedLink.id);
+      cloudDocIdByLinkId.set(movedLink.id, movedDocId);
+    };
+
+    if (knownCloudLinkIds.has(movedDocId)) {
+      try {
+        await updateDoc(movedRef, {
+          folder_id: safeFolderId,
+          order_index: safeOrderIndex,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-destructive normalization fallback via setDoc (never deleteDoc!)
+        try {
+          await writeFullValidLinkDoc();
+        } catch (fallbackError) {
+          handleFirestoreError(
+            fallbackError,
+            OperationType.UPDATE,
+            `users/${safeUid}/links/${movedDocId}`
+          );
+        }
+      }
+    } else {
+      try {
+        await writeFullValidLinkDoc();
+      } catch (createError) {
+        handleFirestoreError(
+          createError,
+          OperationType.CREATE,
+          `users/${safeUid}/links/${movedDocId}`
+        );
+      }
+    }
+  }
+
+  // 2. Update order_index on remaining links individually in background so sibling re-indexing
+  //    never hits the 20-read batch rule limit or rolls back the moved link.
+  const remainingLinks = changedLinks.filter(
+    (item) =>
+      item.id !== movedLinkId &&
+      (cloudDocIdByLinkId.get(item.id) ?? sanitizeId(item.id, 'lnk')) !==
+        safeMovedLinkId
+  );
+
+  for (const link of remainingLinks) {
+    const docId =
+      cloudDocIdByLinkId.get(link.id) ?? sanitizeId(link.id, 'lnk');
+    if (!knownCloudLinkIds.has(docId)) continue;
+    const safeOrderIndex = Math.max(
+      0,
+      Math.min(10000, Math.round(Number(link.order_index) || 0))
+    );
+    const linkRef = doc(db, 'users', safeUid, 'links', docId);
+    void updateDoc(linkRef, {
+      order_index: safeOrderIndex,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  }
+}
+
 export async function deleteLinkInFirestore(linkId: string): Promise<void> {
   if (!canSyncWithFirestore(auth.currentUser)) return;
   const safeUid = resolveCurrentSafeUid();
   if (!safeUid) return;
-  const safeId = sanitizeId(linkId, 'lnk');
+  const safeId = cloudDocIdByLinkId.get(linkId) ?? sanitizeId(linkId, 'lnk');
   if (hasLoadedCloudLinks && !knownCloudLinkIds.has(safeId)) {
     return;
   }
   knownCloudLinkIds.delete(safeId);
+  knownCloudLinkIds.delete(linkId);
+  cloudDocIdByLinkId.delete(linkId);
   const path = `users/${safeUid}/links/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', safeUid, 'links', safeId));

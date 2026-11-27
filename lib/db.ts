@@ -54,6 +54,10 @@ let memoryStore: DatabaseState | null = null;
 const DEFAULT_COLORS = TAB_GROUP_COLORS;
 
 function resolveReadableDbFilePath(): string | null {
+  if (fs.existsSync(TMP_DB_FILE_PATH)) {
+    activeDbFilePath = TMP_DB_FILE_PATH;
+    return TMP_DB_FILE_PATH;
+  }
   if (fs.existsSync(activeDbFilePath)) {
     return activeDbFilePath;
   }
@@ -232,23 +236,27 @@ export function insertLink(
     return updatedDuplicate.link ?? existingDuplicate;
   }
 
-  const matchedExistingFolderId = findExistingGroupForLinkSource(
-    {
-      id: '__new__',
-      url: input.url,
-      domain: input.domain,
-      channel_name: input.channel_name ?? null,
-      description: input.description,
-    },
-    userLinks,
-    userFolders
-  );
+  const explicitFolderId =
+    input.folder_id && userFolders.some((f) => f.id === input.folder_id)
+      ? input.folder_id
+      : null;
+
+  const matchedExistingFolderId = explicitFolderId
+    ? null
+    : findExistingGroupForLinkSource(
+        {
+          id: '__new__',
+          url: input.url,
+          domain: input.domain,
+          channel_name: input.channel_name ?? null,
+          description: input.description,
+        },
+        userLinks,
+        userFolders
+      );
 
   let targetFolderId =
-    matchedExistingFolderId ??
-    (input.folder_id && userFolders.some((f) => f.id === input.folder_id)
-      ? input.folder_id
-      : (userFolders[0]?.id ?? null));
+    explicitFolderId ?? matchedExistingFolderId ?? (userFolders[0]?.id ?? null);
 
   if (!targetFolderId) {
     const defaultFolder: Folder = {
@@ -355,32 +363,16 @@ export function updateLinkById(
         : item
     );
 
-  const updatedCandidate = userLinks.find((item) => item.id === id);
-  const autoMatchedFolderId =
-    restPatch.folder_id === undefined &&
-    target_link_id === undefined &&
-    position === undefined &&
-    (restPatch.channel_name !== undefined || restPatch.description !== undefined) &&
-    updatedCandidate
-      ? findExistingGroupForLinkSource(
-          updatedCandidate,
-          userLinks,
-          userFolders,
-          id
-        )
-      : null;
-
   if (
     target_link_id !== undefined ||
     position !== undefined ||
     restPatch.folder_id !== undefined ||
-    restPatch.order_index !== undefined ||
-    (autoMatchedFolderId && autoMatchedFolderId !== existing.folder_id)
+    restPatch.order_index !== undefined
   ) {
     const targetFolderId =
       restPatch.folder_id !== undefined
         ? restPatch.folder_id
-        : autoMatchedFolderId ?? existing.folder_id;
+        : existing.folder_id;
     userLinks = moveAndReorderGroupLinks(userLinks, {
       linkId: id,
       targetFolderId,

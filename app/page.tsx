@@ -57,10 +57,6 @@ export default function HomePage() {
     []
   );
 
-  const handleOpenImportModal = useCallback(() => {
-    setIsImportGroupModalOpen(true);
-  }, []);
-
   return (
     <div
       suppressHydrationWarning
@@ -115,7 +111,7 @@ export default function HomePage() {
           <Sidebar />
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
-            onOpenImportModal={handleOpenImportModal}
+            onOpenImportModal={() => setIsImportGroupModalOpen(true)}
           />
         </main>
       </WorkspaceDndProvider>

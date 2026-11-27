@@ -42,7 +42,6 @@ export interface Translations {
     dropNewGroupLabel: string;
     dropNewGroupActive: string;
     dropNewGroupCollapsedTitle: string;
-    foldersSectionTitle: string;
     addSubfolderTitle: string;
     addSubfolderAria: (parentName: string) => string;
     parentGroupLabel: string;
@@ -88,8 +87,6 @@ export interface Translations {
     boardDropZoneTitle: string;
     boardDropZoneSubtitle: string;
     boardDropZoneBadge: string;
-    cardViewRich: string;
-    cardViewCompact: string;
     readingEstimateLabel: (minutes: number) => string;
     ogCoverPlaceholderLabel: string;
     colors: Record<TabGroupColor, string>;
@@ -252,7 +249,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       dropNewGroupActive: 'Thả ngay để tạo Tab Group mới',
       dropNewGroupCollapsedTitle:
         'Kéo thả tab hoặc thư mục Bookmark vào đây để tạo Tab Group mới',
-      foldersSectionTitle: 'THƯ MỤC & NHÓM',
       addSubfolderTitle: 'Tạo thư mục con',
       addSubfolderAria: (parentName) => `Tạo thư mục con trong ${parentName}`,
       parentGroupLabel: 'Thuộc thư mục cha',
@@ -304,8 +300,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       boardDropZoneSubtitle:
         'Tự động nhận diện thư mục cha/con, tách riêng từng cột Tab Group và loại bỏ liên kết trùng lặp',
       boardDropZoneBadge: 'Hỗ trợ Thư mục · bookmarks.html · URL',
-      cardViewRich: 'Thẻ Rich (OG)',
-      cardViewCompact: 'Thu gọn',
       readingEstimateLabel: (minutes) => `${minutes} phút đọc`,
       ogCoverPlaceholderLabel: 'Bản xem trước OpenGraph',
       colors: {
@@ -510,7 +504,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       dropNewGroupActive: 'Drop now to create new Tab Group',
       dropNewGroupCollapsedTitle:
         'Drag & drop tabs or a Bookmark folder here to create a new Tab Group',
-      foldersSectionTitle: 'FOLDERS & GROUPS',
       addSubfolderTitle: 'Add nested subfolder',
       addSubfolderAria: (parentName) => `Add subfolder inside ${parentName}`,
       parentGroupLabel: 'Parent Folder',
@@ -562,8 +555,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       boardDropZoneSubtitle:
         'Automatically detects folders & subfolders, splits into dedicated Tab Group columns, and deduplicates links',
       boardDropZoneBadge: 'Folders · bookmarks.html · URLs Supported',
-      cardViewRich: 'Rich Cards',
-      cardViewCompact: 'Compact',
       readingEstimateLabel: (minutes) => `${minutes}m read`,
       ogCoverPlaceholderLabel: 'OpenGraph Preview',
       colors: {

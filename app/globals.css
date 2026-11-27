@@ -74,6 +74,18 @@ body {
   font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+.font-web-title {
+  font-family: var(--font-petrona), "Petrona", Georgia, serif;
+}
+
+.font-web-link {
+  font-family: var(--font-darker-grotesque), "Darker Grotesque", var(--font-sans), sans-serif;
+}
+
+.font-group-name {
+  font-family: var(--font-itim), "Itim", var(--font-sans), sans-serif;
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
