@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
   CollisionDetection,
   DndContext,
@@ -54,8 +54,11 @@ export function WorkspaceDndProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const { links, folders, reorderLink, createFolder, reorderFolders } =
-    useLinkStore();
+  const links = useLinkStore((s) => s.links);
+  const folders = useLinkStore((s) => s.folders);
+  const reorderLink = useLinkStore((s) => s.reorderLink);
+  const createFolder = useLinkStore((s) => s.createFolder);
+  const reorderFolders = useLinkStore((s) => s.reorderFolders);
   const { t } = useLanguageStore();
 
   const [activeLink, setActiveLink] = useState<LinkItem | null>(null);
@@ -100,22 +103,22 @@ export function WorkspaceDndProvider({
   const handleDragOver = (event: DragOverEvent) => {
     const { active, over } = event;
     if (!over) {
-      setOverFolderId(null);
-      setOverLinkId(null);
-      setIsOverNewGroupZone(false);
+      setOverFolderId((prev) => (prev === null ? prev : null));
+      setOverLinkId((prev) => (prev === null ? prev : null));
+      setIsOverNewGroupZone((prev) => (prev === false ? prev : false));
       return;
     }
 
     const overData = over.data.current;
 
     if (overData?.type === 'new-group') {
-      setIsOverNewGroupZone(true);
-      setOverFolderId(null);
-      setOverLinkId(null);
+      setIsOverNewGroupZone((prev) => (prev === true ? prev : true));
+      setOverFolderId((prev) => (prev === null ? prev : null));
+      setOverLinkId((prev) => (prev === null ? prev : null));
       return;
     }
 
-    setIsOverNewGroupZone(false);
+    setIsOverNewGroupZone((prev) => (prev === false ? prev : false));
 
     if (
       (overData?.type === 'folder' ||
@@ -123,18 +126,22 @@ export function WorkspaceDndProvider({
         overData?.type === 'sidebar-folder') &&
       overData.folderId
     ) {
-      setOverFolderId(String(overData.folderId));
-      setOverLinkId(null);
+      const nextFolderId = String(overData.folderId);
+      setOverFolderId((prev) => (prev === nextFolderId ? prev : nextFolderId));
+      setOverLinkId((prev) => (prev === null ? prev : null));
       return;
     }
 
     if (overData?.type === 'link' && overData.link) {
       const targetLink = overData.link as LinkItem;
-      setOverLinkId(targetLink.id);
-      setOverFolderId(
-        overData.groupId
-          ? String(overData.groupId)
-          : (targetLink.folder_id ?? '__ungrouped__')
+      const nextFolderId = overData.groupId
+        ? String(overData.groupId)
+        : (targetLink.folder_id ?? '__ungrouped__');
+      setOverLinkId((prev) =>
+        prev === targetLink.id ? prev : targetLink.id
+      );
+      setOverFolderId((prev) =>
+        prev === nextFolderId ? prev : nextFolderId
       );
 
       const activeRect = active.rect.current.translated;
@@ -142,7 +149,9 @@ export function WorkspaceDndProvider({
       if (activeRect && overRect) {
         const activeCenterY = activeRect.top + activeRect.height / 2;
         const overCenterY = overRect.top + overRect.height / 2;
-        setOverPosition(activeCenterY < overCenterY ? 'before' : 'after');
+        const nextPos: 'before' | 'after' =
+          activeCenterY < overCenterY ? 'before' : 'after';
+        setOverPosition((prev) => (prev === nextPos ? prev : nextPos));
       }
     }
   };
@@ -255,17 +264,27 @@ export function WorkspaceDndProvider({
       t.sidebar.allSavedTabs
     : '';
 
+  const contextValue = useMemo<WorkspaceDndContextValue>(
+    () => ({
+      activeLink,
+      activeFolder,
+      overFolderId,
+      overLinkId,
+      overPosition,
+      isOverNewGroupZone,
+    }),
+    [
+      activeLink,
+      activeFolder,
+      overFolderId,
+      overLinkId,
+      overPosition,
+      isOverNewGroupZone,
+    ]
+  );
+
   return (
-    <WorkspaceDndContext.Provider
-      value={{
-        activeLink,
-        activeFolder,
-        overFolderId,
-        overLinkId,
-        overPosition,
-        isOverNewGroupZone,
-      }}
-    >
+    <WorkspaceDndContext.Provider value={contextValue}>
       <DndContext
         sensors={sensors}
         collisionDetection={customCollisionDetection}

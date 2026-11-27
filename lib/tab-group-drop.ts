@@ -6,11 +6,19 @@ export interface ParsedTabItem {
   title?: string;
 }
 
+export interface ParsedTabGroupSection {
+  groupName?: string;
+  color?: TabGroupColor;
+  tabs: ParsedTabItem[];
+}
+
 export interface ParsedTabGroupDrop {
   groupName?: string;
   color?: TabGroupColor;
   tabs: ParsedTabItem[];
   isGroupPayload: boolean;
+  isFolderPayload?: boolean;
+  groups?: ParsedTabGroupSection[];
 }
 
 function deduplicateParsedTabs(items: ParsedTabItem[]): ParsedTabItem[] {
@@ -129,6 +137,118 @@ function normalizeCandidateUrl(raw: string): string | null {
   }
 }
 
+function extractSectionsFromChromeBookmarkTreeNode(
+  node: unknown,
+  sections: ParsedTabGroupSection[]
+): void {
+  if (!node || typeof node !== 'object') return;
+  const obj = node as Record<string, unknown>;
+
+  if (Array.isArray(obj.children)) {
+    const directTabs: ParsedTabItem[] = [];
+    for (const child of obj.children) {
+      if (!child || typeof child !== 'object') continue;
+      const c = child as Record<string, unknown>;
+      if (typeof c.url === 'string') {
+        const validUrl = normalizeCandidateUrl(c.url);
+        if (validUrl) {
+          const title =
+            typeof c.name === 'string' && c.name.trim()
+              ? c.name.trim()
+              : typeof c.title === 'string' && c.title.trim()
+              ? c.title.trim()
+              : undefined;
+          directTabs.push({ url: validUrl, title });
+        }
+      }
+    }
+
+    const uniqueDirect = deduplicateParsedTabs(directTabs);
+    const folderName =
+      typeof obj.name === 'string' && obj.name.trim()
+        ? obj.name.trim()
+        : typeof obj.title === 'string' && obj.title.trim()
+        ? obj.title.trim()
+        : undefined;
+
+    if (uniqueDirect.length > 0) {
+      sections.push({
+        groupName: folderName,
+        tabs: uniqueDirect,
+      });
+    }
+
+    for (const child of obj.children) {
+      if (
+        child &&
+        typeof child === 'object' &&
+        Array.isArray((child as Record<string, unknown>).children)
+      ) {
+        extractSectionsFromChromeBookmarkTreeNode(child, sections);
+      }
+    }
+  }
+}
+
+function parseSingleJsonGroupSection(
+  obj: Record<string, unknown>
+): ParsedTabGroupSection | null {
+  const rawTabs = Array.isArray(obj.tabs)
+    ? obj.tabs
+    : Array.isArray(obj.links)
+    ? obj.links
+    : Array.isArray(obj.urls)
+    ? obj.urls
+    : null;
+
+  if (!rawTabs) return null;
+
+  const tabs: ParsedTabItem[] = [];
+  for (const item of rawTabs) {
+    const candidateUrl =
+      typeof item === 'string'
+        ? normalizeCandidateUrl(item)
+        : typeof (item as Record<string, unknown>)?.url === 'string'
+        ? normalizeCandidateUrl((item as Record<string, unknown>).url as string)
+        : null;
+    if (candidateUrl) {
+      const rawTitle =
+        typeof item === 'object' && item !== null
+          ? (item as Record<string, unknown>).title ??
+            (item as Record<string, unknown>).name
+          : undefined;
+      tabs.push({
+        url: candidateUrl,
+        title:
+          typeof rawTitle === 'string' && rawTitle.trim()
+            ? rawTitle.trim()
+            : undefined,
+      });
+    }
+  }
+
+  const uniqueTabs = deduplicateParsedTabs(tabs);
+  const groupName =
+    typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name.trim()
+      : typeof obj.groupName === 'string' && obj.groupName.trim()
+      ? obj.groupName.trim()
+      : typeof obj.title === 'string' && obj.title.trim()
+      ? obj.title.trim()
+      : undefined;
+
+  const color = mapChromeColorToTabGroupColor(
+    typeof obj.color === 'string' ? obj.color : undefined
+  );
+
+  if (uniqueTabs.length === 0 && !groupName) return null;
+
+  return {
+    groupName,
+    color,
+    tabs: uniqueTabs,
+  };
+}
 
 function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
   const trimmed = raw.trim();
@@ -138,6 +258,35 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
   try {
     const parsed = JSON.parse(trimmed);
     if (Array.isArray(parsed)) {
+      // Check if array of group objects [{ groupName, tabs: [...] }, ...]
+      const groupSections: ParsedTabGroupSection[] = [];
+      for (const item of parsed) {
+        if (item && typeof item === 'object') {
+          const sec = parseSingleJsonGroupSection(
+            item as Record<string, unknown>
+          );
+          if (sec && sec.tabs.length > 0) {
+            groupSections.push(sec);
+          } else if (Array.isArray((item as Record<string, unknown>).children)) {
+            extractSectionsFromChromeBookmarkTreeNode(item, groupSections);
+          }
+        }
+      }
+      if (groupSections.length > 0) {
+        const allTabs = deduplicateParsedTabs(
+          groupSections.flatMap((g) => g.tabs)
+        );
+        return {
+          groupName: groupSections[0].groupName,
+          color: groupSections[0].color,
+          tabs: allTabs,
+          isGroupPayload: true,
+          isFolderPayload: true,
+          groups: groupSections,
+        };
+      }
+
+      // Otherwise treat as array of URL strings or { url, title } tab objects
       const tabs: ParsedTabItem[] = [];
       for (const item of parsed) {
         const candidateUrl =
@@ -161,62 +310,92 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
         return {
           tabs: uniqueTabs,
           isGroupPayload: true,
+          isFolderPayload: true,
+          groups: [{ tabs: uniqueTabs }],
         };
       }
       return null;
     }
 
     if (parsed && typeof parsed === 'object') {
-      const rawTabs = Array.isArray(parsed.tabs)
-        ? parsed.tabs
-        : Array.isArray(parsed.links)
-        ? parsed.links
-        : Array.isArray(parsed.urls)
-        ? parsed.urls
-        : null;
+      const obj = parsed as Record<string, unknown>;
 
-      if (!rawTabs) return null;
-
-      const tabs: ParsedTabItem[] = [];
-      for (const item of rawTabs) {
-        const candidateUrl =
-          typeof item === 'string'
-            ? normalizeCandidateUrl(item)
-            : typeof item?.url === 'string'
-            ? normalizeCandidateUrl(item.url)
-            : null;
-        if (candidateUrl) {
-          tabs.push({
-            url: candidateUrl,
-            title:
-              typeof item?.title === 'string' && item.title.trim()
-                ? item.title.trim()
-                : undefined,
-          });
+      // Support { groups: [...] } multi-group payload
+      if (Array.isArray(obj.groups)) {
+        const groupSections: ParsedTabGroupSection[] = [];
+        for (const g of obj.groups) {
+          if (g && typeof g === 'object') {
+            const sec = parseSingleJsonGroupSection(
+              g as Record<string, unknown>
+            );
+            if (sec && sec.tabs.length > 0) {
+              groupSections.push(sec);
+            }
+          }
+        }
+        if (groupSections.length > 0) {
+          const allTabs = deduplicateParsedTabs(
+            groupSections.flatMap((g) => g.tabs)
+          );
+          return {
+            groupName: groupSections[0].groupName,
+            color: groupSections[0].color,
+            tabs: allTabs,
+            isGroupPayload: true,
+            isFolderPayload: true,
+            groups: groupSections,
+          };
         }
       }
 
-      const uniqueTabs = deduplicateParsedTabs(tabs);
+      // Support Chrome native Bookmarks JSON tree ({ roots: { bookmark_bar: ... } } or { children: [...] })
+      if (obj.roots && typeof obj.roots === 'object') {
+        const treeSections: ParsedTabGroupSection[] = [];
+        for (const rootVal of Object.values(
+          obj.roots as Record<string, unknown>
+        )) {
+          extractSectionsFromChromeBookmarkTreeNode(rootVal, treeSections);
+        }
+        if (treeSections.length > 0) {
+          const allTabs = deduplicateParsedTabs(
+            treeSections.flatMap((g) => g.tabs)
+          );
+          return {
+            groupName: treeSections[0].groupName,
+            tabs: allTabs,
+            isGroupPayload: true,
+            isFolderPayload: true,
+            groups: treeSections,
+          };
+        }
+      }
 
-      const groupName =
-        typeof parsed.name === 'string' && parsed.name.trim()
-          ? parsed.name.trim()
-          : typeof parsed.groupName === 'string' && parsed.groupName.trim()
-          ? parsed.groupName.trim()
-          : typeof parsed.title === 'string' && parsed.title.trim()
-          ? parsed.title.trim()
-          : undefined;
+      if (Array.isArray(obj.children)) {
+        const treeSections: ParsedTabGroupSection[] = [];
+        extractSectionsFromChromeBookmarkTreeNode(obj, treeSections);
+        if (treeSections.length > 0) {
+          const allTabs = deduplicateParsedTabs(
+            treeSections.flatMap((g) => g.tabs)
+          );
+          return {
+            groupName: treeSections[0].groupName,
+            tabs: allTabs,
+            isGroupPayload: true,
+            isFolderPayload: true,
+            groups: treeSections,
+          };
+        }
+      }
 
-      const color = mapChromeColorToTabGroupColor(
-        typeof parsed.color === 'string' ? parsed.color : undefined
-      );
-
-      if (uniqueTabs.length > 0 || groupName) {
+      const singleSection = parseSingleJsonGroupSection(obj);
+      if (singleSection) {
         return {
-          groupName,
-          color,
-          tabs: uniqueTabs,
+          groupName: singleSection.groupName,
+          color: singleSection.color,
+          tabs: singleSection.tabs,
           isGroupPayload: true,
+          isFolderPayload: true,
+          groups: [singleSection],
         };
       }
     }
@@ -231,41 +410,212 @@ function parseHtmlBookmarkOrAnchors(html: string): {
   color?: TabGroupColor;
   tabs: ParsedTabItem[];
   hasFolderHeading: boolean;
+  isBookmarkStructure: boolean;
+  groups: ParsedTabGroupSection[];
 } {
-  const tabs: ParsedTabItem[] = [];
-
   // Check for custom data-tabflow-group attributes on container or anchor
   const groupAttrMatch = html.match(/data-tabflow-group-name=["']([^"']+)["']/i);
   const colorAttrMatch = html.match(/data-tabflow-group-color=["']([^"']+)["']/i);
-  const h3Match = html.match(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/i);
 
-  const groupName = groupAttrMatch?.[1]
-    ? decodeHtmlEntities(groupAttrMatch[1])
-    : h3Match?.[1]
-    ? decodeHtmlEntities(h3Match[1].replace(/<[^>]+>/g, ''))
+  const groupAttrName = groupAttrMatch?.[1]
+    ? decodeHtmlEntities(groupAttrMatch[1]).trim()
     : undefined;
 
-  const color = colorAttrMatch?.[1]
+  const defaultColor = colorAttrMatch?.[1]
     ? mapChromeColorToTabGroupColor(colorAttrMatch[1])
     : undefined;
 
-  const anchorRegex = /<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = anchorRegex.exec(html)) !== null) {
-    const validUrl = normalizeCandidateUrl(match[1]);
-    if (!validUrl) continue;
-    const rawTitle = decodeHtmlEntities(match[2].replace(/<[^>]+>/g, ''));
-    tabs.push({
-      url: validUrl,
-      title: rawTitle && rawTitle !== validUrl ? rawTitle : undefined,
-    });
+  const isNetscapeBookmarkMarkup =
+    /NETSCAPE-Bookmark-file/i.test(html) ||
+    /<dl\b[^>]*>[\s\S]*?<dt\b/i.test(html) ||
+    /<h3\b[^>]*add_date=/i.test(html) ||
+    /<a\b[^>]*add_date=/i.test(html);
+
+  interface MutableFolderSection {
+    id: string;
+    groupName?: string;
+    color?: TabGroupColor;
+    tabs: ParsedTabItem[];
   }
 
+  const sections: MutableFolderSection[] = [];
+  const sectionById = new Map<string, MutableFolderSection>();
+  let nextSectionSeq = 0;
+
+  const createSection = (
+    name?: string,
+    color?: TabGroupColor
+  ): MutableFolderSection => {
+    const id = `sec-${++nextSectionSeq}`;
+    const sec: MutableFolderSection = {
+      id,
+      groupName: name || undefined,
+      color,
+      tabs: [],
+    };
+    sections.push(sec);
+    sectionById.set(id, sec);
+    return sec;
+  };
+
+  const folderStack: Array<{
+    sectionId: string;
+    name?: string;
+    viaDl: boolean;
+  }> = [];
+
+  let firstHeadingName: string | undefined;
+  let pendingHeading: string | undefined;
+
+  const tokenRegex =
+    /<h[1-4]\b[^>]*>([\s\S]*?)<\/h[1-4]>|(<dl\b[^>]*>)|(<\/dl>)|<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+
+  let match: RegExpExecArray | null;
+  while ((match = tokenRegex.exec(html)) !== null) {
+    const headingInner = match[1];
+    const dlOpen = match[2];
+    const dlClose = match[3];
+    const anchorHref = match[4];
+    const anchorInner = match[5];
+
+    if (headingInner !== undefined) {
+      const cleanedHeading = decodeHtmlEntities(
+        headingInner.replace(/<[^>]+>/g, '')
+      ).trim();
+      if (cleanedHeading) {
+        if (!firstHeadingName) {
+          firstHeadingName = cleanedHeading;
+        }
+        pendingHeading = cleanedHeading;
+      }
+      continue;
+    }
+
+    if (dlOpen !== undefined) {
+      if (pendingHeading !== undefined) {
+        const sec = createSection(pendingHeading, defaultColor);
+        folderStack.push({
+          sectionId: sec.id,
+          name: pendingHeading,
+          viaDl: true,
+        });
+        pendingHeading = undefined;
+      } else {
+        const top = folderStack[folderStack.length - 1];
+        if (top) {
+          folderStack.push({ ...top, viaDl: true });
+        } else {
+          const sec = createSection(groupAttrName, defaultColor);
+          folderStack.push({
+            sectionId: sec.id,
+            name: groupAttrName,
+            viaDl: true,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (dlClose !== undefined) {
+      while (
+        folderStack.length > 0 &&
+        !folderStack[folderStack.length - 1].viaDl
+      ) {
+        folderStack.pop();
+      }
+      if (
+        folderStack.length > 0 &&
+        folderStack[folderStack.length - 1].viaDl
+      ) {
+        folderStack.pop();
+      }
+      pendingHeading = undefined;
+      continue;
+    }
+
+    if (anchorHref !== undefined) {
+      const validUrl = normalizeCandidateUrl(anchorHref);
+      if (!validUrl) continue;
+      const rawTitle = decodeHtmlEntities(
+        (anchorInner ?? '').replace(/<[^>]+>/g, '')
+      ).trim();
+
+      if (pendingHeading !== undefined) {
+        const sec = createSection(pendingHeading, defaultColor);
+        if (
+          folderStack.length > 0 &&
+          !folderStack[folderStack.length - 1].viaDl
+        ) {
+          folderStack[folderStack.length - 1] = {
+            sectionId: sec.id,
+            name: pendingHeading,
+            viaDl: false,
+          };
+        } else {
+          folderStack.push({
+            sectionId: sec.id,
+            name: pendingHeading,
+            viaDl: false,
+          });
+        }
+        pendingHeading = undefined;
+      }
+
+      if (folderStack.length === 0) {
+        const fallbackName = groupAttrName || firstHeadingName;
+        const sec = createSection(fallbackName, defaultColor);
+        folderStack.push({
+          sectionId: sec.id,
+          name: fallbackName,
+          viaDl: false,
+        });
+      }
+
+      const activeFolder = folderStack[folderStack.length - 1];
+      const targetSection = sectionById.get(activeFolder.sectionId);
+      if (targetSection) {
+        targetSection.tabs.push({
+          url: validUrl,
+          title: rawTitle && rawTitle !== validUrl ? rawTitle : undefined,
+        });
+      }
+    }
+  }
+
+  const normalizedSections: ParsedTabGroupSection[] = sections
+    .map((sec) => ({
+      groupName: sec.groupName,
+      color: sec.color,
+      tabs: deduplicateParsedTabs(sec.tabs),
+    }))
+    .filter((sec) => sec.tabs.length > 0);
+
+  const allTabs = deduplicateParsedTabs(
+    normalizedSections.flatMap((sec) => sec.tabs)
+  );
+
+  const primaryGroupName =
+    groupAttrName ||
+    normalizedSections.find((s) => Boolean(s.groupName))?.groupName ||
+    firstHeadingName ||
+    undefined;
+
+  const hasFolderHeading = Boolean(
+    groupAttrName || firstHeadingName || normalizedSections.length > 1
+  );
+
   return {
-    groupName: groupName || undefined,
-    color,
-    tabs: deduplicateParsedTabs(tabs),
-    hasFolderHeading: Boolean(groupName),
+    groupName: primaryGroupName,
+    color: defaultColor,
+    tabs: allTabs,
+    hasFolderHeading,
+    isBookmarkStructure: hasFolderHeading || isNetscapeBookmarkMarkup,
+    groups:
+      normalizedSections.length > 0
+        ? normalizedSections
+        : primaryGroupName
+        ? [{ groupName: primaryGroupName, color: defaultColor, tabs: allTabs }]
+        : [],
   };
 }
 
@@ -363,32 +713,59 @@ export function parseTabGroupFromTextOrHtml(
 
   if (htmlResult && htmlResult.tabs.length > 0) {
     const merged = deduplicateParsedTabs([...htmlResult.tabs, ...textTabs]);
+    const isFolder =
+      htmlResult.isBookmarkStructure ||
+      htmlResult.hasFolderHeading ||
+      htmlResult.groups.length > 1 ||
+      merged.length > 1;
+
+    const groups: ParsedTabGroupSection[] =
+      htmlResult.groups.length > 1
+        ? htmlResult.groups
+        : [
+            {
+              groupName: htmlResult.groupName,
+              color: htmlResult.color,
+              tabs: merged,
+            },
+          ];
+
     return {
       groupName: htmlResult.groupName,
       color: htmlResult.color,
       tabs: merged,
-      isGroupPayload: htmlResult.hasFolderHeading || merged.length > 1,
+      isGroupPayload: isFolder,
+      isFolderPayload: isFolder,
+      groups,
     };
   }
 
-  // 5. Fallback if rawText itself contains HTML bookmark markup pasted into textarea
+  // 5. Fallback if rawText itself contains HTML bookmark markup pasted into textarea or read from file
   if (rawText && /<a\b[^>]*href=/i.test(rawText)) {
     const pastedHtmlResult = parseHtmlBookmarkOrAnchors(rawText);
     if (pastedHtmlResult.tabs.length > 0) {
+      const isFolder =
+        pastedHtmlResult.isBookmarkStructure ||
+        pastedHtmlResult.hasFolderHeading ||
+        pastedHtmlResult.groups.length > 1 ||
+        pastedHtmlResult.tabs.length > 1;
       return {
         groupName: pastedHtmlResult.groupName,
         color: pastedHtmlResult.color,
         tabs: pastedHtmlResult.tabs,
-        isGroupPayload:
-          pastedHtmlResult.hasFolderHeading ||
-          pastedHtmlResult.tabs.length > 1,
+        isGroupPayload: isFolder,
+        isFolderPayload: isFolder,
+        groups: pastedHtmlResult.groups,
       };
     }
   }
 
+  const isMultiTabText = textTabs.length > 1;
   return {
     tabs: textTabs,
-    isGroupPayload: textTabs.length > 1,
+    isGroupPayload: isMultiTabText,
+    isFolderPayload: isMultiTabText,
+    groups: textTabs.length > 0 ? [{ tabs: textTabs }] : [],
   };
 }
 
@@ -408,6 +785,88 @@ export function parseTabGroupFromDataTransfer(
     uriList,
     directUrl
   );
+}
+
+export async function parseTabGroupFromDataTransferAsync(
+  dataTransfer: DataTransfer
+): Promise<ParsedTabGroupDrop> {
+  // Read synchronous DataTransfer payloads and File list immediately before awaiting
+  const syncParsed = parseTabGroupFromDataTransfer(dataTransfer);
+  const droppedFiles = Array.from(dataTransfer.files ?? []).filter(
+    (file) =>
+      /\.(html?|json|txt|md)$/i.test(file.name) ||
+      file.type.includes('html') ||
+      file.type.includes('json') ||
+      file.type.startsWith('text/')
+  );
+
+  if (droppedFiles.length === 0) {
+    return syncParsed;
+  }
+
+  const fileSections: ParsedTabGroupSection[] = [];
+  for (const file of droppedFiles) {
+    try {
+      const content = await file.text();
+      if (!content || !content.trim()) continue;
+      const isHtmlFile =
+        /\.html?$/i.test(file.name) ||
+        file.type.includes('html') ||
+        /<a\b[^>]*href=/i.test(content);
+
+      const parsedFile = parseTabGroupFromTextOrHtml(
+        content,
+        isHtmlFile ? content : undefined
+      );
+
+      if (parsedFile.tabs.length === 0) continue;
+
+      const cleanFileName = file.name
+        .replace(/\.(html?|json|txt|md)$/i, '')
+        .replace(/[_-]+/g, ' ')
+        .trim();
+
+      if (parsedFile.groups && parsedFile.groups.length > 0) {
+        for (const sec of parsedFile.groups) {
+          if (sec.tabs.length === 0) continue;
+          fileSections.push({
+            groupName:
+              sec.groupName ||
+              (parsedFile.groups.length === 1 && cleanFileName
+                ? cleanFileName
+                : undefined),
+            color: sec.color,
+            tabs: sec.tabs,
+          });
+        }
+      } else {
+        fileSections.push({
+          groupName: parsedFile.groupName || cleanFileName || undefined,
+          color: parsedFile.color,
+          tabs: parsedFile.tabs,
+        });
+      }
+    } catch {
+      // Ignore unreadable file and continue
+    }
+  }
+
+  if (fileSections.length === 0) {
+    return syncParsed;
+  }
+
+  const allTabs = deduplicateParsedTabs(
+    fileSections.flatMap((sec) => sec.tabs)
+  );
+
+  return {
+    groupName: fileSections[0].groupName,
+    color: fileSections[0].color,
+    tabs: allTabs,
+    isGroupPayload: true,
+    isFolderPayload: true,
+    groups: fileSections,
+  };
 }
 
 export function inferDefaultGroupName(

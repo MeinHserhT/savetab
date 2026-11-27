@@ -34,7 +34,8 @@ import { Folder, LinkStatus, TabGroupColor } from '@/lib/types';
 import { getDescendantFolderIds } from '@/lib/kanban-rules';
 import {
   inferDefaultGroupName,
-  parseTabGroupFromDataTransfer,
+  ParsedTabGroupDrop,
+  parseTabGroupFromDataTransferAsync,
   pickNextTabGroupColor,
 } from '@/lib/tab-group-drop';
 
@@ -73,7 +74,7 @@ interface SidebarFolderRowProps {
   onNativeDrop: (e: React.DragEvent<HTMLElement>, folderId: string) => void;
 }
 
-function SidebarFolderRow({
+const SidebarFolderRow = React.memo(function SidebarFolderRow({
   folder,
   style,
   count,
@@ -276,22 +277,20 @@ function SidebarFolderRow({
       </div>
     </div>
   );
-}
+});
 
 export function Sidebar() {
-  const {
-    links,
-    folders,
-    activeFolderId,
-    setActiveFolderId,
-    createFolder,
-    createFolderWithLinks,
-    updateFolder,
-    reorderFolders,
-    deleteFolder,
-    addLink,
-    reorderLink,
-  } = useLinkStore();
+  const links = useLinkStore((s) => s.links);
+  const folders = useLinkStore((s) => s.folders);
+  const activeFolderId = useLinkStore((s) => s.activeFolderId);
+  const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
+  const createFolder = useLinkStore((s) => s.createFolder);
+  const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
+  const updateFolder = useLinkStore((s) => s.updateFolder);
+  const reorderFolders = useLinkStore((s) => s.reorderFolders);
+  const deleteFolder = useLinkStore((s) => s.deleteFolder);
+  const addLink = useLinkStore((s) => s.addLink);
+  const reorderLink = useLinkStore((s) => s.reorderLink);
 
   const { mode } = useThemeStore();
   const { t } = useLanguageStore();
@@ -393,6 +392,55 @@ export function Sidebar() {
     await updateFolder(folderId, { name: trimmed });
   };
 
+  const createGroupsFromParsedDrop = async (parsed: ParsedTabGroupDrop) => {
+    const sections =
+      parsed.groups && parsed.groups.length > 1
+        ? parsed.groups.filter((g) => g.tabs.length > 0)
+        : [];
+
+    if (sections.length > 1) {
+      for (let i = 0; i < sections.length; i++) {
+        const section = sections[i];
+        const sectionDrop: ParsedTabGroupDrop = {
+          groupName: section.groupName,
+          color: section.color,
+          tabs: section.tabs,
+          isGroupPayload: true,
+          isFolderPayload: true,
+        };
+        const groupName = inferDefaultGroupName(
+          sectionDrop,
+          `${t.board.defaultNewGroupName} ${i + 1}`
+        );
+        const color =
+          section.color ??
+          pickNextTabGroupColor(useLinkStore.getState().folders.length);
+        await createFolderWithLinks({
+          name: groupName,
+          color,
+          tabs: section.tabs,
+          focusInlineRename: i === sections.length - 1,
+        });
+      }
+      return;
+    }
+
+    if (parsed.tabs.length === 0) return;
+    const groupName = inferDefaultGroupName(
+      parsed,
+      t.board.defaultNewGroupName
+    );
+    const color =
+      parsed.color ??
+      pickNextTabGroupColor(useLinkStore.getState().folders.length);
+    await createFolderWithLinks({
+      name: groupName,
+      color,
+      tabs: parsed.tabs,
+      focusInlineRename: true,
+    });
+  };
+
   const handleDropOnSidebarGroup = async (
     e: React.DragEvent<HTMLElement>,
     targetFolderId: string
@@ -428,8 +476,16 @@ export function Sidebar() {
       return;
     }
 
-    const parsed = parseTabGroupFromDataTransfer(e.dataTransfer);
+    const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
     if (parsed.tabs.length > 0) {
+      if (
+        parsed.isFolderPayload ||
+        parsed.isGroupPayload ||
+        (parsed.groups && parsed.groups.length > 1)
+      ) {
+        await createGroupsFromParsedDrop(parsed);
+        return;
+      }
       for (const tab of parsed.tabs) {
         await addLink({
           url: tab.url,
@@ -472,19 +528,9 @@ export function Sidebar() {
       return;
     }
 
-    const parsed = parseTabGroupFromDataTransfer(e.dataTransfer);
+    const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
     if (parsed.tabs.length > 0) {
-      const groupName = inferDefaultGroupName(
-        parsed,
-        t.board.defaultNewGroupName
-      );
-      const color = parsed.color ?? pickNextTabGroupColor(folders.length);
-      await createFolderWithLinks({
-        name: groupName,
-        color,
-        tabs: parsed.tabs,
-        focusInlineRename: true,
-      });
+      await createGroupsFromParsedDrop(parsed);
     }
   };
 

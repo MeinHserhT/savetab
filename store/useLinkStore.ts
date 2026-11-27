@@ -78,6 +78,60 @@ const manuallyMovedLinkIds = new Set<string>();
 const inFlightAddByUrlKey = new Map<string, Promise<LinkItem | null>>();
 
 const VIDEO_META_STORAGE_KEY = 'tabflow_video_meta_v1';
+const WORKSPACE_SNAPSHOT_STORAGE_KEY = 'tabflow_workspace_snapshot_v1';
+
+interface WorkspaceSnapshotEntry {
+  userScope: string;
+  folders: Folder[];
+  links: LinkItem[];
+  updatedAt: number;
+}
+
+function readWorkspaceSnapshot(
+  userScope: string
+): WorkspaceSnapshotEntry | null {
+  if (typeof window === 'undefined' || !userScope) return null;
+  try {
+    const raw = window.localStorage.getItem(
+      `${WORKSPACE_SNAPSHOT_STORAGE_KEY}:${userScope}`
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorkspaceSnapshotEntry;
+    if (
+      parsed &&
+      parsed.userScope === userScope &&
+      Array.isArray(parsed.folders) &&
+      Array.isArray(parsed.links)
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeWorkspaceSnapshot(
+  userScope: string,
+  folders: Folder[],
+  links: LinkItem[]
+): void {
+  if (typeof window === 'undefined' || !userScope) return;
+  try {
+    const payload: WorkspaceSnapshotEntry = {
+      userScope,
+      folders,
+      links,
+      updatedAt: Date.now(),
+    };
+    window.localStorage.setItem(
+      `${WORKSPACE_SNAPSHOT_STORAGE_KEY}:${userScope}`,
+      JSON.stringify(payload)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface CachedVideoMeta {
   video_duration?: string;
@@ -389,7 +443,27 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
   fetchInitialData: async () => {
     const uid = getOrCreateClientUserId();
-    set({ isLoading: true, errorMessage: null, userId: uid });
+    const cachedSnapshot = readWorkspaceSnapshot(uid);
+    if (
+      cachedSnapshot &&
+      (cachedSnapshot.folders.length > 0 || cachedSnapshot.links.length > 0) &&
+      get().folders.length === 0 &&
+      get().links.length === 0
+    ) {
+      set({
+        userId: uid,
+        folders: cachedSnapshot.folders,
+        links: cachedSnapshot.links,
+        isLoading: false,
+        errorMessage: null,
+      });
+    } else {
+      set({
+        isLoading: get().folders.length === 0 && get().links.length === 0,
+        errorMessage: null,
+        userId: uid,
+      });
+    }
     try {
       const response = await fetch('/api/links', {
         cache: 'no-store',
@@ -411,12 +485,27 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         manuallyMovedLinkIds
       );
 
-      set({
-        userId: data.user?.id ?? uid,
-        links: consolidated.links,
-        folders: loadedFolders,
-        isLoading: false,
-      });
+      const resolvedUid = data.user?.id ?? uid;
+      const shouldKeepHydratedCloudCache =
+        Boolean(get().authUser) &&
+        canSyncWithFirestore(get().authUser) &&
+        loadedFolders.length === 0 &&
+        consolidated.links.length === 0 &&
+        (get().folders.length > 0 || get().links.length > 0);
+
+      if (!shouldKeepHydratedCloudCache) {
+        set({
+          userId: resolvedUid,
+          links: consolidated.links,
+          folders: loadedFolders,
+          isLoading: false,
+        });
+      } else {
+        set({
+          userId: resolvedUid,
+          isLoading: false,
+        });
+      }
 
       if (
         consolidated.movedLinks.length > 0 ||
@@ -429,7 +518,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       set({
         isLoading: false,
         errorMessage:
-          error instanceof Error ? error.message : 'Unable to fetch links.',
+          get().folders.length > 0 || get().links.length > 0
+            ? null
+            : error instanceof Error
+            ? error.message
+            : 'Unable to fetch links.',
       });
     }
   },
@@ -458,11 +551,18 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     }
 
     const mappedSessionUid = setAuthenticatedClientUserId(user.uid);
+    const cachedUserSnapshot = readWorkspaceSnapshot(mappedSessionUid);
     set({
       authUser: user,
       userId: mappedSessionUid,
       isAuthReady: true,
-      isLoading: true,
+      ...(cachedUserSnapshot
+        ? {
+            folders: cachedUserSnapshot.folders,
+            links: cachedUserSnapshot.links,
+            isLoading: false,
+          }
+        : { isLoading: true }),
       errorMessage: null,
     });
 
@@ -1510,3 +1610,23 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     }
   },
 }));
+
+if (typeof window !== 'undefined') {
+  let prevFoldersRef: Folder[] = [];
+  let prevLinksRef: LinkItem[] = [];
+  useLinkStore.subscribe((state) => {
+    if (state.isLoading) return;
+    if (
+      state.folders === prevFoldersRef &&
+      state.links === prevLinksRef
+    ) {
+      return;
+    }
+    prevFoldersRef = state.folders;
+    prevLinksRef = state.links;
+    const scope = state.userId || getOrCreateClientUserId();
+    if (scope) {
+      writeWorkspaceSnapshot(scope, state.folders, state.links);
+    }
+  });
+}

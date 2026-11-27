@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { FolderPlus } from 'lucide-react';
@@ -29,7 +29,8 @@ const ChromeTabGroupModal = dynamic(
 );
 
 export default function HomePage() {
-  const { setActiveFolderId, fetchInitialData } = useLinkStore();
+  const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
+  const fetchInitialData = useLinkStore((s) => s.fetchInitialData);
   const { t } = useLanguageStore();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isImportGroupModalOpen, setIsImportGroupModalOpen] = useState(false);
@@ -44,14 +45,21 @@ export default function HomePage() {
     fetchInitialData();
   }, [fetchInitialData]);
 
-  const handleOpenAddModal = (
-    defaultStatus: LinkStatus = LinkStatus.UNREAD,
-    defaultFolderId?: string
-  ) => {
-    setModalDefaultStatus(defaultStatus);
-    setModalDefaultFolderId(defaultFolderId ?? null);
-    setIsAddModalOpen(true);
-  };
+  const handleOpenAddModal = useCallback(
+    (
+      defaultStatus: LinkStatus = LinkStatus.UNREAD,
+      defaultFolderId?: string
+    ) => {
+      setModalDefaultStatus(defaultStatus);
+      setModalDefaultFolderId(defaultFolderId ?? null);
+      setIsAddModalOpen(true);
+    },
+    []
+  );
+
+  const handleOpenImportModal = useCallback(() => {
+    setIsImportGroupModalOpen(true);
+  }, []);
 
   return (
     <div
@@ -107,7 +115,7 @@ export default function HomePage() {
           <Sidebar />
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
-            onOpenImportModal={() => setIsImportGroupModalOpen(true)}
+            onOpenImportModal={handleOpenImportModal}
           />
         </main>
       </WorkspaceDndProvider>

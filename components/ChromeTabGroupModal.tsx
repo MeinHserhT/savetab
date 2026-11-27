@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ClipboardPaste,
   FolderPlus,
   Layers,
   Sparkles,
+  Upload,
   X,
 } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
@@ -19,7 +20,8 @@ import {
 } from '@/lib/kanban-rules';
 import {
   inferDefaultGroupName,
-  parseTabGroupFromDataTransfer,
+  ParsedTabGroupDrop,
+  parseTabGroupFromDataTransferAsync,
   parseTabGroupFromTextOrHtml,
   pickNextTabGroupColor,
 } from '@/lib/tab-group-drop';
@@ -34,8 +36,10 @@ export function ChromeTabGroupModal({
   isOpen,
   onClose,
 }: ChromeTabGroupModalProps) {
-  const { links, folders, isImportingGroup, createFolderWithLinks } =
-    useLinkStore();
+  const links = useLinkStore((s) => s.links);
+  const folders = useLinkStore((s) => s.folders);
+  const isImportingGroup = useLinkStore((s) => s.isImportingGroup);
+  const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
   const { mode } = useThemeStore();
   const { t } = useLanguageStore();
   const groupStyles = getTabGroupStyles(mode);
@@ -46,6 +50,7 @@ export function ChromeTabGroupModal({
   const [rawHtml, setRawHtml] = useState<string | undefined>(undefined);
   const [isDragOver, setIsDragOver] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -67,6 +72,14 @@ export function ChromeTabGroupModal({
   const parsedPayload = useMemo(
     () => parseTabGroupFromTextOrHtml(rawInput, rawHtml),
     [rawInput, rawHtml]
+  );
+
+  const detectedFolderSections = useMemo(
+    () =>
+      parsedPayload.groups
+        ? parsedPayload.groups.filter((g) => g.tabs.length > 0)
+        : [],
+    [parsedPayload.groups]
   );
 
   const duplicateSummary = useMemo(() => {
@@ -112,6 +125,60 @@ export function ChromeTabGroupModal({
 
   if (!isOpen) return null;
 
+  const createGroupsFromPayload = async (
+    payload: ParsedTabGroupDrop,
+    customGroupNameTrimmed: string
+  ): Promise<boolean> => {
+    const sections =
+      !customGroupNameTrimmed && payload.groups && payload.groups.length > 1
+        ? payload.groups.filter((g) => g.tabs.length > 0)
+        : [];
+
+    if (sections.length > 1) {
+      let anyCreated = false;
+      for (let i = 0; i < sections.length; i++) {
+        const sec = sections[i];
+        const secDrop: ParsedTabGroupDrop = {
+          groupName: sec.groupName,
+          color: sec.color,
+          tabs: sec.tabs,
+          isGroupPayload: true,
+          isFolderPayload: true,
+        };
+        const resolvedName = inferDefaultGroupName(
+          secDrop,
+          `${t.board.defaultNewGroupName} ${i + 1}`
+        );
+        const resolvedColor =
+          sec.color ??
+          pickNextTabGroupColor(useLinkStore.getState().folders.length);
+        const created = await createFolderWithLinks({
+          name: resolvedName,
+          color: resolvedColor,
+          tabs: sec.tabs,
+          focusInlineRename: i === sections.length - 1,
+        });
+        if (created) {
+          anyCreated = true;
+        }
+      }
+      return anyCreated;
+    }
+
+    const effectiveName =
+      customGroupNameTrimmed.slice(0, 100) ||
+      inferDefaultGroupName(payload, t.board.defaultNewGroupName);
+    const effectiveColor = payload.color ?? selectedColor;
+
+    const created = await createFolderWithLinks({
+      name: effectiveName,
+      color: effectiveColor,
+      tabs: payload.tabs,
+      focusInlineRename: !customGroupNameTrimmed,
+    });
+    return Boolean(created);
+  };
+
   const handlePasteFromClipboard = async () => {
     setLocalError(null);
     try {
@@ -126,31 +193,44 @@ export function ChromeTabGroupModal({
     }
   };
 
+  const handleFileInputChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    setLocalError(null);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      if (!text || !text.trim()) {
+        setLocalError(t.chromeImport.errNoValidUrls);
+        return;
+      }
+      const isHtml =
+        /\.html?$/i.test(file.name) ||
+        file.type.includes('html') ||
+        /<a\b[^>]*href=/i.test(text);
+      setRawInput(text);
+      setRawHtml(isHtml ? text : undefined);
+    } catch {
+      setLocalError(t.chromeImport.errNoValidUrls);
+    }
+  };
+
   const handleDropInBox = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
     setLocalError(null);
 
-    const dropped = parseTabGroupFromDataTransfer(e.dataTransfer);
+    const dropped = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
     if (dropped.tabs.length === 0) {
       setLocalError(t.chromeImport.errNoValidUrls);
       return;
     }
 
-    const effectiveName =
-      groupName.trim() ||
-      inferDefaultGroupName(dropped, t.board.defaultNewGroupName);
-    const effectiveColor = dropped.color ?? selectedColor;
-
-    const created = await createFolderWithLinks({
-      name: effectiveName,
-      color: effectiveColor,
-      tabs: dropped.tabs,
-      focusInlineRename: !groupName.trim(),
-    });
-
-    if (created) {
+    const ok = await createGroupsFromPayload(dropped, groupName.trim());
+    if (ok) {
       setGroupName('');
       setRawInput('');
       setRawHtml(undefined);
@@ -167,20 +247,8 @@ export function ChromeTabGroupModal({
       return;
     }
 
-    const userTypedCustomName = Boolean(groupName.trim());
-    const finalName = userTypedCustomName
-      ? groupName.trim().slice(0, 100)
-      : inferDefaultGroupName(parsedPayload, t.board.defaultNewGroupName);
-    const finalColor = parsedPayload.color ?? selectedColor;
-
-    const created = await createFolderWithLinks({
-      name: finalName,
-      color: finalColor,
-      tabs: parsedPayload.tabs,
-      focusInlineRename: !userTypedCustomName,
-    });
-
-    if (created) {
+    const ok = await createGroupsFromPayload(parsedPayload, groupName.trim());
+    if (ok) {
       setGroupName('');
       setRawInput('');
       setRawHtml(undefined);
@@ -270,21 +338,39 @@ export function ChromeTabGroupModal({
 
             {/* Paste & Drop Area */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor="chrome-import-urls"
                   className="text-[11px] font-medium text-[var(--tf-text-secondary)]"
                 >
                   {t.chromeImport.pasteInputLabel}
                 </label>
-                <button
-                  type="button"
-                  onClick={handlePasteFromClipboard}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ClipboardPaste className="w-3 h-3" />
-                  <span>{t.chromeImport.pasteFromClipboardBtn}</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".html,.htm,.json,.txt,.md"
+                    onChange={handleFileInputChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    data-testid="upload-bookmarks-file-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{t.chromeImport.uploadBookmarkFileBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePasteFromClipboard}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ClipboardPaste className="w-3 h-3" />
+                    <span>{t.chromeImport.pasteFromClipboardBtn}</span>
+                  </button>
+                </div>
               </div>
 
               <div
@@ -310,6 +396,7 @@ export function ChromeTabGroupModal({
                   value={rawInput}
                   onChange={(e) => {
                     setRawInput(e.target.value);
+                    setRawHtml(undefined);
                     setLocalError(null);
                   }}
                   onPaste={(e) => {
@@ -330,7 +417,11 @@ export function ChromeTabGroupModal({
                     {t.chromeImport.detectedTabsCount(
                       parsedPayload.tabs.length
                     )}
-                    {parsedPayload.groupName
+                    {detectedFolderSections.length > 1
+                      ? ` · ${t.chromeImport.detectedFoldersCount(
+                          detectedFolderSections.length
+                        )}`
+                      : parsedPayload.groupName
                       ? ` · ${t.chromeImport.detectedGroupName(
                           parsedPayload.groupName
                         )}`

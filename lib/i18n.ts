@@ -60,6 +60,8 @@ export interface Translations {
     addLinkToGroupAria: (name: string) => string;
     addLinkToGroupTitle: (name: string) => string;
     dropToAdd: (name: string) => string;
+    previewLinkAria: (title: string) => string;
+    previewLinkTitle: string;
     deleteLinkAria: (title: string) => string;
     bottomNavAria: string;
     scrollLeftAria: string;
@@ -95,7 +97,9 @@ export interface Translations {
     pasteInputPlaceholder: string;
     pasteDropHint: string;
     pasteFromClipboardBtn: string;
+    uploadBookmarkFileBtn: string;
     detectedTabsCount: (count: number) => string;
+    detectedFoldersCount: (count: number) => string;
     detectedGroupName: (name: string) => string;
     createGroupSubmit: (count: number) => string;
     creatingBtn: string;
@@ -258,6 +262,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       addLinkToGroupAria: (name) => `Thêm liên kết vào nhóm ${name}`,
       addLinkToGroupTitle: (name) => `Thêm liên kết vào ${name}`,
       dropToAdd: (name) => `Thả tab hoặc URL để thêm vào ${name}`,
+      previewLinkAria: (title) => `Xem trước ${title}`,
+      previewLinkTitle: 'Bật/tắt khung xem trước nhanh',
       deleteLinkAria: (title) => `Xoá ${title}`,
       bottomNavAria: 'Thanh chọn nhanh nhóm tab',
       scrollLeftAria: 'Cuộn bảng sang trái',
@@ -322,9 +328,12 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Dán danh sách URL hoặc dữ liệu thư mục Bookmark',
       pasteInputPlaceholder:
         'https://github.com/...\nhttps://figma.com/...\n(Hoặc kéo thả nhiều tab / thư mục Bookmark vào ô này)',
-      pasteDropHint: 'Bạn có thể kéo thả trực tiếp các tab hoặc thư mục Bookmark vào ô trên.',
+      pasteDropHint:
+        'Bạn có thể kéo thả trực tiếp các tab, thư mục Bookmark từ Thanh dấu trang hoặc file bookmarks.html vào ô trên.',
       pasteFromClipboardBtn: 'Dán từ Clipboard',
+      uploadBookmarkFileBtn: 'Chọn file bookmarks.html',
       detectedTabsCount: (count) => `Phát hiện ${count} tab hợp lệ`,
+      detectedFoldersCount: (count) => `${count} thư mục Bookmark`,
       detectedGroupName: (name) => `Tên nhóm nhận diện: ${name}`,
       createGroupSubmit: (count) =>
         count > 0 ? `Tạo Tab Group mới (${count} tab)` : 'Tạo Tab Group mới',
@@ -499,6 +508,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       addLinkToGroupAria: (name) => `Add link to ${name}`,
       addLinkToGroupTitle: (name) => `Add link to ${name}`,
       dropToAdd: (name) => `Drop tab or URL to add to ${name}`,
+      previewLinkAria: (title) => `Preview ${title}`,
+      previewLinkTitle: 'Toggle quick preview card',
       deleteLinkAria: (title) => `Delete ${title}`,
       bottomNavAria: 'Bottom tab group selection',
       scrollLeftAria: 'Scroll board left',
@@ -564,9 +575,11 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       pasteInputPlaceholder:
         'https://github.com/...\nhttps://figma.com/...\n(Or drag & drop multiple tabs / Bookmark folders into this box)',
       pasteDropHint:
-        'You can drag & drop tabs or Bookmark folders directly into the box above.',
+        'You can drag & drop tabs, Bookmark Bar folders, or a bookmarks.html file directly into the box above.',
       pasteFromClipboardBtn: 'Paste from Clipboard',
+      uploadBookmarkFileBtn: 'Upload bookmarks.html',
       detectedTabsCount: (count) => `Detected ${count} valid tab(s)`,
+      detectedFoldersCount: (count) => `${count} Bookmark folders`,
       detectedGroupName: (name) => `Detected group name: ${name}`,
       createGroupSubmit: (count) =>
         count > 0 ? `Create New Tab Group (${count} tabs)` : 'Create New Tab Group',
