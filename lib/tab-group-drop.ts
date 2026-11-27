@@ -258,7 +258,6 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
   try {
     const parsed = JSON.parse(trimmed);
     if (Array.isArray(parsed)) {
-      // Check if array of group objects [{ groupName, tabs: [...] }, ...]
       const groupSections: ParsedTabGroupSection[] = [];
       for (const item of parsed) {
         if (item && typeof item === 'object') {
@@ -286,7 +285,6 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
         };
       }
 
-      // Otherwise treat as array of URL strings or { url, title } tab objects
       const tabs: ParsedTabItem[] = [];
       for (const item of parsed) {
         const candidateUrl =
@@ -320,7 +318,6 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
     if (parsed && typeof parsed === 'object') {
       const obj = parsed as Record<string, unknown>;
 
-      // Support { groups: [...] } multi-group payload
       if (Array.isArray(obj.groups)) {
         const groupSections: ParsedTabGroupSection[] = [];
         for (const g of obj.groups) {
@@ -348,7 +345,6 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
         }
       }
 
-      // Support Chrome native Bookmarks JSON tree ({ roots: { bookmark_bar: ... } } or { children: [...] })
       if (obj.roots && typeof obj.roots === 'object') {
         const treeSections: ParsedTabGroupSection[] = [];
         for (const rootVal of Object.values(
@@ -413,7 +409,6 @@ function parseHtmlBookmarkOrAnchors(html: string): {
   isBookmarkStructure: boolean;
   groups: ParsedTabGroupSection[];
 } {
-  // Check for custom data-tabflow-group attributes on container or anchor
   const groupAttrMatch = html.match(/data-tabflow-group-name=["']([^"']+)["']/i);
   const colorAttrMatch = html.match(/data-tabflow-group-color=["']([^"']+)["']/i);
 
@@ -619,6 +614,24 @@ function parseHtmlBookmarkOrAnchors(html: string): {
   };
 }
 
+function parseMozUrlPayload(mozUrlRaw: string): ParsedTabItem[] {
+  if (!mozUrlRaw || !mozUrlRaw.trim()) return [];
+  const lines = mozUrlRaw.split(/\r?\n/);
+  const items: ParsedTabItem[] = [];
+  for (let i = 0; i < lines.length; i += 2) {
+    const rawUrl = (lines[i] ?? '').trim();
+    const rawTitle = (lines[i + 1] ?? '').trim();
+    const validUrl = normalizeCandidateUrl(rawUrl);
+    if (validUrl) {
+      items.push({
+        url: validUrl,
+        title: rawTitle && rawTitle !== validUrl ? rawTitle : undefined,
+      });
+    }
+  }
+  return deduplicateParsedTabs(items);
+}
+
 function extractUrlsFromText(text: string): ParsedTabItem[] {
   const tabs: ParsedTabItem[] = [];
 
@@ -627,7 +640,17 @@ function extractUrlsFromText(text: string): ParsedTabItem[] {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
 
-    // Support Markdown format: [Title](https://example.com) or "Title - https://example.com"
+    // Support Windows .url shortcut line: URL=https://...
+    const iniUrlMatch = line.match(/^URL\s*=\s*(https?:\/\/\S+)/i);
+    if (iniUrlMatch) {
+      const validUrl = normalizeCandidateUrl(iniUrlMatch[1]);
+      if (validUrl) {
+        tabs.push({ url: validUrl });
+        continue;
+      }
+    }
+
+    // Support Markdown format: [Title](https://example.com)
     const mdMatch = line.match(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i);
     if (mdMatch) {
       const validUrl = normalizeCandidateUrl(mdMatch[2]);
@@ -648,7 +671,6 @@ function extractUrlsFromText(text: string): ParsedTabItem[] {
         if (!validUrl || seenOnLine.has(validUrl)) continue;
         seenOnLine.add(validUrl);
 
-        // If line had text before the URL (e.g. "YouTube - https://youtube.com/..."), use as title
         const titleCandidate = line
           .replace(rawUrl, '')
           .replace(/^[\s\-–—:|•*]+|[\s\-–—:|•*]+$/g, '')
@@ -660,7 +682,8 @@ function extractUrlsFromText(text: string): ParsedTabItem[] {
             titleCandidate &&
             titleCandidate.length >= 2 &&
             titleCandidate.length <= 160 &&
-            !titleCandidate.startsWith('http')
+            !titleCandidate.startsWith('http') &&
+            !/^<\/?[a-z]/i.test(titleCandidate)
               ? titleCandidate
               : undefined,
         });
@@ -668,7 +691,7 @@ function extractUrlsFromText(text: string): ParsedTabItem[] {
       continue;
     }
 
-    // Support scheme-less single domain/URL lines (e.g. "youtube.com/watch?v=..." or "github.com/facebook/react")
+    // Support scheme-less single domain/URL lines
     const schemeLessUrl = normalizeCandidateUrl(line);
     if (schemeLessUrl) {
       tabs.push({
@@ -685,7 +708,8 @@ export function parseTabGroupFromTextOrHtml(
   rawHtml?: string,
   customGroupJson?: string,
   uriList?: string,
-  directUrl?: string
+  directUrl?: string,
+  mozUrl?: string
 ): ParsedTabGroupDrop {
   // 1. Check dedicated custom MIME JSON payload
   if (customGroupJson) {
@@ -695,7 +719,7 @@ export function parseTabGroupFromTextOrHtml(
     }
   }
 
-  // 2. Check if rawText is JSON payload from extension or clipboard
+  // 2. Check if rawText is JSON payload from extension, Chrome Bookmarks JSON, or clipboard
   if (rawText) {
     const parsedJson = tryParseJsonGroupPayload(rawText);
     if (parsedJson && parsedJson.tabs.length > 0) {
@@ -706,13 +730,18 @@ export function parseTabGroupFromTextOrHtml(
   // 3. Check HTML payload (Chrome Bookmark folder drag, multi-anchor selection, or extension drag card)
   const htmlResult = rawHtml ? parseHtmlBookmarkOrAnchors(rawHtml) : null;
 
-  // 4. Extract URLs from uri-list and plain text (deduplicated across MIME types)
+  // 4. Extract URLs from moz-url, uri-list, and plain text (deduplicated across MIME types)
+  const mozTabs = mozUrl ? parseMozUrlPayload(mozUrl) : [];
   const textTabs = extractUrlsFromText(
     [uriList || '', rawText || '', directUrl || ''].filter(Boolean).join('\n')
   );
+  const combinedTextTabs = deduplicateParsedTabs([...mozTabs, ...textTabs]);
 
   if (htmlResult && htmlResult.tabs.length > 0) {
-    const merged = deduplicateParsedTabs([...htmlResult.tabs, ...textTabs]);
+    const merged = deduplicateParsedTabs([
+      ...htmlResult.tabs,
+      ...combinedTextTabs,
+    ]);
     const isFolder =
       htmlResult.isBookmarkStructure ||
       htmlResult.hasFolderHeading ||
@@ -760,12 +789,26 @@ export function parseTabGroupFromTextOrHtml(
     }
   }
 
-  const isMultiTabText = textTabs.length > 1;
+  // Check if rawText is a single plain-text folder name without URLs (e.g. when a browser passes only the folder title)
+  const trimmedPlain = (rawText || '').trim();
+  const nonUrlFolderName =
+    combinedTextTabs.length === 0 &&
+    trimmedPlain.length > 0 &&
+    trimmedPlain.length <= 100 &&
+    !/\r?\n/.test(trimmedPlain)
+      ? trimmedPlain
+      : htmlResult?.groupName;
+
+  const isMultiTabText = combinedTextTabs.length > 1;
   return {
-    tabs: textTabs,
+    groupName: nonUrlFolderName,
+    tabs: combinedTextTabs,
     isGroupPayload: isMultiTabText,
-    isFolderPayload: isMultiTabText,
-    groups: textTabs.length > 0 ? [{ tabs: textTabs }] : [],
+    isFolderPayload: isMultiTabText || Boolean(nonUrlFolderName),
+    groups:
+      combinedTextTabs.length > 0
+        ? [{ groupName: nonUrlFolderName, tabs: combinedTextTabs }]
+        : [],
   };
 }
 
@@ -777,77 +820,302 @@ export function parseTabGroupFromDataTransfer(
   const uriList = dataTransfer.getData('text/uri-list');
   const directUrl = dataTransfer.getData('URL');
   const rawText = dataTransfer.getData('text/plain');
+  const mozUrl = dataTransfer.getData('text/x-moz-url');
+
+  // Also check any additional custom string MIME types exposed by the browser
+  const extraTexts: string[] = [];
+  for (const mimeType of Array.from(dataTransfer.types ?? [])) {
+    if (
+      mimeType === 'application/x-tabflow-tabgroup' ||
+      mimeType === 'text/html' ||
+      mimeType === 'text/uri-list' ||
+      mimeType === 'URL' ||
+      mimeType === 'text/plain' ||
+      mimeType === 'text/x-moz-url' ||
+      mimeType === 'Files' ||
+      mimeType.startsWith('application/x-tabflow-')
+    ) {
+      continue;
+    }
+    try {
+      const val = dataTransfer.getData(mimeType);
+      if (val && val.trim()) {
+        extraTexts.push(val);
+      }
+    } catch {
+      // Ignore inaccessible MIME types
+    }
+  }
+
+  const combinedRawText = [rawText, ...extraTexts].filter(Boolean).join('\n');
 
   return parseTabGroupFromTextOrHtml(
-    rawText,
+    combinedRawText,
     rawHtml,
     customGroupJson,
     uriList,
-    directUrl
+    directUrl,
+    mozUrl
   );
+}
+
+function parseShortcutFileContent(
+  content: string,
+  fileName: string
+): ParsedTabItem | null {
+  const cleanTitle = fileName
+    .replace(/\.(url|webloc|desktop)$/i, '')
+    .trim();
+
+  // 1. Windows .url Internet Shortcut ([InternetShortcut] \n URL=https://...)
+  const iniMatch = content.match(/^URL\s*=\s*(https?:\/\/[^\r\n]+)/im);
+  if (iniMatch) {
+    const valid = normalizeCandidateUrl(iniMatch[1]);
+    if (valid) {
+      return {
+        url: valid,
+        title: cleanTitle || undefined,
+      };
+    }
+  }
+
+  // 2. macOS .webloc XML plist (<key>URL</key><string>https://...</string>)
+  const plistMatch = content.match(
+    /<key>\s*URL\s*<\/key>\s*<string>\s*(https?:\/\/[^<\s]+)\s*<\/string>/i
+  );
+  if (plistMatch) {
+    const valid = normalizeCandidateUrl(plistMatch[1]);
+    if (valid) {
+      return {
+        url: valid,
+        title: cleanTitle || undefined,
+      };
+    }
+  }
+
+  // 3. Fallback first http/https URL inside the shortcut file
+  const anyUrlMatch = content.match(/https?:\/\/[^\s<>"'\x00-\x1f]+/i);
+  if (anyUrlMatch) {
+    const valid = normalizeCandidateUrl(anyUrlMatch[0]);
+    if (valid) {
+      return {
+        url: valid,
+        title: cleanTitle || undefined,
+      };
+    }
+  }
+
+  return null;
+}
+
+async function processSingleDroppedFile(
+  file: File,
+  parentFolderName: string | undefined,
+  fileSections: ParsedTabGroupSection[],
+  directShortcutTabs: ParsedTabItem[]
+): Promise<void> {
+  try {
+    const isShortcutFile = /\.(url|webloc|desktop)$/i.test(file.name);
+    const isSupportedBookmarkFile =
+      isShortcutFile ||
+      /\.(html?|json|txt|md)$/i.test(file.name) ||
+      /^bookmarks$/i.test(file.name) ||
+      file.type.includes('html') ||
+      file.type.includes('json') ||
+      file.type.startsWith('text/') ||
+      (file.type === '' && file.size > 0 && file.size <= 15 * 1024 * 1024);
+
+    if (!isSupportedBookmarkFile) return;
+
+    const content = await file.text();
+    if (!content || !content.trim()) return;
+
+    if (isShortcutFile) {
+      const shortcutTab = parseShortcutFileContent(content, file.name);
+      if (shortcutTab) {
+        directShortcutTabs.push(shortcutTab);
+      }
+      return;
+    }
+
+    const isHtmlFile =
+      /\.html?$/i.test(file.name) ||
+      file.type.includes('html') ||
+      /<a\b[^>]*href=/i.test(content);
+
+    const parsedFile = parseTabGroupFromTextOrHtml(
+      content,
+      isHtmlFile ? content : undefined
+    );
+
+    if (parsedFile.tabs.length === 0) return;
+
+    const cleanFileName = file.name
+      .replace(/\.(html?|json|txt|md)$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    const fallbackSectionName = parentFolderName || cleanFileName || undefined;
+
+    if (parsedFile.groups && parsedFile.groups.length > 0) {
+      for (const sec of parsedFile.groups) {
+        if (sec.tabs.length === 0) continue;
+        fileSections.push({
+          groupName:
+            sec.groupName ||
+            (parsedFile.groups.length === 1 ? fallbackSectionName : undefined),
+          color: sec.color,
+          tabs: sec.tabs,
+        });
+      }
+    } else {
+      fileSections.push({
+        groupName: parsedFile.groupName || fallbackSectionName,
+        color: parsedFile.color,
+        tabs: parsedFile.tabs,
+      });
+    }
+  } catch {
+    // Ignore unreadable or directory pseudo-file
+  }
+}
+
+async function readWebkitEntryRecursively(
+  entry: FileSystemEntry,
+  parentFolderName: string | undefined,
+  fileSections: ParsedTabGroupSection[]
+): Promise<void> {
+  if (entry.isFile) {
+    const fileEntry = entry as FileSystemFileEntry;
+    const file = await new Promise<File | null>((resolve) => {
+      fileEntry.file(
+        (f) => resolve(f),
+        () => resolve(null)
+      );
+    });
+    if (!file) return;
+    const directShortcuts: ParsedTabItem[] = [];
+    await processSingleDroppedFile(
+      file,
+      parentFolderName,
+      fileSections,
+      directShortcuts
+    );
+    if (directShortcuts.length > 0) {
+      fileSections.push({
+        groupName: parentFolderName,
+        tabs: deduplicateParsedTabs(directShortcuts),
+      });
+    }
+    return;
+  }
+
+  if (entry.isDirectory) {
+    const dirEntry = entry as FileSystemDirectoryEntry;
+    const reader = dirEntry.createReader();
+    const children: FileSystemEntry[] = [];
+
+    while (true) {
+      const batch = await new Promise<FileSystemEntry[]>((resolve) => {
+        reader.readEntries(
+          (entries) => resolve(entries || []),
+          () => resolve([])
+        );
+      });
+      if (batch.length === 0) break;
+      children.push(...batch);
+    }
+
+    const directShortcuts: ParsedTabItem[] = [];
+    const subDirs: FileSystemEntry[] = [];
+
+    for (const child of children) {
+      if (child.isDirectory) {
+        subDirs.push(child);
+      } else if (child.isFile) {
+        const fileEntry = child as FileSystemFileEntry;
+        const file = await new Promise<File | null>((resolve) => {
+          fileEntry.file(
+            (f) => resolve(f),
+            () => resolve(null)
+          );
+        });
+        if (file) {
+          await processSingleDroppedFile(
+            file,
+            dirEntry.name,
+            fileSections,
+            directShortcuts
+          );
+        }
+      }
+    }
+
+    if (directShortcuts.length > 0) {
+      fileSections.push({
+        groupName: dirEntry.name || parentFolderName,
+        tabs: deduplicateParsedTabs(directShortcuts),
+      });
+    }
+
+    for (const subDir of subDirs) {
+      await readWebkitEntryRecursively(subDir, dirEntry.name, fileSections);
+    }
+  }
 }
 
 export async function parseTabGroupFromDataTransferAsync(
   dataTransfer: DataTransfer
 ): Promise<ParsedTabGroupDrop> {
-  // Read synchronous DataTransfer payloads and File list immediately before awaiting
+  // CRITICAL: Read synchronous DataTransfer strings, FileSystemEntries, and Files BEFORE any await
   const syncParsed = parseTabGroupFromDataTransfer(dataTransfer);
-  const droppedFiles = Array.from(dataTransfer.files ?? []).filter(
-    (file) =>
-      /\.(html?|json|txt|md)$/i.test(file.name) ||
-      file.type.includes('html') ||
-      file.type.includes('json') ||
-      file.type.startsWith('text/')
-  );
 
-  if (droppedFiles.length === 0) {
+  const webkitEntries: FileSystemEntry[] = [];
+  if (dataTransfer.items) {
+    for (let i = 0; i < dataTransfer.items.length; i++) {
+      const item = dataTransfer.items[i];
+      if (
+        item &&
+        item.kind === 'file' &&
+        typeof item.webkitGetAsEntry === 'function'
+      ) {
+        try {
+          const entry = item.webkitGetAsEntry();
+          if (entry) {
+            webkitEntries.push(entry);
+          }
+        } catch {
+          // Ignore entry extraction errors
+        }
+      }
+    }
+  }
+
+  const rawFiles = Array.from(dataTransfer.files ?? []);
+
+  if (webkitEntries.length === 0 && rawFiles.length === 0) {
     return syncParsed;
   }
 
   const fileSections: ParsedTabGroupSection[] = [];
-  for (const file of droppedFiles) {
-    try {
-      const content = await file.text();
-      if (!content || !content.trim()) continue;
-      const isHtmlFile =
-        /\.html?$/i.test(file.name) ||
-        file.type.includes('html') ||
-        /<a\b[^>]*href=/i.test(content);
 
-      const parsedFile = parseTabGroupFromTextOrHtml(
-        content,
-        isHtmlFile ? content : undefined
+  if (webkitEntries.length > 0) {
+    for (const entry of webkitEntries) {
+      await readWebkitEntryRecursively(entry, undefined, fileSections);
+    }
+  } else {
+    const directShortcuts: ParsedTabItem[] = [];
+    for (const file of rawFiles) {
+      await processSingleDroppedFile(
+        file,
+        undefined,
+        fileSections,
+        directShortcuts
       );
-
-      if (parsedFile.tabs.length === 0) continue;
-
-      const cleanFileName = file.name
-        .replace(/\.(html?|json|txt|md)$/i, '')
-        .replace(/[_-]+/g, ' ')
-        .trim();
-
-      if (parsedFile.groups && parsedFile.groups.length > 0) {
-        for (const sec of parsedFile.groups) {
-          if (sec.tabs.length === 0) continue;
-          fileSections.push({
-            groupName:
-              sec.groupName ||
-              (parsedFile.groups.length === 1 && cleanFileName
-                ? cleanFileName
-                : undefined),
-            color: sec.color,
-            tabs: sec.tabs,
-          });
-        }
-      } else {
-        fileSections.push({
-          groupName: parsedFile.groupName || cleanFileName || undefined,
-          color: parsedFile.color,
-          tabs: parsedFile.tabs,
-        });
-      }
-    } catch {
-      // Ignore unreadable file and continue
+    }
+    if (directShortcuts.length > 0) {
+      fileSections.push({
+        tabs: deduplicateParsedTabs(directShortcuts),
+      });
     }
   }
 

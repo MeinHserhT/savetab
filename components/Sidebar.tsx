@@ -495,6 +495,30 @@ export function Sidebar() {
           status: LinkStatus.UNREAD,
         });
       }
+      return;
+    }
+
+    const nextColor = pickNextTabGroupColor(
+      useLinkStore.getState().folders.length
+    );
+    const created = await createFolder(
+      (parsed.groupName && parsed.groupName.trim()) ||
+        t.board.defaultNewGroupName,
+      null,
+      nextColor
+    );
+    if (created) {
+      useLinkStore.setState({
+        activeFolderId: null,
+        newlyCreatedGroupId: created.id,
+      });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('tabflow:bookmark-folder-empty-drop', {
+            detail: { folderId: created.id, folderName: created.name },
+          })
+        );
+      }
     }
   };
 
@@ -531,6 +555,30 @@ export function Sidebar() {
     const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
     if (parsed.tabs.length > 0) {
       await createGroupsFromParsedDrop(parsed);
+      return;
+    }
+
+    const nextColor = pickNextTabGroupColor(
+      useLinkStore.getState().folders.length
+    );
+    const created = await createFolder(
+      (parsed.groupName && parsed.groupName.trim()) ||
+        t.board.defaultNewGroupName,
+      null,
+      nextColor
+    );
+    if (created) {
+      useLinkStore.setState({
+        activeFolderId: null,
+        newlyCreatedGroupId: created.id,
+      });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('tabflow:bookmark-folder-empty-drop', {
+            detail: { folderId: created.id, folderName: created.name },
+          })
+        );
+      }
     }
   };
 

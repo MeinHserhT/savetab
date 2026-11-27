@@ -81,6 +81,13 @@ export interface Translations {
     dismissNoticeAria: string;
     viewGroupBtn: string;
     sameWebsiteGroupedNotice: (sourceLabel: string, groupName: string) => string;
+    bookmarkFolderDropAssistTitle: (groupName: string) => string;
+    bookmarkFolderDropAssistDesc: string;
+    bookmarkFolderDropPasteBtn: string;
+    bookmarkFolderDropUploadBtn: string;
+    boardDropZoneTitle: string;
+    boardDropZoneSubtitle: string;
+    boardDropZoneBadge: string;
     cardViewRich: string;
     cardViewCompact: string;
     readingEstimateLabel: (minutes: number) => string;
@@ -104,6 +111,7 @@ export interface Translations {
     createGroupSubmit: (count: number) => string;
     creatingBtn: string;
     errNoValidUrls: string;
+    errChromeFolderBlocked: string;
     duplicateBatchAlert: (count: number, groupName: string) => string;
     extBookmarkTipTitle: string;
     extBookmarkTipDesc: string;
@@ -286,6 +294,16 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       viewGroupBtn: 'Xem nhóm',
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
         `Cùng trang web/kênh "${sourceLabel}" — đã tự động gộp vào nhóm "${groupName}".`,
+      bookmarkFolderDropAssistTitle: (groupName) =>
+        `Đã tạo cột nhóm "${groupName}" — Cách lấy toàn bộ link từ thư mục Chrome:`,
+      bookmarkFolderDropAssistDesc:
+        'Do bảo mật của Google Chrome không gửi danh sách link khi kéo nguyên nút thư mục đóng từ Thanh dấu trang, bạn có thể: (1) Bấm mở thư mục trên Thanh dấu trang rồi kéo từng link vào cột vừa tạo; hoặc (2) Nhấn Ctrl+Shift+O (Quản lý dấu trang) → chọn thư mục → nhấn Ctrl+A, Ctrl+C rồi nhấn Ctrl+V vào đây; hoặc (3) Bấm "Chọn file bookmarks.html" để tự nhập và tách mọi thư mục.',
+      bookmarkFolderDropPasteBtn: 'Dán từ Clipboard (Ctrl+V)',
+      bookmarkFolderDropUploadBtn: 'Chọn file bookmarks.html',
+      boardDropZoneTitle: 'Thả thư mục Bookmark, file bookmarks.html hoặc Tab vào bảng',
+      boardDropZoneSubtitle:
+        'Tự động nhận diện thư mục cha/con, tách riêng từng cột Tab Group và loại bỏ liên kết trùng lặp',
+      boardDropZoneBadge: 'Hỗ trợ Thư mục · bookmarks.html · URL',
       cardViewRich: 'Thẻ Rich (OG)',
       cardViewCompact: 'Thu gọn',
       readingEstimateLabel: (minutes) => `${minutes} phút đọc`,
@@ -327,9 +345,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       pasteInputLabel:
         'Dán danh sách URL hoặc dữ liệu thư mục Bookmark',
       pasteInputPlaceholder:
-        'https://github.com/...\nhttps://figma.com/...\n(Hoặc kéo thả nhiều tab / thư mục Bookmark vào ô này)',
+        'https://github.com/...\nhttps://figma.com/...\n(Hoặc kéo thả file bookmarks.html / thư mục từ máy tính vào ô này)',
       pasteDropHint:
-        'Bạn có thể kéo thả trực tiếp các tab, thư mục Bookmark từ Thanh dấu trang hoặc file bookmarks.html vào ô trên.',
+        'Bạn có thể kéo thả trực tiếp các tab, thư mục chứa link trên máy hoặc file bookmarks.html vào ô trên.',
       pasteFromClipboardBtn: 'Dán từ Clipboard',
       uploadBookmarkFileBtn: 'Chọn file bookmarks.html',
       detectedTabsCount: (count) => `Phát hiện ${count} tab hợp lệ`,
@@ -340,11 +358,13 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       creatingBtn: 'Đang tạo nhóm...',
       errNoValidUrls:
         'Chưa tìm thấy URL hợp lệ (http:// hoặc https://). Vui lòng dán ít nhất 1 liên kết.',
+      errChromeFolderBlocked:
+        'Chrome không gửi danh sách link khi kéo nguyên nút thư mục đóng từ Thanh dấu trang. Để nhập toàn bộ link trong thư mục chỉ mất 2 giây: nhấn Ctrl+Shift+O → chọn thư mục → nhấn Ctrl+A, Ctrl+C rồi bấm "Dán từ Clipboard", hoặc xuất file bookmarks.html (nút ⋮ góc phải) rồi bấm "Chọn file bookmarks.html"!',
       duplicateBatchAlert: (count, groupName) =>
         `Phát hiện ${count} liên kết trùng lặp (đã có trong nhóm "${groupName}" hoặc trùng nhau). Khi tạo nhóm, hệ thống sẽ tự động xoá các bản trùng lặp.`,
-      extBookmarkTipTitle: 'Mẹo kéo thả nhanh từ Google Chrome:',
+      extBookmarkTipTitle: '2 cách nhập nhanh thư mục Bookmark từ Chrome:',
       extBookmarkTipDesc:
-        'Nhấp chuột phải vào Tab Group trên Chrome → lưu vào thư mục Dấu trang (hoặc nhấn Ctrl+Shift+D), sau đó kéo thư mục đó từ Thanh dấu trang (Ctrl+Shift+B) thả thẳng vào vùng "Thả để tạo Tab Group mới" trên bảng!',
+        'Cách 1 (2 giây): Mở Quản lý dấu trang (Ctrl+Shift+O) → chọn thư mục → nhấn Ctrl+A, Ctrl+C rồi nhấn Ctrl+V vào bảng. Cách 2 (Tự tách mọi thư mục): Trong Ctrl+Shift+O bấm nút ⋮ (góc trên bên phải) → "Xuất dấu trang" → kéo thả file bookmarks.html thẳng vào bảng!',
     },
     emptyLane: {
       noLinksIn: (name) => `Chưa có liên kết trong ${name}`,
@@ -532,6 +552,16 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       viewGroupBtn: 'View group',
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
         `Same website/channel "${sourceLabel}" detected — automatically grouped into "${groupName}".`,
+      bookmarkFolderDropAssistTitle: (groupName) =>
+        `Created group "${groupName}" — How to import all links from a Chrome Bookmark folder:`,
+      bookmarkFolderDropAssistDesc:
+        'Because Google Chrome security blocks web pages from reading inside a closed Bookmark Bar folder during drag-and-drop, you can: (1) Click the folder on your Bookmark Bar and drag individual links into this new column; or (2) Open Bookmark Manager (Ctrl+Shift+O) → select the folder → press Ctrl+A, Ctrl+C, then press Ctrl+V here; or (3) Click "Upload bookmarks.html" to auto-import all folders.',
+      bookmarkFolderDropPasteBtn: 'Paste from Clipboard (Ctrl+V)',
+      bookmarkFolderDropUploadBtn: 'Upload bookmarks.html',
+      boardDropZoneTitle: 'Drop Bookmark folder, bookmarks.html file, or Tabs onto the board',
+      boardDropZoneSubtitle:
+        'Automatically detects folders & subfolders, splits into dedicated Tab Group columns, and deduplicates links',
+      boardDropZoneBadge: 'Folders · bookmarks.html · URLs Supported',
       cardViewRich: 'Rich Cards',
       cardViewCompact: 'Compact',
       readingEstimateLabel: (minutes) => `${minutes}m read`,
@@ -573,9 +603,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       pasteInputLabel:
         'Paste URLs or Bookmark folder HTML',
       pasteInputPlaceholder:
-        'https://github.com/...\nhttps://figma.com/...\n(Or drag & drop multiple tabs / Bookmark folders into this box)',
+        'https://github.com/...\nhttps://figma.com/...\n(Or drag & drop a bookmarks.html file / computer folder into this box)',
       pasteDropHint:
-        'You can drag & drop tabs, Bookmark Bar folders, or a bookmarks.html file directly into the box above.',
+        'You can drag & drop tabs, local shortcut folders, or a bookmarks.html file directly into the box above.',
       pasteFromClipboardBtn: 'Paste from Clipboard',
       uploadBookmarkFileBtn: 'Upload bookmarks.html',
       detectedTabsCount: (count) => `Detected ${count} valid tab(s)`,
@@ -586,11 +616,13 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       creatingBtn: 'Creating group...',
       errNoValidUrls:
         'No valid URLs (http:// or https://) found. Please paste at least one link.',
+      errChromeFolderBlocked:
+        'Chrome does not send child URLs when dragging a closed folder icon directly from the Bookmark Bar. To import all links in 2 seconds: press Ctrl+Shift+O → select the folder → press Ctrl+A, Ctrl+C and click "Paste from Clipboard", or export bookmarks.html (top-right ⋮ menu) and click "Upload bookmarks.html"!',
       duplicateBatchAlert: (count, groupName) =>
         `Detected ${count} duplicate link(s) (already in group "${groupName}" or duplicated in list). Duplicates will be automatically removed.`,
-      extBookmarkTipTitle: 'Quick Drag & Drop Tip from Google Chrome:',
+      extBookmarkTipTitle: '2 Quick Ways to Import Chrome Bookmark Folders:',
       extBookmarkTipDesc:
-        'Bookmark your open tabs into a folder (Ctrl+Shift+D in Chrome), then drag that folder from the Chrome Bookmarks Bar (Ctrl+Shift+B) and drop it directly onto "Drop to create new Tab Group" on the board!',
+        'Method 1 (2 sec): Open Bookmark Manager (Ctrl+Shift+O) → click the folder → press Ctrl+A, Ctrl+C, then press Ctrl+V on the board. Method 2 (Auto-split all folders): In Ctrl+Shift+O click ⋮ (top-right) → "Export bookmarks" → drag & drop bookmarks.html directly onto the board!',
     },
     emptyLane: {
       noLinksIn: (name) => `No links in ${name}`,

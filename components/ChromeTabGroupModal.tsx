@@ -225,7 +225,10 @@ export function ChromeTabGroupModal({
 
     const dropped = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
     if (dropped.tabs.length === 0) {
-      setLocalError(t.chromeImport.errNoValidUrls);
+      if (dropped.groupName && !groupName.trim()) {
+        setGroupName(dropped.groupName);
+      }
+      setLocalError(t.chromeImport.errChromeFolderBlocked);
       return;
     }
 

@@ -2,10 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Clock,
   ExternalLink,
   Eye,
@@ -16,6 +18,7 @@ import {
   MoreVertical,
   Play,
   Plus,
+  Upload,
   X,
 } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
@@ -1479,7 +1482,23 @@ export function KanbanBoard({
   const [focusedGroupId, setFocusedGroupId] = useState<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState('');
+  const [bookmarkDropAssist, setBookmarkDropAssist] = useState<{
+    folderId: string;
+    folderName: string;
+  } | null>(null);
+  const [isExternalBoardDragOver, setIsExternalBoardDragOver] = useState(false);
   const boardScrollRef = useRef<HTMLDivElement | null>(null);
+  const boardBookmarkFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const clearExternalDrag = () => setIsExternalBoardDragOver(false);
+    window.addEventListener('dragend', clearExternalDrag);
+    window.addEventListener('drop', clearExternalDrag);
+    return () => {
+      window.removeEventListener('dragend', clearExternalDrag);
+      window.removeEventListener('drop', clearExternalDrag);
+    };
+  }, []);
 
   useEffect(() => {
     setFocusedGroupId(activeFolderId);
@@ -1592,6 +1611,7 @@ export function KanbanBoard({
 
   const handleCreateGroupFromParsedPayload = useCallback(
     async (parsed: ParsedTabGroupDrop) => {
+      setBookmarkDropAssist(null);
       const sections =
         parsed.groups && parsed.groups.length > 1
           ? parsed.groups.filter((g) => g.tabs.length > 0)
@@ -1641,6 +1661,205 @@ export function KanbanBoard({
     [createFolderWithLinks, t.board.defaultNewGroupName]
   );
 
+  const handleEmptyBookmarkFolderDrop = useCallback(
+    async (
+      suggestedName?: string,
+      targetExistingFolderId?: string | null
+    ) => {
+      const state = useLinkStore.getState();
+      const desiredName =
+        (suggestedName && suggestedName.trim()) || t.board.defaultNewGroupName;
+
+      // Reuse an existing empty folder if dropped directly on an empty column or if the previous assist folder is still empty
+      const candidateEmptyFolderId =
+        targetExistingFolderId && targetExistingFolderId !== '__ungrouped__'
+          ? targetExistingFolderId
+          : bookmarkDropAssist?.folderId ?? null;
+
+      if (candidateEmptyFolderId) {
+        const existingFolder = state.folders.find(
+          (f) => f.id === candidateEmptyFolderId
+        );
+        const hasLinksInCandidate = state.links.some(
+          (l) => l.folder_id === candidateEmptyFolderId
+        );
+        if (existingFolder && !hasLinksInCandidate) {
+          useLinkStore.setState({
+            activeFolderId: null,
+            newlyCreatedGroupId: existingFolder.id,
+          });
+          setBookmarkDropAssist({
+            folderId: existingFolder.id,
+            folderName: existingFolder.name,
+          });
+          return;
+        }
+      }
+
+      const nextColor = pickNextTabGroupColor(state.folders.length);
+      const created = await createFolder(desiredName, null, nextColor);
+      if (created) {
+        useLinkStore.setState({
+          activeFolderId: null,
+          newlyCreatedGroupId: created.id,
+        });
+        setBookmarkDropAssist({
+          folderId: created.id,
+          folderName: created.name,
+        });
+      }
+    },
+    [bookmarkDropAssist?.folderId, createFolder, t.board.defaultNewGroupName]
+  );
+
+  useEffect(() => {
+    const handleSidebarEmptyBookmarkDrop = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ folderId: string; folderName: string }>
+      ).detail;
+      if (detail?.folderId) {
+        setBookmarkDropAssist({
+          folderId: detail.folderId,
+          folderName: detail.folderName,
+        });
+      }
+    };
+    window.addEventListener(
+      'tabflow:bookmark-folder-empty-drop',
+      handleSidebarEmptyBookmarkDrop
+    );
+    return () =>
+      window.removeEventListener(
+        'tabflow:bookmark-folder-empty-drop',
+        handleSidebarEmptyBookmarkDrop
+      );
+  }, []);
+
+  const populateOrCreateFromParsedPayload = useCallback(
+    async (parsed: ParsedTabGroupDrop) => {
+      if (parsed.tabs.length === 0) return false;
+      const state = useLinkStore.getState();
+
+      const candidateEmptyFolderId =
+        bookmarkDropAssist?.folderId ??
+        focusedGroupId ??
+        state.activeFolderId ??
+        null;
+      const candidateEmptyFolder =
+        candidateEmptyFolderId && candidateEmptyFolderId !== '__ungrouped__'
+          ? state.folders.find((f) => f.id === candidateEmptyFolderId) ?? null
+          : null;
+      const isCandidateEmpty =
+        Boolean(candidateEmptyFolder) &&
+        !state.links.some((l) => l.folder_id === candidateEmptyFolder?.id);
+
+      const sections =
+        parsed.groups && parsed.groups.length > 1
+          ? parsed.groups.filter((g) => g.tabs.length > 0)
+          : [];
+
+      if (sections.length > 1) {
+        setBookmarkDropAssist(null);
+        for (let i = 0; i < sections.length; i++) {
+          const sec = sections[i];
+          const secDrop: ParsedTabGroupDrop = {
+            groupName: sec.groupName,
+            color: sec.color,
+            tabs: sec.tabs,
+            isGroupPayload: true,
+            isFolderPayload: true,
+          };
+          const resolvedName = inferDefaultGroupName(
+            secDrop,
+            `${t.board.defaultNewGroupName} ${i + 1}`
+          );
+          if (i === 0 && isCandidateEmpty && candidateEmptyFolder) {
+            if (resolvedName !== candidateEmptyFolder.name) {
+              await updateFolder(candidateEmptyFolder.id, {
+                name: resolvedName,
+              });
+            }
+            for (const tab of sec.tabs) {
+              await addLink({
+                url: tab.url,
+                title: tab.title,
+                folder_id: candidateEmptyFolder.id,
+                tags: ['saved-tab'],
+                status: LinkStatus.UNREAD,
+              });
+            }
+          } else {
+            const color =
+              sec.color ??
+              pickNextTabGroupColor(useLinkStore.getState().folders.length);
+            await createFolderWithLinks({
+              name: resolvedName,
+              color,
+              tabs: sec.tabs,
+              focusInlineRename: i === sections.length - 1,
+            });
+          }
+        }
+        return true;
+      }
+
+      if (isCandidateEmpty && candidateEmptyFolder) {
+        setBookmarkDropAssist(null);
+        if (
+          parsed.groupName &&
+          parsed.groupName.trim() &&
+          candidateEmptyFolder.name === t.board.defaultNewGroupName
+        ) {
+          await updateFolder(candidateEmptyFolder.id, {
+            name: parsed.groupName.trim().slice(0, 100),
+          });
+        }
+        for (const tab of parsed.tabs) {
+          await addLink({
+            url: tab.url,
+            title: tab.title,
+            folder_id: candidateEmptyFolder.id,
+            tags: ['saved-tab'],
+            status: LinkStatus.UNREAD,
+          });
+        }
+        return true;
+      }
+
+      if (
+        parsed.isGroupPayload ||
+        parsed.tabs.length > 1 ||
+        state.folders.length === 0
+      ) {
+        await handleCreateGroupFromParsedPayload(parsed);
+        return true;
+      }
+
+      const targetFolderId =
+        state.activeFolderId ??
+        focusedGroupId ??
+        state.folders[0]?.id ??
+        null;
+      await addLink({
+        url: parsed.tabs[0].url,
+        title: parsed.tabs[0].title,
+        folder_id: targetFolderId,
+        tags: ['saved-tab'],
+        status: LinkStatus.UNREAD,
+      });
+      return true;
+    },
+    [
+      bookmarkDropAssist?.folderId,
+      focusedGroupId,
+      t.board.defaultNewGroupName,
+      updateFolder,
+      addLink,
+      createFolderWithLinks,
+      handleCreateGroupFromParsedPayload,
+    ]
+  );
+
   // Listen for global Ctrl+V / Cmd+V paste on the board (when not typing in an input/textarea)
   useEffect(() => {
     const handleGlobalPaste = (event: ClipboardEvent) => {
@@ -1666,35 +1885,13 @@ export function KanbanBoard({
 
       if (parsed.tabs.length === 0) return;
 
-      // If pasting a multi-URL list / Bookmark folder / TabGroup JSON, or if the board has no groups yet, create a new Tab Group
-      if (
-        parsed.isGroupPayload ||
-        parsed.tabs.length > 1 ||
-        useLinkStore.getState().folders.length === 0
-      ) {
-        event.preventDefault();
-        void handleCreateGroupFromParsedPayload(parsed);
-      } else if (parsed.tabs.length === 1) {
-        event.preventDefault();
-        const state = useLinkStore.getState();
-        const targetFolderId =
-          state.activeFolderId ??
-          focusedGroupId ??
-          state.folders[0]?.id ??
-          null;
-        void addLink({
-          url: parsed.tabs[0].url,
-          title: parsed.tabs[0].title,
-          folder_id: targetFolderId,
-          tags: ['saved-tab'],
-          status: LinkStatus.UNREAD,
-        });
-      }
+      event.preventDefault();
+      void populateOrCreateFromParsedPayload(parsed);
     };
 
     window.addEventListener('paste', handleGlobalPaste);
     return () => window.removeEventListener('paste', handleGlobalPaste);
-  }, [handleCreateGroupFromParsedPayload, addLink, focusedGroupId]);
+  }, [populateOrCreateFromParsedPayload]);
 
   const folderIdSet = useMemo(
     () => new Set(folders.map((f) => f.id)),
@@ -1804,11 +2001,18 @@ export function KanbanBoard({
 
   const isLinkDragEvent = useCallback(
     (e: React.DragEvent<HTMLElement>): boolean => {
-      if (draggedLinkId) return true;
+      if (draggedLinkId || dndActiveLink) return true;
       const types = Array.from(e.dataTransfer?.types ?? []);
       return types.includes('application/x-tabflow-link-id');
     },
-    [draggedLinkId]
+    [draggedLinkId, dndActiveLink]
+  );
+
+  const isExternalDragEvent = useCallback(
+    (e: React.DragEvent<HTMLElement>): boolean => {
+      return !isFolderDragEvent(e) && !isLinkDragEvent(e);
+    },
+    [isFolderDragEvent, isLinkDragEvent]
   );
 
   const handleGroupHeaderDragStart = (
@@ -1972,6 +2176,7 @@ export function KanbanBoard({
       setDraggedLinkId(null);
       setLinkDropTarget(null);
       setDragOverGroupId(null);
+      setIsExternalBoardDragOver(false);
 
       if (matchedLink) {
         if (e.altKey || e.ctrlKey || e.metaKey) {
@@ -1998,6 +2203,7 @@ export function KanbanBoard({
 
       const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
       if (parsed.tabs.length > 0) {
+        setBookmarkDropAssist(null);
         if (
           parsed.isFolderPayload ||
           parsed.isGroupPayload ||
@@ -2018,9 +2224,18 @@ export function KanbanBoard({
             position,
           });
         }
+        return;
       }
+
+      await handleEmptyBookmarkFolderDrop(parsed.groupName, null);
     },
-    [draggedLinkId, addLink, reorderLink, handleCreateGroupFromParsedPayload]
+    [
+      draggedLinkId,
+      addLink,
+      reorderLink,
+      handleCreateGroupFromParsedPayload,
+      handleEmptyBookmarkFolderDrop,
+    ]
   );
 
   const handleDropOnGroup = async (
@@ -2029,6 +2244,7 @@ export function KanbanBoard({
   ) => {
     e.preventDefault();
     e.stopPropagation();
+    setIsExternalBoardDragOver(false);
 
     const sourceFolderId =
       e.dataTransfer.getData('application/x-tabflow-folder-id') ||
@@ -2097,6 +2313,7 @@ export function KanbanBoard({
 
     const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
     if (parsed.tabs.length > 0) {
+      setBookmarkDropAssist(null);
       if (
         parsed.isFolderPayload ||
         parsed.isGroupPayload ||
@@ -2116,7 +2333,13 @@ export function KanbanBoard({
           position: activeTargetForLane?.position ?? 'after',
         });
       }
+      return;
     }
+
+    await handleEmptyBookmarkFolderDrop(
+      parsed.groupName,
+      resolvedTargetFolderId
+    );
   };
 
   const handleDropToCreateNewGroup = async (
@@ -2124,6 +2347,7 @@ export function KanbanBoard({
   ) => {
     e.preventDefault();
     e.stopPropagation();
+    setIsExternalBoardDragOver(false);
 
     const sourceFolderId =
       e.dataTransfer.getData('application/x-tabflow-folder-id') ||
@@ -2171,7 +2395,10 @@ export function KanbanBoard({
     const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
     if (parsed.tabs.length > 0) {
       await handleCreateGroupFromParsedPayload(parsed);
+      return;
     }
+
+    await handleEmptyBookmarkFolderDrop(parsed.groupName, null);
   };
 
   const handleDropOnEmptyBoard = async (e: React.DragEvent<HTMLElement>) => {
@@ -2179,10 +2406,61 @@ export function KanbanBoard({
     e.stopPropagation();
     setDragOverGroupId(null);
     setLinkDropTarget(null);
+    setIsExternalBoardDragOver(false);
 
     const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
     if (parsed.tabs.length > 0) {
       await handleCreateGroupFromParsedPayload(parsed);
+      return;
+    }
+
+    await handleEmptyBookmarkFolderDrop(parsed.groupName, null);
+  };
+
+  const handleAssistPasteFromClipboard = async () => {
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (clipText && clipText.trim()) {
+        const isHtml = /<a\b[^>]*href=/i.test(clipText);
+        const parsed = parseTabGroupFromTextOrHtml(
+          clipText,
+          isHtml ? clipText : undefined
+        );
+        if (parsed.tabs.length > 0) {
+          await populateOrCreateFromParsedPayload(parsed);
+          return;
+        }
+      }
+    } catch {
+      // Clipboard API permission blocked; fall back to opening Import modal
+    }
+    if (onOpenImportModal) {
+      onOpenImportModal();
+    }
+  };
+
+  const handleBoardBookmarkFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const content = await file.text();
+      if (!content || !content.trim()) return;
+      const isHtml =
+        /\.html?$/i.test(file.name) ||
+        file.type.includes('html') ||
+        /<a\b[^>]*href=/i.test(content);
+      const parsed = parseTabGroupFromTextOrHtml(
+        content,
+        isHtml ? content : undefined
+      );
+      if (parsed.tabs.length > 0) {
+        await populateOrCreateFromParsedPayload(parsed);
+      }
+    } catch {
+      // Ignore file read errors
     }
   };
 
@@ -2258,10 +2536,96 @@ export function KanbanBoard({
       : '';
 
   return (
-    <div
+    <motion.div
       onWheel={handleBoardWheel}
-      className="relative flex-1 flex flex-col min-w-0 h-full bg-[var(--tf-canvas)] overflow-hidden transition-colors duration-200"
+      onDragOverCapture={(e) => {
+        if (isExternalDragEvent(e)) {
+          e.dataTransfer.dropEffect = 'copy';
+          if (!isExternalBoardDragOver) {
+            setIsExternalBoardDragOver(true);
+          }
+        } else if (isExternalBoardDragOver) {
+          setIsExternalBoardDragOver(false);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsExternalBoardDragOver(false);
+          if (
+            dragOverGroupId === '__empty_board__' ||
+            dragOverGroupId === '__new_group_drop__'
+          ) {
+            setDragOverGroupId(null);
+          }
+        }
+      }}
+      initial={false}
+      animate={{
+        scale: isExternalBoardDragOver ? 0.992 : 1,
+        boxShadow: isExternalBoardDragOver
+          ? mode === 'light'
+            ? 'inset 0 0 0 2px rgba(62, 146, 204, 0.45), 0 20px 48px -12px rgba(10, 36, 99, 0.18)'
+            : 'inset 0 0 0 2px rgba(56, 189, 248, 0.45), 0 24px 56px -12px rgba(14, 165, 233, 0.25)'
+          : 'inset 0 0 0 0px rgba(0, 0, 0, 0), 0 0px 0px 0px rgba(0, 0, 0, 0)',
+      }}
+      transition={{
+        type: 'spring',
+        stiffness: 380,
+        damping: 30,
+        mass: 0.7,
+      }}
+      data-external-drag-active={isExternalBoardDragOver ? 'true' : 'false'}
+      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-colors duration-200 origin-center ${
+        isExternalBoardDragOver
+          ? 'bg-[var(--tf-accent-soft)]/35 rounded-xl'
+          : 'bg-[var(--tf-canvas)]'
+      }`}
     >
+      {/* Visual Drop Zone Indicator framing the Kanban board background on external drag */}
+      <AnimatePresence>
+        {isExternalBoardDragOver && (
+          <motion.div
+            key="board-drop-zone-indicator"
+            aria-hidden="true"
+            data-testid="board-drop-zone-indicator"
+            initial={{ opacity: 0, scale: 0.985 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.99 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-xl border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]/25 ring-4 ring-[var(--tf-accent)]/15 flex flex-col items-center justify-start pt-3 sm:pt-4 px-3"
+          >
+            <motion.div
+              initial={{ y: -8, opacity: 0, scale: 0.96 }}
+              animate={{ y: 0, opacity: 1, scale: 1 }}
+              exit={{ y: -6, opacity: 0, scale: 0.96 }}
+              transition={{
+                type: 'spring',
+                stiffness: 420,
+                damping: 28,
+              }}
+              className="flex items-center gap-3 px-4 py-2.5 rounded-xl border border-[var(--tf-accent)] bg-[var(--tf-elevated)]/95 backdrop-blur-md shadow-2xl max-w-xl"
+            >
+              <div className="w-8 h-8 rounded-lg bg-[var(--tf-accent-soft)] border border-[var(--tf-accent)]/40 flex items-center justify-center text-[var(--tf-accent)] shrink-0">
+                <FolderPlus className="w-4 h-4 animate-bounce" />
+              </div>
+              <div className="min-w-0 text-left">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-semibold text-[var(--tf-text)] leading-snug">
+                    {t.board.boardDropZoneTitle}
+                  </p>
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] border border-[var(--tf-accent)]/35 whitespace-nowrap">
+                    {t.board.boardDropZoneBadge}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--tf-text-secondary)] leading-snug mt-0.5">
+                  {t.board.boardDropZoneSubtitle}
+                </p>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {errorMessage && (
         <div
           role="alert"
@@ -2320,6 +2684,68 @@ export function KanbanBoard({
         </div>
       )}
 
+      {bookmarkDropAssist && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="bookmark-folder-drop-assist-banner"
+          className={`mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0 shadow-sm ${
+            mode === 'light'
+              ? 'bg-amber-500/15 border-amber-500/60 text-amber-950'
+              : 'bg-amber-500/15 border-amber-400/55 text-amber-100'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <FolderPlus className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+            <div className="space-y-1 min-w-0">
+              <p className="font-semibold leading-snug">
+                {t.board.bookmarkFolderDropAssistTitle(
+                  folders.find((f) => f.id === bookmarkDropAssist.folderId)
+                    ?.name || bookmarkDropAssist.folderName
+                )}
+              </p>
+              <p className="text-[11px] opacity-90 leading-relaxed">
+                {t.board.bookmarkFolderDropAssistDesc}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={boardBookmarkFileInputRef}
+              type="file"
+              accept=".html,.htm,.json,.txt,.md"
+              onChange={handleBoardBookmarkFileChange}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={handleAssistPasteFromClipboard}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-current/35 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+              <span>{t.board.bookmarkFolderDropPasteBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => boardBookmarkFileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-current/35 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span>{t.board.bookmarkFolderDropUploadBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBookmarkDropAssist(null)}
+              aria-label={t.board.dismissNoticeAria}
+              className="hover:opacity-80 p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Swiss Minimalist Board Sub-Toolbar: Group/Tab Counter */}
       <div className="px-3 sm:px-4 lg:px-6 pt-2.5 pb-1.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)]/45 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -2367,6 +2793,7 @@ export function KanbanBoard({
           }
         }}
         onDrop={(e) => {
+          setIsExternalBoardDragOver(false);
           const sourceFolderId =
             e.dataTransfer.getData('application/x-tabflow-folder-id') ||
             draggedFolderId;
@@ -2391,7 +2818,9 @@ export function KanbanBoard({
           }
           void handleDropToCreateNewGroup(e);
         }}
-        className="p-3 sm:p-4 lg:p-6 pb-20 sm:pb-24 flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0"
+        className={`p-3 sm:p-4 lg:p-6 pb-20 sm:pb-24 flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ${
+          isExternalBoardDragOver ? 'bg-[var(--tf-accent-soft)]/25' : ''
+        }`}
       >
         {visibleGroups.length === 0 && (
           <div
@@ -2955,6 +3384,6 @@ export function KanbanBoard({
           </nav>
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }
