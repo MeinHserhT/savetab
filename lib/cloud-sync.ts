@@ -1,8 +1,22 @@
-import { Folder, LinkItem } from './types';
+import {
+  Folder,
+  LinkItem,
+  LinkStatus,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_LINK_DESCRIPTION_LENGTH,
+  MAX_LINK_DOMAIN_LENGTH,
+  MAX_LINK_TAGS,
+  MAX_LINK_TITLE_LENGTH,
+  MAX_LINK_URL_LENGTH,
+  MAX_TAG_LENGTH,
+  MAX_VIDEO_DURATION_LENGTH,
+} from './types';
 import {
   isLegacyMockLink,
   isLegacySeedFolder,
+  isLinkStatus,
   normalizeLinkUrlKey,
+  toHttpUrlOrEmpty,
 } from './kanban-rules';
 
 /**
@@ -127,6 +141,74 @@ interface SeedWorkspace {
 const clampOrderIndex = (value: unknown, fallback: number) =>
   Math.max(0, Math.min(10000, Math.round(Number(value) || fallback)));
 
+/** Every link document field `buildCloudLinkFields` writes (firestore.rules `linkKeys()` minus timestamps). */
+export const CLOUD_LINK_KEYS = [
+  'id',
+  'user_id',
+  'folder_id',
+  'url',
+  'domain',
+  'title',
+  'description',
+  'image_url',
+  'favicon',
+  'status',
+  'order_index',
+  'reading_minutes',
+  'scrape_status',
+  'channel_name',
+  'video_duration',
+  'tags',
+] as const;
+
+const optionalText = (value: unknown, maxLength: number): string | null =>
+  typeof value === 'string' && value.trim() ? value.trim().slice(0, maxLength) : null;
+
+/**
+ * The one Firestore link payload (without `createdAt`/`updatedAt`, which each writer adds
+ * as `serverTimestamp()`), shaped to pass firestore.rules: http(s)-only `url`/`image_url`
+ * (`url` is '' when the link has no http(s) URL, which the rules reject), `favicon` http(s)
+ * or a site path, enum status, clamped numbers, capped strings. Never contains `undefined`
+ * (setDoc rejects it).
+ */
+export function buildCloudLinkFields(
+  link: LinkItem,
+  ids: { id: string; userId: string; folderId: string }
+): Record<(typeof CLOUD_LINK_KEYS)[number], unknown> {
+  const domain = (link.domain || '').trim().slice(0, MAX_LINK_DOMAIN_LENGTH) || 'example.com';
+  const rawFavicon = typeof link.favicon === 'string' ? link.favicon.trim() : '';
+  const favicon =
+    /^\/\S*$/.test(rawFavicon) && rawFavicon.length <= MAX_LINK_URL_LENGTH
+      ? rawFavicon
+      : toHttpUrlOrEmpty(rawFavicon) || '/favicon.ico';
+  return {
+    id: ids.id,
+    user_id: ids.userId,
+    folder_id: ids.folderId,
+    url: toHttpUrlOrEmpty(link.url),
+    domain,
+    title: (link.title || '').trim().slice(0, MAX_LINK_TITLE_LENGTH) || domain,
+    description: (link.description || '').slice(0, MAX_LINK_DESCRIPTION_LENGTH),
+    image_url: toHttpUrlOrEmpty(link.image_url),
+    favicon,
+    status: isLinkStatus(link.status) ? link.status : LinkStatus.UNREAD,
+    order_index: clampOrderIndex(link.order_index, 0),
+    reading_minutes: Math.max(1, Math.min(1000, Math.round(Number(link.reading_minutes) || 5))),
+    scrape_status:
+      link.scrape_status === 'degraded' || link.scrape_status === 'manual'
+        ? link.scrape_status
+        : 'ok',
+    channel_name: optionalText(link.channel_name, MAX_CHANNEL_NAME_LENGTH),
+    video_duration: optionalText(link.video_duration, MAX_VIDEO_DURATION_LENGTH),
+    tags: Array.isArray(link.tags)
+      ? link.tags
+          .filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
+          .map((tag) => tag.trim().slice(0, MAX_TAG_LENGTH))
+          .slice(0, MAX_LINK_TAGS)
+      : [],
+  };
+}
+
 export function defaultSeedFolderId(uid: string): string {
   return `fld-${uid.slice(0, 8)}-default`;
 }
@@ -149,7 +231,8 @@ function defaultSeedFolder(uid: string): Folder {
  * - a guest link is skipped when its id is already in the cloud (reruns are idempotent),
  *   when its URL key is already saved in the cloud (no visible duplicate), or when it was
  *   uploaded by an earlier sign-in (`alreadySeededIds`, so a tab deleted in the cloud is
- *   not re-uploaded from the guest copy). Skipping never touches the guest storage.
+ *   not re-uploaded from the guest copy), or when its URL is not http(s) (the rules reject
+ *   it). Skipping never touches the guest storage.
  * - hidden guest twins whose URL key is new are all uploaded; the snapshot path hides them.
  * - a guest folder is planned when it is not in the cloud and a planned link uses it, or it
  *   is an empty non-legacy folder never seeded before.
@@ -174,6 +257,8 @@ export function planWorkspaceSeed(
     if (seenLinkIds.has(l.id)) return false;
     seenLinkIds.add(l.id);
     if (cloudLinkIds.has(l.id) || alreadySeededIds.has(l.id)) return false;
+    // The rules accept only http(s) URLs; one such link would fail the whole batch.
+    if (!toHttpUrlOrEmpty(l.url)) return false;
     const urlKey = normalizeLinkUrlKey(l.url);
     return !(urlKey && cloudUrlKeys.has(urlKey));
   });

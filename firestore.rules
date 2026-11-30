@@ -20,235 +20,199 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn();
+    function isOwner(userId) {
+      return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Google, email/password (including newly registered accounts before verification),
+    // and anonymous Firebase sessions all sync immediately. Tenant isolation is enforced
+    // by isOwner(userId).
+    function canWrite(userId) {
+      return isOwner(userId);
+    }
+
+    // Case-insensitive http(s) URL check without relying on RE2 flags.
+    function isHttpUrl(value) {
+      return value is string && value.size() <= 2048 &&
+        value.matches('^[hH][tT][tT][pP][sS]?://[^\\s]+$');
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null ||
+        (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalHttpUrl(data, key) {
+      return !(key in data) || data[key] == null || data[key] == '' || isHttpUrl(data[key]);
     }
 
     // 3. Validation Blueprints (Anti-Update-Gap)
-    function isValidUserProfile(data) {
-      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt']) &&
-        isValidId(data.uid) &&
-        data.uid == request.auth.uid &&
+    function profileKeys() {
+      return ['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasOnly(profileKeys()) && data.keys().hasAll(profileKeys()) &&
+        data.uid == userId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-        data.photoURL is string && data.photoURL.size() >= 0 && data.photoURL.size() <= 2048 &&
+        data.photoURL is string && (data.photoURL == '' || isHttpUrl(data.photoURL)) &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt == request.time;
     }
 
-    function isValidFolder(data) {
-      return data.keys().hasAll(['id', 'user_id', 'name', 'color', 'collapsed', 'order_index', 'createdAt', 'updatedAt']) &&
-        isValidId(data.id) &&
-        isValidId(data.user_id) &&
-        data.user_id == request.auth.uid &&
+    function folderKeys() {
+      return ['id', 'user_id', 'name', 'color', 'collapsed', 'order_index', 'createdAt', 'updatedAt'];
+    }
+
+    function isValidFolder(data, userId, folderId) {
+      return data.keys().hasOnly(folderKeys()) && data.keys().hasAll(folderKeys()) &&
+        data.id == folderId &&
+        data.user_id == userId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
-        data.color is string && data.color.size() >= 1 && data.color.size() <= 20 &&
-        data.color in ['blue', 'ocean', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose', 'crimson', 'red', 'coral', 'orange', 'amber', 'gold', 'yellow', 'lime', 'green', 'emerald', 'mint', 'teal', 'cyan', 'bronze', 'slate', 'zinc'] &&
+        data.color in ['crimson', 'red', 'coral', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'mint', 'teal', 'cyan', 'blue', 'ocean', 'indigo', 'violet', 'purple', 'fuchsia', 'rose', 'pink', 'gold', 'bronze', 'slate', 'zinc'] &&
         data.collapsed is bool &&
         data.order_index is int && data.order_index >= 0 && data.order_index <= 10000 &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt == request.time;
     }
 
-    function isValidFolderUpdate(data, oldData) {
-      return isValidId(data.user_id) &&
-        data.user_id == request.auth.uid &&
-        oldData.user_id == request.auth.uid &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
-        data.color is string && data.color in ['blue', 'ocean', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose', 'crimson', 'red', 'coral', 'orange', 'amber', 'gold', 'yellow', 'lime', 'green', 'emerald', 'mint', 'teal', 'cyan', 'bronze', 'slate', 'zinc'] &&
-        data.collapsed is bool &&
-        data.order_index is int && data.order_index >= 0 && data.order_index <= 10000 &&
-        data.updatedAt is timestamp;
+    function linkKeys() {
+      return [
+        'id',
+        'user_id',
+        'folder_id',
+        'url',
+        'domain',
+        'title',
+        'description',
+        'image_url',
+        'favicon',
+        'status',
+        'order_index',
+        'reading_minutes',
+        'scrape_status',
+        'channel_name',
+        'video_duration',
+        'tags',
+        'createdAt',
+        'updatedAt'
+      ];
     }
 
-    function isValidLinkItem(data) {
-      return data.keys().hasAll([
-          'id',
-          'user_id',
-          'folder_id',
-          'url',
-          'domain',
-          'title',
-          'status',
-          'order_index',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        isValidId(data.id) &&
-        isValidId(data.user_id) &&
-        data.user_id == request.auth.uid &&
+    function requiredLinkKeys() {
+      return [
+        'id',
+        'user_id',
+        'folder_id',
+        'url',
+        'domain',
+        'title',
+        'status',
+        'order_index',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function isValidLink(data, userId, linkId) {
+      return data.keys().hasOnly(linkKeys()) && data.keys().hasAll(requiredLinkKeys()) &&
+        data.id == linkId &&
+        data.user_id == userId &&
         isValidId(data.folder_id) &&
         data.url is string && data.url.size() >= 1 && data.url.size() <= 2048 &&
         data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 255 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
-        (!('description' in data) || data.description == null || (data.description is string && data.description.size() >= 0 && data.description.size() <= 2000)) &&
-        (!('image_url' in data) || data.image_url == null || (data.image_url is string && data.image_url.size() >= 0 && data.image_url.size() <= 2048)) &&
-        (!('favicon' in data) || data.favicon == null || (data.favicon is string && data.favicon.size() >= 0 && data.favicon.size() <= 2048)) &&
-        data.status is string && data.status in ['UNREAD', 'READING', 'ARCHIVED'] &&
+        isOptionalString(data, 'description', 2000) &&
+        isOptionalHttpUrl(data, 'image_url') &&
+        (!('favicon' in data) || data.favicon == null || data.favicon == '' ||
+          (data.favicon is string && data.favicon.size() <= 2048 &&
+            data.favicon.matches('^([hH][tT][tT][pP][sS]?://|/)[^\\s]*$'))) &&
+        data.status in ['UNREAD', 'READING', 'ARCHIVED'] &&
         data.order_index is int && data.order_index >= 0 && data.order_index <= 10000 &&
-        (!('reading_minutes' in data) || (data.reading_minutes is int && data.reading_minutes >= 0 && data.reading_minutes <= 1000)) &&
-        (!('scrape_status' in data) || (data.scrape_status is string && data.scrape_status in ['ok', 'degraded', 'manual'])) &&
+        (!('reading_minutes' in data) ||
+          (data.reading_minutes is int && data.reading_minutes >= 0 && data.reading_minutes <= 1000)) &&
+        (!('scrape_status' in data) || data.scrape_status in ['ok', 'degraded', 'manual']) &&
+        isOptionalString(data, 'channel_name', 200) &&
+        isOptionalString(data, 'video_duration', 32) &&
+        (!('tags' in data) || (data.tags is list && data.tags.size() <= 20)) &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt == request.time;
     }
 
-    function isValidLinkUpdate(data, oldData) {
-      return isValidId(data.user_id) &&
-        data.user_id == request.auth.uid &&
-        oldData.user_id == request.auth.uid &&
-        isValidId(data.folder_id) &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
-        (!('description' in data) || data.description == null || (data.description is string && data.description.size() >= 0 && data.description.size() <= 2000)) &&
-        (!('image_url' in data) || data.image_url == null || (data.image_url is string && data.image_url.size() >= 0 && data.image_url.size() <= 2048)) &&
-        (!('favicon' in data) || data.favicon == null || (data.favicon is string && data.favicon.size() >= 0 && data.favicon.size() <= 2048)) &&
-        (!('status' in data) || (data.status is string && data.status in ['UNREAD', 'READING', 'ARCHIVED'])) &&
-        data.order_index is int && data.order_index >= 0 && data.order_index <= 10000 &&
-        data.updatedAt is timestamp;
-    }
-
-    function isParentFolderOwnedByCaller(folderId) {
-      return exists(/databases/$(database)/documents/folders/$(folderId)) &&
-        get(/databases/$(database)/documents/folders/$(folderId)).data.user_id == request.auth.uid;
+    // createdAt is immutable; a legacy document whose stored createdAt is missing or not
+    // a timestamp may be repaired once with server time by the reorder repair fallback.
+    function keepsCreatedAt() {
+      return !changedKeys().hasAny(['createdAt']) ||
+        (!(existing().get('createdAt', null) is timestamp) && incoming().createdAt == request.time);
     }
 
     // 4. Primary User Namespace & Subcollections: /users/{userId}
     match /users/{userId} {
-      allow get: if isSignedIn() &&
-        isValidId(userId) &&
-        request.auth.uid == userId &&
-        (resource == null || existing().uid == request.auth.uid);
+      allow get: if isOwner(userId);
+      allow list, delete: if false;
 
-      allow list: if false;
+      allow create: if canWrite(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time;
 
-      allow create: if isVerifiedUser() &&
-        isValidId(userId) &&
-        isValidUserProfile(incoming()) &&
-        incoming().uid == userId;
-
-      allow update: if isVerifiedUser() &&
-        isValidId(userId) &&
-        isValidUserProfile(incoming()) &&
-        request.auth.uid == userId &&
-        existing().uid == request.auth.uid &&
-        incoming().uid == existing().uid;
-
-      allow delete: if false;
+      allow update: if canWrite(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        changedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
 
       // 4A. User-Scoped Tab Groups Subcollection: /users/{userId}/folders/{folderId}
       match /folders/{folderId} {
-        allow get: if isSignedIn() &&
-          isValidId(userId) &&
-          isValidId(folderId) &&
-          request.auth.uid == userId &&
-          (resource == null || existing().user_id == request.auth.uid);
+        allow get: if isOwner(userId) && isValidId(folderId);
+        allow list: if isOwner(userId);
 
-        allow list: if isSignedIn() &&
-          request.auth.uid == userId &&
-          existing().user_id == request.auth.uid;
+        allow create: if canWrite(userId) && isValidId(folderId) &&
+          isValidFolder(incoming(), userId, folderId) &&
+          incoming().createdAt == request.time;
 
-        allow create: if isVerifiedUser() &&
-          isValidId(userId) &&
-          isValidId(folderId) &&
-          request.auth.uid == userId &&
-          isValidFolder(incoming()) &&
-          incoming().id == folderId &&
-          incoming().user_id == userId;
+        allow update: if canWrite(userId) && isValidId(folderId) &&
+          isValidFolder(incoming(), userId, folderId) &&
+          changedKeys().hasOnly(['name', 'color', 'collapsed', 'order_index', 'updatedAt']);
 
-        allow update: if isVerifiedUser() &&
-          isValidId(userId) &&
-          isValidId(folderId) &&
-          request.auth.uid == userId &&
-          isValidFolderUpdate(incoming(), existing());
-
-        allow delete: if isVerifiedUser() &&
-          isValidId(userId) &&
-          isValidId(folderId) &&
-          request.auth.uid == userId &&
-          (resource == null || existing().user_id == request.auth.uid);
+        allow delete: if canWrite(userId) && isValidId(folderId);
       }
 
       // 4B. User-Scoped Saved Links Subcollection: /users/{userId}/links/{linkId}
+      // folder_id lives inside this user's own namespace, so cross-tenant links are impossible;
+      // no exists() call here so batched guest->cloud seeding (<=500 ops) never hits the 20-read limit.
       match /links/{linkId} {
-        allow get: if isSignedIn() &&
-          isValidId(userId) &&
-          isValidId(linkId) &&
-          request.auth.uid == userId &&
-          (resource == null || existing().user_id == request.auth.uid);
+        allow get: if isOwner(userId) && isValidId(linkId);
+        allow list: if isOwner(userId);
 
-        allow list: if isSignedIn() &&
-          request.auth.uid == userId &&
-          existing().user_id == request.auth.uid;
+        allow create: if canWrite(userId) && isValidId(linkId) &&
+          isValidLink(incoming(), userId, linkId) &&
+          isHttpUrl(incoming().url) &&
+          incoming().createdAt == request.time;
 
-        allow create: if isVerifiedUser() &&
-          isValidId(userId) &&
-          isValidId(linkId) &&
-          request.auth.uid == userId &&
-          isValidLinkItem(incoming()) &&
-          incoming().id == linkId &&
-          incoming().user_id == userId;
+        allow update: if canWrite(userId) && isValidId(linkId) &&
+          isValidLink(incoming(), userId, linkId) &&
+          !changedKeys().hasAny(['url', 'user_id']) &&
+          keepsCreatedAt();
 
-        allow update: if isVerifiedUser() &&
-          isValidId(userId) &&
-          isValidId(linkId) &&
-          request.auth.uid == userId &&
-          isValidLinkUpdate(incoming(), existing());
-
-        allow delete: if isVerifiedUser() &&
-          isValidId(userId) &&
-          isValidId(linkId) &&
-          request.auth.uid == userId &&
-          (resource == null || existing().user_id == request.auth.uid);
+        allow delete: if canWrite(userId) && isValidId(linkId);
       }
     }
 
-    // 5. Legacy Root Collection Rules (Retained for Seamless Auto-Migration): /folders/{folderId}
+    // 5. Legacy Root Collections (Read + Delete Only for One-Time Migration in lib/firebase.ts)
     match /folders/{folderId} {
-      allow get: if isSignedIn() &&
-        isValidId(folderId) &&
-        existing().user_id == request.auth.uid;
-
-      allow list: if isSignedIn() &&
-        existing().user_id == request.auth.uid;
-
-      allow create: if isVerifiedUser() &&
-        isValidId(folderId) &&
-        isValidFolder(incoming()) &&
-        incoming().id == folderId;
-
-      allow update: if isVerifiedUser() &&
-        isValidId(folderId) &&
-        isValidFolderUpdate(incoming(), existing());
-
-      allow delete: if isVerifiedUser() &&
-        isValidId(folderId) &&
-        (resource == null || existing().user_id == request.auth.uid);
+      allow read, delete: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create, update: if false;
     }
 
-    // 6. Legacy Root Collection Rules (Retained for Seamless Auto-Migration): /links/{linkId}
     match /links/{linkId} {
-      allow get: if isSignedIn() &&
-        isValidId(linkId) &&
-        existing().user_id == request.auth.uid;
-
-      allow list: if isSignedIn() &&
-        existing().user_id == request.auth.uid;
-
-      allow create: if isVerifiedUser() &&
-        isValidId(linkId) &&
-        isValidLinkItem(incoming()) &&
-        incoming().id == linkId &&
-        isParentFolderOwnedByCaller(incoming().folder_id);
-
-      allow update: if isVerifiedUser() &&
-        isValidId(linkId) &&
-        isValidLinkUpdate(incoming(), existing());
-
-      allow delete: if isVerifiedUser() &&
-        isValidId(linkId) &&
-        (resource == null || existing().user_id == request.auth.uid);
+      allow read, delete: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create, update: if false;
     }
   }
 }

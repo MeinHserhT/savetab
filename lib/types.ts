@@ -1,5 +1,15 @@
 export type ThemeMode = 'dark' | 'light';
 
+// Field caps shared by the API routes and the Firestore writers; firestore.rules mirrors them.
+export const MAX_LINK_URL_LENGTH = 2048;
+export const MAX_LINK_DOMAIN_LENGTH = 255;
+export const MAX_LINK_TITLE_LENGTH = 300;
+export const MAX_LINK_DESCRIPTION_LENGTH = 1000;
+export const MAX_CHANNEL_NAME_LENGTH = 200;
+export const MAX_VIDEO_DURATION_LENGTH = 32;
+export const MAX_LINK_TAGS = 20;
+export const MAX_TAG_LENGTH = 40;
+
 export enum LinkStatus {
   UNREAD = 'UNREAD',
   READING = 'READING',

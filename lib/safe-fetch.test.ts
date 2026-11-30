@@ -125,7 +125,7 @@ test('decimal, hex, octal and short IPv4 encodings of loopback are blocked befor
     'http://0/',
   ]) {
     const { calls, transport } = recordingTransport(() => fakeResponse(200, { 'content-type': 'text/html' }));
-    // Real dns.lookup is used: IP literals resolve locally without any network access.
+    // Default lookup: IP literals resolve locally (no DNS query, no network access).
     await rejectsWith(safeFetch(url, { timeoutMs: 1000, allowedContentTypes: HTML }, { transport }), 'blocked_address');
     assert.equal(calls.length, 0, `${url} must not reach the transport`);
   }
@@ -306,6 +306,37 @@ test('the timeout also covers a stalled DNS lookup', async () => {
     }),
     'timeout'
   );
+});
+
+test('the deadline aborts the signal passed to the DNS lookup (so the resolver is cancelled)', async () => {
+  let lookupSignal: AbortSignal | undefined;
+  await rejectsWith(
+    safeFetch('https://example.com/', { timeoutMs: 50, allowedContentTypes: HTML }, {
+      lookup: (_hostname, signal) => {
+        lookupSignal = signal;
+        return new Promise(() => {});
+      },
+      transport: async () => fakeResponse(200, { 'content-type': 'text/html' }),
+    }),
+    'timeout'
+  );
+  assert.ok(lookupSignal, 'lookup must receive the deadline signal');
+  assert.equal(lookupSignal.aborted, true);
+});
+
+test('the default lookup pins a public IP literal without a DNS query', async () => {
+  const { calls, transport } = recordingTransport(() =>
+    fakeResponse(200, { 'content-type': 'text/html' }, [new TextEncoder().encode('ok')])
+  );
+  const result = await safeFetch(
+    'http://93.184.215.14/',
+    { timeoutMs: 1000, allowedContentTypes: HTML },
+    { transport }
+  );
+  assert.equal(result.body, 'ok');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].address, '93.184.215.14');
+  assert.equal(calls[0].family, 4);
 });
 
 test('content types outside the allowlist are rejected', async () => {

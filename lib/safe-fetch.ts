@@ -64,7 +64,10 @@ export interface TransportResponse {
 }
 
 export interface SafeFetchDeps {
-  lookup?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+  lookup?: (
+    hostname: string,
+    signal?: AbortSignal
+  ) => Promise<Array<{ address: string; family: number }>>;
   transport?: (request: TransportRequest) => Promise<TransportResponse>;
 }
 
@@ -119,8 +122,34 @@ export function isBlockedAddress(address: string): boolean {
   return true;
 }
 
-const defaultLookup: NonNullable<SafeFetchDeps['lookup']> = (hostname) =>
-  dnsPromises.lookup(hostname, { all: true, verbatim: true });
+const DNS_TIMEOUT_MS = 1500;
+
+/**
+ * c-ares resolver (not getaddrinfo/`dns.lookup`): no libuv threadpool slot is held by a stalled
+ * lookup, each query has its own timeout, and the deadline really cancels it. IPv4 answers come
+ * first, so the pinned address is IPv4 when one exists. IP literals resolve without a query.
+ */
+const defaultLookup: NonNullable<SafeFetchDeps['lookup']> = async (hostname, signal) => {
+  const family = isIP(hostname);
+  if (family) return [{ address: hostname, family }];
+  const resolver = new dnsPromises.Resolver({ timeout: DNS_TIMEOUT_MS, tries: 2 });
+  const cancel = () => resolver.cancel();
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const [v4, v6] = await Promise.allSettled([
+      resolver.resolve4(hostname),
+      resolver.resolve6(hostname),
+    ]);
+    const addresses = [
+      ...(v4.status === 'fulfilled' ? v4.value.map((address) => ({ address, family: 4 })) : []),
+      ...(v6.status === 'fulfilled' ? v6.value.map((address) => ({ address, family: 6 })) : []),
+    ];
+    if (addresses.length === 0) throw new SafeFetchError('network');
+    return addresses;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
+};
 
 function decompress(
   response: http.IncomingMessage
@@ -242,7 +271,7 @@ export async function safeFetch(
       }
 
       const hostname = current.hostname.replace(/^\[|\]$/g, '');
-      const addresses = await withDeadline(lookup(hostname));
+      const addresses = await withDeadline(lookup(hostname, signal));
       // Every answer must be public: a mixed public + private answer is rejected outright.
       if (addresses.length === 0 || addresses.some((entry) => isBlockedAddress(entry.address))) {
         throw new SafeFetchError('blocked_address');

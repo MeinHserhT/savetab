@@ -1,4 +1,4 @@
-import { Folder, LinkItem } from './types';
+import { Folder, LinkItem, LinkStatus, MAX_LINK_URL_LENGTH } from './types';
 
 export function decodeHtmlEntities(text: string): string {
   return text
@@ -242,6 +242,55 @@ export function parseHttpUrl(rawInput: string): URL {
     throw new Error('Only HTTP and HTTPS URLs are supported.');
   }
   return parsed;
+}
+
+/**
+ * Normalized absolute http(s) URL (`href`) or '' (other schemes, relative paths, non-strings,
+ * longer than `maxLength`). Used for stored `image_url`/`favicon`/link URLs, which the
+ * Firestore rules only accept as http(s).
+ */
+export function toHttpUrlOrEmpty(value: unknown, maxLength = MAX_LINK_URL_LENGTH): string {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.href.length <= maxLength ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+export function isLinkStatus(value: unknown): value is LinkStatus {
+  return Object.values(LinkStatus).includes(value as LinkStatus);
+}
+
+/**
+ * Rejects a link patch before it is applied locally or written to Firestore: the folder
+ * must be one of the user's folders (`null` = ungrouped), the status a `LinkStatus`, the
+ * title a string and `image_url` empty or http(s). Returns null when the patch is valid.
+ */
+export function validateLinkPatch(
+  patch: { folder_id?: string | null; status?: unknown; title?: unknown; image_url?: unknown },
+  folders: readonly Folder[]
+): 'unknown-folder' | 'invalid-status' | 'invalid-title' | 'invalid-image-url' | null {
+  if (
+    patch.folder_id !== undefined &&
+    patch.folder_id !== null &&
+    !folders.some((folder) => folder.id === patch.folder_id)
+  ) {
+    return 'unknown-folder';
+  }
+  if (patch.status !== undefined && !isLinkStatus(patch.status)) return 'invalid-status';
+  if (patch.title !== undefined && typeof patch.title !== 'string') return 'invalid-title';
+  if (
+    patch.image_url !== undefined &&
+    patch.image_url !== null &&
+    patch.image_url !== '' &&
+    !toHttpUrlOrEmpty(patch.image_url)
+  ) {
+    return 'invalid-image-url';
+  }
+  return null;
 }
 
 /**

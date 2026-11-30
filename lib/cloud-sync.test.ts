@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
+  CLOUD_LINK_KEYS,
   CloudSnapshotMergeInput,
+  buildCloudLinkFields,
   canCreateUnconfirmedLink,
   cascadeLinkIds,
   chunkWrites,
@@ -413,4 +416,82 @@ test('D1 deleting a folder also deletes cloud twins hidden by consolidation', ()
     cloudLinks: cloud,
   });
   assert.deepEqual(result.sort(), ['A', 'A2']);
+});
+
+const IDS = { id: 'lnk-1', userId: 'u-1', folderId: 'F1' };
+
+test('buildCloudLinkFields writes exactly the keys the rules allow (minus timestamps), never undefined', () => {
+  const fields = buildCloudLinkFields(L('a', 'https://example.com/a'), IDS);
+  assert.deepEqual(Object.keys(fields).sort(), [...CLOUD_LINK_KEYS].sort());
+  assert.ok(Object.values(fields).every((value) => value !== undefined));
+
+  // Static writer <-> rules cross-check: linkKeys() in firestore.rules.
+  const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+  const match = rules.match(/function linkKeys\(\) \{\s*return \[([^\]]*)\]/);
+  assert.ok(match, 'linkKeys() not found in firestore.rules');
+  const ruleKeys = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(ruleKeys.sort(), [...CLOUD_LINK_KEYS, 'createdAt', 'updatedAt'].sort());
+});
+
+test('buildCloudLinkFields sanitizes URLs, status, numbers, strings and tags', () => {
+  const base = L('a', 'https://example.com/a');
+  const bad = buildCloudLinkFields(
+    {
+      ...base,
+      url: 'javascript:alert(1)',
+      image_url: 'javascript:x',
+      favicon: 'javascript:x',
+      status: 'BOGUS' as LinkStatus,
+      order_index: 99999,
+      reading_minutes: Number.NaN,
+      title: '   ',
+      channel_name: undefined,
+      video_duration: undefined,
+      tags: ['  a  ', '', 'b'.repeat(50), 7 as unknown as string, ...new Array(30).fill('t')],
+    },
+    IDS
+  );
+  assert.equal(bad.url, '');
+  assert.equal(bad.image_url, '');
+  assert.equal(bad.favicon, '/favicon.ico');
+  assert.equal(bad.status, LinkStatus.UNREAD);
+  assert.equal(bad.order_index, 10000);
+  assert.equal(bad.reading_minutes, 5);
+  assert.equal(bad.title, 'example.com');
+  assert.equal(bad.channel_name, null);
+  assert.equal(bad.video_duration, null);
+  const tags = bad.tags as string[];
+  assert.equal(tags.length, 20);
+  assert.equal(tags[0], 'a');
+  assert.equal(tags[1], 'b'.repeat(40));
+
+  const good = buildCloudLinkFields(
+    {
+      ...base,
+      url: 'HTTPS://Example.com/x',
+      image_url: 'https://i.ytimg.com/vi/x/hqdefault.jpg',
+      favicon: '/covers/a.png',
+      order_index: 1.6,
+      channel_name: ' Chan ',
+      video_duration: '12:34',
+    },
+    IDS
+  );
+  assert.equal(good.url, 'https://example.com/x');
+  assert.equal(good.image_url, 'https://i.ytimg.com/vi/x/hqdefault.jpg');
+  assert.equal(good.favicon, '/covers/a.png');
+  assert.equal(good.order_index, 2);
+  assert.equal(good.channel_name, 'Chan');
+  assert.equal(good.video_duration, '12:34');
+  assert.equal(buildCloudLinkFields({ ...base, order_index: -5 }, IDS).order_index, 0);
+  assert.equal(buildCloudLinkFields({ ...base, order_index: Number.NaN }, IDS).order_index, 0);
+});
+
+test('planWorkspaceSeed skips guest links whose URL the rules would reject (non-http)', () => {
+  const plan = planWorkspaceSeed(
+    { folders: [F('F1')], links: [L('ok', 'https://example.com/ok'), { ...L('bad', 'https://x.com'), url: 'mailto:a@b.c' }] },
+    { folders: [], links: [] },
+    'u-1'
+  );
+  assert.deepEqual(plan.links.map((l) => l.id), ['ok']);
 });
