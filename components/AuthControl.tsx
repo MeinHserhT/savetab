@@ -144,6 +144,17 @@ export function AuthControl() {
     setIsModalOpen(true);
   };
 
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        setIsModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isModalOpen, isSubmitting]);
+
   const handleCopyDomain = async (domainToCopy: string) => {
     try {
       await navigator.clipboard.writeText(domainToCopy);
@@ -817,6 +828,7 @@ export function AuthControl() {
                       <input
                         id="auth-display-name"
                         type="text"
+                        autoFocus
                         maxLength={MAX_DISPLAY_NAME_LENGTH}
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
@@ -839,6 +851,7 @@ export function AuthControl() {
                     <input
                       id="auth-email"
                       type="email"
+                      autoFocus={authMode === 'login'}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder={t.auth.emailPlaceholder}

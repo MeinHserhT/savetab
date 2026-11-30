@@ -949,8 +949,9 @@ export function Sidebar() {
                 <div className="pt-1 flex items-center justify-end gap-2">
                   <button
                     type="button"
+                    autoFocus
                     onClick={() => setConfirmDeleteFolderId(null)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors"
+                    className="px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors"
                   >
                     {t.sidebar.cancel}
                   </button>

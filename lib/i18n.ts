@@ -62,6 +62,7 @@ export interface Translations {
     previewLinkAria: (title: string) => string;
     previewLinkTitle: string;
     deleteLinkAria: (title: string) => string;
+    dragLinkAria: (title: string) => string;
     bottomNavAria: string;
     scrollLeftAria: string;
     scrollLeftTitle: string;
@@ -79,6 +80,8 @@ export interface Translations {
     creatingGroupStatus: string;
     dismissNoticeAria: string;
     viewGroupBtn: string;
+    undoBtn: string;
+    linkDeletedNotice: (title: string) => string;
     sameWebsiteGroupedNotice: (sourceLabel: string, groupName: string) => string;
     bookmarkFolderDropAssistTitle: (groupName: string) => string;
     bookmarkFolderDropAssistDesc: string;
@@ -131,6 +134,7 @@ export interface Translations {
   addModal: {
     title: string;
     closeAria: string;
+    urlInputLabel: string;
     urlPlaceholder: string;
     save: string;
     dropActiveHint: string;
@@ -270,6 +274,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       previewLinkAria: (title) => `Xem trước ${title}`,
       previewLinkTitle: 'Bật/tắt khung xem trước nhanh',
       deleteLinkAria: (title) => `Xoá ${title}`,
+      dragLinkAria: (title) => `Kéo để sắp xếp ${title}`,
       bottomNavAria: 'Thanh chọn nhanh nhóm tab',
       scrollLeftAria: 'Cuộn bảng sang trái',
       scrollLeftTitle: 'Cuộn trái',
@@ -289,6 +294,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       creatingGroupStatus: 'Đang tạo Tab Group mới...',
       dismissNoticeAria: 'Đóng thông báo',
       viewGroupBtn: 'Xem nhóm',
+      undoBtn: 'Hoàn tác',
+      linkDeletedNotice: (title) => `Đã xoá "${title}".`,
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
         `Cùng trang web/kênh "${sourceLabel}" — đã tự động gộp vào nhóm "${groupName}".`,
       bookmarkFolderDropAssistTitle: (groupName) =>
@@ -379,6 +386,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     addModal: {
       title: 'Thêm liên kết',
       closeAria: 'Đóng hộp thoại',
+      urlInputLabel: 'Địa chỉ URL liên kết',
       urlPlaceholder: 'Dán hoặc kéo thả URL vào đây...',
       save: 'Lưu',
       dropActiveHint: 'Thả URL ngay để lưu tức thì',
@@ -527,6 +535,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       previewLinkAria: (title) => `Preview ${title}`,
       previewLinkTitle: 'Toggle quick preview card',
       deleteLinkAria: (title) => `Delete ${title}`,
+      dragLinkAria: (title) => `Drag to reorder ${title}`,
       bottomNavAria: 'Bottom tab group selection',
       scrollLeftAria: 'Scroll board left',
       scrollLeftTitle: 'Scroll left',
@@ -546,6 +555,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       creatingGroupStatus: 'Creating new Tab Group...',
       dismissNoticeAria: 'Dismiss notification',
       viewGroupBtn: 'View group',
+      undoBtn: 'Undo',
+      linkDeletedNotice: (title) => `Deleted "${title}".`,
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
         `Same website/channel "${sourceLabel}" detected — automatically grouped into "${groupName}".`,
       bookmarkFolderDropAssistTitle: (groupName) =>
@@ -636,6 +647,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     addModal: {
       title: 'Add Link',
       closeAria: 'Close modal',
+      urlInputLabel: 'Link URL',
       urlPlaceholder: 'Paste or drag & drop URL here...',
       save: 'Save',
       dropActiveHint: 'Drop URL now to save immediately',

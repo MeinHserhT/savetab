@@ -69,13 +69,21 @@ export interface AuthUserSummary {
   isAnonymous?: boolean;
 }
 
-export interface WorkspaceNotice {
-  id: string;
-  kind: 'same-website-grouped';
-  sourceLabel: string;
-  groupName: string;
-  folderId?: string | null;
-}
+export type WorkspaceNotice =
+  | {
+      id: string;
+      kind: 'same-website-grouped';
+      sourceLabel: string;
+      groupName: string;
+      folderId?: string | null;
+    }
+  | {
+      id: string;
+      kind: 'link-deleted';
+      linkTitle: string;
+      deletedLink: LinkItem;
+      folderId?: string | null;
+    };
 
 interface CreateLinkPayload {
   url: string;
@@ -537,6 +545,7 @@ interface LinkStoreState {
     position?: 'before' | 'after'
   ) => Promise<void>;
   deleteLink: (id: string) => Promise<void>;
+  restoreDeletedLink: (link: LinkItem) => Promise<void>;
   createFolder: (
     name: string,
     parentId: string | null,
@@ -1464,7 +1473,21 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     manuallyMovedLinkIds.delete(id);
     pendingReorderOverrides.delete(id);
     const previousLinks = get().links;
-    set({ links: previousLinks.filter((item) => item.id !== id) });
+    const deletedLink = previousLinks.find((item) => item.id === id) ?? null;
+    set({
+      links: previousLinks.filter((item) => item.id !== id),
+      ...(deletedLink
+        ? {
+            workspaceNotice: {
+              id: `del-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'link-deleted' as const,
+              linkTitle: deletedLink.title || deletedLink.domain || deletedLink.url,
+              deletedLink,
+              folderId: deletedLink.folder_id,
+            },
+          }
+        : {}),
+    });
 
     const authUser = get().authUser;
     const sessionToken = authSessionToken;
@@ -1477,9 +1500,87 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
       set({
         links: previousLinks,
+        workspaceNotice: null,
         errorMessage:
           error instanceof Error ? error.message : 'Delete failed.',
       });
+    }
+  },
+
+  restoreDeletedLink: async (deletedLink) => {
+    const state = get();
+    const authUser = state.authUser;
+    const sessionToken = authSessionToken;
+    const targetFolderId =
+      deletedLink.folder_id &&
+      state.folders.some((f) => f.id === deletedLink.folder_id)
+        ? deletedLink.folder_id
+        : (state.folders[0]?.id ?? null);
+
+    // Re-create with a fresh id so Undo never collides with Firestore delete snapshots.
+    const now = new Date().toISOString();
+    const restoredId = `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const restoredLink: LinkItem = {
+      ...deletedLink,
+      id: restoredId,
+      user_id: authUser?.uid || deletedLink.user_id || 'usr-local',
+      folder_id: targetFolderId,
+      updated_at: now,
+    };
+
+    const reordered = moveAndReorderGroupLinks([...state.links, restoredLink], {
+      linkId: restoredId,
+      targetFolderId,
+      targetIndex: deletedLink.order_index,
+    });
+    const placedLink =
+      reordered.find((item) => item.id === restoredId) ?? restoredLink;
+    const siblingUpdates = changedOrderLinks(state.links, reordered).filter(
+      (item) => item.id !== restoredId
+    );
+
+    if (authUser && canSyncWithFirestore(authUser)) {
+      pendingLocalCreateIds.add(restoredId);
+    }
+
+    set({
+      links: reordered,
+      workspaceNotice: null,
+      highlightedLinkId: restoredId,
+    });
+
+    if (authUser && canSyncWithFirestore(authUser)) {
+      const resolvedFolderId = targetFolderId ?? defaultSeedFolderId(authUser.uid);
+      const targetFolder = state.folders.find((f) => f.id === resolvedFolderId);
+      try {
+        await createLinkInFirestore(
+          authUser.uid,
+          placedLink,
+          resolvedFolderId,
+          targetFolder
+        );
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+        if (siblingUpdates.length > 0) {
+          await syncReorderedLinksInFirestore(
+            authUser.uid,
+            placedLink.id,
+            siblingUpdates,
+            state.folders,
+            canCreateUnconfirmedLink(placedLink.id, {
+              pendingLocalCreateIds,
+              everSeenCloudIds,
+            })
+          );
+        }
+      } catch (error) {
+        pendingLocalCreateIds.delete(restoredId);
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+        set({
+          links: get().links.filter((item) => item.id !== restoredId),
+          errorMessage:
+            error instanceof Error ? error.message : 'Failed to restore link.',
+        });
+      }
     }
   },
 
