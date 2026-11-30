@@ -56,7 +56,10 @@ Machine-readable graph: `/.codegraph/graph.json`
 5. **Drag & Drop Moves Survive Server Responses**:
    - Local API responses (`PUT`/`DELETE /api/links/*`, `DELETE /api/folders`, initial `GET`) replace the whole client `links` list. Every such replacement in `/store/useLinkStore.ts` must go through `applyPendingReorderOverrides` so a drag that is still inside its `pendingReorderOverrides` window (slow or 404'd move `PUT` on a cold/stale serverless instance) is never silently undone by the next unrelated response. Firestore snapshots already apply the same overrides.
    - `insertLink` in `/lib/db.ts` places new tabs exactly like the optimistic client insert in `addLink` (explicit `target_link_id`/`position`, else after the last same-source tab, else end of the lane) so server and client lane order never diverge.
-6. **Verification Gate**:
+6. **Never Auto-Delete Saved Tabs**:
+   - `normalizeLinkUrlKey` lowercases only the host and keeps path, query values and the full fragment (bit.ly codes, Gmail `#inbox/<id>`, SPA `#/route` stay distinct); only real trackers (`utm_*`, `fbclid`, `gclid`, …) are stripped. Duplicates are blocked only when *adding* a tab; `consolidateLinksAcrossGroups`/`deduplicateLinks` merely hide twins in memory and their removed lists must never be hard-deleted.
+   - `/lib/db.ts` writes atomically (tmp + rename) and quarantines a corrupt/wrong-shape file to `<file>.corrupt-<ts>` instead of overwriting it.
+7. **Verification Gate**:
    - Run `npm run predeploy:check` (`npm run typecheck && npm run lint && npm run build`) before deployment.
 
 ---

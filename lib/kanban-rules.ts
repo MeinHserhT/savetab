@@ -153,25 +153,29 @@ export interface ClusteredGroupResult {
   items: ClusteredGroupItem[];
 }
 
+// Real cross-site trackers only (plus any `utm_*`). Site-specific params such as
+// `ref`/`source` can select content, so they are kept. YouTube's si/feature/pp need
+// no entry: YouTube URLs are keyed by video id first.
 const TRACKING_QUERY_PARAMS = new Set([
-  'utm_source',
-  'utm_medium',
-  'utm_campaign',
-  'utm_term',
-  'utm_content',
-  'utm_id',
   'fbclid',
   'gclid',
+  'dclid',
+  'gbraid',
+  'wbraid',
   'msclkid',
-  'si',
-  'feature',
-  'pp',
-  'ref',
-  'source',
+  'yclid',
   'igshid',
   'mc_cid',
   'mc_eid',
+  '_hsenc',
+  '_hsmi',
+  'mkt_tok',
 ]);
+
+function isTrackingQueryParam(key: string): boolean {
+  const lowerKey = key.toLowerCase();
+  return lowerKey.startsWith('utm_') || TRACKING_QUERY_PARAMS.has(lowerKey);
+}
 
 function extractCanonicalYouTubeVideoId(parsed: URL, host: string): string | null {
   if (host === 'youtu.be') {
@@ -217,6 +221,12 @@ export function extractYouTubeVideoIdFromUrl(rawUrl: string): string | null {
   }
 }
 
+/**
+ * Identity key for duplicate detection. Only the host is case-insensitive; path,
+ * query keys/values and the full fragment are preserved because they select
+ * content (bit.ly codes, Gmail `#inbox/<id>`, Sheets `#gid=`, SPA `#/route`).
+ * Drops scheme, `www.`/`m.` prefixes, trailing slashes, tracker params and param order.
+ */
 export function normalizeLinkUrlKey(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return '';
@@ -235,9 +245,8 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
     const path = parsed.pathname.replace(/\/+$/, '') || '/';
     const keptParams: Array<[string, string]> = [];
     parsed.searchParams.forEach((value, key) => {
-      const lowerKey = key.toLowerCase();
-      if (!TRACKING_QUERY_PARAMS.has(lowerKey)) {
-        keptParams.push([lowerKey, value]);
+      if (!isTrackingQueryParam(key)) {
+        keptParams.push([key, value]);
       }
     });
     keptParams.sort((a, b) =>
@@ -250,13 +259,13 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
             .join('&')}`
         : '';
 
-    return `${host}${path}${queryString}`.toLowerCase();
+    // `parsed.hash` is '' for both `x` and `x#`, so a bare trailing `#` still matches.
+    return `${host}${path}${queryString}${parsed.hash}`;
   } catch {
     return trimmed
       .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '')
       .replace(/^(www|m|mobile)\./i, '')
-      .replace(/\/+$/, '')
-      .toLowerCase();
+      .replace(/\/+$/, '');
   }
 }
 
@@ -433,9 +442,11 @@ export interface DeduplicateLinksResult {
 }
 
 /**
- * Removes duplicate tabs (both old and newly added) that share the same normalized URL.
- * Keeps the earliest tab, merges any richer metadata from duplicates into the kept tab,
- * and normalizes contiguous 0..n-1 `order_index` values in each group lane.
+ * Hides duplicate tabs (both old and newly added) that share the same normalized URL
+ * from the returned list. Keeps the earliest tab, merges any richer metadata from
+ * duplicates into the kept tab, and normalizes contiguous 0..n-1 `order_index` values
+ * in each group lane. `removedLinks` is informational only: callers must never
+ * hard-delete them from storage.
  */
 export function deduplicateLinks(
   allLinks: LinkItem[],
@@ -594,19 +605,15 @@ export function findExistingGroupForLinkSource(
 
 export interface ConsolidateLinksResult {
   links: LinkItem[];
-  movedLinks: Array<{
-    linkId: string;
-    fromFolderId: string | null;
-    toFolderId: string;
-  }>;
   removedDuplicateLinks: LinkItem[];
   updatedKeptLinks: LinkItem[];
 }
 
 /**
- * Deduplicates identical URLs (removing old and new duplicates) while keeping
- * each distinct link in its assigned Tab Group so dragging a single link out of
- * a sub-group never pulls the rest of the sub-group into the new Tab Group.
+ * Deduplicates identical URLs (hiding old and new duplicates from the returned
+ * list; callers must never hard-delete them) while keeping each distinct link in
+ * its assigned Tab Group so dragging a single link out of a sub-group never pulls
+ * the rest of the sub-group into the new Tab Group.
  */
 export function consolidateLinksAcrossGroups(
   allLinks: LinkItem[],
@@ -616,7 +623,6 @@ export function consolidateLinksAcrossGroups(
   if (allLinks.length <= 1) {
     return {
       links: allLinks,
-      movedLinks: [],
       removedDuplicateLinks: [],
       updatedKeptLinks: [],
     };
@@ -625,7 +631,6 @@ export function consolidateLinksAcrossGroups(
   const deduplicated = deduplicateLinks(allLinks, folders, pinnedLinkIds);
   return {
     links: deduplicated.links,
-    movedLinks: [],
     removedDuplicateLinks: deduplicated.removedLinks,
     updatedKeptLinks: deduplicated.updatedKeptLinks,
   };
