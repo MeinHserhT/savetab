@@ -2,7 +2,7 @@
 
 This document integrates three core engineering methodologies for AI coding agents working on TabFlow, followed by the production deployment checklist:
 1. **CodeGraph (`colbymchenry/codegraph`)**: Pre-indexed dependency, symbol, and data-flow graph (`.codegraph/graph.json`) so agents locate the exact file and symbol in one hop without redundant file scanning.
-2. **Production Agent Skills (`addyosmani/agent-skills`)**: Spec-driven, production-grade TypeScript, Next.js App Router, Firebase security, and Gemini SDK patterns.
+2. **Production Agent Skills (`addyosmani/agent-skills`)**: Spec-driven, production-grade TypeScript, Next.js App Router, and Firebase security patterns.
 3. **Ponytail Anti-Bloat Discipline (`DietrichGebert/ponytail`)**: *"The best code is the code you never wrote."* Zero dead files, zero duplicate helpers, and strict YAGNI enforcement.
 
 ---
@@ -14,18 +14,18 @@ Machine-readable graph: `/.codegraph/graph.json`
 ### Entry Points & Routes
 | Route / File | Layer | Responsibility |
 | :--- | :--- | :--- |
-| `/app/layout.tsx` | Presentation | Root HTML shell, fonts, theme bootstrap, OpenGraph metadata |
-| `/app/page.tsx` | Presentation | Renders `<Sidebar />`, `<KanbanBoard />`, `<AddLinkModal />`, `<ChromeTabGroupImportModal />`, and `<AuthControl />` |
+| `/app/layout.tsx` | Presentation | Root HTML shell, fonts, pre-paint theme/language bootstrap script, OpenGraph metadata |
+| `/app/page.tsx` | Presentation | Renders `<Sidebar />`, `<KanbanBoard />`, `<AddLinkModal />`, `<ChromeTabGroupModal />`, `<ThemeSwitcher />`, `<LanguageSwitcher />`, and `<AuthControl />` |
 | `/app/api/scrape/route.ts` | Server API | `POST` scrape URL metadata (HTML + YouTube oEmbed/watch fallback + CJK translation) |
-| `/app/api/translate/route.ts` | Server API | `POST` translate CJK titles |
+| `/app/api/translate/route.ts` | Server API | `POST` translate CJK titles via keyless Google GTX endpoint (no Gemini API key used) |
 
 ### State & Domain Core
 | Module | Key Exports | Connected Dependents |
 | :--- | :--- | :--- |
 | `/lib/types.ts` | `LinkItem`, `Folder`, `LinkStatus`, `TAB_GROUP_COLORS`, `TabGroupColor`, `ThemeMode`, `MAX_LINK_*` / `MAX_CHANNEL_NAME_LENGTH` / `MAX_VIDEO_DURATION_LENGTH` / `MAX_TAG_LENGTH` | All stores, API routes, and components |
 | `/lib/kanban-rules.ts` | `decodeHtmlEntities`, `isPlaceholderLikeTitle`, `normalizeLinkUrlKey`, `extractYouTubeVideoIdFromUrl`, `resolveYouTubeChannelFromLink`, `deduplicateLinks`, `consolidateLinksAcrossGroups`, `moveAndReorderGroupLinks`, `changedOrderLinks`, `placeNewLinkInLane`, `parseHttpUrl`, `toHttpUrlOrEmpty`, `isLinkStatus`, `getDescendantFolderIds`, `clusterGroupLinksBySource` | `/store/useLinkStore.ts`, `/components/KanbanBoard.tsx`, `/components/Sidebar.tsx`, `/lib/scraper.ts`, `/lib/tab-group-drop.ts`, `/lib/cloud-sync.ts`, `/lib/firebase.ts` |
-| `/lib/tab-group-drop.ts` | `parseTabGroupFromDataTransfer`, `parseTabGroupFromTextOrHtml`, `pickNextTabGroupColor`, `inferDefaultGroupName` | `/components/KanbanBoard.tsx`, `/components/Sidebar.tsx`, `/components/ChromeTabGroupImportModal.tsx`, `/components/EmptyLaneState.tsx` |
-| `/store/useLinkStore.ts` | `useLinkStore` (`links`, `folders`, `highlightedLinkId`, `addLink`, `reorderLink`, `syncAuthUser`) | `/app/page.tsx`, `/components/KanbanBoard.tsx`, `/components/Sidebar.tsx`, `/components/AddLinkModal.tsx`, `/components/ChromeTabGroupImportModal.tsx`, `/components/AuthControl.tsx` |
+| `/lib/tab-group-drop.ts` | `parseTabGroupFromDataTransfer`, `parseTabGroupFromTextOrHtml`, `pickNextTabGroupColor`, `inferDefaultGroupName` | `/components/KanbanBoard.tsx`, `/components/Sidebar.tsx`, `/components/ChromeTabGroupModal.tsx`, `/components/EmptyLaneState.tsx` |
+| `/store/useLinkStore.ts` | `useLinkStore` (`links`, `folders`, `highlightedLinkId`, `addLink`, `reorderLink`, `deleteLink`, `restoreDeletedLink`, `syncAuthUser`) | `/app/page.tsx`, `/components/KanbanBoard.tsx`, `/components/Sidebar.tsx`, `/components/AddLinkModal.tsx`, `/components/ChromeTabGroupModal.tsx`, `/components/AuthControl.tsx` |
 | `/lib/firebase.ts` | `subscribeToUserWorkspace`, `ensureUserWorkspaceSeededInFirestore`, `createLinkInFirestore`, `updateLinkInFirestore`, `deleteFoldersInFirestore` | `/store/useLinkStore.ts`, `/components/AuthControl.tsx` |
 | `/lib/cloud-sync.ts` | `canCreateUnconfirmedLink`, `mergeCloudSnapshotLinks`, `planWorkspaceSeed`, `defaultSeedFolderId`, `chunkWrites`, `runCloudSyncSetup`, `cascadeLinkIds`, `CLOUD_LINK_KEYS`, `buildCloudLinkFields` (pure, no Firebase import) | `/store/useLinkStore.ts`, `/lib/firebase.ts` |
 | `/lib/auth-session.ts` | `planAuthTransition` (refresh / sign-out / switch / noop) | `/store/useLinkStore.ts` |
@@ -47,7 +47,7 @@ Machine-readable graph: `/.codegraph/graph.json`
 1. **Single Source of Truth for Domain & HTML Parsing**:
    - Always use `decodeHtmlEntities`, `isPlaceholderLikeTitle`, `normalizeLinkUrlKey`, `extractYouTubeVideoIdFromUrl`, and `resolveYouTubeChannelFromLink` from `/lib/kanban-rules.ts`. Never re-implement URL/YouTube/HTML-entity regex parsers inside UI components, scrapers, or stores.
 2. **Server-Side CJK Title Translation**:
-   - CJK title translation resides strictly in `/lib/cjk-translate-server.ts` with an LRU memory cache. `/api/translate` caps requests at 20 titles (≤300 chars each) and enforces per-IP rate limiting.
+   - CJK title translation resides strictly in `/lib/cjk-translate-server.ts` with an LRU memory cache and uses Google's keyless GTX endpoint through `safeFetch` (no `GEMINI_API_KEY` or Gemini SDK is used). `/api/translate` caps requests at 20 titles (≤300 chars each) and enforces per-IP rate limiting.
 3. **Deduplicated Multi-MIME Drag & Paste**:
    - Browsers populate `text/uri-list`, `text/plain`, `URL`, and `text/html` simultaneously for a single dragged tab. `/lib/tab-group-drop.ts` deduplicates across all MIME payloads by `normalizeLinkUrlKey` before dispatching `addLink`, and `/store/useLinkStore.ts` guards concurrent adds with `inFlightAddByUrlKey`.
 4. **Immediate Visual Feedback on Tab Insertion**:
@@ -65,7 +65,7 @@ Machine-readable graph: `/.codegraph/graph.json`
    - A links snapshot may restore (re-write) a local link only if this device created it and no snapshot has confirmed it yet (`canCreateUnconfirmedLink`: in `pendingLocalCreateIds`, never an id in `everSeenCloudIds`): tabs deleted on another device or present only in the cached snapshot are dropped, never resurrected (`mergeCloudSnapshotLinks`, and the pending-reorder retention in the snapshot callback). The same rule gates `syncReorderedLinksInFirestore`: any other moved tab is only `updateDoc`-ed (full `setDoc` fallback only if the document still exists); when it is gone the call returns false and the store drops the tab.
    - Guest → cloud seeding (`planWorkspaceSeed`) merges by id and `normalizeLinkUrlKey` into a non-empty cloud workspace (hidden twins included, no visible duplicates, no empty duplicate groups), skips guest ids already uploaded to that uid (`tabflow_seeded_guest_ids_v1:<uid>` ledger, so a tab deleted in the cloud is not re-uploaded; recorded only when `ensureUserWorkspaceSeededInFirestore` resolves true and the session is not stale), and is written with `writeBatch` (≤500 ops per chunk, folders first). An anonymous account being left for another uid is merged the same way. `runCloudSyncSetup` always subscribes, even if the profile or seed step fails (the failure is shown as a notice).
    - Snapshot listener errors never throw inside the SDK callback: they set `isCloudSynced: false` and show a notice. A failed cloud write of a new tab is reported to the user. Lane siblings renumbered by an insert are synced (`changedOrderLinks` → `syncReorderedLinksInFirestore`). Malformed numeric Firestore fields map to defaults, and the signed-in cache is loaded with `quarantine: false` (it is rebuildable).
-   - Anonymous users upgrade to Google with `linkWithPopup` (same uid; the Google name/photo replace the 'Guest User' profile); if the Google account already exists, `signInWithCredential` switches to it and seeding merges the anonymous workspace. Signing out an anonymous user asks for confirmation.
+   - Anonymous users upgrade to Google with `linkWithPopup` (same uid; the Google name/photo replace the 'Guest User' profile); if the Google account already exists (`auth/credential-already-in-use` or `auth/email-already-in-use`), `signInWithCredential` switches to it and seeding merges the anonymous workspace. Signing out an anonymous user asks for confirmation.
    - Every Firestore link write goes through `buildCloudLinkFields` (`CLOUD_LINK_KEYS` stays in lockstep with `linkKeys()` in `firestore.rules`, including `channel_name`, `video_duration`, `tags`). `firestore.rules` enforces strict `hasOnly`, immutable `url`/`user_id`/`createdAt`, `updatedAt == request.time`, http(s) URL checks, and read+delete-only legacy root collections. No per-link `exists()` is used so ≤500-op seed batches never hit Firestore's 20-read batch limit. Run `npm run test:rules` to verify against the Firestore emulator.
 8. **Server Outbound Fetch Guard, Abuse Limits & Security Headers**:
    - Every server-side outbound HTTP request goes through `safeFetch` in `/lib/safe-fetch.ts`: each hop is resolved with c-ares (`Resolver`, bounded timeout, cancelled on deadline — never `dns.lookup` on the libuv threadpool), *every* resolved address must be public (private/loopback/link-local/metadata/CGNAT/reserved IPv4; IPv6 only `2000::/3` minus Teredo/6to4/documentation, so mapped/NAT64/ULA are rejected), the connection is pinned to the validated address (IPv4 preferred first), redirects are manual and re-checked (≤3 hops, GET only), one deadline covers DNS + hops + body read, the body is capped at 512 KB after decompression, and each call passes a content-type allowlist. Never call global `fetch` on the server.
@@ -89,35 +89,37 @@ Machine-readable graph: `/.codegraph/graph.json`
 ### Pre-Flight Verification
 Run the automated pre-deploy check locally or in CI:
 ```bash
-npm run predeploy:check
+npm run predeploy:check && npm test
 ```
 
 ### Option A: Vercel (Free Hobby Tier — Recommended)
 1. Push your project to a GitHub repository.
 2. Go to [vercel.com/new](https://vercel.com/new) and import the repository.
-3. In **Environment Variables**, add:
-   - `GEMINI_API_KEY`: Your Gemini API key for server-side CJK title translation.
-4. Click **Deploy**. (The server is stateless: guest workspaces live in each browser's `localStorage` and signed-in users sync directly to Firebase Firestore, so no writable storage is needed.)
+3. Click **Deploy**. No server-side API keys or persistent disk are required: guest workspaces live in each browser's `localStorage`, signed-in users sync directly to Firebase Firestore, and CJK title translation uses the keyless Google GTX endpoint.
 
 ### Option B: Google Cloud Run (Free Tier — Native GCP)
 1. Ensure the Google Cloud CLI (`gcloud`) is authenticated with project `cotuong-d864b`.
-2. Deploy directly using the included multi-stage `Dockerfile`:
+2. Deploy directly using the included multi-stage `Dockerfile` (uses `npm ci` with the committed `package-lock.json`):
    ```bash
    gcloud run deploy tabflow \
      --source . \
      --region asia-southeast1 \
-     --allow-unauthenticated \
-     --set-env-vars GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
+     --allow-unauthenticated
    ```
 
 ### Option C: Render or Koyeb (Free Docker Web Service)
 1. Create a new **Web Service** on [Render](https://render.com) or [Koyeb](https://www.koyeb.com) connected to your GitHub repo.
 2. Select **Docker** as the runtime (uses `/Dockerfile` listening on `PORT=3000`).
-3. Choose the **Free** instance plan and set `GEMINI_API_KEY` in Environment Variables.
+3. Choose the **Free** instance plan and deploy (no extra environment variables required).
 
-### Post-Deploy Checklist: Firebase Auth & Firestore
+### Post-Deploy Checklist: Firebase Auth, Firestore & GCP Hardening
 1. **Authorize Your Production Domain for Google Sign-In**:
    - Open [Firebase Console](https://console.firebase.google.com/project/cotuong-d864b/authentication/settings) → **Authentication** → **Settings** → **Authorized domains**.
    - Click **Add domain** and add your new production domain (e.g., `your-project.vercel.app`, `*.run.app`, or your custom domain).
-2. **Verify Firestore Security Rules**:
-   - Your `firestore.rules` are already deployed to database `ai-studio-tabflow-dc350772-7f9b-4fa9-b288-24019f53c63b` in project `cotuong-d864b`, enforcing strict owner isolation under `/users/{userId}/folders/{folderId}` and `/users/{userId}/links/{linkId}`.
+2. **Deploy the Hardened Firestore Security Rules**:
+   - Run `firebase deploy --only firestore:rules` (or paste `firestore.rules` in the Firebase Console) targeting database `ai-studio-tabflow-dc350772-7f9b-4fa9-b288-24019f53c63b` in project `cotuong-d864b`.
+3. **Restrict Firebase Web API Key & Enable App Check (SEC-12)**:
+   - In GCP Console → **APIs & Services** → **Credentials**, restrict the web API key (`firebase-applet-config.json`) to your production HTTP referrers (`https://<your-domain>/*`, plus `http://localhost:3000/*` for dev).
+   - In Firebase Console → **App Check**, enable reCAPTCHA Enterprise / v3 enforcement for Firestore and Authentication on production domains.
+4. **Platform-Level Rate Limiting**:
+   - `/lib/rate-limit.ts` enforces per-instance in-memory rate limits on `/api/scrape` and `/api/translate`. For multi-instance or public high-traffic deployments, also configure edge/WAF rate limiting on `/api/*`.

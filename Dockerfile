@@ -5,8 +5,8 @@ WORKDIR /app
 
 # 1. Install dependencies
 FROM base AS deps
-COPY package.json package-lock.json* bun.lock* ./
-RUN npm install --legacy-peer-deps
+COPY package.json package-lock.json ./
+RUN npm ci --legacy-peer-deps
 
 # 2. Build the Next.js standalone application
 FROM base AS builder

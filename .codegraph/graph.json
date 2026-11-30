@@ -12,8 +12,8 @@
       "kind": "entrypoint",
       "layer": "presentation",
       "exports": ["RootLayout", "metadata"],
-      "imports": ["app/globals.css", "components/ThemeBootstrap.tsx", "components/FirebaseErrorBoundary.tsx"],
-      "description": "Root Next.js App Router layout with typography, SEO metadata, and theme hydration."
+      "imports": ["app/globals.css"],
+      "description": "Root Next.js App Router layout with typography, SEO metadata, and pre-paint theme/language bootstrap script."
     },
     {
       "id": "app/page.tsx",
@@ -24,10 +24,10 @@
         "components/Sidebar.tsx",
         "components/KanbanBoard.tsx",
         "components/AddLinkModal.tsx",
-        "components/ChromeTabGroupImportModal.tsx",
+        "components/ChromeTabGroupModal.tsx",
         "components/AuthControl.tsx",
-        "components/ThemeSelector.tsx",
-        "components/LanguageSelector.tsx",
+        "components/ThemeSwitcher.tsx",
+        "components/LanguageSwitcher.tsx",
         "components/WorkspaceDndProvider.tsx",
         "store/useLinkStore.ts",
         "store/useLanguageStore.ts"
@@ -66,7 +66,7 @@
         "lib/cjk-translate.ts",
         "lib/types.ts"
       ],
-      "description": "Multi-column Tab Group board with sub-group clustering, chrome-tab-hover-card website preview, drag-and-drop, and auto-scroll/focus/highlight on newly added tabs."
+      "description": "Multi-column Tab Group board with sub-group clustering, chrome-tab-hover-card website preview, drag-and-drop, loading skeletons, delete undo, and auto-scroll/focus/highlight on newly added tabs."
     },
     {
       "id": "components/Sidebar.tsx",
@@ -83,7 +83,7 @@
         "lib/kanban-rules.ts",
         "lib/types.ts"
       ],
-      "description": "Collapsible navigation rail with nested Tab Group tree and 24-color picker."
+      "description": "Collapsible navigation rail with nested Tab Group tree, memoized counts, and 24-color picker."
     },
     {
       "id": "components/WorkspaceDndProvider.tsx",
@@ -91,7 +91,7 @@
       "layer": "presentation",
       "exports": ["WorkspaceDndProvider", "useWorkspaceDnd"],
       "imports": ["store/useLinkStore.ts", "store/useLanguageStore.ts", "lib/tab-group-drop.ts", "lib/types.ts"],
-      "description": "Unified @dnd-kit drag-and-drop context supporting cross-column card sorting and sidebar drop targets."
+      "description": "Unified @dnd-kit drag-and-drop context (MouseSensor, TouchSensor, KeyboardSensor) wrapped in MotionConfig reducedMotion='user'."
     },
     {
       "id": "components/AddLinkModal.tsx",
@@ -99,13 +99,13 @@
       "layer": "presentation",
       "exports": ["AddLinkModal"],
       "imports": ["store/useLinkStore.ts", "store/useLanguageStore.ts", "lib/types.ts"],
-      "description": "Modal dialog for adding a URL with drag-and-drop and instant group assignment."
+      "description": "Modal dialog for adding a URL with drag-and-drop, inline store error display, and instant group assignment."
     },
     {
-      "id": "components/ChromeTabGroupImportModal.tsx",
+      "id": "components/ChromeTabGroupModal.tsx",
       "kind": "component",
       "layer": "presentation",
-      "exports": ["ChromeTabGroupImportModal"],
+      "exports": ["ChromeTabGroupModal"],
       "imports": [
         "store/useLinkStore.ts",
         "store/useThemeStore.ts",
