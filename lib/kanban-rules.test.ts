@@ -9,6 +9,8 @@ import {
   getDescendantFolderIds,
   moveAndReorderGroupLinks,
   normalizeLinkUrlKey,
+  parseHttpUrl,
+  placeNewLinkInLane,
   sortGroupLinks,
 } from './kanban-rules';
 import { Folder, LinkItem, LinkStatus } from './types';
@@ -145,6 +147,102 @@ test('resolves descendant folder IDs recursively across nested child folders', (
 
   const subDescendants = getDescendantFolderIds(folders, 'f-sub');
   assert.deepEqual(Array.from(subDescendants), ['f-sub']);
+
+  // Grandchildren are part of the delete cascade too (BUG-11).
+  const deep: Folder[] = [
+    ...folders,
+    { id: 'f-leaf', user_id: 'u-1', name: 'Leaf', parent_id: 'f-sub', order_index: 0 },
+    { id: 'f-other', user_id: 'u-1', name: 'Other', parent_id: null, order_index: 1 },
+  ];
+  assert.deepEqual(
+    Array.from(getDescendantFolderIds(deep, 'f-root')).sort(),
+    ['f-leaf', 'f-root', 'f-sub']
+  );
+});
+
+test('parseHttpUrl accepts http(s) input and rejects other schemes', () => {
+  assert.equal(parseHttpUrl(' example.com/a?b=1 ').toString(), 'https://example.com/a?b=1');
+  assert.equal(parseHttpUrl('http://Example.com').toString(), 'http://example.com/');
+  // Hosts without a dot stay saveable (local dev servers).
+  assert.equal(parseHttpUrl('localhost:3000/app').toString(), 'https://localhost:3000/app');
+  assert.equal(parseHttpUrl('http://intranet/wiki').hostname, 'intranet');
+
+  assert.throws(() => parseHttpUrl('   '), /URL cannot be empty/);
+  for (const bad of [
+    'javascript:alert(1)',
+    'mailto:someone@example.com',
+    'data:text/html,hi',
+    'ftp://files.example.com/x',
+    'file:///etc/passwd',
+  ]) {
+    assert.throws(() => parseHttpUrl(bad), Error, bad);
+  }
+});
+
+function makeLaneLink(
+  id: string,
+  url: string,
+  folderId: string,
+  orderIndex: number
+): LinkItem {
+  return {
+    id,
+    user_id: 'u-1',
+    folder_id: folderId,
+    url,
+    domain: new URL(url).hostname.replace(/^www\./, ''),
+    title: `Title ${id}`,
+    description: '',
+    image_url: null,
+    favicon: '',
+    status: LinkStatus.UNREAD,
+    order_index: orderIndex,
+    reading_minutes: 5,
+    tags: [],
+    scrape_status: 'ok',
+    created_at: '2026-10-20T00:00:00.000Z',
+    updated_at: '2026-10-20T00:00:00.000Z',
+  };
+}
+
+function laneIds(links: LinkItem[], folderId: string): string[] {
+  return sortGroupLinks(links.filter((l) => l.folder_id === folderId)).map((l) => l.id);
+}
+
+test('placeNewLinkInLane mirrors the former server insert placement', () => {
+  const existing = [
+    makeLaneLink('a1', 'https://alpha.com/1', 'f-1', 0),
+    makeLaneLink('b1', 'https://beta.com/1', 'f-1', 1),
+    makeLaneLink('a2', 'https://alpha.com/2', 'f-1', 2),
+    makeLaneLink('c1', 'https://gamma.com/1', 'f-1', 3),
+    makeLaneLink('x1', 'https://alpha.com/x', 'f-2', 0),
+  ];
+
+  // Explicit target in the lane wins, before/after respected.
+  const before = placeNewLinkInLane(existing, makeLaneLink('n', 'https://new.com/', 'f-1', 0), 'b1', 'before');
+  assert.deepEqual(laneIds(before, 'f-1'), ['a1', 'n', 'b1', 'a2', 'c1']);
+  const after = placeNewLinkInLane(existing, makeLaneLink('n', 'https://new.com/', 'f-1', 0), 'b1');
+  assert.deepEqual(laneIds(after, 'f-1'), ['a1', 'b1', 'n', 'a2', 'c1']);
+
+  // No target → right after the last same-source tab in the lane.
+  const sameSource = placeNewLinkInLane(existing, makeLaneLink('n', 'https://alpha.com/3', 'f-1', 0));
+  assert.deepEqual(laneIds(sameSource, 'f-1'), ['a1', 'b1', 'a2', 'n', 'c1']);
+
+  // Target from another lane (or missing) is ignored → same-source rule, even with 'before'.
+  const foreignTarget = placeNewLinkInLane(existing, makeLaneLink('n', 'https://alpha.com/3', 'f-1', 0), 'x1', 'before');
+  assert.deepEqual(laneIds(foreignTarget, 'f-1'), ['a1', 'b1', 'a2', 'n', 'c1']);
+
+  // No target and no same-source tab → end of lane (never index 0).
+  const end = placeNewLinkInLane(existing, makeLaneLink('n', 'https://new.com/', 'f-1', 0), 'missing', 'before');
+  assert.deepEqual(laneIds(end, 'f-1'), ['a1', 'b1', 'a2', 'c1', 'n']);
+
+  // Contiguous order_index in the lane, other lanes untouched.
+  assert.deepEqual(
+    sortGroupLinks(end.filter((l) => l.folder_id === 'f-1')).map((l) => l.order_index),
+    [0, 1, 2, 3, 4]
+  );
+  assert.deepEqual(end.find((l) => l.id === 'x1'), existing[4]);
+  assert.equal(end.length, existing.length + 1);
 });
 
 test('clusters only contiguous same-source tabs and preserves order', () => {

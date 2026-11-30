@@ -42,13 +42,6 @@ export const TAB_GROUP_COLORS = [
 
 export type TabGroupColor = (typeof TAB_GROUP_COLORS)[number];
 
-export interface User {
-  id: string;
-  email: string;
-  name: string;
-  created_at: string;
-}
-
 export interface Folder {
   id: string;
   user_id: string;

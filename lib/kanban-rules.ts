@@ -222,6 +222,29 @@ export function extractYouTubeVideoIdFromUrl(rawUrl: string): string | null {
 }
 
 /**
+ * Parses user input as an http(s) URL (bare `example.com/x` gets `https://`).
+ * Throws for empty input and any other scheme, including opaque ones such as
+ * `javascript:` / `mailto:`. Hosts without a dot (`localhost:3000`) are accepted;
+ * the server scraper adds its own dotted-host check.
+ */
+export function parseHttpUrl(rawInput: string): URL {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new Error('URL cannot be empty.');
+  }
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  // `scheme:` not followed by a digit is an opaque URL, not `host:port`.
+  const isOpaque = !hasScheme && /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed);
+  const parsed = isOpaque
+    ? new URL(trimmed)
+    : new URL(hasScheme ? trimmed : `https://${trimmed}`);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only HTTP and HTTPS URLs are supported.');
+  }
+  return parsed;
+}
+
+/**
  * Identity key for duplicate detection. Only the host is case-insensitive; path,
  * query keys/values and the full fragment are preserved because they select
  * content (bit.ly codes, Gmail `#inbox/<id>`, Sheets `#gid=`, SPA `#/route`).
@@ -789,6 +812,44 @@ export function moveAndReorderGroupLinks(
   }
 
   return result;
+}
+
+/**
+ * Inserts a brand-new tab into its lane (`newLink.folder_id`): an explicit drop target in
+ * that lane wins (`position` defaults to after); otherwise the tab goes right after the
+ * last tab from the same website / YouTube channel, else at the end of the lane.
+ * A target that is not in the lane is ignored.
+ */
+export function placeNewLinkInLane(
+  allLinks: LinkItem[],
+  newLink: LinkItem,
+  targetLinkId?: string | null,
+  position?: 'before' | 'after'
+): LinkItem[] {
+  const others = allLinks.filter((item) => item.id !== newLink.id);
+  const lane = sortGroupLinks(
+    others.filter((item) => (item.folder_id ?? null) === (newLink.folder_id ?? null))
+  );
+  let target =
+    targetLinkId && lane.some((item) => item.id === targetLinkId)
+      ? targetLinkId
+      : null;
+  const resolvedPosition: 'before' | 'after' = target ? (position ?? 'after') : 'after';
+  if (!target) {
+    const bucketKey = getLinkSourceBucketKey(newLink);
+    for (let i = lane.length - 1; i >= 0; i--) {
+      if (getLinkSourceBucketKey(lane[i]) === bucketKey) {
+        target = lane[i].id;
+        break;
+      }
+    }
+  }
+  return moveAndReorderGroupLinks([...others, newLink], {
+    linkId: newLink.id,
+    targetFolderId: newLink.folder_id,
+    targetLinkId: target,
+    position: resolvedPosition,
+  });
 }
 
 function describeLinkSourceBucket(link: LinkItem): {

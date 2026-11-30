@@ -323,8 +323,12 @@ export function Sidebar() {
 
   const folderPendingDelete =
     folders.find((f) => f.id === confirmDeleteFolderId) ?? null;
-  const pendingDeleteTabCount = folderPendingDelete
-    ? links.filter((l) => l.folder_id === folderPendingDelete.id).length
+  const pendingDeleteFolderIds = folderPendingDelete
+    ? getDescendantFolderIds(folders, folderPendingDelete.id)
+    : null;
+  const pendingDeleteTabCount = pendingDeleteFolderIds
+    ? links.filter((l) => l.folder_id && pendingDeleteFolderIds.has(l.folder_id))
+        .length
     : 0;
 
   // Nested folder tree structure: top-level folders + children map
