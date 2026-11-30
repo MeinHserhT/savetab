@@ -496,6 +496,8 @@ export function AuthControl() {
           <div className="relative" ref={menuRef}>
             <button
               type="button"
+              aria-expanded={isMenuOpen}
+              aria-haspopup="menu"
               onClick={() => {
                 setIsMenuOpen((prev) => !prev);
                 setMenuFeedback(null);
@@ -829,6 +831,7 @@ export function AuthControl() {
                         id="auth-display-name"
                         type="text"
                         autoFocus
+                        autoComplete="name"
                         maxLength={MAX_DISPLAY_NAME_LENGTH}
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
@@ -852,6 +855,7 @@ export function AuthControl() {
                       id="auth-email"
                       type="email"
                       autoFocus={authMode === 'login'}
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder={t.auth.emailPlaceholder}
@@ -882,6 +886,9 @@ export function AuthControl() {
                     <input
                       id="auth-password"
                       type="password"
+                      autoComplete={
+                        authMode === 'register' ? 'new-password' : 'current-password'
+                      }
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
@@ -903,6 +910,7 @@ export function AuthControl() {
                       <input
                         id="auth-confirm-password"
                         type="password"
+                        autoComplete="new-password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="••••••••"
@@ -913,7 +921,10 @@ export function AuthControl() {
                 )}
 
                 {authError && (
-                  <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[11px] space-y-2 leading-relaxed">
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[11px] space-y-2 leading-relaxed"
+                  >
                     <div className="flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>{authError}</span>

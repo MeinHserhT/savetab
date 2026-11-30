@@ -185,10 +185,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
           : 'border-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)]'
       }`}
     >
-      <div
-        onClick={() => onFocusGroupOnBoard(folder.id)}
-        className="flex-1 flex items-center justify-between pl-1 pr-1 py-1.5 text-xs font-medium min-w-0 cursor-pointer"
-      >
+      <div className="flex-1 flex items-center justify-between pl-1 pr-1 py-1.5 text-xs font-medium min-w-0">
         <span className="flex items-center gap-1 min-w-0 flex-1">
           <span
             {...attributes}
@@ -206,8 +203,9 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
                 e.stopPropagation();
                 onToggleTreeExpand(folder.id);
               }}
+              aria-expanded={isTreeExpanded}
               aria-label={folder.name}
-              className="p-0.5 rounded text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] shrink-0"
+              className="p-0.5 rounded text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] shrink-0"
             >
               {isTreeExpanded ? (
                 <ChevronDown className="w-3 h-3" />
@@ -218,26 +216,46 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
           ) : null}
 
           <span className={`w-2 h-2 rounded-full shrink-0 ${style.dot}`} />
-          <input
-            type="text"
-            value={isEditing ? editingName : folder.name}
-            onFocus={() => onStartEditing(folder)}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => onChangeEditingName(e.target.value)}
-            onBlur={() => onCommitEditing(folder.id)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                e.currentTarget.blur();
-              } else if (e.key === 'Escape') {
-                onCancelEditing(folder);
-                e.currentTarget.blur();
-              }
-            }}
-            aria-label={editGroupNameAria}
-            title={editGroupNameTitle}
-            className="font-group-name w-full min-w-0 bg-transparent text-xs font-medium text-inherit truncate rounded px-1 py-0.5 -mx-0.5 border border-transparent hover:border-[var(--tf-border)] focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
-          />
+          {isEditing ? (
+            <input
+              type="text"
+              autoFocus
+              value={editingName}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => onChangeEditingName(e.target.value)}
+              onBlur={() => onCommitEditing(folder.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  onCancelEditing(folder);
+                  e.currentTarget.blur();
+                }
+              }}
+              aria-label={editGroupNameAria}
+              className="font-group-name w-full min-w-0 bg-[var(--tf-canvas)] text-xs font-medium text-[var(--tf-text)] truncate rounded px-1 py-0.5 -mx-0.5 border border-[var(--tf-accent)] focus:outline-none transition-colors cursor-text"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => onFocusGroupOnBoard(folder.id)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onStartEditing(folder);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'F2') {
+                  e.preventDefault();
+                  onStartEditing(folder);
+                }
+              }}
+              title={editGroupNameTitle}
+              className="font-group-name w-full min-w-0 text-left bg-transparent text-xs font-medium text-inherit truncate rounded px-1 py-0.5 -mx-0.5 border border-transparent hover:border-[var(--tf-border)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors cursor-pointer"
+            >
+              {folder.name}
+            </button>
+          )}
         </span>
         <span className="font-mono text-[10px] tabular-nums text-[var(--tf-text-muted)] ml-1.5 shrink-0">
           {count}
@@ -349,6 +367,29 @@ export function Sidebar() {
 
     return { rootFolders: roots, childrenByParentId: childMap };
   }, [folders]);
+
+  const countsByFolderId = useMemo(() => {
+    const direct = new Map<string, number>();
+    for (const link of links) {
+      if (link.folder_id) {
+        direct.set(link.folder_id, (direct.get(link.folder_id) ?? 0) + 1);
+      }
+    }
+    const totals = new Map<string, number>();
+    for (const folder of folders) {
+      const hasChildren = (childrenByParentId.get(folder.id)?.length ?? 0) > 0;
+      if (!hasChildren) {
+        totals.set(folder.id, direct.get(folder.id) ?? 0);
+      } else {
+        let sum = 0;
+        for (const id of getDescendantFolderIds(folders, folder.id)) {
+          sum += direct.get(id) ?? 0;
+        }
+        totals.set(folder.id, sum);
+      }
+    }
+    return totals;
+  }, [folders, links, childrenByParentId]);
 
   useEffect(() => {
     if (!confirmDeleteFolderId) return;
@@ -536,12 +577,7 @@ export function Sidebar() {
     const children = childrenByParentId.get(folder.id) ?? [];
     const hasChildren = children.length > 0;
     const isTreeExpanded = !collapsedTreeIds[folder.id];
-    const descendantIds = hasChildren
-      ? getDescendantFolderIds(folders, folder.id)
-      : null;
-    const count = descendantIds
-      ? links.filter((l) => l.folder_id && descendantIds.has(l.folder_id)).length
-      : links.filter((l) => l.folder_id === folder.id).length;
+    const count = countsByFolderId.get(folder.id) ?? 0;
 
     return (
       <div key={folder.id} className="space-y-0.5">

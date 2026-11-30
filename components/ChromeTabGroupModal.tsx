@@ -62,13 +62,13 @@ export function ChromeTabGroupModal({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isImportingGroup && !rawInput.trim()) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isImportingGroup, rawInput, onClose]);
 
   const parsedPayload = useMemo(
     () => parseTabGroupFromTextOrHtml(rawInput, rawHtml),
@@ -217,7 +217,9 @@ export function ChromeTabGroupModal({
       aria-modal="true"
       aria-labelledby="chrome-import-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !isImportingGroup && !rawInput.trim()) {
+          onClose();
+        }
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs"
     >
