@@ -23,6 +23,7 @@ import {
   parseHttpUrl,
   placeNewLinkInLane,
   resolveYouTubeChannelFromLink,
+  validateLinkPatch,
 } from '@/lib/kanban-rules';
 import { pickNextTabGroupColor } from '@/lib/tab-group-drop';
 import {
@@ -1269,6 +1270,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     const currentFolders = get().folders;
     const targetLink = previousLinks.find((item) => item.id === id);
     if (!targetLink) return;
+    // Rules are the real enforcement; this keeps a bad patch from vanishing a card locally
+    // or auto-creating a cloud folder for an id the user does not have.
+    if (validateLinkPatch(patch, currentFolders)) {
+      set({ errorMessage: 'Invalid tab update.' });
+      return;
+    }
 
     if (patch.video_duration || patch.channel_name) {
       writeVideoMetaCache(id, targetLink.url, {
@@ -1344,7 +1351,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       patch.description !== undefined ||
       (patch.folder_id !== undefined && patch.folder_id !== null) ||
       patch.status !== undefined ||
-      patch.order_index !== undefined;
+      patch.order_index !== undefined ||
+      patch.channel_name !== undefined ||
+      patch.video_duration !== undefined;
 
     const authUser = get().authUser;
     const sessionToken = authSessionToken;

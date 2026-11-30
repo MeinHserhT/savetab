@@ -39,16 +39,16 @@
       "kind": "api-route",
       "layer": "server",
       "exports": ["POST"],
-      "imports": ["lib/scraper.ts", "lib/api-route.ts"],
-      "description": "Server-side URL metadata scraper with YouTube oEmbed/watch-page parsing and CJK translation."
+      "imports": ["lib/scraper.ts", "lib/api-route.ts", "lib/rate-limit.ts"],
+      "description": "Server-side URL metadata scraper with YouTube oEmbed/watch-page parsing, CJK translation, body/length caps, and per-IP rate limiting."
     },
     {
       "id": "app/api/translate/route.ts",
       "kind": "api-route",
       "layer": "server",
       "exports": ["POST"],
-      "imports": ["lib/cjk-translate-server.ts", "lib/api-route.ts"],
-      "description": "Server-side CJK (Chinese/Japanese/Korean) tab title translation endpoint."
+      "imports": ["lib/cjk-translate-server.ts", "lib/api-route.ts", "lib/rate-limit.ts"],
+      "description": "Server-side CJK (Chinese/Japanese/Korean) tab title translation endpoint with input caps (<=20 titles, <=300 chars) and per-IP rate limiting."
     },
     {
       "id": "components/KanbanBoard.tsx",
@@ -174,6 +174,8 @@
         "moveAndReorderGroupLinks",
         "placeNewLinkInLane",
         "parseHttpUrl",
+        "toHttpUrlOrEmpty",
+        "isLinkStatus",
         "clusterGroupLinksBySource"
       ],
       "imports": ["lib/types.ts"],
@@ -213,10 +215,12 @@
         "defaultSeedFolderId",
         "chunkWrites",
         "runCloudSyncSetup",
-        "cascadeLinkIds"
+        "cascadeLinkIds",
+        "CLOUD_LINK_KEYS",
+        "buildCloudLinkFields"
       ],
       "imports": ["lib/types.ts", "lib/kanban-rules.ts"],
-      "description": "Pure (Firebase-free, unit-tested) signed-in sync decisions: which links this device may create while the cloud lacks them (snapshot restore, reorder sync), which local links a snapshot may restore, guest→cloud merge plan by normalizeLinkUrlKey, batch chunking, always-subscribe setup order, folder-delete cascade incl. hidden cloud twins."
+      "description": "Pure (Firebase-free, unit-tested) signed-in sync decisions and Firestore link payload builder matching firestore.rules linkKeys()."
     },
     {
       "id": "lib/auth-session.ts",
@@ -274,15 +278,23 @@
       "layer": "server",
       "exports": ["safeFetch", "isBlockedAddress", "SafeFetchError"],
       "imports": [],
-      "description": "Single server-side outbound HTTP guard: DNS-resolves each hop, rejects private/loopback/link-local/metadata/CGNAT/ULA/mapped/NAT64 addresses, pins the connection to the validated address, follows at most 3 manual redirects, one deadline through the body read, 512 KB cap after decompression, content-type allowlist."
+      "description": "Single server-side outbound HTTP guard: c-ares DNS resolution with bounded timeout (cancelled on deadline), rejects private/loopback/link-local/metadata/CGNAT/ULA/mapped/NAT64 addresses, pins the connection (IPv4 preferred first), follows at most 3 manual redirects, one deadline through the body read, 512 KB cap after decompression, content-type allowlist."
     },
     {
       "id": "lib/api-route.ts",
       "kind": "domain-module",
       "layer": "server",
-      "exports": ["readJsonBody", "apiError"],
+      "exports": ["readJsonBody", "apiError", "MAX_JSON_BODY_BYTES"],
       "imports": [],
-      "description": "Route-handler helpers: JSON object body parsing (null -> 400 on bad JSON) and generic client errors with server-side logging of the cause."
+      "description": "Route-handler helpers: JSON object body parsing with 64 KB byte cap and Content-Type validation (415/413/400) and generic client errors with server-side logging of the cause."
+    },
+    {
+      "id": "lib/rate-limit.ts",
+      "kind": "domain-module",
+      "layer": "server",
+      "exports": ["createTokenBucket", "clientIpFromHeaders", "tooManyRequests"],
+      "imports": [],
+      "description": "In-memory per-IP token-bucket rate limiter and IP header extractor for stateless API routes."
     },
     {
       "id": "lib/tab-group-drop.ts",

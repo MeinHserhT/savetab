@@ -1,19 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { scrapeUrlMetadata, validateAndNormalizeUrl } from '@/lib/scraper';
 import { apiError, readJsonBody } from '@/lib/api-route';
+import { clientIpFromHeaders, createTokenBucket, tooManyRequests } from '@/lib/rate-limit';
+import { MAX_LINK_URL_LENGTH } from '@/lib/types';
+
+// Per instance (see lib/rate-limit.ts): a burst of 60 scrapes, then 1 per second per IP.
+const scrapeLimiter = createTokenBucket({ capacity: 60, refillPerSecond: 1 });
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await readJsonBody(request);
-    if (!body) {
-      return apiError(400, 'Invalid JSON body.');
+    // Checked before the body is read, so abusive clients cost no parsing.
+    if (!scrapeLimiter(clientIpFromHeaders(request.headers))) {
+      return tooManyRequests();
     }
+    const parsed = await readJsonBody(request);
+    if (parsed.error) return parsed.error;
+    const body = parsed.body;
     const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
     if (!rawUrl) {
       return NextResponse.json(
         { error: 'URL is required for metadata inspection.' },
         { status: 400 }
       );
+    }
+    if (rawUrl.length > MAX_LINK_URL_LENGTH) {
+      return NextResponse.json({ error: 'URL is too long.' }, { status: 400 });
     }
 
     try {

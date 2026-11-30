@@ -1,37 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  translateCJKTitleIfNeeded,
-  translateCJKTitlesBatch,
-} from '@/lib/cjk-translate-server';
+import { translateCJKTitleIfNeeded } from '@/lib/cjk-translate-server';
 import { apiError, readJsonBody } from '@/lib/api-route';
+import { clientIpFromHeaders, createTokenBucket, tooManyRequests } from '@/lib/rate-limit';
+import { MAX_LINK_TITLE_LENGTH } from '@/lib/types';
+
+// Per instance (see lib/rate-limit.ts): cached titles answer fast, so allow a board-load burst.
+const translateLimiter = createTokenBucket({ capacity: 120, refillPerSecond: 2 });
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await readJsonBody(request);
-    if (!body) {
-      return apiError(400, 'Invalid JSON body.');
+    if (!translateLimiter(clientIpFromHeaders(request.headers))) {
+      return tooManyRequests();
     }
-
-    if (Array.isArray(body.titles)) {
-      const validTitles = body.titles
-        .filter((t: unknown): t is string => typeof t === 'string')
-        .slice(0, 50);
-      const translations = await translateCJKTitlesBatch(validTitles);
-      return NextResponse.json({ translations });
+    const parsed = await readJsonBody(request);
+    if (parsed.error) return parsed.error;
+    const { title } = parsed.body;
+    if (typeof title !== 'string') {
+      return apiError(400, 'Provide "title" (string).');
     }
-
-    if (typeof body.title === 'string') {
-      const translatedTitle = await translateCJKTitleIfNeeded(body.title);
-      return NextResponse.json({
-        translatedTitle,
-        translations: { [body.title]: translatedTitle },
-      });
+    // Rejected, not truncated: the caller compares the result with the stored title.
+    if (title.length > MAX_LINK_TITLE_LENGTH) {
+      return apiError(400, 'Title is too long.');
     }
-
-    return NextResponse.json(
-      { error: 'Provide either "title" (string) or "titles" (string[]).' },
-      { status: 400 }
-    );
+    const translatedTitle = await translateCJKTitleIfNeeded(title);
+    return NextResponse.json({ translatedTitle });
   } catch (error) {
     return apiError(500, 'Failed to translate CJK tab titles.', error);
   }

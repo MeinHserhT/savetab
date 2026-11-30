@@ -32,11 +32,16 @@ import {
   Folder,
   LinkItem,
   LinkStatus,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_LINK_DESCRIPTION_LENGTH,
+  MAX_LINK_TITLE_LENGTH,
+  MAX_VIDEO_DURATION_LENGTH,
   TAB_GROUP_COLORS,
   TabGroupColor,
 } from './types';
-import { isLegacyMockLink, isLegacySeedFolder } from './kanban-rules';
+import { isLegacyMockLink, isLegacySeedFolder, toHttpUrlOrEmpty } from './kanban-rules';
 import {
+  buildCloudLinkFields,
   cascadeLinkIds,
   chunkWrites,
   defaultSeedFolderId,
@@ -66,15 +71,12 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Validation Constants synchronized with firebase-blueprint.json & firestore.rules
+// (link field caps live in ./types).
 export const BLUEPRINT_ID_PATTERN = '^[a-zA-Z0-9_\\-]+$';
 export const BLUEPRINT_ID_REGEX = new RegExp(BLUEPRINT_ID_PATTERN);
 export const MAX_ID_LENGTH = 128;
 export const MAX_DISPLAY_NAME_LENGTH = 80;
 export const MAX_FOLDER_NAME_LENGTH = 120;
-export const MAX_LINK_URL_LENGTH = 2048;
-export const MAX_LINK_DOMAIN_LENGTH = 255;
-export const MAX_LINK_TITLE_LENGTH = 300;
-export const MAX_LINK_DESCRIPTION_LENGTH = 1000;
 
 const ALLOWED_COLORS: readonly TabGroupColor[] = TAB_GROUP_COLORS;
 
@@ -199,7 +201,7 @@ export async function upsertUserProfileInFirestore(user: {
     (user.displayName || defaultLabel)
       .trim()
       .slice(0, MAX_DISPLAY_NAME_LENGTH) || defaultLabel;
-  const photoURL = (user.photoURL || '').trim().slice(0, MAX_LINK_URL_LENGTH);
+  const photoURL = toHttpUrlOrEmpty(user.photoURL);
 
   let exists = false;
   let existingDisplayName = '';
@@ -250,7 +252,6 @@ export async function upsertUserProfileInFirestore(user: {
 const knownCloudFolderIds = new Set<string>();
 const knownCloudLinkIds = new Set<string>();
 const cloudDocIdByLinkId = new Map<string, string>();
-const rawCreatedAtByDocId = new Map<string, unknown>();
 let hasLoadedCloudFolders = false;
 let hasLoadedCloudLinks = false;
 // Raw links of the latest snapshot, including twins hidden by consolidation in the store.
@@ -365,104 +366,72 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
       }
 
       const linkId = sanitizeId(String(d.id || docSnap.id), 'lnk');
+      // The rules accept only http(s) URLs: keep such a legacy doc (never deleted) and go on.
+      if (!toHttpUrlOrEmpty(d.url)) continue;
       const candidateFolderId = d.folder_id
         ? sanitizeId(String(d.folder_id), 'fld')
         : fallbackFolderId;
 
-      let resolvedFolderId = candidateFolderId;
-      if (!validSubFolderIds.has(resolvedFolderId)) {
-        const checkFolderRef = doc(
-          db,
-          'users',
-          safeUid,
-          'folders',
-          resolvedFolderId
-        );
-        const checkFolderSnap = await getDoc(checkFolderRef);
-        if (!checkFolderSnap.exists()) {
-          resolvedFolderId =
-            fallbackFolderId ||
-            sanitizeId(`fld-${safeUid.slice(0, 8)}-default`, 'fld');
-          const ensureRef = doc(
+      // One link that fails (e.g. rejected by the rules) keeps its legacy root doc and
+      // does not stop the migration of the remaining links.
+      try {
+        let resolvedFolderId = candidateFolderId;
+        if (!validSubFolderIds.has(resolvedFolderId)) {
+          const checkFolderRef = doc(
             db,
             'users',
             safeUid,
             'folders',
             resolvedFolderId
           );
-          const ensureSnap = await getDoc(ensureRef);
-          if (!ensureSnap.exists()) {
-            await setDoc(ensureRef, {
-              id: resolvedFolderId,
-              user_id: safeUid,
-              name: 'Tab đã lưu',
-              color: 'blue',
-              collapsed: false,
-              order_index: 0,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
+          const checkFolderSnap = await getDoc(checkFolderRef);
+          if (!checkFolderSnap.exists()) {
+            resolvedFolderId =
+              fallbackFolderId ||
+              sanitizeId(`fld-${safeUid.slice(0, 8)}-default`, 'fld');
+            const ensureRef = doc(
+              db,
+              'users',
+              safeUid,
+              'folders',
+              resolvedFolderId
+            );
+            const ensureSnap = await getDoc(ensureRef);
+            if (!ensureSnap.exists()) {
+              await setDoc(ensureRef, {
+                id: resolvedFolderId,
+                user_id: safeUid,
+                name: 'Tab đã lưu',
+                color: 'blue',
+                collapsed: false,
+                order_index: 0,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
           }
+          validSubFolderIds.add(resolvedFolderId);
+          knownCloudFolderIds.add(resolvedFolderId);
         }
-        validSubFolderIds.add(resolvedFolderId);
-        knownCloudFolderIds.add(resolvedFolderId);
-      }
 
-      const subLinkRef = doc(db, 'users', safeUid, 'links', linkId);
-      const existingLinkSnap = await getDoc(subLinkRef);
-      if (!existingLinkSnap.exists()) {
-        const safeUrl =
-          String(d.url || 'https://example.com')
-            .trim()
-            .slice(0, MAX_LINK_URL_LENGTH) || 'https://example.com';
-        const safeDomain =
-          String(d.domain || 'example.com')
-            .trim()
-            .slice(0, MAX_LINK_DOMAIN_LENGTH) || 'example.com';
-        const safeTitle =
-          String(d.title || safeDomain || 'Saved Tab')
-            .trim()
-            .slice(0, MAX_LINK_TITLE_LENGTH) || 'Saved Tab';
-        const safeDescription = String(d.description || '').slice(
-          0,
-          MAX_LINK_DESCRIPTION_LENGTH
-        );
-        const safeImageUrl = String(d.image_url || '')
-          .trim()
-          .slice(0, MAX_LINK_URL_LENGTH);
-        const safeFavicon =
-          String(d.favicon || '/favicon.ico')
-            .trim()
-            .slice(0, MAX_LINK_URL_LENGTH) || '/favicon.ico';
-
-        await setDoc(subLinkRef, {
-          id: linkId,
-          user_id: safeUid,
-          folder_id: resolvedFolderId,
-          url: safeUrl,
-          domain: safeDomain,
-          title: safeTitle,
-          description: safeDescription,
-          image_url: safeImageUrl,
-          favicon: safeFavicon,
-          status: sanitizeStatus(d.status as LinkStatus),
-          order_index: Math.max(
-            0,
-            Math.min(10000, Math.round(Number(d.order_index) || i))
-          ),
-          reading_minutes: Math.max(
-            1,
-            Math.min(1000, Math.round(Number(d.reading_minutes) || 5))
-          ),
-          scrape_status:
-            d.scrape_status === 'degraded' || d.scrape_status === 'manual'
-              ? d.scrape_status
-              : 'ok',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        const subLinkRef = doc(db, 'users', safeUid, 'links', linkId);
+        const existingLinkSnap = await getDoc(subLinkRef);
+        if (!existingLinkSnap.exists()) {
+          const legacyLink = mapLinkDoc(docSnap.id, d, safeUid);
+          await setDoc(subLinkRef, {
+            ...buildCloudLinkFields(
+              { ...legacyLink, order_index: Number(d.order_index) || i },
+              { id: linkId, userId: safeUid, folderId: resolvedFolderId }
+            ),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        knownCloudLinkIds.add(linkId);
+      } catch (error) {
+        console.warn('Legacy link migration skipped:', docSnap.id, error);
+        continue;
       }
-      knownCloudLinkIds.add(linkId);
 
       // Delete legacy root link after copying to /users/{safeUid}/links/{linkId}
       await deleteDoc(doc(db, 'links', docSnap.id)).catch(() => {});
@@ -510,7 +479,11 @@ function mapLinkDoc(docId: string, d: DocumentData, safeUid: string): LinkItem {
     status: sanitizeStatus(d.status as LinkStatus),
     order_index: finiteOr(d.order_index ?? 0, 0),
     reading_minutes: finiteOr(d.reading_minutes ?? 5, 5),
-    tags: [],
+    video_duration: typeof d.video_duration === 'string' ? d.video_duration : null,
+    channel_name: typeof d.channel_name === 'string' ? d.channel_name : null,
+    tags: Array.isArray(d.tags)
+      ? d.tags.filter((tag: unknown): tag is string => typeof tag === 'string')
+      : [],
     scrape_status:
       d.scrape_status === 'degraded' || d.scrape_status === 'manual'
         ? d.scrape_status
@@ -615,31 +588,11 @@ export async function ensureUserWorkspaceSeededInFirestore(
       kind: 'link',
       id: newLinkId,
       data: {
-        id: newLinkId,
-        user_id: safeUid,
-        folder_id: mappedFolderId,
-        url: (l.url || 'https://example.com').slice(0, MAX_LINK_URL_LENGTH),
-        domain: (l.domain || 'example.com').slice(0, MAX_LINK_DOMAIN_LENGTH),
-        title: (l.title || l.domain || 'Saved Tab').slice(
-          0,
-          MAX_LINK_TITLE_LENGTH
-        ),
-        description: (l.description || '').slice(
-          0,
-          MAX_LINK_DESCRIPTION_LENGTH
-        ),
-        image_url: (l.image_url || '').slice(0, MAX_LINK_URL_LENGTH),
-        favicon: (l.favicon || '/favicon.ico').slice(0, MAX_LINK_URL_LENGTH),
-        status: sanitizeStatus(l.status),
-        order_index: l.order_index,
-        reading_minutes: Math.max(
-          1,
-          Math.min(1000, Math.round(Number(l.reading_minutes) || 5))
-        ),
-        scrape_status:
-          l.scrape_status === 'degraded' || l.scrape_status === 'manual'
-            ? l.scrape_status
-            : 'ok',
+        ...buildCloudLinkFields(l, {
+          id: newLinkId,
+          userId: safeUid,
+          folderId: mappedFolderId,
+        }),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       },
@@ -685,7 +638,6 @@ export function subscribeToUserWorkspace(
   knownCloudFolderIds.clear();
   knownCloudLinkIds.clear();
   cloudDocIdByLinkId.clear();
-  rawCreatedAtByDocId.clear();
   latestCloudLinks = [];
   hasLoadedCloudFolders = false;
   hasLoadedCloudLinks = false;
@@ -789,10 +741,6 @@ export function subscribeToUserWorkspace(
         knownCloudLinkIds.add(resolvedId);
         cloudDocIdByLinkId.set(resolvedId, docSnap.id);
         cloudDocIdByLinkId.set(docSnap.id, docSnap.id);
-        if (d.createdAt instanceof Timestamp) {
-          rawCreatedAtByDocId.set(docSnap.id, d.createdAt);
-          rawCreatedAtByDocId.set(resolvedId, d.createdAt);
-        }
         realLinks.push(mapLinkDoc(docSnap.id, d, safeUid));
       }
       realLinks.sort((a, b) => a.order_index - b.order_index);
@@ -818,7 +766,6 @@ export function subscribeToUserWorkspace(
     knownCloudFolderIds.clear();
     knownCloudLinkIds.clear();
     cloudDocIdByLinkId.clear();
-    rawCreatedAtByDocId.clear();
     latestCloudLinks = [];
     hasLoadedCloudFolders = false;
     hasLoadedCloudLinks = false;
@@ -1034,51 +981,13 @@ export async function createLinkInFirestore(
   }
 
   const path = `users/${safeUid}/links/${linkId}`;
-  const safeUrl =
-    (link.url || '').trim().slice(0, MAX_LINK_URL_LENGTH) ||
-    'https://example.com';
-  const safeDomain =
-    (link.domain || '').trim().slice(0, MAX_LINK_DOMAIN_LENGTH) ||
-    'youtube.com';
-  const safeTitle =
-    (link.title || safeDomain || 'Saved Tab')
-      .trim()
-      .slice(0, MAX_LINK_TITLE_LENGTH) || 'Saved Tab';
-  const safeDescription = (link.description || '').slice(
-    0,
-    MAX_LINK_DESCRIPTION_LENGTH
-  );
-  const safeImageUrl = (link.image_url || '')
-    .trim()
-    .slice(0, MAX_LINK_URL_LENGTH);
-  const safeFavicon =
-    (link.favicon || '').trim().slice(0, MAX_LINK_URL_LENGTH) ||
-    '/favicon.ico';
-
   try {
     await setDoc(linkRef, {
-      id: linkId,
-      user_id: safeUid,
-      folder_id: verifiedFolderId,
-      url: safeUrl,
-      domain: safeDomain,
-      title: safeTitle,
-      description: safeDescription,
-      image_url: safeImageUrl,
-      favicon: safeFavicon,
-      status: sanitizeStatus(link.status),
-      order_index: Math.max(
-        0,
-        Math.min(10000, Math.round(Number(link.order_index) || 0))
-      ),
-      reading_minutes: Math.max(
-        1,
-        Math.min(1000, Math.round(Number(link.reading_minutes) || 5))
-      ),
-      scrape_status:
-        link.scrape_status === 'degraded' || link.scrape_status === 'manual'
-          ? link.scrape_status
-          : 'ok',
+      ...buildCloudLinkFields(link, {
+        id: linkId,
+        userId: safeUid,
+        folderId: verifiedFolderId,
+      }),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1094,7 +1003,13 @@ export async function updateLinkInFirestore(
   patch: Partial<
     Pick<
       LinkItem,
-      'title' | 'description' | 'folder_id' | 'status' | 'order_index'
+      | 'title'
+      | 'description'
+      | 'folder_id'
+      | 'status'
+      | 'order_index'
+      | 'channel_name'
+      | 'video_duration'
     >
   >,
   fallbackFolder?: Partial<Folder>
@@ -1154,6 +1069,14 @@ export async function updateLinkInFirestore(
       0,
       Math.min(10000, Math.round(Number(patch.order_index) || 0))
     );
+  }
+  if (patch.channel_name !== undefined) {
+    updatePayload.channel_name =
+      patch.channel_name?.trim().slice(0, MAX_CHANNEL_NAME_LENGTH) || null;
+  }
+  if (patch.video_duration !== undefined) {
+    updatePayload.video_duration =
+      patch.video_duration?.trim().slice(0, MAX_VIDEO_DURATION_LENGTH) || null;
   }
 
   // Only write to Firestore if at least one Firestore-governed field changed
@@ -1223,9 +1146,8 @@ export async function syncReorderedLinksInFirestore(
     }
   }
 
-  // 1. Commit the single moved link FIRST in its own dedicated request.
-  //    Never batch >10 link updates together because firestore.rules executes
-  //    exists() + get() on the parent folder per link (max 20 reads per batch).
+  // 1. Commit the single moved link FIRST in its own dedicated request, so a failing
+  //    sibling update can never roll it back.
   if (movedLink && !movedLinkMissing) {
     const rawFid =
       !movedLink.folder_id || movedLink.folder_id === '__ungrouped__'
@@ -1253,56 +1175,29 @@ export async function syncReorderedLinksInFirestore(
     );
 
     const writeFullValidLinkDoc = async () => {
-      const safeUrl =
-        (movedLink.url || '').trim().slice(0, MAX_LINK_URL_LENGTH) ||
-        'https://example.com';
-      const safeDomain =
-        (movedLink.domain || '').trim().slice(0, MAX_LINK_DOMAIN_LENGTH) ||
-        'youtube.com';
-      const safeTitle =
-        (movedLink.title || safeDomain || 'Saved Tab')
-          .trim()
-          .slice(0, MAX_LINK_TITLE_LENGTH) || 'Saved Tab';
-      const safeDescription = (movedLink.description || '').slice(
-        0,
-        MAX_LINK_DESCRIPTION_LENGTH
-      );
-      const safeImageUrl = (movedLink.image_url || '')
-        .trim()
-        .slice(0, MAX_LINK_URL_LENGTH);
-      const safeFavicon =
-        (movedLink.favicon || '').trim().slice(0, MAX_LINK_URL_LENGTH) ||
-        '/favicon.ico';
-
-      const resolvedCreatedAt =
-        rawCreatedAtByDocId.get(movedDocId) ??
-        rawCreatedAtByDocId.get(movedLink.id) ??
-        serverTimestamp();
-
-      await setDoc(movedRef, {
-        id: movedDocId,
-        user_id: safeUid,
-        folder_id: safeFolderId,
-        url: safeUrl,
-        domain: safeDomain,
-        title: safeTitle,
-        description: safeDescription,
-        image_url: safeImageUrl,
-        favicon: safeFavicon,
-        status: sanitizeStatus(movedLink.status),
+      const fields: Record<string, unknown> = {
+        ...buildCloudLinkFields(movedLink, {
+          id: movedDocId,
+          userId: safeUid,
+          folderId: safeFolderId,
+        }),
         order_index: safeOrderIndex,
-        reading_minutes: Math.max(
-          1,
-          Math.min(1000, Math.round(Number(movedLink.reading_minutes) || 5))
-        ),
-        scrape_status:
-          movedLink.scrape_status === 'degraded' ||
-          movedLink.scrape_status === 'manual'
-            ? movedLink.scrape_status
-            : 'ok',
-        createdAt: resolvedCreatedAt,
         updatedAt: serverTimestamp(),
-      });
+      };
+      const snap = await getDoc(movedRef);
+      if (snap.exists()) {
+        // Repair in place with merge: `url`/`user_id` (immutable in the rules) and unknown
+        // legacy keys stay untouched; `createdAt` is only repaired when the stored value is
+        // not a timestamp (a pending local write reads as null, so it is left alone).
+        delete fields.url;
+        delete fields.user_id;
+        if (!snap.metadata.hasPendingWrites && !(snap.get('createdAt') instanceof Timestamp)) {
+          fields.createdAt = serverTimestamp();
+        }
+        await setDoc(movedRef, fields, { merge: true });
+      } else {
+        await setDoc(movedRef, { ...fields, createdAt: serverTimestamp() });
+      }
       knownCloudLinkIds.add(movedDocId);
       knownCloudLinkIds.add(movedLink.id);
       cloudDocIdByLinkId.set(movedLink.id, movedDocId);
@@ -1357,8 +1252,8 @@ export async function syncReorderedLinksInFirestore(
     }
   }
 
-  // 2. Update order_index on remaining links individually in background so sibling re-indexing
-  //    never hits the 20-read batch rule limit or rolls back the moved link.
+  // 2. Update order_index on remaining links individually in background so a failing
+  //    sibling re-index never rolls back the moved link.
   const remainingLinks = changedLinks.filter(
     (item) =>
       item.id !== movedLinkId &&
