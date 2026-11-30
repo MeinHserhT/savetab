@@ -7,11 +7,14 @@ import {
   isPlaceholderLikeTitle,
   resolveYouTubeChannelFromLink,
 } from './kanban-rules';
+import { safeFetch, SafeFetchError } from './safe-fetch';
 
 export { decodeHtmlEntities };
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const HTML_CONTENT_TYPES = ['text/html', 'application/xhtml+xml'];
+const JSON_CONTENT_TYPES = ['application/json', 'text/javascript'];
 
 export function validateAndNormalizeUrl(rawInput: string): URL {
   const trimmed = rawInput.trim();
@@ -56,9 +59,12 @@ export function extractMetaContent(html: string, keys: string[]): string | null 
 export function resolveAbsoluteUrl(candidate: string | null | undefined, baseUrl: URL): string | null {
   if (!candidate || !candidate.trim()) return null;
   const cleaned = candidate.trim();
-  if (cleaned.startsWith('data:')) return null;
   try {
-    return new URL(cleaned, baseUrl.origin + baseUrl.pathname).toString();
+    const resolved = new URL(cleaned, baseUrl.origin + baseUrl.pathname);
+    // Only http(s) may be stored and rendered (no javascript:, data:, blob:, file:, …).
+    return resolved.protocol === 'http:' || resolved.protocol === 'https:'
+      ? resolved.toString()
+      : null;
   } catch {
     return null;
   }
@@ -262,9 +268,7 @@ async function fetchYouTubeInnertubePlayerDetails(
   const results = await Promise.all(
     clients.map(async (client) => {
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), perClientTimeout);
-        const response = await fetch(
+        const response = await safeFetch(
           'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
           {
             method: 'POST',
@@ -277,13 +281,13 @@ async function fetchYouTubeInnertubePlayerDetails(
               videoId,
               context: { client },
             }),
-            signal: controller.signal,
+            timeoutMs: perClientTimeout,
+            allowedContentTypes: JSON_CONTENT_TYPES,
           }
         );
-        clearTimeout(timer);
 
         if (!response.ok) return null;
-        const data = (await response.json()) as {
+        const data = JSON.parse(response.body) as {
           videoDetails?: {
             lengthSeconds?: string | number;
             title?: string;
@@ -389,9 +393,7 @@ async function fetchYouTubeSearchDurationSeconds(
   const results = await Promise.all(
     queries.map(async (query) => {
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), boundedTimeout);
-        const response = await fetch(
+        const response = await safeFetch(
           'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
           {
             method: 'POST',
@@ -411,13 +413,13 @@ async function fetchYouTubeSearchDurationSeconds(
                 },
               },
             }),
-            signal: controller.signal,
+            timeoutMs: boundedTimeout,
+            allowedContentTypes: JSON_CONTENT_TYPES,
           }
         );
-        clearTimeout(timer);
 
         if (!response.ok) return null;
-        const text = await response.text();
+        const text = response.body;
         const rendererMatch = text.match(
           new RegExp(`"videoRenderer"\\s*:\\s*\\{"videoId"\\s*:\\s*"${escapedId}"`)
         );
@@ -453,9 +455,7 @@ async function fetchYouTubeWatchHtmlDurationSeconds(
   const boundedTimeout = Math.min(timeoutMs, 2200);
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), boundedTimeout);
-    const response = await fetch(watchUrl, {
+    const response = await safeFetch(watchUrl, {
       method: 'GET',
       headers: {
         'User-Agent': BROWSER_USER_AGENT,
@@ -464,11 +464,11 @@ async function fetchYouTubeWatchHtmlDurationSeconds(
         'Accept-Language': 'en-US,en;q=0.9',
         Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+417',
       },
-      signal: controller.signal,
+      timeoutMs: boundedTimeout,
+      allowedContentTypes: HTML_CONTENT_TYPES,
     });
-    clearTimeout(timer);
     if (response.ok) {
-      const html = await response.text();
+      const html = response.body;
       const durationSec = extractVideoDurationSeconds(html);
       if (durationSec && durationSec > 0) {
         return durationSec > 1 ? durationSec - 1 : durationSec;
@@ -605,20 +605,18 @@ async function fetchYouTubeOEmbedMetadata(
 
   for (const endpoint of endpoints) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      const response = await fetch(endpoint, {
+      const response = await safeFetch(endpoint, {
         method: 'GET',
         headers: {
           'User-Agent': BROWSER_USER_AGENT,
           Accept: 'application/json',
         },
-        signal: controller.signal,
+        timeoutMs,
+        allowedContentTypes: JSON_CONTENT_TYPES,
       });
-      clearTimeout(timer);
 
       if (!response.ok) continue;
-      const payload = (await response.json()) as {
+      const payload = JSON.parse(response.body) as {
         title?: string;
         author_name?: string;
         thumbnail_url?: string;
@@ -637,7 +635,10 @@ async function fetchYouTubeOEmbedMetadata(
           ? `YouTube video by ${author} (${canonicalWatchUrl}).`
           : `YouTube video clip (${canonicalWatchUrl}).`,
         image_url:
-          payload.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          (typeof payload.thumbnail_url === 'string'
+            ? resolveAbsoluteUrl(payload.thumbnail_url, parsedUrl)
+            : null) ||
+          `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         favicon: 'https://www.youtube.com/favicon.ico',
         reading_minutes: 5,
         video_duration: null,
@@ -737,58 +738,45 @@ export async function scrapeUrlMetadata(
     }
   }
 
+  // Blocked address, timeout, redirect cap, wrong content type, non-2xx and network errors all
+  // produce the same degraded result so the response is not an internal-network probe oracle.
+  let failure: string;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    const response = await fetch(parsedUrl.toString(), {
+    const response = await safeFetch(parsedUrl, {
       method: 'GET',
       headers: {
         'User-Agent': BROWSER_USER_AGENT,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
       },
-      signal: controller.signal,
+      timeoutMs,
+      allowedContentTypes: HTML_CONTENT_TYPES,
     });
 
-    clearTimeout(timer);
-
-    if (!response.ok) {
-      return {
-        url: parsedUrl.toString(),
-        domain,
-        title: humanizeFallbackTitle(parsedUrl),
-        description: `Direct fetch returned HTTP ${response.status}. Preserved link with domain fallback metadata.`,
-        image_url: ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null,
-        favicon: ytVideoId ? 'https://www.youtube.com/favicon.ico' : `${parsedUrl.origin}/favicon.ico`,
-        reading_minutes: 5,
-        video_duration: null,
-        channel_name: null,
-        scrape_status: 'degraded',
-        diagnostics: `HTTP ${response.status} response from origin; degraded gracefully.`,
-      };
+    if (response.ok) {
+      const parsedMeta = parseHtmlMetadata(response.body, parsedUrl.toString());
+      if (containsCJK(parsedMeta.title)) {
+        parsedMeta.title = await translateCJKTitleIfNeeded(parsedMeta.title);
+      }
+      return parsedMeta;
     }
-
-    const html = await response.text();
-    const parsedMeta = parseHtmlMetadata(html, parsedUrl.toString());
-    if (containsCJK(parsedMeta.title)) {
-      parsedMeta.title = await translateCJKTitleIfNeeded(parsedMeta.title);
-    }
-    return parsedMeta;
+    failure = `status ${response.status}`;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : 'Network timeout or unreachable host';
-    return {
-      url: parsedUrl.toString(),
-      domain,
-      title: humanizeFallbackTitle(parsedUrl),
-      description: `Saved reference from ${domain}. Live scrape bypassed (${reason}).`,
-      image_url: ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null,
-      favicon: ytVideoId ? 'https://www.youtube.com/favicon.ico' : `${parsedUrl.origin}/favicon.ico`,
-      reading_minutes: 5,
-      video_duration: null,
-      channel_name: null,
-      scrape_status: 'degraded',
-      diagnostics: `Scraper fallback triggered: ${reason}`,
-    };
+    failure = error instanceof SafeFetchError ? error.code : 'error';
   }
+
+  console.warn('[scrape] live metadata unavailable', domain, failure);
+  return {
+    url: parsedUrl.toString(),
+    domain,
+    title: humanizeFallbackTitle(parsedUrl),
+    description: `Saved reference from ${domain}.`,
+    image_url: ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null,
+    favicon: ytVideoId ? 'https://www.youtube.com/favicon.ico' : `${parsedUrl.origin}/favicon.ico`,
+    reading_minutes: 5,
+    video_duration: null,
+    channel_name: null,
+    scrape_status: 'degraded',
+    diagnostics: 'Live metadata unavailable; saved with fallback metadata.',
+  };
 }

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   extractYouTubeVideoId,
   parseHtmlMetadata,
+  resolveAbsoluteUrl,
   resolveFaviconUrl,
+  scrapeUrlMetadata,
   validateAndNormalizeUrl,
 } from './scraper';
 
@@ -100,4 +102,46 @@ test('validates and normalizes URLs without explicit protocol and rejects invali
 
   assert.throws(() => validateAndNormalizeUrl(''), /URL cannot be empty/);
   assert.throws(() => validateAndNormalizeUrl('ftp://files.local/test'), /Only HTTP and HTTPS/);
+});
+
+test('resolveAbsoluteUrl only returns http(s) URLs', () => {
+  const base = new URL('https://news.example.com/articles/post');
+  for (const candidate of [
+    'javascript:alert(1)',
+    ' JavaScript:alert(1)',
+    'data:image/png;base64,AAAA',
+    'blob:https://news.example.com/1234',
+    'file:///etc/passwd',
+    'vbscript:msgbox(1)',
+  ]) {
+    assert.equal(resolveAbsoluteUrl(candidate, base), null, candidate);
+  }
+  assert.equal(
+    resolveAbsoluteUrl('/img/cover.png', base),
+    'https://news.example.com/img/cover.png'
+  );
+  assert.equal(
+    resolveAbsoluteUrl('//cdn.example.net/a.jpg', base),
+    'https://cdn.example.net/a.jpg'
+  );
+  assert.equal(resolveAbsoluteUrl('http://img.example.org/x.gif', base), 'http://img.example.org/x.gif');
+});
+
+test('a javascript: og:image is dropped from parsed metadata', () => {
+  const html = `<html><head><title>Post</title><meta property="og:image" content="javascript:alert(1)" /></head></html>`;
+  const result = parseHtmlMetadata(html, 'https://news.example.com/post');
+  assert.equal(result.image_url, null);
+});
+
+test('scraping an internal address degrades with generic diagnostics and no fetch details', async () => {
+  // IP literals resolve locally, so this never touches the network: safeFetch blocks it before connecting.
+  for (const target of ['http://169.254.169.254/latest/meta-data/', 'http://127.0.0.1:3000/api', 'http://10.0.0.1/admin']) {
+    const result = await scrapeUrlMetadata(target);
+    assert.equal(result.scrape_status, 'degraded');
+    assert.equal(result.diagnostics, 'Live metadata unavailable; saved with fallback metadata.');
+    assert.equal(result.description, `Saved reference from ${result.domain}.`);
+    for (const text of [result.description, result.diagnostics]) {
+      assert.doesNotMatch(text, /HTTP \d|blocked|ECONN|timeout|abort/i);
+    }
+  }
 });

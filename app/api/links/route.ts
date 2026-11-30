@@ -5,6 +5,7 @@ import {
   extractYouTubeChannelName,
   extractYouTubeVideoId,
   isGenericPlaceholderTitle,
+  resolveAbsoluteUrl,
   scrapeUrlMetadata,
   validateAndNormalizeUrl,
 } from '@/lib/scraper';
@@ -18,6 +19,7 @@ import {
   attachUserCookie,
   resolveUserIdFromRequest,
 } from '@/lib/user-session';
+import { apiError, readJsonBody } from '@/lib/api-route';
 
 export async function GET(request: NextRequest) {
   const userId = resolveUserIdFromRequest(request);
@@ -106,7 +108,10 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const userId = resolveUserIdFromRequest(request);
-    const body = await request.json();
+    const body = await readJsonBody(request);
+    if (!body) {
+      return apiError(400, 'Invalid JSON body.');
+    }
     const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
     if (!rawUrl) {
       return NextResponse.json(
@@ -115,8 +120,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let parsedUrl: URL;
     try {
-      validateAndNormalizeUrl(rawUrl);
+      parsedUrl = validateAndNormalizeUrl(rawUrl);
     } catch (validationErr) {
       return NextResponse.json(
         {
@@ -130,6 +136,11 @@ export async function POST(request: NextRequest) {
     }
 
     const scraped = await scrapeUrlMetadata(rawUrl);
+    // Client-supplied thumbnails are stored and rendered, so only http(s) URLs are kept.
+    const clientImageUrl =
+      typeof body.image_url === 'string'
+        ? resolveAbsoluteUrl(body.image_url, parsedUrl)
+        : null;
 
     const rawCandidateTitle =
       typeof body.title === 'string' && body.title.trim()
@@ -174,9 +185,8 @@ export async function POST(request: NextRequest) {
               preExistingDuplicate.description || customDescription,
             image_url:
               preExistingDuplicate.image_url ||
-              (typeof body.image_url === 'string' && body.image_url.trim()
-                ? body.image_url.trim()
-                : scraped.image_url),
+              clientImageUrl ||
+              scraped.image_url,
             reading_minutes:
               preExistingDuplicate.reading_minutes || scraped.reading_minutes,
             video_duration:
@@ -196,10 +206,7 @@ export async function POST(request: NextRequest) {
           domain: scraped.domain,
           title: customTitle,
           description: customDescription,
-          image_url:
-            typeof body.image_url === 'string' && body.image_url.trim()
-              ? body.image_url.trim()
-              : scraped.image_url,
+          image_url: clientImageUrl || scraped.image_url,
           favicon: scraped.favicon,
           folder_id: folderId,
           tags,
@@ -229,12 +236,6 @@ export async function POST(request: NextRequest) {
     );
     return attachUserCookie(response, userId);
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : 'Failed to create link entry.',
-      },
-      { status: 500 }
-    );
+    return apiError(500, 'Failed to create link entry.', error);
   }
 }

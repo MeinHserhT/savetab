@@ -3,10 +3,14 @@ import {
   translateCJKTitleIfNeeded,
   translateCJKTitlesBatch,
 } from '@/lib/cjk-translate-server';
+import { apiError, readJsonBody } from '@/lib/api-route';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await readJsonBody(request);
+    if (!body) {
+      return apiError(400, 'Invalid JSON body.');
+    }
 
     if (Array.isArray(body.titles)) {
       const validTitles = body.titles
@@ -29,14 +33,6 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Failed to translate CJK tab titles.',
-      },
-      { status: 500 }
-    );
+    return apiError(500, 'Failed to translate CJK tab titles.', error);
   }
 }

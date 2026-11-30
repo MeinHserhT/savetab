@@ -11,11 +11,15 @@ import {
   attachUserCookie,
   resolveUserIdFromRequest,
 } from '@/lib/user-session';
+import { apiError, readJsonBody } from '@/lib/api-route';
 
 export async function POST(request: NextRequest) {
   try {
     const userId = resolveUserIdFromRequest(request);
-    const body = await request.json();
+    const body = await readJsonBody(request);
+    if (!body) {
+      return apiError(400, 'Invalid JSON body.');
+    }
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const parentId =
       typeof body.parent_id === 'string' && body.parent_id.trim()
@@ -41,20 +45,17 @@ export async function POST(request: NextRequest) {
     );
     return attachUserCookie(response, userId);
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : 'Failed to create group.',
-      },
-      { status: 400 }
-    );
+    return apiError(500, 'Failed to create group.', error);
   }
 }
 
 export async function PUT(request: NextRequest) {
   try {
     const userId = resolveUserIdFromRequest(request);
-    const body = await request.json();
+    const body = await readJsonBody(request);
+    if (!body) {
+      return apiError(400, 'Invalid JSON body.');
+    }
 
     if (Array.isArray(body.ordered_ids)) {
       const folders = reorderUserFolders(body.ordered_ids, userId);
@@ -82,13 +83,7 @@ export async function PUT(request: NextRequest) {
     );
     return attachUserCookie(NextResponse.json({ folders }), userId);
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : 'Failed to update group.',
-      },
-      { status: 400 }
-    );
+    return apiError(500, 'Failed to update group.', error);
   }
 }
 
@@ -106,12 +101,6 @@ export async function DELETE(request: NextRequest) {
     const result = deleteFolderById(id, userId);
     return attachUserCookie(NextResponse.json(result), userId);
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : 'Failed to delete group.',
-      },
-      { status: 400 }
-    );
+    return apiError(500, 'Failed to delete group.', error);
   }
 }
