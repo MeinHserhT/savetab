@@ -313,105 +313,69 @@ test('quarantine never overwrites an earlier quarantine file from the same milli
   assert.deepEqual(contents, ['{new', '{old']);
 });
 
-const isRoot = process.getuid?.() === 0;
+test('a failed write never leaves a truncated DB file', () => {
+  const dataDir = makeDataDir();
+  const dbFile = path.join(dataDir, 'tabflow-db.json');
+  const original = JSON.stringify(SEEDED_TWO_LINKS);
+  fs.writeFileSync(dbFile, original, 'utf-8');
+  const { tmpDir } = makeSeparateTmpDir();
 
-test(
-  'an unenterable data directory is unreadable, never shadowed by a TMP empty store',
-  { skip: isRoot && 'chmod is not enforced for root' },
-  () => {
-    const dataDir = makeDataDir();
-    const dbFile = path.join(dataDir, 'tabflow-db.json');
-    const original = JSON.stringify(SEEDED_TWO_LINKS);
-    fs.writeFileSync(dbFile, original, 'utf-8');
-    const { tmpDir, tmpDbFile } = makeSeparateTmpDir();
-
-    fs.chmodSync(dataDir, 0o000);
-    try {
-      runDbScenario(
-        dataDir,
-        `
-      const guest = db.getDatabaseSnapshot('guest-new');
-      if (guest.links.length !== 0) throw new Error('unexpected links');
-      let threw = false;
-      try {
-        db.insertFolder('Reading', null, undefined, 'u1');
-      } catch {
-        threw = true;
-      }
-      if (!threw) throw new Error('insertFolder should refuse to write');
-    `,
-        tmpDir
-      );
-    } finally {
-      fs.chmodSync(dataDir, 0o755);
-    }
-    assert.equal(fs.existsSync(tmpDbFile), false);
-
-    runDbScenario(
-      dataDir,
-      `
-    const snapshot = db.getDatabaseSnapshot('u1');
-    if (snapshot.links.length !== 2) throw new Error('expected 2 links, got ' + snapshot.links.length);
+  runDbScenario(
+    dataDir,
+    `
+    const fs = (await import('fs')).default;
+    const realWrite = fs.writeFileSync;
+    // Disk full mid-write: half the bytes land, then the write throws.
+    fs.writeFileSync = function (file, data, ...rest) {
+      realWrite.call(this, file, String(data).slice(0, 10), ...rest);
+      throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    };
+    db.insertFolder('Reading', null, undefined, 'u1');
   `,
-      tmpDir
-    );
-    assert.equal(fs.readFileSync(dbFile, 'utf-8'), original);
-  }
-);
+    tmpDir
+  );
 
-test('a transient primary write failure does not make TMP permanent; data survives a TMP wipe', () => {
+  assert.equal(fs.readFileSync(dbFile, 'utf-8'), original);
+});
+
+test('a primary that cannot be written falls back to TMP, which the next process loads', () => {
   const dataDir = makeDataDir();
   const dbFile = path.join(dataDir, 'tabflow-db.json');
   const original = JSON.stringify(SEEDED_TWO_LINKS);
   fs.writeFileSync(dbFile, original, 'utf-8');
   const { tmpDir, tmpDbFile } = makeSeparateTmpDir();
 
-  // Process 1: the rename onto the primary fails once (EIO) -> change kept in TMP.
   runDbScenario(
     dataDir,
     `
     const fs = (await import('fs')).default;
     const realRename = fs.renameSync;
-    let failNext = true;
+    const realWrite = fs.writeFileSync;
+    const readOnly = () => Object.assign(new Error('EROFS: read-only file system'), { code: 'EROFS' });
     fs.renameSync = function (from, to) {
-      if (failNext && to === ${JSON.stringify(dbFile)}) {
-        failNext = false;
-        throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
-      }
+      if (to === ${JSON.stringify(dbFile)}) throw readOnly();
       return realRename.call(this, from, to);
     };
-    db.insertFolder('First', null, undefined, 'u1');
+    fs.writeFileSync = function (file, ...rest) {
+      if (String(file).startsWith(${JSON.stringify(dbFile)})) throw readOnly();
+      return realWrite.call(this, file, ...rest);
+    };
+    db.insertFolder('Reading', null, undefined, 'u1');
   `,
     tmpDir
   );
   assert.equal(fs.readFileSync(dbFile, 'utf-8'), original);
-  assert.equal(JSON.parse(fs.readFileSync(tmpDbFile, 'utf-8')).folders.length, 2);
 
-  // Process 2: primary is writable again -> it becomes canonical, TMP is retired.
-  runDbScenario(dataDir, `db.insertFolder('Second', null, undefined, 'u1');`, tmpDir);
-  assert.equal(fs.existsSync(tmpDbFile), false);
-  assert.deepEqual(
-    JSON.parse(fs.readFileSync(dbFile, 'utf-8'))
-      .folders.map((f: { name: string }) => f.name)
-      .sort(),
-    ['First', 'Inbox', 'Second']
-  );
-  // The primary's previous bytes are kept before the TMP copy replaced them.
-  const backups = fs.readdirSync(dataDir).filter((n) => n.includes('.before-tmp-'));
-  assert.equal(backups.length, 1);
-  assert.equal(fs.readFileSync(path.join(dataDir, backups[0]), 'utf-8'), original);
-
-  // /tmp wiped (container restart): nothing is lost.
-  fs.rmSync(path.join(tmpDir, 'tabflow-data'), { recursive: true, force: true });
   runDbScenario(
     dataDir,
     `
     const snapshot = db.getDatabaseSnapshot('u1');
-    if (snapshot.folders.length !== 3) throw new Error('expected 3 folders, got ' + snapshot.folders.length);
+    if (snapshot.folders.length !== 2) throw new Error('expected 2 folders, got ' + snapshot.folders.length);
     if (snapshot.links.length !== 2) throw new Error('expected 2 links, got ' + snapshot.links.length);
   `,
     tmpDir
   );
+  assert.equal(JSON.parse(fs.readFileSync(tmpDbFile, 'utf-8')).folders.length, 2);
 });
 
 test('corrupt files that cannot be quarantined are all protected, TMP included', () => {

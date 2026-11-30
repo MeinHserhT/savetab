@@ -44,61 +44,41 @@ function isServerlessReadOnlyEnv(): boolean {
   );
 }
 
-// The canonical DB file. Every write tries it first; TMP is only a fallback for
-// when it cannot be written (read-only FS, transient EIO) and is retired again
-// after the next successful primary write, so a /tmp wipe never loses tabs.
-const PRIMARY_DB_FILE_PATH: string = process.env.TABFLOW_DATA_DIR
+let activeDbFilePath: string = process.env.TABFLOW_DATA_DIR
   ? path.join(process.env.TABFLOW_DATA_DIR, 'tabflow-db.json')
   : isServerlessReadOnlyEnv()
   ? TMP_DB_FILE_PATH
   : BUNDLED_DB_FILE_PATH;
 
 let memoryStore: DatabaseState | null = null;
-// File holding the newest copy of `memoryStore` (where it was loaded from or
-// last written to).
-let newestDbFilePath: string | null = null;
-// Set when a DB file is unreadable or a corrupt file could not be quarantined
-// (e.g. read-only FS): those files must never be overwritten.
+// Corrupt files that could not be quarantined: never overwrite them.
 const protectedDbFilePaths = new Set<string>();
 // True while the store is an empty stand-in for an unreadable DB file. It is
-// neither cached nor persisted: a write would create a (TMP) file that shadows
-// the real data, and the next request retries the read.
+// neither cached nor persisted, so the next request retries the read.
 let isUnreadableFallbackStore = false;
 
 const DEFAULT_COLORS = TAB_GROUP_COLORS;
 
-/**
- * DB files in load priority order (TMP first, bundled seed last). TMP only
- * exists while it is newer than the primary (see `persistStore`).
- */
+/** Existing DB files in load priority order: TMP, active, bundled seed. */
 function listDbFileCandidates(): string[] {
-  return [...new Set([TMP_DB_FILE_PATH, PRIMARY_DB_FILE_PATH, BUNDLED_DB_FILE_PATH])];
-}
-
-function isMissingFileError(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+  return [...new Set([TMP_DB_FILE_PATH, activeDbFilePath, BUNDLED_DB_FILE_PATH])].filter(
+    (filePath) => fs.existsSync(filePath)
+  );
 }
 
 /**
  * Reads and shape-checks a DB file. A parse error or wrong shape quarantines it
- * to `<file>.corrupt-<ts>` and returns 'corrupt'; only ENOENT means 'missing'.
- * Any other error (EACCES on the file or its directory, EIO, stale NFS handle)
- * is not proof of absence or corruption: the file is protected, 'unreadable'.
+ * and returns 'corrupt'. Any read error (EACCES, EIO, stale NFS handle) is not
+ * proof of corruption: 'unreadable'.
  */
-function readDbFile(
-  filePath: string
-): DatabaseState | 'missing' | 'corrupt' | 'unreadable' {
+function readDbFile(filePath: string): DatabaseState | 'corrupt' | 'unreadable' {
   let raw: string;
   try {
     raw = fs.readFileSync(filePath, 'utf-8');
   } catch (readErr) {
-    if (isMissingFileError(readErr)) return 'missing';
-    protectedDbFilePaths.add(filePath);
     console.error('[tabflow-db] Could not read database file:', readErr);
     return 'unreadable';
   }
-  // A transient read error is over: the file may be written again.
-  protectedDbFilePaths.delete(filePath);
 
   let parsed: Partial<DatabaseState> | null;
   try {
@@ -124,7 +104,6 @@ function loadStore(): DatabaseState {
   if (memoryStore) return memoryStore;
   isUnreadableFallbackStore = false;
   let parsed: DatabaseState | null = null;
-  newestDbFilePath = null;
   for (const filePath of listDbFileCandidates()) {
     const result = readDbFile(filePath);
     if (result === 'unreadable') {
@@ -132,8 +111,9 @@ function loadStore(): DatabaseState {
       return { users: [DEFAULT_USER], folders: [], links: [] };
     }
     // A corrupt file is quarantined/protected: fall back to the next candidate.
-    if (result !== 'corrupt' && result !== 'missing') {
-      newestDbFilePath = filePath;
+    if (result !== 'corrupt') {
+      // As on main, a loaded TMP copy becomes the write target for this process.
+      if (filePath === TMP_DB_FILE_PATH) activeDbFilePath = TMP_DB_FILE_PATH;
       parsed = result;
       break;
     }
@@ -168,7 +148,7 @@ function loadStore(): DatabaseState {
 
   // Fallback to an in-memory empty store on a missing/corrupt file. It is NOT
   // persisted here: the next real mutation writes a fresh file, and a corrupt
-  // original stays preserved under `<file>.corrupt-<ts>`.
+  // original stays preserved under `<file>.corrupt-<ts>-<pid>`.
   memoryStore = {
     users: [DEFAULT_USER],
     folders: [],
@@ -177,19 +157,12 @@ function loadStore(): DatabaseState {
   return memoryStore;
 }
 
-/** `<filePath>.<label>-<ts>-<pid>[-n]` that does not exist yet. */
-function uniqueSiblingPath(filePath: string, label: string): string {
-  // pid + existence check: never overwrite an earlier quarantine/backup file.
-  const basePath = `${filePath}.${label}-${Date.now()}-${process.pid}`;
-  let candidate = basePath;
-  for (let n = 1; fs.existsSync(candidate); n += 1) {
-    candidate = `${basePath}-${n}`;
-  }
-  return candidate;
-}
-
 function quarantineCorruptDbFile(filePath: string, reason: string): void {
-  const quarantinePath = uniqueSiblingPath(filePath, 'corrupt');
+  const basePath = `${filePath}.corrupt-${Date.now()}-${process.pid}`;
+  let quarantinePath = basePath;
+  for (let n = 1; fs.existsSync(quarantinePath); n += 1) {
+    quarantinePath = `${basePath}-${n}`;
+  }
   try {
     fs.renameSync(filePath, quarantinePath);
     console.error(
@@ -235,60 +208,15 @@ function persistStore(state: DatabaseState): void {
   memoryStore = state;
   const serialized = JSON.stringify(state, null, 2);
   try {
-    if (newestDbFilePath === TMP_DB_FILE_PATH && PRIMARY_DB_FILE_PATH !== TMP_DB_FILE_PATH) {
-      backUpPrimaryBeforeTmpTakesOver();
-    }
-    writeFileAtomic(PRIMARY_DB_FILE_PATH, serialized);
-  } catch (primaryErr) {
-    if (PRIMARY_DB_FILE_PATH !== TMP_DB_FILE_PATH) {
-      console.error(
-        '[tabflow-db] Could not write database file; keeping changes in TMP until it is writable again:',
-        primaryErr
-      );
+    writeFileAtomic(activeDbFilePath, serialized);
+  } catch {
+    if (activeDbFilePath !== TMP_DB_FILE_PATH) {
       try {
+        activeDbFilePath = TMP_DB_FILE_PATH;
         writeFileAtomic(TMP_DB_FILE_PATH, serialized);
-        newestDbFilePath = TMP_DB_FILE_PATH;
       } catch {
         // Ephemeral container fallback keeps memoryStore intact
       }
-    }
-    return;
-  }
-  newestDbFilePath = PRIMARY_DB_FILE_PATH;
-  retireStaleTmpCopy(serialized);
-}
-
-/**
- * The TMP copy is about to replace the primary file: keep the primary's bytes
- * (it may hold tabs a stale TMP copy lacks). Throws if the primary cannot be
- * read, so an unreadable primary is never overwritten.
- */
-function backUpPrimaryBeforeTmpTakesOver(): void {
-  try {
-    fs.copyFileSync(
-      PRIMARY_DB_FILE_PATH,
-      uniqueSiblingPath(PRIMARY_DB_FILE_PATH, 'before-tmp'),
-      fs.constants.COPYFILE_EXCL
-    );
-  } catch (err) {
-    if (!isMissingFileError(err)) throw err;
-  }
-}
-
-/** The primary is current again: a leftover TMP copy must not shadow it on load. */
-function retireStaleTmpCopy(serialized: string): void {
-  if (PRIMARY_DB_FILE_PATH === TMP_DB_FILE_PATH || protectedDbFilePaths.has(TMP_DB_FILE_PATH)) {
-    return;
-  }
-  try {
-    fs.unlinkSync(TMP_DB_FILE_PATH);
-  } catch (unlinkErr) {
-    if (isMissingFileError(unlinkErr)) return;
-    // Could not remove it: at least keep it identical to the primary.
-    try {
-      writeFileAtomic(TMP_DB_FILE_PATH, serialized);
-    } catch {
-      console.error('[tabflow-db] Stale TMP database copy could not be retired:', unlinkErr);
     }
   }
 }
