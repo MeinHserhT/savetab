@@ -20,7 +20,7 @@ export function AddLinkModal({
   defaultFolderId = null,
   onClose,
 }: AddLinkModalProps) {
-  const { folders, activeFolderId, addLink, isScraping } = useLinkStore();
+  const { folders, activeFolderId, addLink, isScraping, errorMessage, clearError } = useLinkStore();
   const { t } = useLanguageStore();
 
   const [url, setUrl] = useState('');
@@ -32,14 +32,15 @@ export function AddLinkModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    clearError();
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isScraping) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isScraping, onClose, clearError]);
 
   if (!isOpen) return null;
 
@@ -147,6 +148,7 @@ export function AddLinkModal({
                 onChange={(e) => {
                   setUrl(e.target.value.slice(0, 2048));
                   if (validationError) setValidationError(null);
+                  if (errorMessage) clearError();
                 }}
                 placeholder={t.addModal.urlPlaceholder}
                 className="flex-1 px-3 py-2 text-xs bg-[var(--tf-canvas)] border border-[var(--tf-border)] rounded-md text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:outline-none focus:border-[var(--tf-accent)]"
@@ -169,9 +171,9 @@ export function AddLinkModal({
             </p>
           </div>
 
-          {validationError && (
+          {(validationError || errorMessage) && (
             <p role="alert" className="text-xs text-rose-500">
-              {validationError}
+              {validationError || errorMessage}
             </p>
           )}
         </form>

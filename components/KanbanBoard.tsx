@@ -37,6 +37,7 @@ import {
   resolveYouTubeChannelFromLink,
   sortGroupLinks,
   TabSubGroup,
+  toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
 import {
   Folder,
@@ -690,7 +691,6 @@ const TabLinkRow = React.memo(function TabLinkRow({
 }) {
   const [faviconFailed, setFaviconFailed] = useState(false);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
-  const [screenshotFailed, setScreenshotFailed] = useState(false);
   const [resolvedDuration, setResolvedDuration] = useState<string | null>(
     link.video_duration ?? null
   );
@@ -770,7 +770,6 @@ const TabLinkRow = React.memo(function TabLinkRow({
 
   React.useEffect(() => {
     setCoverImageFailed(false);
-    setScreenshotFailed(false);
   }, [link.image_url, link.url]);
 
   React.useEffect(() => {
@@ -948,7 +947,9 @@ const TabLinkRow = React.memo(function TabLinkRow({
     isYt && effectiveChannelName ? effectiveChannelName : cleanDomain || link.domain;
   const readingEstimateText =
     effectiveVideoDuration ||
-    t.board.readingEstimateLabel(link.reading_minutes || 5);
+    (link.scrape_status === 'ok' && link.reading_minutes > 0
+      ? t.board.readingEstimateLabel(link.reading_minutes)
+      : null);
 
   const rawPrimaryImageUrl =
     link.image_url ||
@@ -959,15 +960,8 @@ const TabLinkRow = React.memo(function TabLinkRow({
         '/mqdefault.jpg$2'
       )
     : null;
-  const screenshotFallbackUrl = `https://s.wordpress.com/mshots/v1/${encodeURIComponent(
-    link.url
-  )}?w=360&h=200`;
   const activePreviewImageUrl =
-    primaryImageUrl && !coverImageFailed
-      ? primaryImageUrl
-      : !screenshotFailed
-      ? screenshotFallbackUrl
-      : null;
+    primaryImageUrl && !coverImageFailed ? primaryImageUrl : null;
 
   return (
     <div style={sortableStyle} className="relative">
@@ -1107,13 +1101,15 @@ const TabLinkRow = React.memo(function TabLinkRow({
               {domainLabel}
             </span>
 
-            <span
-              data-testid="link-reading-estimate"
-              className="inline-flex items-center gap-1 font-mono text-[10px] tabular-nums text-[var(--tf-text-muted)] shrink-0"
-            >
-              <Clock className="w-2.5 h-2.5 opacity-70" />
-              <span>{readingEstimateText}</span>
-            </span>
+            {readingEstimateText && (
+              <span
+                data-testid="link-reading-estimate"
+                className="inline-flex items-center gap-1 font-mono text-[10px] tabular-nums text-[var(--tf-text-muted)] shrink-0"
+              >
+                <Clock className="w-2.5 h-2.5 opacity-70" />
+                <span>{readingEstimateText}</span>
+              </span>
+            )}
           </div>
         </div>
       </article>
@@ -1157,9 +1153,11 @@ const TabLinkRow = React.memo(function TabLinkRow({
                     ? `${cleanDomain || 'youtube.com'} • ${effectiveChannelName}`
                     : cleanDomain || link.domain}
                 </span>
-                <span className="font-mono text-[10px] tabular-nums shrink-0">
-                  {readingEstimateText}
-                </span>
+                {readingEstimateText && (
+                  <span className="font-mono text-[10px] tabular-nums shrink-0">
+                    {readingEstimateText}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1179,11 +1177,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
                   draggable={false}
                   referrerPolicy="no-referrer"
                   onError={() => {
-                    if (primaryImageUrl && !coverImageFailed) {
-                      setCoverImageFailed(true);
-                    } else {
-                      setScreenshotFailed(true);
-                    }
+                    setCoverImageFailed(true);
                   }}
                   className="w-full h-full object-cover object-top"
                 />
@@ -1363,6 +1357,7 @@ export function KanbanBoard({
   );
   const clearError = useLinkStore((s) => s.clearError);
   const clearNotice = useLinkStore((s) => s.clearNotice);
+  const notifyPopupsBlocked = useLinkStore((s) => s.notifyPopupsBlocked);
   const clearHighlightedLinkId = useLinkStore((s) => s.clearHighlightedLinkId);
   const addLink = useLinkStore((s) => s.addLink);
   const updateLink = useLinkStore((s) => s.updateLink);
@@ -1405,6 +1400,23 @@ export function KanbanBoard({
   } | null>(null);
   const [openColorPickerId, setOpenColorPickerId] = useState<string | null>(null);
   const [openActionsMenuId, setOpenActionsMenuId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openColorPickerId && !openActionsMenuId) return;
+    const closePopovers = () => {
+      setOpenColorPickerId(null);
+      setOpenActionsMenuId(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closePopovers();
+    };
+    window.addEventListener('click', closePopovers);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('click', closePopovers);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openColorPickerId, openActionsMenuId]);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState('');
   const [bookmarkDropAssist, setBookmarkDropAssist] = useState<{
@@ -1448,7 +1460,7 @@ export function KanbanBoard({
       clearNotice();
     }, 9000);
     return () => window.clearTimeout(timer);
-  }, [workspaceNotice?.id, workspaceNotice?.kind, workspaceNotice?.folderId, clearNotice, setActiveFolderId]);
+  }, [workspaceNotice, clearNotice, setActiveFolderId]);
 
   // Automatically scroll to, focus, and highlight newly added tabs at their exact board position
   useEffect(() => {
@@ -2344,9 +2356,18 @@ export function KanbanBoard({
   };
 
   const handleOpenAllInGroup = (groupLinks: LinkItem[]) => {
+    let blockedCount = 0;
     groupLinks.forEach((l) => {
-      window.open(l.url, '_blank', 'noopener,noreferrer');
+      const safeUrl = toHttpUrlOrEmpty(l.url);
+      if (!safeUrl) return;
+      const opened = window.open(safeUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        blockedCount += 1;
+      }
     });
+    if (blockedCount > 0) {
+      notifyPopupsBlocked(blockedCount);
+    }
   };
 
   const handleSelectBottomTab = (groupId: string) => {
@@ -2396,6 +2417,8 @@ export function KanbanBoard({
         )
       : workspaceNotice?.kind === 'link-deleted'
       ? t.board.linkDeletedNotice(workspaceNotice.linkTitle)
+      : workspaceNotice?.kind === 'popups-blocked'
+      ? t.board.popupsBlockedNotice(workspaceNotice.blockedCount)
       : '';
 
   return (
@@ -2711,7 +2734,26 @@ export function KanbanBoard({
             : ''
         }`}
       >
-        {visibleGroups.length === 0 && (
+        {isLoading && visibleGroups.length === 0 && (
+          <div
+            aria-busy="true"
+            aria-label={t.auth.loading}
+            className="flex flex-row gap-3 sm:gap-4 lg:gap-5 w-full"
+          >
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="w-[272px] sm:w-[292px] shrink-0 rounded-xl border border-[var(--tf-border)] bg-[var(--tf-surface)]/60 p-3 space-y-2.5 animate-pulse"
+              >
+                <div className="h-5 w-28 rounded bg-[var(--tf-border)]" />
+                <div className="h-14 rounded-md bg-[var(--tf-elevated)] border border-[var(--tf-border)]" />
+                <div className="h-14 rounded-md bg-[var(--tf-elevated)] border border-[var(--tf-border)]" />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!isLoading && visibleGroups.length === 0 && (
           <div
             data-testid="empty-board-state"
             className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-xl border border-dashed transition-colors p-6 ${
@@ -2983,23 +3025,20 @@ export function KanbanBoard({
                         openActionsMenuId === group.id ? null : group.id
                       );
                     }}
-                    aria-haspopup="menu"
                     aria-expanded={openActionsMenuId === group.id}
-                    aria-label={t.board.addLinkToGroupAria(group.name)}
-                    className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded transition-colors"
+                    aria-label={t.board.groupActionsAria(group.name)}
+                    className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors"
                   >
                     <MoreVertical className="w-3.5 h-3.5" />
                   </button>
 
                   {openActionsMenuId === group.id && (
                     <div
-                      role="menu"
                       onClick={(e) => e.stopPropagation()}
                       className="absolute right-0 top-8 z-30 min-w-[148px] p-1 rounded-md border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xl flex flex-col gap-0.5"
                     >
                       <button
                         type="button"
-                        role="menuitem"
                         onClick={() => {
                           setOpenActionsMenuId(null);
                           onOpenAddModal(LinkStatus.UNREAD, group.id);
@@ -3012,7 +3051,6 @@ export function KanbanBoard({
 
                       <button
                         type="button"
-                        role="menuitem"
                         disabled={groupLinks.length === 0}
                         onClick={() => {
                           setOpenActionsMenuId(null);

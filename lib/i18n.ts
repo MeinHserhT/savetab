@@ -58,6 +58,7 @@ export interface Translations {
     openAll: string;
     addLinkToGroupAria: (name: string) => string;
     addLinkToGroupTitle: (name: string) => string;
+    groupActionsAria: (name: string) => string;
     dropToAdd: (name: string) => string;
     previewLinkAria: (title: string) => string;
     previewLinkTitle: string;
@@ -82,6 +83,7 @@ export interface Translations {
     viewGroupBtn: string;
     undoBtn: string;
     linkDeletedNotice: (title: string) => string;
+    popupsBlockedNotice: (blocked: number) => string;
     sameWebsiteGroupedNotice: (sourceLabel: string, groupName: string) => string;
     bookmarkFolderDropAssistTitle: (groupName: string) => string;
     bookmarkFolderDropAssistDesc: string;
@@ -207,6 +209,18 @@ export interface Translations {
     domainCopiedBtn: string;
     openFirebaseDomainsLink: string;
   };
+  storeErrors: {
+    invalidUrl: string;
+    invalidTabUpdate: string;
+    deleteFailed: string;
+    restoreFailed: string;
+    addFailed: string;
+    createGroupFailed: string;
+    importGroupFailed: string;
+    cloudSyncFailed: string;
+    cloudSeedFailed: string;
+    cloudSaveFailed: string;
+  };
 }
 
 export const TRANSLATIONS: Record<LanguageCode, Translations> = {
@@ -270,6 +284,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       openAll: 'Mở tất cả',
       addLinkToGroupAria: (name) => `Thêm liên kết vào nhóm ${name}`,
       addLinkToGroupTitle: (name) => `Thêm liên kết vào ${name}`,
+      groupActionsAria: (name) => `Tùy chọn cho nhóm ${name}`,
       dropToAdd: (name) => `Thả tab hoặc URL để thêm vào ${name}`,
       previewLinkAria: (title) => `Xem trước ${title}`,
       previewLinkTitle: 'Bật/tắt khung xem trước nhanh',
@@ -282,27 +297,29 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       scrollRightTitle: 'Cuộn phải',
       emptyBoardTitle: 'Chưa có liên kết nào',
       emptyBoardSubtext:
-        'Kéo thả tab hoặc thư mục Bookmark từ Chrome vào đây, hoặc nhấn Ctrl+V để dán nhiều URL và tạo Tab Group mới.',
+        'Kéo thả tab hoặc thư mục Bookmark từ Chrome vào đây, hoặc nhấn Ctrl/⌘+V để dán nhiều URL và tạo Tab Group mới.',
       emptyBoardAddBtn: 'Thêm liên kết',
       emptyBoardImportBtn: 'Nhập Tab Group',
       dropNewGroupTitle: 'Thả để tạo Tab Group mới',
       dropNewGroupSubtext:
         'Kéo thả tab từ Chrome hoặc thư mục Bookmark vào đây để tự tạo nhóm mới và sửa tên ngay.',
       dropNewGroupActive: 'Thả ngay để tạo Tab Group mới!',
-      dropNewGroupPasteHint: 'Hoặc nhấn Nhập Tab Group / Ctrl+V',
+      dropNewGroupPasteHint: 'Hoặc nhấn Nhập Tab Group / Ctrl/⌘+V',
       defaultNewGroupName: 'Nhóm tab mới',
       creatingGroupStatus: 'Đang tạo Tab Group mới...',
       dismissNoticeAria: 'Đóng thông báo',
       viewGroupBtn: 'Xem nhóm',
       undoBtn: 'Hoàn tác',
       linkDeletedNotice: (title) => `Đã xoá "${title}".`,
+      popupsBlockedNotice: (blocked) =>
+        `Trình duyệt đã chặn ${blocked} tab bật lên — hãy cho phép pop-up cho trang này để mở tất cả.`,
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
         `Cùng trang web/kênh "${sourceLabel}" — đã tự động gộp vào nhóm "${groupName}".`,
       bookmarkFolderDropAssistTitle: (groupName) =>
         `Đã tạo cột nhóm "${groupName}" — Cách lấy toàn bộ link từ thư mục Chrome:`,
       bookmarkFolderDropAssistDesc:
-        'Do bảo mật của Google Chrome không gửi danh sách link khi kéo nguyên nút thư mục đóng từ Thanh dấu trang, bạn có thể: (1) Bấm mở thư mục trên Thanh dấu trang rồi kéo từng link vào cột vừa tạo; hoặc (2) Nhấn Ctrl+Shift+O (Quản lý dấu trang) → chọn thư mục → nhấn Ctrl+A, Ctrl+C rồi nhấn Ctrl+V vào đây; hoặc (3) Bấm "Chọn file bookmarks.html" để tự nhập và tách mọi thư mục.',
-      bookmarkFolderDropPasteBtn: 'Dán từ Clipboard (Ctrl+V)',
+        'Do bảo mật của Google Chrome không gửi danh sách link khi kéo nguyên nút thư mục đóng từ Thanh dấu trang, bạn có thể: (1) Bấm mở thư mục trên Thanh dấu trang rồi kéo từng link vào cột vừa tạo; hoặc (2) Nhấn Ctrl/⌘+Shift+O (Quản lý dấu trang) → chọn thư mục → nhấn Ctrl/⌘+A, Ctrl/⌘+C rồi nhấn Ctrl/⌘+V vào đây; hoặc (3) Bấm "Chọn file bookmarks.html" để tự nhập và tách mọi thư mục.',
+      bookmarkFolderDropPasteBtn: 'Dán từ Clipboard (Ctrl/⌘+V)',
       bookmarkFolderDropUploadBtn: 'Chọn file bookmarks.html',
       boardDropZoneTitle: 'Thả thư mục Bookmark, file bookmarks.html hoặc Tab vào bảng',
       boardDropZoneSubtitle:
@@ -470,6 +487,18 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       domainCopiedBtn: 'Đã sao chép!',
       openFirebaseDomainsLink: 'Mở Firebase Authorized Domains →',
     },
+    storeErrors: {
+      invalidUrl: 'URL không hợp lệ. Vui lòng kiểm tra lại đường dẫn.',
+      invalidTabUpdate: 'Cập nhật tab không hợp lệ.',
+      deleteFailed: 'Không thể xoá liên kết.',
+      restoreFailed: 'Không thể khôi phục liên kết.',
+      addFailed: 'Không thể lưu liên kết.',
+      createGroupFailed: 'Không thể tạo nhóm tab.',
+      importGroupFailed: 'Không thể nhập nhóm tab.',
+      cloudSyncFailed: 'Đồng bộ đám mây bị gián đoạn. Thay đổi có thể chưa được lưu cho đến khi kết nối lại.',
+      cloudSeedFailed: 'Không thể tải các tab khách lên đám mây. Chúng vẫn được giữ trong trình duyệt này.',
+      cloudSaveFailed: 'Không thể lưu tab mới lên đám mây. Kiểm tra kết nối và thử lại.',
+    },
   },
   en: {
     header: {
@@ -531,6 +560,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       openAll: 'Open all',
       addLinkToGroupAria: (name) => `Add link to ${name}`,
       addLinkToGroupTitle: (name) => `Add link to ${name}`,
+      groupActionsAria: (name) => `Actions for ${name}`,
       dropToAdd: (name) => `Drop tab or URL to add to ${name}`,
       previewLinkAria: (title) => `Preview ${title}`,
       previewLinkTitle: 'Toggle quick preview card',
@@ -543,27 +573,29 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       scrollRightTitle: 'Scroll right',
       emptyBoardTitle: 'No saved links yet',
       emptyBoardSubtext:
-        'Drag & drop tabs or Bookmark folders from Chrome here, or press Ctrl+V to paste multiple URLs and create a new Tab Group.',
+        'Drag & drop tabs or Bookmark folders from Chrome here, or press Ctrl/⌘+V to paste multiple URLs and create a new Tab Group.',
       emptyBoardAddBtn: 'Add Link',
       emptyBoardImportBtn: 'Import Tab Group',
       dropNewGroupTitle: 'Drop to create new Tab Group',
       dropNewGroupSubtext:
         'Drag & drop tabs from Chrome or Bookmark folders here to create a group and rename immediately.',
       dropNewGroupActive: 'Drop now to create new Tab Group!',
-      dropNewGroupPasteHint: 'Or click Import Tab Group / Ctrl+V',
+      dropNewGroupPasteHint: 'Or click Import Tab Group / Ctrl/⌘+V',
       defaultNewGroupName: 'New Tab Group',
       creatingGroupStatus: 'Creating new Tab Group...',
       dismissNoticeAria: 'Dismiss notification',
       viewGroupBtn: 'View group',
       undoBtn: 'Undo',
       linkDeletedNotice: (title) => `Deleted "${title}".`,
+      popupsBlockedNotice: (blocked) =>
+        `Browser blocked ${blocked} pop-up tab${blocked === 1 ? '' : 's'} — allow pop-ups for this site to open all links.`,
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
         `Same website/channel "${sourceLabel}" detected — automatically grouped into "${groupName}".`,
       bookmarkFolderDropAssistTitle: (groupName) =>
         `Created group "${groupName}" — How to import all links from a Chrome Bookmark folder:`,
       bookmarkFolderDropAssistDesc:
-        'Because Google Chrome security blocks web pages from reading inside a closed Bookmark Bar folder during drag-and-drop, you can: (1) Click the folder on your Bookmark Bar and drag individual links into this new column; or (2) Open Bookmark Manager (Ctrl+Shift+O) → select the folder → press Ctrl+A, Ctrl+C, then press Ctrl+V here; or (3) Click "Upload bookmarks.html" to auto-import all folders.',
-      bookmarkFolderDropPasteBtn: 'Paste from Clipboard (Ctrl+V)',
+        'Because Google Chrome security blocks web pages from reading inside a closed Bookmark Bar folder during drag-and-drop, you can: (1) Click the folder on your Bookmark Bar and drag individual links into this new column; or (2) Open Bookmark Manager (Ctrl/⌘+Shift+O) → select the folder → press Ctrl/⌘+A, Ctrl/⌘+C, then press Ctrl/⌘+V here; or (3) Click "Upload bookmarks.html" to auto-import all folders.',
+      bookmarkFolderDropPasteBtn: 'Paste from Clipboard (Ctrl/⌘+V)',
       bookmarkFolderDropUploadBtn: 'Upload bookmarks.html',
       boardDropZoneTitle: 'Drop Bookmark folder, bookmarks.html file, or Tabs onto the board',
       boardDropZoneSubtitle:
@@ -730,6 +762,18 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       copyDomainBtn: 'Copy domain',
       domainCopiedBtn: 'Copied!',
       openFirebaseDomainsLink: 'Open Firebase Authorized Domains →',
+    },
+    storeErrors: {
+      invalidUrl: 'Invalid URL. Please check the address and try again.',
+      invalidTabUpdate: 'Invalid tab update.',
+      deleteFailed: 'Failed to delete link.',
+      restoreFailed: 'Failed to restore link.',
+      addFailed: 'Failed to save link.',
+      createGroupFailed: 'Failed to create tab group.',
+      importGroupFailed: 'Failed to import tab group.',
+      cloudSyncFailed: 'Cloud sync paused. Changes may not sync until reconnected.',
+      cloudSeedFailed: 'Could not upload guest tabs to cloud. They are still kept in this browser.',
+      cloudSaveFailed: 'Could not save the new tab to the cloud. Check your connection and try again.',
     },
   },
 };

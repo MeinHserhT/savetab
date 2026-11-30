@@ -123,6 +123,13 @@ export default function RootLayout({
           href="https://www.googleapis.com"
           crossOrigin="anonymous"
         />
+        {/* Pre-paint theme & language sync (runs under static 'unsafe-inline' CSP — no hash). */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "(function(){try{var m=localStorage.getItem('tabflow_theme_mode');var r=document.documentElement;if(m==='light'){r.setAttribute('data-theme','light');r.classList.remove('dark');r.classList.add('light');}else{r.setAttribute('data-theme','dark');r.classList.add('dark');r.classList.remove('light');}var l=localStorage.getItem('tabflow_language');if(l==='en'||l==='vi'){r.lang=l;}}catch(e){}})();",
+          }}
+        />
       </head>
       <body
         suppressHydrationWarning

@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { useLanguageStore } from '@/store/useLanguageStore';
 import {
   Folder,
   LinkItem,
@@ -83,6 +84,11 @@ export type WorkspaceNotice =
       linkTitle: string;
       deletedLink: LinkItem;
       folderId?: string | null;
+    }
+  | {
+      id: string;
+      kind: 'popups-blocked';
+      blockedCount: number;
     };
 
 interface CreateLinkPayload {
@@ -136,16 +142,12 @@ const pendingReorderOverrides = new Map<
 
 const VIDEO_META_STORAGE_KEY = 'tabflow_video_meta_v1';
 
+const storeErr = () => useLanguageStore.getState().t.storeErrors;
+
 const GUEST_STORAGE_BLOCKED_MESSAGE =
   'Không thể đọc dữ liệu tab đã lưu trong trình duyệt; thay đổi sẽ không được lưu.';
 const GUEST_SAVE_FAILED_MESSAGE =
   'Không thể lưu tab vào trình duyệt (bộ nhớ đầy hoặc bị chặn). Thay đổi chỉ còn trong phiên này.';
-const CLOUD_SYNC_FAILED_MESSAGE =
-  'Mất kết nối đồng bộ đám mây; thay đổi mới có thể chưa được lưu. Hãy tải lại trang.';
-const CLOUD_SEED_FAILED_MESSAGE =
-  'Không thể đồng bộ tab khách lên đám mây; dữ liệu khách vẫn được giữ trong trình duyệt.';
-const CLOUD_SAVE_FAILED_MESSAGE =
-  'Không thể lưu tab lên đám mây. Vui lòng thử lại.';
 
 // Pinned ids keep their lane during consolidation: manual moves and in-flight reorders.
 function activePinnedIds(): Set<string> {
@@ -517,6 +519,7 @@ interface LinkStoreState {
   clearNewlyCreatedGroupId: () => void;
   clearError: () => void;
   clearNotice: () => void;
+  notifyPopupsBlocked: (blockedCount: number) => void;
   clearHighlightedLinkId: () => void;
 
   addLink: (payload: CreateLinkPayload) => Promise<LinkItem | null>;
@@ -711,7 +714,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           onStepError: (step, error) => {
             console.error(`Cloud sync setup error (${step}):`, error);
             if (isStale() || step !== 'seed') return;
-            set({ errorMessage: CLOUD_SEED_FAILED_MESSAGE });
+            set({ errorMessage: storeErr().cloudSeedFailed });
           },
           subscribe: () => subscribeToUserWorkspace(
           user.uid,
@@ -862,7 +865,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             set({
               isCloudSynced: false,
               isLoading: false,
-              errorMessage: CLOUD_SYNC_FAILED_MESSAGE,
+              errorMessage: storeErr().cloudSyncFailed,
             });
           }
           ),
@@ -879,7 +882,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         set({
           isCloudSynced: false,
           isLoading: false,
-          errorMessage: CLOUD_SYNC_FAILED_MESSAGE,
+          errorMessage: storeErr().cloudSyncFailed,
         });
       }
     } else {
@@ -892,6 +895,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   clearNewlyCreatedGroupId: () => set({ newlyCreatedGroupId: null }),
   clearError: () => set({ errorMessage: null }),
   clearNotice: () => set({ workspaceNotice: null, highlightedLinkId: null }),
+  notifyPopupsBlocked: (blockedCount) => {
+    if (blockedCount <= 0) return;
+    set({
+      workspaceNotice: {
+        id: `popups-${Date.now()}`,
+        kind: 'popups-blocked',
+        blockedCount,
+      },
+    });
+  },
   clearHighlightedLinkId: () => set({ highlightedLinkId: null }),
 
   addLink: async (payload) => {
@@ -900,7 +913,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       parsedUrl = parseHttpUrl(payload.url);
     } catch {
       set({
-        errorMessage: 'URL không hợp lệ. Vui lòng kiểm tra lại đường dẫn.',
+        errorMessage: storeErr().invalidUrl,
       });
       return null;
     }
@@ -1223,7 +1236,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             // The next snapshot cannot show a link (or default group) that never reached
             // Firestore: tell the user instead of letting the card silently vanish.
             if (isActiveWorkspace(authUser.uid, sessionToken)) {
-              set({ errorMessage: CLOUD_SAVE_FAILED_MESSAGE });
+              set({ errorMessage: storeErr().cloudSaveFailed });
             }
             return;
           }
@@ -1282,7 +1295,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     // Rules are the real enforcement; this keeps a bad patch from vanishing a card locally
     // or auto-creating a cloud folder for an id the user does not have.
     if (validateLinkPatch(patch, currentFolders)) {
-      set({ errorMessage: 'Invalid tab update.' });
+      set({ errorMessage: storeErr().invalidTabUpdate });
       return;
     }
 
