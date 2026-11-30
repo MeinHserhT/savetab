@@ -53,7 +53,10 @@ Machine-readable graph: `/.codegraph/graph.json`
    - Browsers populate `text/uri-list`, `text/plain`, `URL`, and `text/html` simultaneously for a single dragged tab. `/lib/tab-group-drop.ts` deduplicates across all MIME payloads by `normalizeLinkUrlKey` before dispatching `addLink`, and `/store/useLinkStore.ts` guards concurrent adds with `inFlightAddByUrlKey`.
 4. **Immediate Visual Feedback on Tab Insertion**:
    - Adding a tab sets `highlightedLinkId` in `/store/useLinkStore.ts` and inserts the card at its exact `target_link_id` / `position` slot. `/components/KanbanBoard.tsx` scrolls the card into view, focuses the DOM node, and renders a 3.2-second accent highlight ring.
-5. **Verification Gate**:
+5. **Drag & Drop Moves Survive Server Responses**:
+   - Local API responses (`PUT`/`DELETE /api/links/*`, `DELETE /api/folders`, initial `GET`) replace the whole client `links` list. Every such replacement in `/store/useLinkStore.ts` must go through `applyPendingReorderOverrides` so a drag that is still inside its `pendingReorderOverrides` window (slow or 404'd move `PUT` on a cold/stale serverless instance) is never silently undone by the next unrelated response. Firestore snapshots already apply the same overrides.
+   - `insertLink` in `/lib/db.ts` places new tabs exactly like the optimistic client insert in `addLink` (explicit `target_link_id`/`position`, else after the last same-source tab, else end of the lane) so server and client lane order never diverge.
+6. **Verification Gate**:
    - Run `npm run predeploy:check` (`npm run typecheck && npm run lint && npm run build`) before deployment.
 
 ---

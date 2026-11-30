@@ -273,6 +273,76 @@ function mergeCachedVideoDuration(
   });
 }
 
+/**
+ * Re-applies every manual drag-and-drop move that is still inside its
+ * `pendingReorderOverrides` window on top of a links list returned by the local API.
+ *
+ * Local API responses (PUT/DELETE on links, DELETE on folders, initial GET) replace the
+ * whole client list. If the move PUT itself was slow or landed on a stale/cold serverless
+ * instance (404), the very next unrelated response would otherwise silently put the moved
+ * tab back into its old Tab Group. This mirrors the override handling already applied to
+ * Firestore snapshots.
+ */
+function applyPendingReorderOverrides(
+  incomingLinks: LinkItem[],
+  folders: Folder[] = []
+): LinkItem[] {
+  if (pendingReorderOverrides.size === 0) {
+    return incomingLinks;
+  }
+
+  const now = Date.now();
+  const validFolderIds = new Set(folders.map((f) => f.id));
+  let nextLinks = incomingLinks;
+
+  for (const [linkId, pending] of pendingReorderOverrides.entries()) {
+    if (now > pending.expiresAt) {
+      pendingReorderOverrides.delete(linkId);
+      continue;
+    }
+    // Sibling entries only carry a re-index; the moved link's re-application below
+    // normalizes every affected lane, so they need no separate handling here.
+    if (pending.folder_id === undefined) continue;
+    if (explicitlyDeletedLinkIds.has(linkId)) continue;
+
+    const targetFolderId = pending.folder_id ?? null;
+    if (
+      targetFolderId &&
+      validFolderIds.size > 0 &&
+      !validFolderIds.has(targetFolderId)
+    ) {
+      continue;
+    }
+
+    const existing = nextLinks.find((item) => item.id === linkId);
+    if (
+      existing &&
+      (existing.folder_id ?? null) === targetFolderId &&
+      existing.order_index === pending.order_index
+    ) {
+      continue;
+    }
+
+    const baseLinks = existing
+      ? nextLinks
+      : [
+          ...nextLinks,
+          {
+            ...pending.item,
+            folder_id: targetFolderId,
+            order_index: pending.order_index,
+          },
+        ];
+    nextLinks = moveAndReorderGroupLinks(baseLinks, {
+      linkId,
+      targetFolderId,
+      targetIndex: pending.order_index,
+    });
+  }
+
+  return nextLinks;
+}
+
 async function persistConsolidatedState(
   consolidated: ConsolidateLinksResult,
   authUser: AuthUserSummary | null
@@ -497,7 +567,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         get().links
       );
       const consolidated = consolidateLinksAcrossGroups(
-        mergedLinks,
+        applyPendingReorderOverrides(mergedLinks, loadedFolders),
         loadedFolders,
         manuallyMovedLinkIds
       );
@@ -1340,7 +1410,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         const data = await response.json();
         if (Array.isArray(data.links)) {
           set((state) => {
-            const merged = mergeCachedVideoDuration(data.links, state.links);
+            const merged = applyPendingReorderOverrides(
+              mergeCachedVideoDuration(data.links, state.links),
+              state.folders
+            );
             const reconsolidated = consolidateLinksAcrossGroups(
               merged,
               state.folders,
@@ -1495,9 +1568,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         const data = await response.json();
         if (Array.isArray(data.links)) {
           set((state) => ({
-            links: mergeCachedVideoDuration(data.links, state.links),
+            links: applyPendingReorderOverrides(
+              mergeCachedVideoDuration(data.links, state.links),
+              state.folders
+            ),
           }));
         }
+      } else if (!response.ok && !get().isCloudSynced) {
+        console.warn(
+          `Local reorder sync warning: PUT /api/links/${linkId} responded ${response.status}`
+        );
       }
     } catch (error) {
       console.warn('Local reorder sync warning:', error);
@@ -1530,7 +1610,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       if (response.ok && !get().isCloudSynced) {
         const data = await response.json();
         if (Array.isArray(data.links)) {
-          set({ links: data.links });
+          set((state) => ({
+            links: applyPendingReorderOverrides(data.links, state.folders),
+          }));
         }
       }
     } catch (error) {
@@ -1823,9 +1905,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       }
       if (response.ok && !get().isCloudSynced) {
         const data = await response.json();
+        const nextFolders: Folder[] = data.folders ?? prevFolders;
         set({
-          folders: data.folders ?? prevFolders,
-          links: data.links ?? prevLinks,
+          folders: nextFolders,
+          links: Array.isArray(data.links)
+            ? applyPendingReorderOverrides(data.links, nextFolders)
+            : prevLinks,
         });
       }
     } catch {

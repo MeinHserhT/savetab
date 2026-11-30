@@ -13,9 +13,11 @@ import {
   consolidateLinksAcrossGroups,
   findDuplicateLinkByUrl,
   findExistingGroupForLinkSource,
+  getLinkSourceBucketKey,
   isLegacyMockLink,
   isLegacySeedFolder,
   moveAndReorderGroupLinks,
+  sortGroupLinks,
 } from './kanban-rules';
 
 interface DatabaseState {
@@ -204,6 +206,8 @@ export function insertLink(
   input: Omit<LinkItem, 'id' | 'user_id' | 'order_index' | 'created_at' | 'updated_at'> & {
     status?: LinkStatus;
     user_id?: string;
+    target_link_id?: string | null;
+    position?: 'before' | 'after';
   }
 ): LinkItem {
   const userId = input.user_id ?? DEFAULT_USER.id;
@@ -272,13 +276,10 @@ export function insertLink(
     nextFolders = [...store.folders, defaultFolder];
   }
 
-  const updatedLinks = store.links.map((item) =>
-    item.user_id === userId && item.status === status
-      ? { ...item, order_index: item.order_index + 1 }
-      : item
-  );
-
   const now = new Date().toISOString();
+  const laneLinks = sortGroupLinks(
+    userLinks.filter((item) => item.folder_id === targetFolderId)
+  );
   const newLink: LinkItem = {
     id: `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     user_id: userId,
@@ -290,7 +291,7 @@ export function insertLink(
     image_url: input.image_url,
     favicon: input.favicon,
     status,
-    order_index: 0,
+    order_index: laneLinks.length,
     reading_minutes: input.reading_minutes,
     video_duration: input.video_duration ?? null,
     channel_name: input.channel_name ?? null,
@@ -300,13 +301,44 @@ export function insertLink(
     updated_at: now,
   };
 
+  // Placement mirrors the client-side optimistic insert in `useLinkStore.addLink`:
+  // an explicit drop target wins; otherwise sit right after the last tab from the same
+  // website / YouTube channel in this lane, or at the end of the lane.
+  let targetLinkId: string | null =
+    typeof input.target_link_id === 'string' &&
+    laneLinks.some((item) => item.id === input.target_link_id)
+      ? input.target_link_id
+      : null;
+  let position: 'before' | 'after' = input.position ?? 'after';
+  if (!targetLinkId) {
+    const newBucketKey = getLinkSourceBucketKey(newLink);
+    for (let i = laneLinks.length - 1; i >= 0; i--) {
+      if (getLinkSourceBucketKey(laneLinks[i]) === newBucketKey) {
+        targetLinkId = laneLinks[i].id;
+        position = 'after';
+        break;
+      }
+    }
+  }
+
+  const positionedUserLinks = moveAndReorderGroupLinks(
+    [...userLinks, newLink],
+    {
+      linkId: newLink.id,
+      targetFolderId,
+      targetLinkId,
+      position,
+    }
+  );
+  const otherLinks = store.links.filter((item) => item.user_id !== userId);
+
   persistStore({
     ...store,
     folders: nextFolders,
-    links: [newLink, ...updatedLinks],
+    links: [...positionedUserLinks, ...otherLinks],
   });
 
-  return newLink;
+  return positionedUserLinks.find((item) => item.id === newLink.id) ?? newLink;
 }
 
 export function updateLinkById(
