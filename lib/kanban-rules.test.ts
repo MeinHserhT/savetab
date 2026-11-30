@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  changedOrderLinks,
   clusterGroupLinksBySource,
   consolidateLinksAcrossGroups,
   deduplicateLinks,
@@ -208,6 +209,27 @@ function makeLaneLink(
 function laneIds(links: LinkItem[], folderId: string): string[] {
   return sortGroupLinks(links.filter((l) => l.folder_id === folderId)).map((l) => l.id);
 }
+
+test('changedOrderLinks lists the lane siblings renumbered by an insert', () => {
+  const existing = [
+    makeLaneLink('a1', 'https://alpha.com/1', 'f-1', 0),
+    makeLaneLink('b1', 'https://beta.com/1', 'f-1', 1),
+    makeLaneLink('c1', 'https://gamma.com/1', 'f-1', 2),
+    makeLaneLink('x1', 'https://alpha.com/x', 'f-2', 0),
+  ];
+  const placed = placeNewLinkInLane(existing, makeLaneLink('n', 'https://new.com/', 'f-1', 0), 'b1', 'before');
+  const changed = changedOrderLinks(existing, placed);
+  // The new link is not in `prev`; a1 keeps index 0; b1/c1 shift down; other lanes untouched.
+  assert.deepEqual(
+    changed.map((l) => [l.id, l.order_index]).sort(),
+    [
+      ['b1', 2],
+      ['c1', 3],
+    ]
+  );
+  const moved = existing.map((l) => (l.id === 'x1' ? { ...l, folder_id: 'f-1' } : l));
+  assert.deepEqual(changedOrderLinks(existing, moved).map((l) => l.id), ['x1']);
+});
 
 test('placeNewLinkInLane mirrors the former server insert placement', () => {
   const existing = [

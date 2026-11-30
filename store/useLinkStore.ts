@@ -9,6 +9,7 @@ import {
   TabGroupColor,
 } from '@/lib/types';
 import {
+  changedOrderLinks,
   consolidateLinksAcrossGroups,
   ConsolidateLinksResult,
   extractYouTubeVideoIdFromUrl,
@@ -28,8 +29,11 @@ import {
   GUEST_WORKSPACE_KEY,
   KeyValueStorage,
   WORKSPACE_CACHE_KEY_PREFIX,
+  isGuestWorkspaceStorageKey,
   loadGuestWorkspace,
+  loadSeededGuestIds,
   loadWorkspace,
+  recordSeededGuestIds,
   saveWorkspace,
   serializeWorkspaceData,
   WorkspaceLoad,
@@ -41,12 +45,19 @@ import {
   subscribeToUserWorkspace,
   createFolderInFirestore,
   updateFolderInFirestore,
-  deleteFolderInFirestore,
+  deleteFoldersInFirestore,
   createLinkInFirestore,
   updateLinkInFirestore,
   syncReorderedLinksInFirestore,
   deleteLinkInFirestore,
 } from '@/lib/firebase';
+import {
+  canCreateUnconfirmedLink,
+  defaultSeedFolderId,
+  mergeCloudSnapshotLinks,
+  runCloudSyncSetup,
+} from '@/lib/cloud-sync';
+import { planAuthTransition } from '@/lib/auth-session';
 
 export interface AuthUserSummary {
   uid: string;
@@ -85,16 +96,23 @@ function stopFirestoreSubscription() {
 let authSessionToken = 0;
 
 /**
- * True while the workspace owned by `uid` (undefined = guest) is still the active one.
- * Checked before any set() after an await, so a late Firestore callback or rollback
- * never writes one workspace's data into the other (e.g. cloud data into the guest key).
+ * True while the workspace session captured as (`uid`, `token`) is still the active one
+ * (undefined uid = guest). Checked before any set() after an await, so a late Firestore
+ * callback or rollback never writes one workspace's data into the other (e.g. cloud data
+ * into the guest key), nor into a later session of the same uid (sign out → back in).
  */
-function isActiveWorkspace(uid: string | undefined): boolean {
-  return useLinkStore.getState().authUser?.uid === uid;
+function isActiveWorkspace(uid: string | undefined, token: number): boolean {
+  return (
+    token === authSessionToken && useLinkStore.getState().authUser?.uid === uid
+  );
 }
 const manuallyMovedLinkIds = new Set<string>();
 const explicitlyDeletedLinkIds = new Set<string>();
 const restoredMissingCloudLinkIds = new Set<string>();
+// Links this device created that no snapshot has confirmed yet (the only ones a
+// snapshot may restore), and every id any snapshot of this session contained.
+const pendingLocalCreateIds = new Set<string>();
+const everSeenCloudIds = new Set<string>();
 const inFlightAddByUrlKey = new Map<string, Promise<LinkItem | null>>();
 const pendingReorderOverrides = new Map<
   string,
@@ -113,6 +131,79 @@ const GUEST_STORAGE_BLOCKED_MESSAGE =
   'Không thể đọc dữ liệu tab đã lưu trong trình duyệt; thay đổi sẽ không được lưu.';
 const GUEST_SAVE_FAILED_MESSAGE =
   'Không thể lưu tab vào trình duyệt (bộ nhớ đầy hoặc bị chặn). Thay đổi chỉ còn trong phiên này.';
+const CLOUD_SYNC_FAILED_MESSAGE =
+  'Mất kết nối đồng bộ đám mây; thay đổi mới có thể chưa được lưu. Hãy tải lại trang.';
+const CLOUD_SEED_FAILED_MESSAGE =
+  'Không thể đồng bộ tab khách lên đám mây; dữ liệu khách vẫn được giữ trong trình duyệt.';
+const CLOUD_SAVE_FAILED_MESSAGE =
+  'Không thể lưu tab lên đám mây. Vui lòng thử lại.';
+
+// Pinned ids keep their lane during consolidation: manual moves and in-flight reorders.
+function activePinnedIds(): Set<string> {
+  return new Set<string>([...manuallyMovedLinkIds, ...pendingReorderOverrides.keys()]);
+}
+
+// Per-workspace bookkeeping must not leak into the next uid's session.
+function resetSessionState(): void {
+  manuallyMovedLinkIds.clear();
+  explicitlyDeletedLinkIds.clear();
+  restoredMissingCloudLinkIds.clear();
+  pendingLocalCreateIds.clear();
+  everSeenCloudIds.clear();
+  inFlightAddByUrlKey.clear();
+  pendingReorderOverrides.clear();
+}
+
+// Removes a signed-in user's cached snapshot from this browser (sign-out / account switch).
+function removeSignedInCache(uid: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(signedInCacheKey(uid));
+  } catch {
+    // Storage unavailable: nothing was cached either.
+  }
+}
+
+/**
+ * Pins reordered links to their new folder/order so a stale snapshot cannot undo them
+ * while the writes are in flight (the moved link also pins its folder).
+ */
+function holdReorderOverrides(changedLinks: LinkItem[], movedLinkId: string | null): void {
+  const now = Date.now();
+  const minHoldUntil = now + 4000;
+  const expiresAt = now + 15000;
+  for (const item of changedLinks) {
+    if (item.id === movedLinkId) {
+      pendingReorderOverrides.set(item.id, {
+        item,
+        folder_id: item.folder_id,
+        order_index: item.order_index,
+        minHoldUntil,
+        expiresAt,
+      });
+    } else {
+      pendingReorderOverrides.set(item.id, {
+        item,
+        order_index: item.order_index,
+        minHoldUntil,
+        expiresAt,
+      });
+    }
+  }
+  setTimeout(() => {
+    const currentNow = Date.now();
+    for (const item of changedLinks) {
+      const current = pendingReorderOverrides.get(item.id);
+      if (
+        current &&
+        current.order_index === item.order_index &&
+        currentNow >= current.expiresAt
+      ) {
+        pendingReorderOverrides.delete(item.id);
+      }
+    }
+  }, 15100);
+}
 
 // Guest workspace persistence state (localStorage is the guest source of truth).
 // Hidden duplicate twins found at load are kept here and saved with the visible links
@@ -497,19 +588,42 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   },
 
   syncAuthUser: async (user) => {
+    const prevUser = get().authUser;
+    const transition = planAuthTransition(prevUser, user);
+
+    if (transition.kind === 'refresh' && user) {
+      // Same uid (duplicate auth callback, profile edit, anonymous → Google link):
+      // update the summary only; the running session keeps its subscription.
+      set({ authUser: user, isAuthReady: true });
+      if (
+        prevUser &&
+        (prevUser.isAnonymous !== user.isAnonymous ||
+          prevUser.displayName !== user.displayName)
+      ) {
+        void upsertUserProfileInFirestore(user).catch((error) => {
+          console.warn('Profile refresh skipped:', error);
+        });
+      }
+      return;
+    }
+    // Still signed out (duplicate null callback): keep the guest session as it is.
+    if (transition.kind === 'noop') {
+      set({ isAuthReady: true, isCloudSynced: false });
+      return;
+    }
+
     const session = ++authSessionToken;
     const isStale = () => session !== authSessionToken;
     stopFirestoreSubscription();
+    // Capture an anonymous workspace before it is replaced: it is merged into the new account.
+    const carriedWorkspace =
+      transition.kind === 'switch' && transition.carryAnonymousWorkspace
+        ? { folders: get().folders, links: get().links }
+        : null;
+    resetSessionState();
 
     if (!user) {
-      if (get().authUser === null) {
-        set({
-          isAuthReady: true,
-          isCloudSynced: false,
-          activeFolderId: null,
-        });
-        return;
-      }
+      if (transition.kind !== 'sign-out') return;
       // Restore the guest workspace in the same update that clears authUser, so the
       // persistence subscriber never writes the signed-in board into the guest key.
       const guest = readGuestWorkspace();
@@ -517,22 +631,33 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         authUser: null,
         isAuthReady: true,
         isCloudSynced: false,
+        isScraping: false,
         activeFolderId: null,
         folders: guest.folders,
         links: guest.links,
         isLoading: false,
         errorMessage: guest.errorMessage,
       });
+      removeSignedInCache(transition.clearCacheUid);
       return;
     }
 
     const storage = getBrowserStorage();
-    // Seed the cloud from the stored guest workspace (incl. hidden twins), not from memory.
+    // Seed the cloud from the stored guest workspace (incl. hidden twins), not from memory,
+    // plus the anonymous account being left behind (if any).
     const guestSeed = storage
       ? loadGuestWorkspace(storage).data
       : { folders: [], links: [] };
+    const seedFolders = [...guestSeed.folders, ...(carriedWorkspace?.folders ?? [])];
+    const seedLinks = [...guestSeed.links, ...(carriedWorkspace?.links ?? [])];
+    const alreadySeededIds = storage
+      ? loadSeededGuestIds(storage, user.uid)
+      : new Set<string>();
+    // The signed-in cache is rebuildable: an invalid value is ignored, never quarantined.
     const cachedUserSnapshot = storage
-      ? loadWorkspace(storage, signedInCacheKey(user.uid))
+      ? loadWorkspace(storage, signedInCacheKey(user.uid), Date.now(), {
+          quarantine: false,
+        })
       : null;
     const hasCachedUserSnapshot =
       cachedUserSnapshot?.status === 'ok' && cachedUserSnapshot.raw !== null;
@@ -540,35 +665,52 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     set({
       authUser: user,
       isAuthReady: true,
+      isScraping: false,
       folders: hasCachedUserSnapshot ? cachedUserSnapshot.data.folders : [],
       links: hasCachedUserSnapshot ? cachedUserSnapshot.data.links : [],
       isLoading: !hasCachedUserSnapshot,
       errorMessage: null,
     });
+    if (transition.kind === 'switch' && transition.clearCacheUid) {
+      removeSignedInCache(transition.clearCacheUid);
+    }
 
     if (canSyncWithFirestore(user)) {
       try {
-        await upsertUserProfileInFirestore(user);
-        if (isStale()) return;
-        await ensureUserWorkspaceSeededInFirestore(
-          user.uid,
-          guestSeed.folders,
-          guestSeed.links
-        );
-        if (isStale()) return;
-
-        const unsubscribe = subscribeToUserWorkspace(
+        const unsubscribe = await runCloudSyncSetup({
+          upsertProfile: () => upsertUserProfileInFirestore(user),
+          seed: async () => {
+            const seeded = await ensureUserWorkspaceSeededInFirestore(
+              user.uid,
+              seedFolders,
+              seedLinks,
+              alreadySeededIds
+            );
+            // Every guest id is now in the cloud (uploaded, or its URL was already saved):
+            // never upload it again, even if it is later deleted in the cloud. Not recorded
+            // when no seed ran (auth user changed) or this session is already stale.
+            if (seeded && storage && !isStale()) {
+              recordSeededGuestIds(
+                storage,
+                user.uid,
+                [...seedFolders, ...seedLinks].map((item) => item.id)
+              );
+            }
+          },
+          isStale,
+          onStepError: (step, error) => {
+            console.error(`Cloud sync setup error (${step}):`, error);
+            if (isStale() || step !== 'seed') return;
+            set({ errorMessage: CLOUD_SEED_FAILED_MESSAGE });
+          },
+          subscribe: () => subscribeToUserWorkspace(
           user.uid,
           (cloudFolders) => {
             if (isStale()) return;
-            const activePinnedIds = new Set<string>([
-              ...manuallyMovedLinkIds,
-              ...pendingReorderOverrides.keys(),
-            ]);
             const consolidated = consolidateLinksAcrossGroups(
               get().links,
               cloudFolders,
-              activePinnedIds
+              activePinnedIds()
             );
             set({
               folders: cloudFolders,
@@ -580,11 +722,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             if (isStale()) return;
             const now = Date.now();
             const cloudIds = new Set(cloudLinks.map((item) => item.id));
-            const cloudUrlKeys = new Set(
-              cloudLinks
-                .map((item) => normalizeLinkUrlKey(item.url))
-                .filter(Boolean)
-            );
 
             const canClearConfirmedOverrides =
               !meta?.hasPendingWrites && !meta?.fromCache;
@@ -628,9 +765,17 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
                 pendingReorderOverrides.delete(pendingId);
                 continue;
               }
+              // Only a still-pending local create of this device stays visible: an id an
+              // earlier snapshot contained was deleted (here or on another device), and an id
+              // only known from the cached snapshot may be deleted too. Keeping either would
+              // let a reorder sync re-create it.
               if (
                 !cloudIds.has(pendingId) &&
-                !explicitlyDeletedLinkIds.has(pendingId)
+                !explicitlyDeletedLinkIds.has(pendingId) &&
+                canCreateUnconfirmedLink(pendingId, {
+                  pendingLocalCreateIds,
+                  everSeenCloudIds,
+                })
               ) {
                 mappedCloudLinks.push({
                   ...pending.item,
@@ -640,57 +785,35 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
                   order_index: pending.order_index,
                 });
                 cloudIds.add(pendingId);
-                const uKey = normalizeLinkUrlKey(pending.item.url);
-                if (uKey) cloudUrlKeys.add(uKey);
               }
             }
 
             // 2. Keep any user link present in local workspace state visible until it is confirmed in Firestore
             const currentFolders = get().folders;
-            const validFolderIds = new Set(currentFolders.map((f) => f.id));
-            const localLinks = get().links;
-            const linksToRestoreToCloud: LinkItem[] = [];
-
-            for (const localItem of localLinks) {
-              if (
-                explicitlyDeletedLinkIds.has(localItem.id) ||
-                cloudIds.has(localItem.id)
-              ) {
-                continue;
-              }
-              const localUrlKey = normalizeLinkUrlKey(localItem.url);
-              if (localUrlKey && cloudUrlKeys.has(localUrlKey)) {
-                continue;
-              }
-              const pending = pendingReorderOverrides.get(localItem.id);
-              const effectiveLocalItem: LinkItem = pending
-                ? {
-                    ...localItem,
-                    ...(pending.folder_id !== undefined
-                      ? { folder_id: pending.folder_id }
-                      : {}),
-                    order_index: pending.order_index,
-                  }
-                : localItem;
-
-              if (
-                effectiveLocalItem.folder_id &&
-                validFolderIds.size > 0 &&
-                validFolderIds.has(effectiveLocalItem.folder_id)
-              ) {
-                mappedCloudLinks.push(effectiveLocalItem);
-                cloudIds.add(effectiveLocalItem.id);
-                if (localUrlKey) cloudUrlKeys.add(localUrlKey);
-                if (!restoredMissingCloudLinkIds.has(effectiveLocalItem.id)) {
-                  restoredMissingCloudLinkIds.add(effectiveLocalItem.id);
-                  linksToRestoreToCloud.push(effectiveLocalItem);
-                }
-              }
+            const { links: mergedSnapshotLinks, toRestore: linksToRestoreToCloud } =
+              mergeCloudSnapshotLinks({
+                cloudLinks: mappedCloudLinks,
+                localLinks: get().links,
+                folderIds: new Set(currentFolders.map((f) => f.id)),
+                explicitlyDeletedIds: explicitlyDeletedLinkIds,
+                restoringIds: restoredMissingCloudLinkIds,
+                pendingLocalCreateIds,
+                everSeenCloudIds,
+                pendingOverrides: pendingReorderOverrides,
+              });
+            for (const item of linksToRestoreToCloud) {
+              restoredMissingCloudLinkIds.add(item.id);
+            }
+            // Ids in this snapshot are confirmed: they are no longer pending local creates,
+            // and if a later snapshot misses them they were deleted, not "not yet synced".
+            for (const item of cloudLinks) {
+              everSeenCloudIds.add(item.id);
+              pendingLocalCreateIds.delete(item.id);
             }
 
             if (linksToRestoreToCloud.length > 0) {
               const fallbackFid =
-                currentFolders[0]?.id || `fld-${user.uid.slice(0, 8)}-default`;
+                currentFolders[0]?.id || defaultSeedFolderId(user.uid);
               for (const itemToRestore of linksToRestoreToCloud) {
                 const targetFolderObj = currentFolders.find(
                   (f) => f.id === itemToRestore.folder_id
@@ -707,31 +830,47 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             }
 
             const merged = mergeCachedVideoDuration(
-              mappedCloudLinks,
+              mergedSnapshotLinks,
               get().links
             );
-            const activePinnedIds = new Set<string>([
-              ...manuallyMovedLinkIds,
-              ...pendingReorderOverrides.keys(),
-            ]);
             const consolidated = consolidateLinksAcrossGroups(
               merged,
               get().folders,
-              activePinnedIds
+              activePinnedIds()
             );
             set({
               links: consolidated.links,
               isCloudSynced: true,
               isLoading: false,
             });
+          },
+          (error) => {
+            // Listener stopped (permission-denied, revoked token, …): keep the board but
+            // tell the user it no longer follows the cloud.
+            console.error('Cloud sync listener error:', error);
+            if (isStale()) return;
+            set({
+              isCloudSynced: false,
+              isLoading: false,
+              errorMessage: CLOUD_SYNC_FAILED_MESSAGE,
+            });
           }
-        );
+          ),
+        });
+        if (!unsubscribe || isStale()) {
+          unsubscribe?.();
+          return;
+        }
         stopFirestoreSubscription();
         activeFirestoreUnsubscribe = unsubscribe;
       } catch (error) {
         console.error('Cloud sync setup error:', error);
         if (isStale()) return;
-        set({ isCloudSynced: false, isLoading: false });
+        set({
+          isCloudSynced: false,
+          isLoading: false,
+          errorMessage: CLOUD_SYNC_FAILED_MESSAGE,
+        });
       }
     } else {
       set({ isCloudSynced: false, isLoading: false });
@@ -763,6 +902,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     }
 
     const runAddLink = async (): Promise<LinkItem | null> => {
+      // The workspace this add belongs to: after any await, a sign-in/out means the
+      // result must not land in the other workspace (guest key or another account).
+      const sessionUser = get().authUser;
+      const sessionUid = sessionUser?.uid;
+      const sessionToken = authSessionToken;
       set({
         isScraping: true,
         errorMessage: null,
@@ -775,6 +919,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         payload.folder_id && payload.folder_id !== '__ungrouped__'
           ? payload.folder_id
           : null;
+      // A stale/deleted target folder must not move an existing tab into nowhere.
+      const knownPayloadFolderId =
+        normalizedPayloadFolderId &&
+        previousFolders.some((f) => f.id === normalizedPayloadFolderId)
+          ? normalizedPayloadFolderId
+          : null;
 
       const preExistingDuplicate = findDuplicateLinkByUrl(
         linkUrl,
@@ -784,24 +934,25 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
       if (preExistingDuplicate) {
         if (
-          normalizedPayloadFolderId &&
-          preExistingDuplicate.folder_id !== normalizedPayloadFolderId
+          knownPayloadFolderId &&
+          preExistingDuplicate.folder_id !== knownPayloadFolderId
         ) {
           await get().reorderLink(
             preExistingDuplicate.id,
-            normalizedPayloadFolderId,
+            knownPayloadFolderId,
             payload.target_link_id ?? null,
             payload.position ?? 'after'
           );
+          if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
           const movedDuplicate =
             get().links.find((item) => item.id === preExistingDuplicate.id) ?? {
               ...preExistingDuplicate,
-              folder_id: normalizedPayloadFolderId,
+              folder_id: knownPayloadFolderId,
             };
           set({
             isScraping: false,
             highlightedLinkId: movedDuplicate.id,
-            activeFolderId: normalizedPayloadFolderId,
+            activeFolderId: knownPayloadFolderId,
             workspaceNotice: null,
           });
           return movedDuplicate;
@@ -810,7 +961,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         const immediateConsolidated = consolidateLinksAcrossGroups(
           previousLinks,
           previousFolders,
-          manuallyMovedLinkIds
+          activePinnedIds()
         );
         const immediateKept =
           immediateConsolidated.links.find(
@@ -840,9 +991,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       // Metadata always comes from the stateless scraper (guest and signed-in alike);
       // a failed scrape falls back to locally derived metadata so adding never fails.
       const metadata = await fetchScrapedMetadata(linkUrl);
+      if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
       const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
       const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
-      const authUser = get().authUser;
+      const authUser = sessionUser;
       const nowIso = new Date().toISOString();
 
       const createdLink: LinkItem = {
@@ -914,6 +1066,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             channel_name:
               matchedDuplicate.channel_name || createdLink.channel_name || null,
           });
+          if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
         }
         const keptLink =
           get().links.find((item) => item.id === matchedDuplicate.id) ??
@@ -945,11 +1098,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             createdLink.id
           );
 
+      // No folder at all: a deterministic default id, so retries never create several
+      // "Tab đã lưu" groups (same id as the seeding fallback).
       const fallbackFolderId =
         explicitFolderId ||
         matchedExistingFolderId ||
         currentFolders[0]?.id ||
-        `fld-${Date.now()}`;
+        defaultSeedFolderId(authUser?.uid ?? 'usr-local');
 
       const finalCreatedLink: LinkItem = {
         ...createdLink,
@@ -989,12 +1144,20 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       const consolidated = consolidateLinksAcrossGroups(
         mergedLinks,
         nextFolders,
-        manuallyMovedLinkIds
+        activePinnedIds()
       );
 
       const placedLink =
         consolidated.links.find((item) => item.id === finalCreatedLink.id) ??
         finalCreatedLink;
+      // Lane siblings renumbered by the insert: their order is synced too, and pinned so
+      // a snapshot arriving before those writes cannot revert it.
+      const renumberedSiblings = changedOrderLinks(
+        currentLinks,
+        consolidated.links
+      ).filter(
+        (item) => item.id !== placedLink.id && item.folder_id === placedLink.folder_id
+      );
 
       let nextNotice: WorkspaceNotice | null = null;
       if (
@@ -1017,6 +1180,15 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         };
       }
 
+      const syncToCloud = Boolean(authUser && canSyncWithFirestore(authUser));
+      if (syncToCloud) {
+        // Only this device's unconfirmed creates may be restored by a snapshot (BUG-4).
+        pendingLocalCreateIds.add(placedLink.id);
+        if (renumberedSiblings.length > 0) {
+          holdReorderOverrides(renumberedSiblings, null);
+        }
+      }
+
       set({
         folders: nextFolders,
         links: consolidated.links,
@@ -1027,7 +1199,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         activeFolderId: placedLink.folder_id ?? fallbackFolderId,
       });
 
-      if (authUser && canSyncWithFirestore(authUser)) {
+      if (authUser && syncToCloud) {
         void (async () => {
           try {
             await createLinkInFirestore(
@@ -1038,6 +1210,31 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             );
           } catch (cloudErr) {
             console.warn('Cloud link sync skipped:', cloudErr);
+            // The next snapshot cannot show a link (or default group) that never reached
+            // Firestore: tell the user instead of letting the card silently vanish.
+            if (isActiveWorkspace(authUser.uid, sessionToken)) {
+              set({ errorMessage: CLOUD_SAVE_FAILED_MESSAGE });
+            }
+            return;
+          }
+          if (
+            renumberedSiblings.length > 0 &&
+            isActiveWorkspace(authUser.uid, sessionToken)
+          ) {
+            try {
+              await syncReorderedLinksInFirestore(
+                authUser.uid,
+                placedLink.id,
+                renumberedSiblings,
+                nextFolders,
+                canCreateUnconfirmedLink(placedLink.id, {
+                  pendingLocalCreateIds,
+                  everSeenCloudIds,
+                })
+              );
+            } catch (cloudErr) {
+              console.warn('Cloud reorder sync warning:', cloudErr);
+            }
           }
         })();
       }
@@ -1046,6 +1243,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
       return placedLink;
     } catch (error) {
+      if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
       set({
         isScraping: false,
         errorMessage:
@@ -1055,8 +1253,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     }
     };
 
-    const taskPromise = runAddLink().finally(() => {
-      inFlightAddByUrlKey.delete(urlKey);
+    const taskPromise: Promise<LinkItem | null> = runAddLink().finally(() => {
+      // A sign-in/out may have replaced the map entry with a new session's add.
+      if (inFlightAddByUrlKey.get(urlKey) === taskPromise) {
+        inFlightAddByUrlKey.delete(urlKey);
+      }
     });
 
     inFlightAddByUrlKey.set(urlKey, taskPromise);
@@ -1146,13 +1347,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       patch.order_index !== undefined;
 
     const authUser = get().authUser;
+    const sessionToken = authSessionToken;
     try {
       if (authUser && canSyncWithFirestore(authUser) && hasFirestoreFields) {
         await updateLinkInFirestore(id, effectivePatch);
       }
 
     } catch (error) {
-      if (!isActiveWorkspace(authUser?.uid)) return;
+      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
       if (patch.folder_id !== undefined || patch.status !== undefined) {
         set({
           links: previousLinks,
@@ -1201,17 +1403,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       return item;
     });
 
-    const changedLinks = nextLinks.filter((nextItem) => {
-      const prevItem = prevById.get(nextItem.id);
-      if (!prevItem) return false;
-      if (nextItem.id === linkId) {
-        return (
-          prevItem.folder_id !== nextItem.folder_id ||
-          prevItem.order_index !== nextItem.order_index
-        );
-      }
-      return prevItem.order_index !== nextItem.order_index;
-    });
+    // Other items keep their folder (restored above), so only the moved link can differ in folder_id.
+    const changedLinks = changedOrderLinks(previousLinks, nextLinks);
 
     const isSameOrderAndFolder =
       changedLinks.length === 0 &&
@@ -1223,81 +1416,56 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       return;
     }
 
-    const now = Date.now();
-    const minHoldUntil = now + 4000;
-    const expiresAt = now + 15000;
-    for (const item of changedLinks) {
-      if (item.id === linkId) {
-        pendingReorderOverrides.set(item.id, {
-          item,
-          folder_id: item.folder_id,
-          order_index: item.order_index,
-          minHoldUntil,
-          expiresAt,
-        });
-      } else {
-        pendingReorderOverrides.set(item.id, {
-          item,
-          order_index: item.order_index,
-          minHoldUntil,
-          expiresAt,
-        });
-      }
-    }
+    holdReorderOverrides(changedLinks, linkId);
 
     set({
       links: nextLinks,
       errorMessage: null,
     });
 
-    const clearPendingOverrides = () => {
-      const currentNow = Date.now();
-      for (const item of changedLinks) {
-        const current = pendingReorderOverrides.get(item.id);
-        if (
-          current &&
-          current.order_index === item.order_index &&
-          currentNow >= current.expiresAt
-        ) {
-          pendingReorderOverrides.delete(item.id);
+    const authUser = get().authUser;
+    const sessionToken = authSessionToken;
+    if (authUser && canSyncWithFirestore(authUser)) {
+      try {
+        const stillInCloud = await syncReorderedLinksInFirestore(
+          authUser.uid,
+          linkId,
+          changedLinks,
+          get().folders,
+          canCreateUnconfirmedLink(linkId, {
+            pendingLocalCreateIds,
+            everSeenCloudIds,
+          })
+        );
+        // Deleted on another device (or only in the cached snapshot): drop it, never re-create.
+        if (!stillInCloud && isActiveWorkspace(authUser.uid, sessionToken)) {
+          manuallyMovedLinkIds.delete(linkId);
+          pendingReorderOverrides.delete(linkId);
+          set({ links: get().links.filter((item) => item.id !== linkId) });
         }
+      } catch (cloudError) {
+        console.warn('Cloud reorder sync warning:', cloudError);
       }
-    };
-
-    try {
-      const authUser = get().authUser;
-      if (authUser && canSyncWithFirestore(authUser)) {
-        try {
-          await syncReorderedLinksInFirestore(
-            authUser.uid,
-            linkId,
-            changedLinks,
-            get().folders
-          );
-        } catch (cloudError) {
-          console.warn('Cloud reorder sync warning:', cloudError);
-        }
-      }
-    } finally {
-      setTimeout(clearPendingOverrides, 15100);
     }
   },
 
   deleteLink: async (id) => {
     explicitlyDeletedLinkIds.add(id);
+    pendingLocalCreateIds.delete(id);
     manuallyMovedLinkIds.delete(id);
     pendingReorderOverrides.delete(id);
     const previousLinks = get().links;
     set({ links: previousLinks.filter((item) => item.id !== id) });
 
     const authUser = get().authUser;
+    const sessionToken = authSessionToken;
     try {
       if (authUser && canSyncWithFirestore(authUser)) {
         await deleteLinkInFirestore(id);
       }
     } catch (error) {
       explicitlyDeletedLinkIds.delete(id);
-      if (!isActiveWorkspace(authUser?.uid)) return;
+      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
       set({
         links: previousLinks,
         errorMessage:
@@ -1307,6 +1475,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   },
 
   createFolder: async (name, parentId, color) => {
+    const sessionUid = get().authUser?.uid;
+    const sessionToken = authSessionToken;
     try {
       const authUser = get().authUser;
       const currentFolders = get().folders;
@@ -1330,6 +1500,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
       return createdFolder;
     } catch (error) {
+      if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
       set({
         errorMessage:
           error instanceof Error ? error.message : 'Could not create group.',
@@ -1345,6 +1516,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     focusInlineRename = true,
   }) => {
     set({ isImportingGroup: true, errorMessage: null });
+    const sessionUid = get().authUser?.uid;
+    const sessionToken = authSessionToken;
     try {
       const authUser = get().authUser;
       const currentFolders = get().folders;
@@ -1367,6 +1540,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       if (authUser && canSyncWithFirestore(authUser)) {
         await createFolderInFirestore(authUser.uid, folderWithOrder);
       }
+      // Signed in/out meanwhile: stop, and never run the cleanup delete below in the
+      // other workspace.
+      const abortIfSessionChanged = () => {
+        if (isActiveWorkspace(authUser?.uid, sessionToken)) return false;
+        set({ isImportingGroup: false });
+        return true;
+      };
+      if (abortIfSessionChanged()) return null;
 
       const validTabs = tabs.filter((t) => Boolean(t.url && t.url.trim()));
       let lastRoutedFolderId: string | null = null;
@@ -1379,6 +1560,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           tags: ['saved-tab'],
           status: LinkStatus.UNREAD,
         });
+        if (abortIfSessionChanged()) return null;
         if (added?.folder_id) {
           lastRoutedFolderId = added.folder_id;
         }
@@ -1393,6 +1575,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         if (remainingInCreatedGroup.length === 0) {
           set({ newlyCreatedGroupId: null });
           await get().deleteFolder(folderWithOrder.id);
+          if (abortIfSessionChanged()) return null;
           const matchedExistingFolder = get().folders.find(
             (f) => f.id === lastRoutedFolderId
           );
@@ -1407,6 +1590,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       set({ isImportingGroup: false });
       return folderWithOrder;
     } catch (error) {
+      if (!isActiveWorkspace(sessionUid, sessionToken)) {
+        set({ isImportingGroup: false });
+        return null;
+      }
       set({
         isImportingGroup: false,
         errorMessage:
@@ -1424,12 +1611,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       ),
     });
     const authUser = get().authUser;
+    const sessionToken = authSessionToken;
     try {
       if (authUser && canSyncWithFirestore(authUser)) {
         await updateFolderInFirestore(id, patch);
       }
     } catch {
-      if (!isActiveWorkspace(authUser?.uid)) return;
+      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
       set({ folders: prevFolders });
     }
   },
@@ -1476,6 +1664,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     set({ folders: reordered, errorMessage: null });
 
     const authUser = get().authUser;
+    const sessionToken = authSessionToken;
     try {
       if (authUser && canSyncWithFirestore(authUser)) {
         await Promise.all(
@@ -1485,7 +1674,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         );
       }
     } catch {
-      if (!isActiveWorkspace(authUser?.uid)) return;
+      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
       set({ folders: prevFolders });
     }
   },
@@ -1500,6 +1689,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     for (const l of prevLinks) {
       if (isInDeletedFolder(l)) {
         explicitlyDeletedLinkIds.add(l.id);
+        pendingLocalCreateIds.delete(l.id);
         pendingReorderOverrides.delete(l.id);
       }
     }
@@ -1516,14 +1706,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           : activeFolderId,
     });
     const authUser = get().authUser;
+    const sessionToken = authSessionToken;
     try {
       if (authUser && canSyncWithFirestore(authUser)) {
-        for (const folderId of deletedFolderIds) {
-          await deleteFolderInFirestore(folderId, prevLinks);
-        }
+        // One batched cascade for the whole subtree, incl. cloud twins hidden by consolidation.
+        await deleteFoldersInFirestore([...deletedFolderIds], prevLinks);
       }
     } catch {
-      if (!isActiveWorkspace(authUser?.uid)) return;
+      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
       set({ folders: prevFolders, links: prevLinks });
     }
   },
@@ -1568,9 +1758,10 @@ if (typeof window !== 'undefined') {
   });
 
   // Another tab changed the guest workspace: reload it so this tab never overwrites it with stale data.
+  // `key === null` means localStorage.clear(): reload too, so stale memory is not written back.
   window.addEventListener('storage', (event) => {
     const state = useLinkStore.getState();
-    if (event.key !== GUEST_WORKSPACE_KEY || state.authUser || state.isLoading) {
+    if (!isGuestWorkspaceStorageKey(event.key) || state.authUser || state.isLoading) {
       return;
     }
     const guest = readGuestWorkspace();

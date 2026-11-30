@@ -14,6 +14,14 @@ const LEGACY_GUEST_UID_PATTERN = /^usr-[a-z0-9]{6,16}$/;
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'key' | 'length'>;
 
+// Guest link/folder ids already uploaded to a signed-in account: `<prefix><uid>` → JSON string[].
+export const SEEDED_GUEST_IDS_KEY_PREFIX = 'tabflow_seeded_guest_ids_v1:';
+
+/** A `storage` event for this key (or `null` = `localStorage.clear()`) may change the guest workspace. */
+export function isGuestWorkspaceStorageKey(key: string | null): boolean {
+  return key === null || key === GUEST_WORKSPACE_KEY;
+}
+
 export interface WorkspaceData {
   folders: Folder[];
   links: LinkItem[];
@@ -86,10 +94,15 @@ export function serializeWorkspaceData(data: WorkspaceData): string {
   return JSON.stringify({ folders: data.folders, links: data.links });
 }
 
+/**
+ * `quarantine: false` is for caches that can be rebuilt (the signed-in snapshot): invalid
+ * data is ignored (empty, `raw: null`) instead of being copied to a `.corrupt-` key.
+ */
 export function loadWorkspace(
   storage: KeyValueStorage,
   key: string,
-  now: number = Date.now()
+  now: number = Date.now(),
+  { quarantine = true }: { quarantine?: boolean } = {}
 ): WorkspaceLoad {
   let raw: string | null;
   try {
@@ -103,6 +116,9 @@ export function loadWorkspace(
   const data = parseWorkspaceData(raw);
   if (data) {
     return { status: 'ok', data, raw };
+  }
+  if (!quarantine) {
+    return { status: 'ok', data: emptyWorkspace(), raw: null };
   }
 
   // Corrupt/wrong shape: copy the raw value to a unique key before anything may overwrite it.
@@ -136,6 +152,36 @@ export function saveWorkspace(
 ): boolean {
   try {
     storage.setItem(key, serializeWorkspaceData(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Guest ids already uploaded to `uid`; unreadable or invalid data counts as none. */
+export function loadSeededGuestIds(storage: KeyValueStorage, uid: string): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(
+      storage.getItem(`${SEEDED_GUEST_IDS_KEY_PREFIX}${uid}`) ?? '[]'
+    );
+    return new Set(
+      Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+/** Adds ids to the ledger of `uid`; returns false on quota/security errors. */
+export function recordSeededGuestIds(
+  storage: KeyValueStorage,
+  uid: string,
+  ids: Iterable<string>
+): boolean {
+  const merged = loadSeededGuestIds(storage, uid);
+  for (const id of ids) merged.add(id);
+  try {
+    storage.setItem(`${SEEDED_GUEST_IDS_KEY_PREFIX}${uid}`, JSON.stringify([...merged]));
     return true;
   } catch {
     return false;
