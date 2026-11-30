@@ -197,7 +197,11 @@ export function AuthControl() {
           // Linking keeps the uid, so onAuthStateChanged does not fire: refresh the summary.
           await syncAuthUser(toAuthUserSummary(result.user));
         } catch (linkErr) {
-          if (authErrorCode(linkErr) !== 'auth/credential-already-in-use') {
+          const linkCode = authErrorCode(linkErr);
+          if (
+            linkCode !== 'auth/credential-already-in-use' &&
+            linkCode !== 'auth/email-already-in-use'
+          ) {
             throw linkErr;
           }
           // The Google account already exists: sign in to it. The uid change starts a new
