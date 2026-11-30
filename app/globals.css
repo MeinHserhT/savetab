@@ -17,7 +17,7 @@
   --tf-border-strong: #b8dcff;
   --tf-text: #f0f7ff;
   --tf-text-secondary: #9ba3b2;
-  --tf-text-muted: #687080;
+  --tf-text-muted: #8d96a6;
   --tf-accent: #d8ecff;
   --tf-accent-soft: rgba(216, 236, 255, 0.14);
   --tf-accent-text: #f0f7ff;
@@ -43,7 +43,7 @@
   --tf-border-strong: #3e92cc;
   --tf-text: #0a2463;
   --tf-text-secondary: #284b8c;
-  --tf-text-muted: #5676ad;
+  --tf-text-muted: #456299;
   --tf-accent: #3e92cc;
   --tf-accent-soft: rgba(62, 146, 204, 0.14);
   --tf-accent-text: #0a2463;
@@ -121,7 +121,20 @@ body {
 }
 
 #checkboxInput {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+#checkboxInput:focus-visible + .toggleSwitch {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 
 .icon {
@@ -184,5 +197,16 @@ body {
 
 .icon svg {
   fill: currentColor !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 

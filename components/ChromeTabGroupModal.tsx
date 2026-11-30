@@ -258,6 +258,7 @@ export function ChromeTabGroupModal({
                 <input
                   id="chrome-import-group-name"
                   type="text"
+                  autoFocus
                   value={groupName}
                   onChange={(e) => setGroupName(e.target.value)}
                   placeholder={

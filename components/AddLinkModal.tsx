@@ -135,6 +135,9 @@ export function AddLinkModal({
             }`}
           >
             <div className="flex items-center gap-2">
+              <label htmlFor="save-link-url" className="sr-only">
+                {t.addModal.urlInputLabel}
+              </label>
               <input
                 id="save-link-url"
                 type="text"

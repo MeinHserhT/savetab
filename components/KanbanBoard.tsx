@@ -985,17 +985,13 @@ const TabLinkRow = React.memo(function TabLinkRow({
       <article
         id={`tab-link-card-${link.id}`}
         ref={setLinkWrapperRef}
-        {...attributes}
+        tabIndex={-1}
         {...listeners}
         onPointerDown={(e) => {
           e.stopPropagation();
           clearHoverTimer();
           setHoverRect(null);
           listeners?.onPointerDown?.(e);
-        }}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          listeners?.onKeyDown?.(e);
         }}
         data-testid={`tab-link-card-${link.id}`}
         data-dnd-link-wrapper={link.id}
@@ -1009,8 +1005,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
         onDrop={(e) => onDropOnLink(e, link, groupId)}
         onMouseEnter={scheduleHoverOpen}
         onMouseLeave={handleMouseLeaveCard}
-        aria-label={link.title}
-        className={`group relative select-none touch-none rounded-md border transition-colors duration-150 cursor-grab active:cursor-grabbing overflow-hidden focus:outline-none ${
+        className={`group relative select-none rounded-md border transition-colors duration-150 cursor-grab active:cursor-grabbing overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--tf-canvas)] ${
           effectiveIsDragging
             ? 'opacity-40 scale-[0.98] border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
             : isHighlighted
@@ -1028,12 +1023,18 @@ const TabLinkRow = React.memo(function TabLinkRow({
         )}
         <div className="p-2.5 flex flex-col gap-2 text-[11px]">
           <div className="flex items-start justify-between gap-1.5">
-            <span
-              aria-hidden="true"
-              className="mt-0.5 -ml-1 text-[var(--tf-text-muted)] opacity-45 group-hover:opacity-90 transition-opacity shrink-0"
+            <button
+              type="button"
+              {...attributes}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                listeners?.onKeyDown?.(e);
+              }}
+              aria-label={t.board.dragLinkAria(link.title)}
+              className="mt-0.5 -ml-1 p-0.5 rounded-xs touch-none text-[var(--tf-text-muted)] opacity-55 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
             >
               <GripVertical className="w-3 h-3" />
-            </span>
+            </button>
 
             {/* Favicon Placeholder + Title */}
             <a
@@ -1041,7 +1042,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
               target="_blank"
               rel="noopener noreferrer"
               draggable={false}
-              className="flex items-start gap-2 min-w-0 flex-1 focus-visible:outline-none focus-visible:underline"
+              className="flex items-start gap-2 min-w-0 flex-1 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] focus-visible:underline"
             >
               <span
                 data-testid="link-favicon-slot"
@@ -1072,11 +1073,13 @@ const TabLinkRow = React.memo(function TabLinkRow({
               </div>
             </a>
 
-            {/* Close/Delete Tab Button */}
+            {/* Close/Delete Tab Button (24px target) */}
             <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
                 onMouseEnter={(e) => {
                   e.stopPropagation();
                   clearHoverTimer();
@@ -1087,9 +1090,9 @@ const TabLinkRow = React.memo(function TabLinkRow({
                 }}
                 onClick={() => onDelete(link.id)}
                 aria-label={t.board.deleteLinkAria(link.title)}
-                className="p-0.5 text-[var(--tf-text-muted)] hover:text-rose-500 rounded hover:bg-[var(--tf-surface)] shrink-0 transition-colors"
+                className="w-6 h-6 -mt-1 -mr-1 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-rose-500 rounded hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] shrink-0 transition-colors"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -1365,6 +1368,7 @@ export function KanbanBoard({
   const updateLink = useLinkStore((s) => s.updateLink);
   const reorderLink = useLinkStore((s) => s.reorderLink);
   const deleteLink = useLinkStore((s) => s.deleteLink);
+  const restoreDeletedLink = useLinkStore((s) => s.restoreDeletedLink);
   const createFolder = useLinkStore((s) => s.createFolder);
   const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
   const updateFolder = useLinkStore((s) => s.updateFolder);
@@ -1431,7 +1435,10 @@ export function KanbanBoard({
 
   useEffect(() => {
     if (!workspaceNotice?.id) return;
-    if (workspaceNotice.folderId) {
+    if (
+      workspaceNotice.kind === 'same-website-grouped' &&
+      workspaceNotice.folderId
+    ) {
       setActiveFolderId(workspaceNotice.folderId);
       requestAnimationFrame(() =>
         scrollToBoardColumn(workspaceNotice.folderId)
@@ -1441,7 +1448,7 @@ export function KanbanBoard({
       clearNotice();
     }, 9000);
     return () => window.clearTimeout(timer);
-  }, [workspaceNotice?.id, workspaceNotice?.folderId, clearNotice, setActiveFolderId]);
+  }, [workspaceNotice?.id, workspaceNotice?.kind, workspaceNotice?.folderId, clearNotice, setActiveFolderId]);
 
   // Automatically scroll to, focus, and highlight newly added tabs at their exact board position
   useEffect(() => {
@@ -2387,6 +2394,8 @@ export function KanbanBoard({
           workspaceNotice.sourceLabel,
           workspaceNotice.groupName
         )
+      : workspaceNotice?.kind === 'link-deleted'
+      ? t.board.linkDeletedNotice(workspaceNotice.linkTitle)
       : '';
 
   return (
@@ -2506,7 +2515,7 @@ export function KanbanBoard({
         </div>
       )}
 
-      {workspaceNotice?.kind === 'same-website-grouped' && noticeMessage && (
+      {workspaceNotice && noticeMessage && (
         <div
           role="status"
           aria-live="polite"
@@ -2519,27 +2528,40 @@ export function KanbanBoard({
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <AlertTriangle className="w-4 h-4 shrink-0 text-sky-500" />
-            <span className="font-semibold leading-snug">{noticeMessage}</span>
+            <span className="font-semibold leading-snug truncate">{noticeMessage}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {workspaceNotice.folderId && (
+            {workspaceNotice.kind === 'same-website-grouped' &&
+              workspaceNotice.folderId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (workspaceNotice.folderId) {
+                      handleSelectBottomTab(workspaceNotice.folderId);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
+                >
+                  {t.board.viewGroupBtn}
+                </button>
+              )}
+            {workspaceNotice.kind === 'link-deleted' && (
               <button
                 type="button"
+                data-testid="undo-delete-link-btn"
                 onClick={() => {
-                  if (workspaceNotice.folderId) {
-                    handleSelectBottomTab(workspaceNotice.folderId);
-                  }
+                  void restoreDeletedLink(workspaceNotice.deletedLink);
                 }}
-                className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap"
+                className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
               >
-                {t.board.viewGroupBtn}
+                {t.board.undoBtn}
               </button>
             )}
             <button
               type="button"
               onClick={clearNotice}
               aria-label={t.board.dismissNoticeAria}
-              className="hover:opacity-80 p-0.5"
+              className="hover:opacity-80 p-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
             >
               <X className="w-4 h-4" />
             </button>

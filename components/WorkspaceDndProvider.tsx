@@ -9,7 +9,8 @@ import {
   DragOverlay,
   DragStartEvent,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   closestCorners,
   pointerWithin,
   rectIntersection,
@@ -17,6 +18,7 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
+import { MotionConfig } from 'motion/react';
 import { Globe, GripVertical, Layers } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -159,8 +161,11 @@ export function WorkspaceDndProvider({
   const [isOverNewGroupZone, setIsOverNewGroupZone] = useState(false);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(MouseSensor, {
       activationConstraint: { distance: 5 },
+    }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 200, tolerance: 8 },
     }),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
@@ -453,65 +458,67 @@ export function WorkspaceDndProvider({
   );
 
   return (
-    <WorkspaceDndContext.Provider value={contextValue}>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={customCollisionDetection}
-        onDragStart={handleDragStart}
-        onDragOver={handleDragOver}
-        onDragEnd={handleDragEnd}
-        onDragCancel={resetDragState}
-      >
-        {children}
+    <MotionConfig reducedMotion="user">
+      <WorkspaceDndContext.Provider value={contextValue}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={customCollisionDetection}
+          onDragStart={handleDragStart}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+          onDragCancel={resetDragState}
+        >
+          {children}
 
-        <DragOverlay dropAnimation={null}>
-          {activeLink ? (
-            <div
-              data-testid="dnd-kit-drag-overlay-card"
-              className="w-[244px] rounded-md border-2 border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-2.5 shadow-2xl ring-2 ring-[var(--tf-accent)]/30 pointer-events-none select-none rotate-[1.5deg] scale-[1.02]"
-            >
-              <div className="flex items-start gap-2 text-[11px]">
-                <GripVertical className="w-3.5 h-3.5 mt-0.5 text-[var(--tf-accent)] shrink-0" />
-                <span className="w-4 h-4 mt-0.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden">
-                  {activeLink.favicon ? (
-                    <img
-                      src={formatFaviconUrl(activeLink.favicon)}
-                      alt=""
-                      width={12}
-                      height={12}
-                      loading="eager"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="w-3 h-3 object-contain"
-                    />
-                  ) : (
-                    <Globe className="w-2.5 h-2.5 text-[var(--tf-text-muted)]" />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="font-web-title text-[11px] font-semibold text-[var(--tf-text)] truncate leading-snug">
-                    {activeLink.title}
-                  </p>
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--tf-text-muted)]">
-                    <span className="font-web-link truncate text-[var(--tf-text-secondary)]">
-                      {activeLink.domain}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="px-1.5 py-0.2 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[9px] font-sans font-semibold text-[var(--tf-text-secondary)] truncate max-w-[90px]">
-                      {activeLinkFolderName}
-                    </span>
+          <DragOverlay dropAnimation={null}>
+            {activeLink ? (
+              <div
+                data-testid="dnd-kit-drag-overlay-card"
+                className="w-[244px] rounded-md border-2 border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-2.5 shadow-2xl ring-2 ring-[var(--tf-accent)]/30 pointer-events-none select-none rotate-[1.5deg] scale-[1.02]"
+              >
+                <div className="flex items-start gap-2 text-[11px]">
+                  <GripVertical className="w-3.5 h-3.5 mt-0.5 text-[var(--tf-accent)] shrink-0" />
+                  <span className="w-4 h-4 mt-0.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden">
+                    {activeLink.favicon ? (
+                      <img
+                        src={formatFaviconUrl(activeLink.favicon)}
+                        alt=""
+                        width={12}
+                        height={12}
+                        loading="eager"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-3 h-3 object-contain"
+                      />
+                    ) : (
+                      <Globe className="w-2.5 h-2.5 text-[var(--tf-text-muted)]" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="font-web-title text-[11px] font-semibold text-[var(--tf-text)] truncate leading-snug">
+                      {activeLink.title}
+                    </p>
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--tf-text-muted)]">
+                      <span className="font-web-link truncate text-[var(--tf-text-secondary)]">
+                        {activeLink.domain}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="px-1.5 py-0.2 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[9px] font-sans font-semibold text-[var(--tf-text-secondary)] truncate max-w-[90px]">
+                        {activeLinkFolderName}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          ) : activeFolder ? (
-            <div className="px-3 py-2 rounded-lg border-2 border-[var(--tf-accent)] bg-[var(--tf-elevated)] text-xs font-semibold text-[var(--tf-text)] shadow-2xl inline-flex items-center gap-2 pointer-events-none select-none">
-              <Layers className="w-3.5 h-3.5 text-[var(--tf-accent)]" />
-              <span>{activeFolder.name}</span>
-            </div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
-    </WorkspaceDndContext.Provider>
+            ) : activeFolder ? (
+              <div className="px-3 py-2 rounded-lg border-2 border-[var(--tf-accent)] bg-[var(--tf-elevated)] text-xs font-semibold text-[var(--tf-text)] shadow-2xl inline-flex items-center gap-2 pointer-events-none select-none">
+                <Layers className="w-3.5 h-3.5 text-[var(--tf-accent)]" />
+                <span>{activeFolder.name}</span>
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      </WorkspaceDndContext.Provider>
+    </MotionConfig>
   );
 }
