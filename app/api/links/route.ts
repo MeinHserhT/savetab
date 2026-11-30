@@ -208,6 +208,12 @@ export async function POST(request: NextRequest) {
           channel_name: scraped.channel_name ?? null,
           scrape_status: scraped.scrape_status,
           status,
+          target_link_id:
+            typeof body.target_link_id === 'string' ? body.target_link_id : null,
+          position:
+            body.position === 'before' || body.position === 'after'
+              ? body.position
+              : undefined,
         });
 
     const snapshot = getDatabaseSnapshot(userId);
