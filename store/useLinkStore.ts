@@ -47,6 +47,7 @@ import {
   syncReorderedLinksInFirestore,
   deleteLinkInFirestore,
 } from '@/lib/firebase';
+import { mergeCloudSnapshotLinks, runCloudSyncSetup } from '@/lib/cloud-sync';
 
 export interface AuthUserSummary {
   uid: string;
@@ -95,6 +96,10 @@ function isActiveWorkspace(uid: string | undefined): boolean {
 const manuallyMovedLinkIds = new Set<string>();
 const explicitlyDeletedLinkIds = new Set<string>();
 const restoredMissingCloudLinkIds = new Set<string>();
+// Links this device created that no snapshot has confirmed yet (the only ones a
+// snapshot may restore), and every id any snapshot of this session contained.
+const pendingLocalCreateIds = new Set<string>();
+const everSeenCloudIds = new Set<string>();
 const inFlightAddByUrlKey = new Map<string, Promise<LinkItem | null>>();
 const pendingReorderOverrides = new Map<
   string,
@@ -548,16 +553,21 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
     if (canSyncWithFirestore(user)) {
       try {
-        await upsertUserProfileInFirestore(user);
-        if (isStale()) return;
-        await ensureUserWorkspaceSeededInFirestore(
-          user.uid,
-          guestSeed.folders,
-          guestSeed.links
-        );
-        if (isStale()) return;
-
-        const unsubscribe = subscribeToUserWorkspace(
+        const unsubscribe = await runCloudSyncSetup({
+          upsertProfile: () => upsertUserProfileInFirestore(user),
+          seed: () =>
+            ensureUserWorkspaceSeededInFirestore(
+              user.uid,
+              guestSeed.folders,
+              guestSeed.links
+            ),
+          isStale,
+          onStepError: (_step, error) => {
+            console.error('Cloud sync setup error:', error);
+            if (isStale()) return;
+            set({ isCloudSynced: false, isLoading: false });
+          },
+          subscribe: () => subscribeToUserWorkspace(
           user.uid,
           (cloudFolders) => {
             if (isStale()) return;
@@ -580,11 +590,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             if (isStale()) return;
             const now = Date.now();
             const cloudIds = new Set(cloudLinks.map((item) => item.id));
-            const cloudUrlKeys = new Set(
-              cloudLinks
-                .map((item) => normalizeLinkUrlKey(item.url))
-                .filter(Boolean)
-            );
 
             const canClearConfirmedOverrides =
               !meta?.hasPendingWrites && !meta?.fromCache;
@@ -640,52 +645,24 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
                   order_index: pending.order_index,
                 });
                 cloudIds.add(pendingId);
-                const uKey = normalizeLinkUrlKey(pending.item.url);
-                if (uKey) cloudUrlKeys.add(uKey);
               }
             }
 
             // 2. Keep any user link present in local workspace state visible until it is confirmed in Firestore
             const currentFolders = get().folders;
-            const validFolderIds = new Set(currentFolders.map((f) => f.id));
-            const localLinks = get().links;
-            const linksToRestoreToCloud: LinkItem[] = [];
-
-            for (const localItem of localLinks) {
-              if (
-                explicitlyDeletedLinkIds.has(localItem.id) ||
-                cloudIds.has(localItem.id)
-              ) {
-                continue;
-              }
-              const localUrlKey = normalizeLinkUrlKey(localItem.url);
-              if (localUrlKey && cloudUrlKeys.has(localUrlKey)) {
-                continue;
-              }
-              const pending = pendingReorderOverrides.get(localItem.id);
-              const effectiveLocalItem: LinkItem = pending
-                ? {
-                    ...localItem,
-                    ...(pending.folder_id !== undefined
-                      ? { folder_id: pending.folder_id }
-                      : {}),
-                    order_index: pending.order_index,
-                  }
-                : localItem;
-
-              if (
-                effectiveLocalItem.folder_id &&
-                validFolderIds.size > 0 &&
-                validFolderIds.has(effectiveLocalItem.folder_id)
-              ) {
-                mappedCloudLinks.push(effectiveLocalItem);
-                cloudIds.add(effectiveLocalItem.id);
-                if (localUrlKey) cloudUrlKeys.add(localUrlKey);
-                if (!restoredMissingCloudLinkIds.has(effectiveLocalItem.id)) {
-                  restoredMissingCloudLinkIds.add(effectiveLocalItem.id);
-                  linksToRestoreToCloud.push(effectiveLocalItem);
-                }
-              }
+            const { links: mergedSnapshotLinks, toRestore: linksToRestoreToCloud } =
+              mergeCloudSnapshotLinks({
+                cloudLinks: mappedCloudLinks,
+                localLinks: get().links,
+                folderIds: new Set(currentFolders.map((f) => f.id)),
+                explicitlyDeletedIds: explicitlyDeletedLinkIds,
+                restoringIds: restoredMissingCloudLinkIds,
+                pendingLocalCreateIds,
+                everSeenCloudIds,
+                pendingOverrides: pendingReorderOverrides,
+              });
+            for (const item of linksToRestoreToCloud) {
+              restoredMissingCloudLinkIds.add(item.id);
             }
 
             if (linksToRestoreToCloud.length > 0) {
@@ -707,7 +684,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             }
 
             const merged = mergeCachedVideoDuration(
-              mappedCloudLinks,
+              mergedSnapshotLinks,
               get().links
             );
             const activePinnedIds = new Set<string>([
@@ -725,7 +702,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
               isLoading: false,
             });
           }
-        );
+          ),
+        });
+        if (!unsubscribe || isStale()) {
+          unsubscribe?.();
+          return;
+        }
         stopFirestoreSubscription();
         activeFirestoreUnsubscribe = unsubscribe;
       } catch (error) {
