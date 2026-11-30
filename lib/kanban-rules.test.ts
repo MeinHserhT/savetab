@@ -8,6 +8,7 @@ import {
   findExistingGroupForLinkSource,
   getDescendantFolderIds,
   moveAndReorderGroupLinks,
+  normalizeLinkUrlKey,
   sortGroupLinks,
 } from './kanban-rules';
 import { Folder, LinkItem, LinkStatus } from './types';
@@ -146,7 +147,7 @@ test('resolves descendant folder IDs recursively across nested child folders', (
   assert.deepEqual(Array.from(subDescendants), ['f-sub']);
 });
 
-test('sorts sub-groups of same YouTube channel or same domain/link on top of standalone links', () => {
+test('clusters only contiguous same-source tabs and preserves order', () => {
   const base = makeFixtureLinks()[0];
   const groupLinks: LinkItem[] = [
     {
@@ -196,21 +197,38 @@ test('sorts sub-groups of same YouTube channel or same domain/link on top of sta
   ];
 
   const clustered = clusterGroupLinksBySource(groupLinks);
-
-  assert.deepEqual(
-    clustered.items.map((entry) =>
+  const itemKeys = (result: typeof clustered) =>
+    result.items.map((entry) =>
       entry.type === 'subgroup' ? entry.subGroup.key : entry.link.id
-    ),
-    [
-      'yt-channel:fireship',
-      'domain:github.com',
-      'single-1',
-      'single-2',
-    ]
+    );
+
+  // Fireship tabs are not adjacent (order 1 and 3), so they stay standalone;
+  // the adjacent GitHub tabs form a sub-group in place.
+  assert.deepEqual(itemKeys(clustered), [
+    'single-1',
+    'yt-1',
+    'single-2',
+    'yt-2',
+    'domain:github.com',
+  ]);
+
+  // Once the Fireship tabs are adjacent they cluster at their own position.
+  const adjacent = groupLinks.map((link) =>
+    link.id === 'yt-2'
+      ? { ...link, order_index: 2 }
+      : link.id === 'single-2'
+      ? { ...link, order_index: 3 }
+      : link
   );
+  assert.deepEqual(itemKeys(clusterGroupLinksBySource(adjacent)), [
+    'single-1',
+    'yt-channel:fireship',
+    'single-2',
+    'domain:github.com',
+  ]);
 });
 
-test('consolidates a new tab from "youtube" group into "learn" group when they share the same YouTube channel or domain', () => {
+test('routes a new tab to the first group with the same source but never moves existing tabs', () => {
   const base = makeFixtureLinks()[0];
   const folders: Folder[] = [
     {
@@ -262,15 +280,13 @@ test('consolidates a new tab from "youtube" group into "learn" group when they s
     [existingInLearn, newInYouTubeGroup],
     folders
   );
-  assert.equal(consolidated.movedLinks.length, 1);
-  assert.deepEqual(consolidated.movedLinks[0], {
-    linkId: 'yt-new-2',
-    fromFolderId: 'fld-youtube',
-    toFolderId: 'fld-learn',
-  });
-  assert.ok(
-    consolidated.links.every((item) => item.folder_id === 'fld-learn')
+  assert.equal(consolidated.links.length, 2);
+  assert.equal(consolidated.removedDuplicateLinks.length, 0);
+  const folderById = new Map(
+    consolidated.links.map((item) => [item.id, item.folder_id])
   );
+  assert.equal(folderById.get('yt-learn-1'), 'fld-learn');
+  assert.equal(folderById.get('yt-new-2'), 'fld-youtube');
 });
 
 test('detects Chinese, Korean, and Japanese characters and normalizes regional dialects', () => {
@@ -378,3 +394,89 @@ test('removes old and new duplicate tabs across groups and merges resolved metad
 
 
 
+function makeUrlLink(id: string, url: string, orderIndex: number): LinkItem {
+  return {
+    ...makeFixtureLinks()[0],
+    id,
+    url,
+    folder_id: 'f-sub',
+    order_index: orderIndex,
+    created_at: `2026-10-20T00:00:0${orderIndex}.000Z`,
+  };
+}
+
+// `normalizeLinkUrlKey` also drives the in-flight add guard
+// (`inFlightAddByUrlKey` in store/useLinkStore.ts) and drop/paste dedup.
+const DISTINCT_URL_PAIRS: Array<[string, string, string]> = [
+  ['bit.ly case-sensitive codes', 'https://bit.ly/3AbCdE', 'https://bit.ly/3abcde'],
+  [
+    'Gmail messages',
+    'https://mail.google.com/mail/u/0/#inbox/FMfcgzQXJabc',
+    'https://mail.google.com/mail/u/0/#inbox/FMfcgzQXJxyz',
+  ],
+  [
+    'Gmail message vs inbox',
+    'https://mail.google.com/mail/u/0/#inbox/FMfcgzQXJabc',
+    'https://mail.google.com/mail/u/0/#inbox',
+  ],
+  [
+    'Sheets tabs',
+    'https://docs.google.com/spreadsheets/d/1AbC/edit#gid=0',
+    'https://docs.google.com/spreadsheets/d/1AbC/edit#gid=123',
+  ],
+  ['SPA hash routes', 'https://app.example.com/#/settings', 'https://app.example.com/#/billing'],
+  ['SPA hashbang routes', 'https://app.example.com/#!/a', 'https://app.example.com/#!/b'],
+  ['ref param kept', 'https://example.com/p?ref=a', 'https://example.com/p?ref=b'],
+  ['source param kept', 'https://example.com/p?source=x', 'https://example.com/p'],
+  ['query value case', 'https://example.com/p?id=AbC', 'https://example.com/p?id=abc'],
+  ['path case', 'https://example.com/Docs', 'https://example.com/docs'],
+  ['non-default ports', 'http://localhost:3000/', 'http://localhost:5173/'],
+  ['port vs no port', 'https://example.com:8443/a', 'https://example.com/a'],
+  ['bare host:port', 'localhost:3000', 'localhost:5173'],
+  ['userinfo', 'https://alice@example.com/a', 'https://bob@example.com/a'],
+  ['mailto addresses', 'mailto:alice@example.com', 'mailto:bob@example.com'],
+];
+
+const EQUIVALENT_URL_PAIRS: Array<[string, string, string]> = [
+  ['host case and www', 'HTTPS://WWW.Example.com/a', 'https://example.com/a'],
+  ['trailing slash', 'https://example.com/a/', 'https://example.com/a'],
+  ['default https port', 'https://example.com:443/a', 'https://example.com/a'],
+  ['default http port', 'http://example.com:80/a', 'http://example.com/a'],
+  ['mailto scheme case', 'MAILTO:alice@example.com', 'mailto:alice@example.com'],
+  [
+    'tracker params',
+    'https://example.com/a?utm_source=x&utm_whatever=y&fbclid=1&gclid=2&msclkid=3',
+    'https://example.com/a',
+  ],
+  ['param order', 'https://example.com/a?b=2&a=1', 'https://example.com/a?a=1&b=2'],
+  ['bare trailing #', 'https://example.com/a#', 'https://example.com/a'],
+  [
+    'YouTube share vs watch',
+    'https://youtu.be/dQw4w9WgXcQ?si=abc',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&feature=share',
+  ],
+];
+
+test('URL key keeps content-selecting path, query and fragment parts distinct', () => {
+  for (const [label, a, b] of DISTINCT_URL_PAIRS) {
+    assert.notEqual(normalizeLinkUrlKey(a), normalizeLinkUrlKey(b), label);
+    const existing = [makeUrlLink('existing', a, 0)];
+    assert.equal(findDuplicateLinkByUrl(b, existing), null, label);
+  }
+});
+
+test('URL key still matches true duplicates (no dedup regression)', () => {
+  for (const [label, a, b] of EQUIVALENT_URL_PAIRS) {
+    assert.equal(normalizeLinkUrlKey(a), normalizeLinkUrlKey(b), label);
+    const existing = [makeUrlLink('existing', a, 0)];
+    assert.equal(findDuplicateLinkByUrl(b, existing)?.id, 'existing', label);
+  }
+});
+
+test('deduplicateLinks never hides tabs that differ only by case, fragment or kept params', () => {
+  for (const [label, a, b] of DISTINCT_URL_PAIRS) {
+    const result = deduplicateLinks([makeUrlLink('a', a, 0), makeUrlLink('b', b, 1)]);
+    assert.equal(result.removedLinks.length, 0, label);
+    assert.equal(result.links.length, 2, label);
+  }
+});

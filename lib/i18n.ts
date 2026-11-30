@@ -298,7 +298,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       bookmarkFolderDropUploadBtn: 'Chọn file bookmarks.html',
       boardDropZoneTitle: 'Thả thư mục Bookmark, file bookmarks.html hoặc Tab vào bảng',
       boardDropZoneSubtitle:
-        'Tự động nhận diện thư mục cha/con, tách riêng từng cột Tab Group và loại bỏ liên kết trùng lặp',
+        'Tự động nhận diện thư mục cha/con, tách riêng từng cột Tab Group và bỏ qua liên kết trùng lặp',
       boardDropZoneBadge: 'Hỗ trợ Thư mục · bookmarks.html · URL',
       readingEstimateLabel: (minutes) => `${minutes} phút đọc`,
       ogCoverPlaceholderLabel: 'Bản xem trước OpenGraph',
@@ -355,7 +355,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       errChromeFolderBlocked:
         'Chrome không gửi danh sách link khi kéo nguyên nút thư mục đóng từ Thanh dấu trang. Để nhập toàn bộ link trong thư mục chỉ mất 2 giây: nhấn Ctrl+Shift+O → chọn thư mục → nhấn Ctrl+A, Ctrl+C rồi bấm "Dán từ Clipboard", hoặc xuất file bookmarks.html (nút ⋮ góc phải) rồi bấm "Chọn file bookmarks.html"!',
       duplicateBatchAlert: (count, groupName) =>
-        `Phát hiện ${count} liên kết trùng lặp (đã có trong nhóm "${groupName}" hoặc trùng nhau). Khi tạo nhóm, hệ thống sẽ tự động xoá các bản trùng lặp.`,
+        `Phát hiện ${count} liên kết trùng lặp (đã có trong nhóm "${groupName}" hoặc trùng nhau). Khi tạo nhóm, các bản trùng lặp sẽ không được thêm lại; tab đã lưu vẫn được giữ nguyên.`,
       extBookmarkTipTitle: '2 cách nhập nhanh thư mục Bookmark từ Chrome:',
       extBookmarkTipDesc:
         'Cách 1 (2 giây): Mở Quản lý dấu trang (Ctrl+Shift+O) → chọn thư mục → nhấn Ctrl+A, Ctrl+C rồi nhấn Ctrl+V vào bảng. Cách 2 (Tự tách mọi thư mục): Trong Ctrl+Shift+O bấm nút ⋮ (góc trên bên phải) → "Xuất dấu trang" → kéo thả file bookmarks.html thẳng vào bảng!',
@@ -553,7 +553,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       bookmarkFolderDropUploadBtn: 'Upload bookmarks.html',
       boardDropZoneTitle: 'Drop Bookmark folder, bookmarks.html file, or Tabs onto the board',
       boardDropZoneSubtitle:
-        'Automatically detects folders & subfolders, splits into dedicated Tab Group columns, and deduplicates links',
+        'Automatically detects folders & subfolders, splits into dedicated Tab Group columns, and skips duplicate links',
       boardDropZoneBadge: 'Folders · bookmarks.html · URLs Supported',
       readingEstimateLabel: (minutes) => `${minutes}m read`,
       ogCoverPlaceholderLabel: 'OpenGraph Preview',
@@ -610,7 +610,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       errChromeFolderBlocked:
         'Chrome does not send child URLs when dragging a closed folder icon directly from the Bookmark Bar. To import all links in 2 seconds: press Ctrl+Shift+O → select the folder → press Ctrl+A, Ctrl+C and click "Paste from Clipboard", or export bookmarks.html (top-right ⋮ menu) and click "Upload bookmarks.html"!',
       duplicateBatchAlert: (count, groupName) =>
-        `Detected ${count} duplicate link(s) (already in group "${groupName}" or duplicated in list). Duplicates will be automatically removed.`,
+        `Detected ${count} duplicate link(s) (already in group "${groupName}" or duplicated in list). Duplicates will not be added again; your saved tabs are kept.`,
       extBookmarkTipTitle: '2 Quick Ways to Import Chrome Bookmark Folders:',
       extBookmarkTipDesc:
         'Method 1 (2 sec): Open Bookmark Manager (Ctrl+Shift+O) → click the folder → press Ctrl+A, Ctrl+C, then press Ctrl+V on the board. Method 2 (Auto-split all folders): In Ctrl+Shift+O click ⋮ (top-right) → "Export bookmarks" → drag & drop bookmarks.html directly onto the board!',

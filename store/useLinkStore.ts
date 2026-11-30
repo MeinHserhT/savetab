@@ -347,54 +347,18 @@ async function persistConsolidatedState(
   consolidated: ConsolidateLinksResult,
   authUser: AuthUserSummary | null
 ): Promise<void> {
-  const {
-    links: consolidatedLinks,
-    movedLinks,
-    removedDuplicateLinks,
-    updatedKeptLinks,
-  } = consolidated;
+  // Hidden duplicates (`removedDuplicateLinks`) are never hard-deleted here: a
+  // key collision must not destroy a saved tab. Only kept tabs that absorbed
+  // richer metadata are persisted.
+  const { links: consolidatedLinks, updatedKeptLinks } = consolidated;
 
-  if (
-    movedLinks.length === 0 &&
-    removedDuplicateLinks.length === 0 &&
-    updatedKeptLinks.length === 0
-  ) {
+  if (updatedKeptLinks.length === 0) {
     return;
   }
 
-  // 1. Delete any removed duplicate tabs (old or new) from Firestore and local API
-  if (removedDuplicateLinks.length > 0) {
-    await Promise.all(
-      removedDuplicateLinks.map(async (dup) => {
-        explicitlyDeletedLinkIds.add(dup.id);
-        manuallyMovedLinkIds.delete(dup.id);
-        pendingReorderOverrides.delete(dup.id);
-        if (authUser && canSyncWithFirestore(authUser)) {
-          try {
-            await deleteLinkInFirestore(dup.id);
-          } catch {
-            // Ignore transient cloud delete errors
-          }
-        }
-        try {
-          await fetch(`/api/links/${encodeURIComponent(dup.id)}`, {
-            method: 'DELETE',
-            credentials: 'same-origin',
-            headers: getUserHeaders(false),
-          });
-        } catch {
-          // Ignore transient local delete errors
-        }
-      })
-    );
-  }
-
-  // 2. Update any kept links that absorbed metadata or moved groups
+  // Update any kept links that absorbed metadata
   const byId = new Map(consolidatedLinks.map((item) => [item.id, item]));
-  const idsToUpdate = new Set<string>([
-    ...movedLinks.map((m) => m.linkId),
-    ...updatedKeptLinks.map((u) => u.id),
-  ]);
+  const idsToUpdate = new Set<string>(updatedKeptLinks.map((u) => u.id));
 
   await Promise.all(
     Array.from(idsToUpdate).map(async (linkId) => {
@@ -594,13 +558,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         });
       }
 
-      if (
-        consolidated.movedLinks.length > 0 ||
-        consolidated.removedDuplicateLinks.length > 0 ||
-        consolidated.updatedKeptLinks.length > 0
-      ) {
-        void persistConsolidatedState(consolidated, null);
-      }
+      void persistConsolidatedState(consolidated, null);
     } catch (error) {
       set({
         isLoading: false,
@@ -921,13 +879,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           workspaceNotice: null,
         });
 
-        if (
-          immediateConsolidated.movedLinks.length > 0 ||
-          immediateConsolidated.removedDuplicateLinks.length > 0 ||
-          immediateConsolidated.updatedKeptLinks.length > 0
-        ) {
-          void persistConsolidatedState(immediateConsolidated, get().authUser);
-        }
+        void persistConsolidatedState(immediateConsolidated, get().authUser);
 
         const needsMetadataEnrichment = isPlaceholderLikeTitle(
           immediateKept.title
@@ -1056,7 +1008,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       // Case 1: The user added a tab with the exact same URL as an existing tab in their current board
       if (matchedDuplicate) {
         const wasTransientCreatedId = createdLink.id !== matchedDuplicate.id;
-        if (wasTransientCreatedId) {
+        // Only a fresh server insert may be cleaned up: when the server returned an
+        // existing link (`duplicateOfLinkId`, e.g. a hidden twin) or the link is a
+        // local fallback, deleting it would remove a saved tab.
+        const isFreshServerInsert = responseOk && !data.duplicateOfLinkId;
+        if (wasTransientCreatedId && isFreshServerInsert) {
           try {
             await fetch(`/api/links/${encodeURIComponent(createdLink.id)}`, {
               method: 'DELETE',
@@ -1104,18 +1060,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           workspaceNotice: null,
         });
 
-        const consolidatedForPersist: ConsolidateLinksResult =
-          wasTransientCreatedId
-            ? {
-                ...consolidated,
-                removedDuplicateLinks:
-                  consolidated.removedDuplicateLinks.filter(
-                    (dup) => dup.id !== createdLink.id
-                  ),
-              }
-            : consolidated;
-
-        void persistConsolidatedState(consolidatedForPersist, authUser);
+        void persistConsolidatedState(consolidated, authUser);
         return keptLink;
       }
 
@@ -1272,13 +1217,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         })();
       }
 
-      if (
-        consolidated.movedLinks.length > 0 ||
-        consolidated.removedDuplicateLinks.length > 0 ||
-        consolidated.updatedKeptLinks.length > 0
-      ) {
-        void persistConsolidatedState(consolidated, authUser);
-      }
+      void persistConsolidatedState(consolidated, authUser);
 
       return placedLink;
     } catch (error) {
@@ -1371,13 +1310,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
     set({ links: nextLinks });
 
-    if (
-      consolidated.movedLinks.length > 0 ||
-      consolidated.removedDuplicateLinks.length > 0 ||
-      consolidated.updatedKeptLinks.length > 0
-    ) {
-      void persistConsolidatedState(consolidated, get().authUser);
-    }
+    void persistConsolidatedState(consolidated, get().authUser);
 
     // If this link itself was removed as a duplicate during consolidation, do not send a PUT for it
     if (consolidated.removedDuplicateLinks.some((d) => d.id === id)) {

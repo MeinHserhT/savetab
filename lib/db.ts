@@ -10,7 +10,6 @@ import {
   User,
 } from './types';
 import {
-  consolidateLinksAcrossGroups,
   findDuplicateLinkByUrl,
   findExistingGroupForLinkSource,
   getLinkSourceBucketKey,
@@ -52,89 +51,179 @@ let activeDbFilePath: string = process.env.TABFLOW_DATA_DIR
   : BUNDLED_DB_FILE_PATH;
 
 let memoryStore: DatabaseState | null = null;
+// Corrupt files that could not be quarantined: never overwrite them.
+const protectedDbFilePaths = new Set<string>();
+// True while the store is an empty stand-in for an unreadable DB file. It is
+// neither cached nor persisted, so the next request retries the read.
+let isUnreadableFallbackStore = false;
 
 const DEFAULT_COLORS = TAB_GROUP_COLORS;
 
-function resolveReadableDbFilePath(): string | null {
-  if (fs.existsSync(TMP_DB_FILE_PATH)) {
-    activeDbFilePath = TMP_DB_FILE_PATH;
-    return TMP_DB_FILE_PATH;
+/** Existing DB files in load priority order: TMP, active, bundled seed. */
+function listDbFileCandidates(): string[] {
+  return [...new Set([TMP_DB_FILE_PATH, activeDbFilePath, BUNDLED_DB_FILE_PATH])].filter(
+    (filePath) => fs.existsSync(filePath)
+  );
+}
+
+/**
+ * Reads and shape-checks a DB file. A parse error or wrong shape quarantines it
+ * and returns 'corrupt'. Any read error (EACCES, EIO, stale NFS handle) is not
+ * proof of corruption: 'unreadable'.
+ */
+function readDbFile(filePath: string): DatabaseState | 'corrupt' | 'unreadable' {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, 'utf-8');
+  } catch (readErr) {
+    console.error('[tabflow-db] Could not read database file:', readErr);
+    return 'unreadable';
   }
-  if (fs.existsSync(activeDbFilePath)) {
-    return activeDbFilePath;
+
+  let parsed: Partial<DatabaseState> | null;
+  try {
+    parsed = JSON.parse(raw) as Partial<DatabaseState> | null;
+  } catch (parseErr) {
+    quarantineCorruptDbFile(filePath, (parseErr as Error).message);
+    return 'corrupt';
   }
-  if (activeDbFilePath !== BUNDLED_DB_FILE_PATH && fs.existsSync(BUNDLED_DB_FILE_PATH)) {
-    return BUNDLED_DB_FILE_PATH;
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray(parsed.links) ||
+    !Array.isArray(parsed.folders)
+  ) {
+    quarantineCorruptDbFile(filePath, 'unexpected shape');
+    return 'corrupt';
   }
-  return null;
+  return parsed as DatabaseState;
 }
 
 function loadStore(): DatabaseState {
   if (memoryStore) return memoryStore;
-  try {
-    const readablePath = resolveReadableDbFilePath();
-    if (readablePath) {
-      const raw = fs.readFileSync(readablePath, 'utf-8');
-      const parsed = JSON.parse(raw) as DatabaseState;
-      if (Array.isArray(parsed.links) && Array.isArray(parsed.folders)) {
-        const realLinks = parsed.links.filter((l) => !isLegacyMockLink(l));
-        const usedFolderIds = new Set(
-          realLinks.map((l) => l.folder_id).filter(Boolean)
-        );
-        const cleanedFolders = parsed.folders
-          .filter((f) => !isLegacySeedFolder(f) || usedFolderIds.has(f.id))
-          .map((f, idx) => ({
-            ...f,
-            color: f.color ?? DEFAULT_COLORS[idx % DEFAULT_COLORS.length],
-            collapsed: Boolean(f.collapsed),
-          }));
-
-        const wasCleaned =
-          realLinks.length !== parsed.links.length ||
-          cleanedFolders.length !== parsed.folders.length;
-
-        memoryStore = {
-          users: Array.isArray(parsed.users) ? parsed.users : [DEFAULT_USER],
-          folders: cleanedFolders,
-          links: realLinks,
-        };
-        if (wasCleaned) {
-          persistStore(memoryStore);
-        }
-        return memoryStore;
-      }
+  isUnreadableFallbackStore = false;
+  let parsed: DatabaseState | null = null;
+  for (const filePath of listDbFileCandidates()) {
+    const result = readDbFile(filePath);
+    if (result === 'unreadable') {
+      isUnreadableFallbackStore = true;
+      return { users: [DEFAULT_USER], folders: [], links: [] };
     }
-  } catch {
-    // Fallback to empty store on corrupt/unreadable file
+    // A corrupt file is quarantined/protected: fall back to the next candidate.
+    if (result !== 'corrupt') {
+      // As on main, a loaded TMP copy becomes the write target for this process.
+      if (filePath === TMP_DB_FILE_PATH) activeDbFilePath = TMP_DB_FILE_PATH;
+      parsed = result;
+      break;
+    }
+  }
+  if (parsed) {
+    const realLinks = parsed.links.filter((l) => !isLegacyMockLink(l));
+    const usedFolderIds = new Set(
+      realLinks.map((l) => l.folder_id).filter(Boolean)
+    );
+    const cleanedFolders = parsed.folders
+      .filter((f) => !isLegacySeedFolder(f) || usedFolderIds.has(f.id))
+      .map((f, idx) => ({
+        ...f,
+        color: f.color ?? DEFAULT_COLORS[idx % DEFAULT_COLORS.length],
+        collapsed: Boolean(f.collapsed),
+      }));
+
+    const wasCleaned =
+      realLinks.length !== parsed.links.length ||
+      cleanedFolders.length !== parsed.folders.length;
+
+    memoryStore = {
+      users: Array.isArray(parsed.users) ? parsed.users : [DEFAULT_USER],
+      folders: cleanedFolders,
+      links: realLinks,
+    };
+    if (wasCleaned) {
+      persistStore(memoryStore);
+    }
+    return memoryStore;
   }
 
+  // Fallback to an in-memory empty store on a missing/corrupt file. It is NOT
+  // persisted here: the next real mutation writes a fresh file, and a corrupt
+  // original stays preserved under `<file>.corrupt-<ts>-<pid>`.
   memoryStore = {
     users: [DEFAULT_USER],
     folders: [],
     links: [],
   };
-  persistStore(memoryStore);
   return memoryStore;
 }
 
+function quarantineCorruptDbFile(filePath: string, reason: string): void {
+  const basePath = `${filePath}.corrupt-${Date.now()}-${process.pid}`;
+  let quarantinePath = basePath;
+  for (let n = 1; fs.existsSync(quarantinePath); n += 1) {
+    quarantinePath = `${basePath}-${n}`;
+  }
+  try {
+    fs.renameSync(filePath, quarantinePath);
+    console.error(
+      `[tabflow-db] Corrupt database file (${reason}) moved to ${quarantinePath}`
+    );
+  } catch (renameErr) {
+    protectedDbFilePaths.add(filePath);
+    console.error(
+      `[tabflow-db] Corrupt database file (${reason}) at ${filePath} could not be quarantined; it will not be overwritten:`,
+      renameErr
+    );
+  }
+}
+
+// The directory or mount blocks tmp+rename, but the file itself may be writable
+// (single-file bind mount, writable file in a read-only dir).
+const IN_PLACE_WRITE_FALLBACK_CODES = new Set(['EBUSY', 'EXDEV', 'EACCES', 'EPERM']);
+
+function writeFileAtomic(filePath: string, data: string): void {
+  // Write through a symlinked data file so its persistent target stays updated.
+  const targetPath = fs.existsSync(filePath) ? fs.realpathSync(filePath) : filePath;
+  if (protectedDbFilePaths.has(filePath) || protectedDbFilePaths.has(targetPath)) {
+    throw new Error(`Refusing to overwrite protected database file ${filePath}`);
+  }
+  const dir = path.dirname(targetPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, data, 'utf-8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // tmp file may not exist
+    }
+    if (IN_PLACE_WRITE_FALLBACK_CODES.has((err as NodeJS.ErrnoException).code ?? '')) {
+      fs.writeFileSync(targetPath, data, 'utf-8');
+      return;
+    }
+    throw err;
+  }
+}
+
 function persistStore(state: DatabaseState): void {
+  if (isUnreadableFallbackStore) {
+    throw new Error(
+      'Database file is temporarily unreadable; refusing to write so saved tabs are not hidden.'
+    );
+  }
   memoryStore = state;
   const serialized = JSON.stringify(state, null, 2);
   try {
-    const dir = path.dirname(activeDbFilePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(activeDbFilePath, serialized, 'utf-8');
+    writeFileAtomic(activeDbFilePath, serialized);
   } catch {
     if (activeDbFilePath !== TMP_DB_FILE_PATH) {
       try {
         activeDbFilePath = TMP_DB_FILE_PATH;
-        const tmpDir = path.dirname(TMP_DB_FILE_PATH);
-        if (!fs.existsSync(tmpDir)) {
-          fs.mkdirSync(tmpDir, { recursive: true });
-        }
-        fs.writeFileSync(TMP_DB_FILE_PATH, serialized, 'utf-8');
+        writeFileAtomic(TMP_DB_FILE_PATH, serialized);
       } catch {
         // Ephemeral container fallback keeps memoryStore intact
       }
@@ -162,6 +251,8 @@ function ensureUserExists(store: DatabaseState, userId: string): DatabaseState {
     links: store.links,
   };
 
+  // A read-only GET must still work while the DB file is unreadable.
+  if (isUnreadableFallbackStore) return updated;
   persistStore(updated);
   return updated;
 }
@@ -178,21 +269,9 @@ export function getDatabaseSnapshot(userId: string = DEFAULT_USER.id): {
   const folders = store.folders
     .filter((f) => f.user_id === userId)
     .sort((a, b) => a.order_index - b.order_index);
-  let links = store.links.filter((l) => l.user_id === userId);
-
-  const consolidated = consolidateLinksAcrossGroups(links, folders);
-  if (
-    consolidated.movedLinks.length > 0 ||
-    consolidated.removedDuplicateLinks.length > 0 ||
-    consolidated.updatedKeptLinks.length > 0
-  ) {
-    links = consolidated.links;
-    const otherLinks = store.links.filter((l) => l.user_id !== userId);
-    persistStore({
-      ...store,
-      links: [...links, ...otherLinks],
-    });
-  }
+  // Returned as stored: automatic dedup must never delete saved tabs. New
+  // duplicates are blocked at insert time (`insertLink` → `findDuplicateLinkByUrl`).
+  const links = store.links.filter((l) => l.user_id === userId);
 
   return {
     users: store.users,
