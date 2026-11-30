@@ -169,6 +169,20 @@ export function AuthControl() {
             googleProvider,
             browserPopupRedirectResolver
           );
+          // Linking keeps the anonymous profile ('Guest User'): take name/photo from Google.
+          const googleProfile = result.user.providerData.find(
+            (p) => p.providerId === GoogleAuthProvider.PROVIDER_ID
+          );
+          if (googleProfile?.displayName || googleProfile?.photoURL) {
+            try {
+              await updateProfile(result.user, {
+                displayName: googleProfile.displayName || result.user.displayName,
+                photoURL: result.user.photoURL || googleProfile.photoURL,
+              });
+            } catch (profileErr) {
+              console.warn('Google profile copy skipped:', profileErr);
+            }
+          }
           // Linking keeps the uid, so onAuthStateChanged does not fire: refresh the summary.
           await syncAuthUser(toAuthUserSummary(result.user));
         } catch (linkErr) {

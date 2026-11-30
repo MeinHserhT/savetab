@@ -207,6 +207,7 @@
       "kind": "domain-module",
       "layer": "domain",
       "exports": [
+        "canCreateUnconfirmedLink",
         "mergeCloudSnapshotLinks",
         "planWorkspaceSeed",
         "defaultSeedFolderId",
@@ -215,7 +216,7 @@
         "cascadeLinkIds"
       ],
       "imports": ["lib/types.ts", "lib/kanban-rules.ts"],
-      "description": "Pure (Firebase-free, unit-tested) signed-in sync decisions: which local links a snapshot may restore, guest→cloud merge plan by normalizeLinkUrlKey, batch chunking, always-subscribe setup order, folder-delete cascade incl. hidden cloud twins."
+      "description": "Pure (Firebase-free, unit-tested) signed-in sync decisions: which links this device may create while the cloud lacks them (snapshot restore, reorder sync), which local links a snapshot may restore, guest→cloud merge plan by normalizeLinkUrlKey, batch chunking, always-subscribe setup order, folder-delete cascade incl. hidden cloud twins."
     },
     {
       "id": "lib/auth-session.ts",

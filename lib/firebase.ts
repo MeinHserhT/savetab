@@ -36,7 +36,12 @@ import {
   TabGroupColor,
 } from './types';
 import { isLegacyMockLink, isLegacySeedFolder } from './kanban-rules';
-import { cascadeLinkIds, chunkWrites, planWorkspaceSeed } from './cloud-sync';
+import {
+  cascadeLinkIds,
+  chunkWrites,
+  defaultSeedFolderId,
+  planWorkspaceSeed,
+} from './cloud-sync';
 
 // Initialize Firebase App & Services
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -520,14 +525,22 @@ function mapLinkDoc(docId: string, d: DocumentData, safeUid: string): LinkItem {
  * workspace (see `planWorkspaceSeed`). Writes are atomic per ≤500-op batch with folders
  * first, so a failure never leaves links pointing at missing folders; a rerun finishes
  * the rest because the plan skips ids/URLs already in the cloud. Throws on failure.
+ * Resolves true once every planned guest folder/link is in the cloud (also when nothing
+ * needed uploading), and false when no seed was attempted (no signed-in Firestore user),
+ * so the caller must not record the guest ids as seeded.
  */
 export async function ensureUserWorkspaceSeededInFirestore(
   uid: string,
   seedFolders: Folder[],
   seedLinks: LinkItem[],
   alreadySeededIds: ReadonlySet<string> = new Set()
-): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser)) return;
+): Promise<boolean> {
+  if (
+    !canSyncWithFirestore(auth.currentUser) ||
+    auth.currentUser?.uid !== uid
+  ) {
+    return false;
+  }
   const safeUid = sanitizeId(uid, 'usr');
 
   await migrateLegacyRootWorkspaceIfNeeded(safeUid);
@@ -566,7 +579,7 @@ export async function ensureUserWorkspaceSeededInFirestore(
     safeUid,
     alreadySeededIds
   );
-  if (plan.folders.length === 0 && plan.links.length === 0) return;
+  if (plan.folders.length === 0 && plan.links.length === 0) return true;
 
   const folderIdMap = new Map<string, string>();
   const ops: Array<{
@@ -648,6 +661,7 @@ export async function ensureUserWorkspaceSeededInFirestore(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `users/${safeUid}`);
   }
+  return true;
 }
 
 export interface FirestoreSnapshotMeta {
@@ -1154,21 +1168,40 @@ export async function updateLinkInFirestore(
   }
 }
 
+// true/false when getDoc answered, null when it failed (unknown).
+async function readDocExists(
+  ref: ReturnType<typeof doc>
+): Promise<boolean | null> {
+  try {
+    return (await getDoc(ref)).exists();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Syncs a drag: the moved link first, then the renumbered siblings this session's
+ * listener knows. `mayCreateMovedLink` must come from `canCreateUnconfirmedLink` (a
+ * still-pending local create of this device): only then may a moved link the cloud does
+ * not know be created with a full setDoc. Any other moved link is only updated; when its
+ * document no longer exists (deleted on another device, or only in the cached snapshot)
+ * nothing is written and false is returned so the caller drops it.
+ */
 export async function syncReorderedLinksInFirestore(
   uid: string,
   movedLinkId: string,
   changedLinks: LinkItem[],
-  allFolders: Folder[]
-): Promise<void> {
+  allFolders: Folder[],
+  mayCreateMovedLink: boolean
+): Promise<boolean> {
   if (!canSyncWithFirestore(auth.currentUser) || changedLinks.length === 0) {
-    return;
+    return true;
   }
   const safeUid = sanitizeId(uid, 'usr');
   const safeMovedLinkId =
     cloudDocIdByLinkId.get(movedLinkId) ?? sanitizeId(movedLinkId, 'lnk');
   const folderById = new Map(allFolders.map((f) => [f.id, f]));
-  const defaultFolderId =
-    allFolders[0]?.id || `fld-${safeUid.slice(0, 8)}-default`;
+  const defaultFolderId = allFolders[0]?.id || defaultSeedFolderId(safeUid);
 
   const movedLink =
     changedLinks.find(
@@ -1178,10 +1211,22 @@ export async function syncReorderedLinksInFirestore(
           safeMovedLinkId
     ) ?? null;
 
+  // A moved link the listener does not know (e.g. dragged from the cached board before the
+  // first snapshot) that this device may not create: write nothing when it is gone.
+  let movedLinkMissing = false;
+  if (movedLink && !mayCreateMovedLink) {
+    const docId =
+      cloudDocIdByLinkId.get(movedLink.id) ?? sanitizeId(movedLink.id, 'lnk');
+    if (!knownCloudLinkIds.has(docId)) {
+      movedLinkMissing =
+        (await readDocExists(doc(db, 'users', safeUid, 'links', docId))) === false;
+    }
+  }
+
   // 1. Commit the single moved link FIRST in its own dedicated request.
   //    Never batch >10 link updates together because firestore.rules executes
   //    exists() + get() on the parent folder per link (max 20 reads per batch).
-  if (movedLink) {
+  if (movedLink && !movedLinkMissing) {
     const rawFid =
       !movedLink.folder_id || movedLink.folder_id === '__ungrouped__'
         ? defaultFolderId
@@ -1263,26 +1308,43 @@ export async function syncReorderedLinksInFirestore(
       cloudDocIdByLinkId.set(movedLink.id, movedDocId);
     };
 
-    if (knownCloudLinkIds.has(movedDocId)) {
+    if (knownCloudLinkIds.has(movedDocId) || !mayCreateMovedLink) {
       try {
         await updateDoc(movedRef, {
           folder_id: safeFolderId,
           order_index: safeOrderIndex,
           updatedAt: serverTimestamp(),
         });
-      } catch {
-        // Non-destructive normalization fallback via setDoc (never deleteDoc!)
-        try {
-          await writeFullValidLinkDoc();
-        } catch (fallbackError) {
+      } catch (updateError) {
+        // updateDoc never creates a document. The full rewrite below (normalizes a doc the
+        // rules reject; never deleteDoc!) may only run if the document still exists or
+        // this device may create it, so a tab deleted elsewhere is not resurrected.
+        const exists = mayCreateMovedLink ? true : await readDocExists(movedRef);
+        if (exists === false) {
+          movedLinkMissing = true;
+          knownCloudLinkIds.delete(movedDocId);
+          knownCloudLinkIds.delete(movedLink.id);
+          cloudDocIdByLinkId.delete(movedLink.id);
+        } else if (exists === null) {
           handleFirestoreError(
-            fallbackError,
+            updateError,
             OperationType.UPDATE,
             `users/${safeUid}/links/${movedDocId}`
           );
+        } else {
+          try {
+            await writeFullValidLinkDoc();
+          } catch (fallbackError) {
+            handleFirestoreError(
+              fallbackError,
+              OperationType.UPDATE,
+              `users/${safeUid}/links/${movedDocId}`
+            );
+          }
         }
       }
     } else {
+      // Still-pending local create of this device: creating it is the intended sync.
       try {
         await writeFullValidLinkDoc();
       } catch (createError) {
@@ -1318,6 +1380,7 @@ export async function syncReorderedLinksInFirestore(
       updatedAt: serverTimestamp(),
     }).catch(() => {});
   }
+  return !movedLinkMissing;
 }
 
 export async function deleteLinkInFirestore(linkId: string): Promise<void> {

@@ -38,6 +38,25 @@ export interface CloudSnapshotMergeResult {
 }
 
 /**
+ * The only links this device may write to Firestore while the cloud does not (or not
+ * yet) know them: links it created itself that no snapshot has confirmed yet. A link
+ * any snapshot contained and that is now missing was deleted (here or on another
+ * device), and a link only known from the cached snapshot may have been deleted while
+ * this device was away, so neither is ever (re)created by a restore, drag or update.
+ */
+export function canCreateUnconfirmedLink(
+  id: string,
+  session: {
+    pendingLocalCreateIds: ReadonlySet<string>;
+    everSeenCloudIds: ReadonlySet<string>;
+  }
+): boolean {
+  return (
+    session.pendingLocalCreateIds.has(id) && !session.everSeenCloudIds.has(id)
+  );
+}
+
+/**
  * Decides which local links stay visible (and get written to Firestore) when a
  * links snapshot does not contain them. Only links this device created and that no
  * snapshot has confirmed yet qualify: a link missing from the snapshot that was seen
@@ -58,8 +77,7 @@ export function mergeCloudSnapshotLinks(
     if (
       input.explicitlyDeletedIds.has(localItem.id) ||
       cloudIds.has(localItem.id) ||
-      !input.pendingLocalCreateIds.has(localItem.id) ||
-      input.everSeenCloudIds.has(localItem.id)
+      !canCreateUnconfirmedLink(localItem.id, input)
     ) {
       continue;
     }
@@ -204,6 +222,9 @@ export function planWorkspaceSeed(
 
 /** Splits writes into Firestore batch-sized chunks, keeping their order. */
 export function chunkWrites<T>(ops: T[], size = 500): T[][] {
+  if (!Number.isInteger(size) || size <= 0) {
+    throw new RangeError(`chunkWrites: size must be a positive integer, got ${size}`);
+  }
   const chunks: T[][] = [];
   for (let i = 0; i < ops.length; i += size) {
     chunks.push(ops.slice(i, i + size));

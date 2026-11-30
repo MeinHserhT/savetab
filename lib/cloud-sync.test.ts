@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CloudSnapshotMergeInput,
+  canCreateUnconfirmedLink,
   cascadeLinkIds,
   chunkWrites,
   mergeCloudSnapshotLinks,
@@ -147,6 +148,56 @@ test('M8 a pending reorder override is applied to the restored link', () => {
   assert.equal(result.toRestore[0]?.order_index, 3);
 });
 
+// ---------- R1: a drag/update never re-creates a tab the cloud does not have ----------
+
+test('P1 only an unconfirmed local create of this device may be created in the cloud', () => {
+  // Cached-board tab before the first snapshot (deleted on another device meanwhile).
+  assert.equal(
+    canCreateUnconfirmedLink('rdel', { pendingLocalCreateIds: NONE, everSeenCloudIds: NONE }),
+    false
+  );
+  // Tab a snapshot contained, then deleted on another device (updateDoc NOT_FOUND path).
+  assert.equal(
+    canCreateUnconfirmedLink('K', {
+      pendingLocalCreateIds: NONE,
+      everSeenCloudIds: new Set(['K']),
+    }),
+    false
+  );
+  // Local create already confirmed once and then removed: deleted, not "not yet synced".
+  assert.equal(
+    canCreateUnconfirmedLink('N', {
+      pendingLocalCreateIds: new Set(['N']),
+      everSeenCloudIds: new Set(['N']),
+    }),
+    false
+  );
+  // Tab this device just added, not confirmed yet.
+  assert.equal(
+    canCreateUnconfirmedLink('N', {
+      pendingLocalCreateIds: new Set(['N']),
+      everSeenCloudIds: NONE,
+    }),
+    true
+  );
+});
+
+test('P2 a cached tab dragged before the first snapshot is dropped, not kept or re-created', () => {
+  // Repro: cache holds r1 + rdel, rdel was deleted on another device, the user drags rdel
+  // (pending reorder override) and the first snapshot only contains r1.
+  const r1 = L('r1', 'https://a.example/r1', 'F1', 0);
+  const rdel = L('rdel', 'https://a.example/rdel', 'F1', 1);
+  const result = mergeCloudSnapshotLinks(
+    mergeInput({
+      cloudLinks: [r1],
+      localLinks: [r1, rdel],
+      pendingOverrides: new Map([['rdel', { folder_id: 'F2', order_index: 0 }]]),
+    })
+  );
+  assert.deepEqual(ids(result.links), ['r1']);
+  assert.deepEqual(result.toRestore, []);
+});
+
 // ---------- BUG-7: guest → cloud seeding plan ----------
 
 test('S1 guest links are merged into a non-empty cloud workspace', () => {
@@ -278,6 +329,13 @@ test('C1 chunkWrites splits into ≤500 chunks and keeps order', () => {
   assert.deepEqual(chunks.map((c) => c.length), [500, 500, 201]);
   assert.deepEqual(chunks.flat(), ops);
   assert.deepEqual(chunkWrites([]), []);
+});
+
+test('C2 chunkWrites rejects a non-positive or non-integer chunk size', () => {
+  for (const size of [0, -1, 1.5, Number.NaN]) {
+    assert.throws(() => chunkWrites([1, 2, 3], size), RangeError);
+  }
+  assert.deepEqual(chunkWrites([1, 2, 3], 1), [[1], [2], [3]]);
 });
 
 // ---------- BUG-7: always subscribe ----------

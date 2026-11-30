@@ -16,7 +16,7 @@ export type AuthTransition =
   | { kind: 'sign-out'; clearCacheUid: string }
   // New uid: start a new session. An anonymous previous workspace is merged into the new one.
   | { kind: 'switch'; clearCacheUid: string | null; carryAnonymousWorkspace: boolean }
-  // Still signed out.
+  // Still signed out: nothing changes (no new session, session state is kept).
   | { kind: 'noop' };
 
 export function planAuthTransition(
