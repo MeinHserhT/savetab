@@ -5,7 +5,7 @@ import {
   decodeHtmlEntities,
   extractYouTubeVideoIdFromUrl,
   isPlaceholderLikeTitle,
-  resolveYouTubeChannelFromLink,
+  parseHttpUrl,
 } from './kanban-rules';
 import { safeFetch, SafeFetchError } from './safe-fetch';
 
@@ -17,16 +17,7 @@ const HTML_CONTENT_TYPES = ['text/html', 'application/xhtml+xml'];
 const JSON_CONTENT_TYPES = ['application/json', 'text/javascript'];
 
 export function validateAndNormalizeUrl(rawInput: string): URL {
-  const trimmed = rawInput.trim();
-  if (!trimmed) {
-    throw new Error('URL cannot be empty.');
-  }
-  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
-  const withProtocol = hasScheme ? trimmed : `https://${trimmed}`;
-  const parsed = new URL(withProtocol);
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Only HTTP and HTTPS URLs are supported.');
-  }
+  const parsed = parseHttpUrl(rawInput);
   if (!parsed.hostname || !parsed.hostname.includes('.')) {
     throw new Error('Please enter a valid domain name.');
   }
@@ -104,16 +95,12 @@ export function estimateReadingMinutes(htmlOrText: string, description: string):
   return Math.max(3, Math.min(18, Math.round(descWords / 6) + 3));
 }
 
-export function isGenericPlaceholderTitle(rawTitle: string | null | undefined): boolean {
-  return isPlaceholderLikeTitle(rawTitle);
-}
-
 export function cleanScrapedTitle(rawTitle: string | null | undefined): string | null {
   if (!rawTitle) return null;
   const decoded = decodeHtmlEntities(rawTitle)
     .replace(/\s+-\s+YouTube$/i, '')
     .trim();
-  if (isGenericPlaceholderTitle(decoded)) {
+  if (isPlaceholderLikeTitle(decoded)) {
     return null;
   }
   return decoded;
@@ -514,15 +501,6 @@ function extractYouTubeAuthorFromHtml(html: string): string | null {
   }
 
   return null;
-}
-
-export function extractYouTubeChannelName(link: {
-  url?: string;
-  domain?: string;
-  channel_name?: string | null;
-  description?: string | null;
-}): string | null {
-  return resolveYouTubeChannelFromLink(link);
 }
 
 export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata {

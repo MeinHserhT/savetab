@@ -4,7 +4,7 @@
   "project": {
     "name": "TabFlow — Visual Link & Knowledge Manager",
     "framework": "Next.js 15 App Router (TypeScript)",
-    "database": "Firebase Firestore (User-Scoped Subcollections) + Local JSON Fallback"
+    "database": "Firebase Firestore (User-Scoped Subcollections, signed-in) + browser localStorage (guest)"
   },
   "nodes": [
     {
@@ -33,54 +33,6 @@
         "store/useLanguageStore.ts"
       ],
       "description": "Primary workspace route coordinating Sidebar, KanbanBoard, modals, and header controls."
-    },
-    {
-      "id": "app/api/links/route.ts",
-      "kind": "api-route",
-      "layer": "server",
-      "exports": ["GET", "POST"],
-      "imports": ["lib/db.ts", "lib/scraper.ts", "lib/user-session.ts", "lib/api-route.ts"],
-      "description": "REST endpoint for fetching workspace data and creating scraped LinkItems."
-    },
-    {
-      "id": "app/api/links/[id]/route.ts",
-      "kind": "api-route",
-      "layer": "server",
-      "exports": ["PATCH", "DELETE"],
-      "imports": ["lib/db.ts", "lib/user-session.ts", "lib/api-route.ts"],
-      "description": "REST endpoint for updating or deleting a single LinkItem."
-    },
-    {
-      "id": "app/api/folders/route.ts",
-      "kind": "api-route",
-      "layer": "server",
-      "exports": ["POST"],
-      "imports": ["lib/db.ts", "lib/user-session.ts", "lib/api-route.ts"],
-      "description": "REST endpoint for creating a Tab Group folder."
-    },
-    {
-      "id": "app/api/folders/import-group/route.ts",
-      "kind": "api-route",
-      "layer": "server",
-      "exports": ["POST"],
-      "imports": ["lib/db.ts", "lib/scraper.ts", "lib/user-session.ts"],
-      "description": "Batch endpoint for creating a Tab Group folder with multiple scraped tabs."
-    },
-    {
-      "id": "app/api/folders/reorder/route.ts",
-      "kind": "api-route",
-      "layer": "server",
-      "exports": ["POST"],
-      "imports": ["lib/db.ts", "lib/user-session.ts"],
-      "description": "REST endpoint for reordering Tab Group columns."
-    },
-    {
-      "id": "app/api/folders/[id]/route.ts",
-      "kind": "api-route",
-      "layer": "server",
-      "exports": ["PATCH", "DELETE"],
-      "imports": ["lib/db.ts", "lib/user-session.ts"],
-      "description": "REST endpoint for renaming, recoloring, collapsing, or deleting a Tab Group folder."
     },
     {
       "id": "app/api/scrape/route.ts",
@@ -128,6 +80,7 @@
         "components/WorkspaceDndProvider.tsx",
         "components/KanbanBoard.tsx",
         "lib/tab-group-drop.ts",
+        "lib/kanban-rules.ts",
         "lib/types.ts"
       ],
       "description": "Collapsible navigation rail with nested Tab Group tree and 24-color picker."
@@ -177,8 +130,8 @@
       "kind": "store",
       "layer": "state",
       "exports": ["useLinkStore", "AuthUserSummary", "WorkspaceNotice"],
-      "imports": ["lib/kanban-rules.ts", "lib/firebase.ts", "lib/user-session.ts", "lib/types.ts"],
-      "description": "Primary Zustand store orchestrating links, folders, optimistic updates, deduplication, highlight/focus state, and dual local+Firestore persistence."
+      "imports": ["lib/kanban-rules.ts", "lib/firebase.ts", "lib/workspace-storage.ts", "lib/tab-group-drop.ts", "lib/types.ts"],
+      "description": "Primary Zustand store orchestrating links, folders, optimistic updates, deduplication, highlight/focus state; guest workspace persisted to localStorage (hidden duplicate twins included), signed-in users synced to Firestore. Calls only the stateless /api/scrape."
     },
     {
       "id": "store/useThemeStore.ts",
@@ -218,6 +171,8 @@
         "consolidateLinksAcrossGroups",
         "sortGroupLinks",
         "moveAndReorderGroupLinks",
+        "placeNewLinkInLane",
+        "parseHttpUrl",
         "clusterGroupLinksBySource"
       ],
       "imports": ["lib/types.ts"],
@@ -246,22 +201,20 @@
       "description": "Firebase Auth & Firestore client layer using user-scoped subcollections (/users/{uid}/folders and /users/{uid}/links) with automatic legacy top-level migration."
     },
     {
-      "id": "lib/db.ts",
+      "id": "lib/workspace-storage.ts",
       "kind": "infrastructure",
       "layer": "data",
       "exports": [
-        "getWorkspaceData",
-        "createLink",
-        "createLinksBatch",
-        "updateLink",
-        "deleteLink",
-        "createFolder",
-        "updateFolder",
-        "reorderFolders",
-        "deleteFolder"
+        "GUEST_WORKSPACE_KEY",
+        "WORKSPACE_CACHE_KEY_PREFIX",
+        "parseWorkspaceData",
+        "serializeWorkspaceData",
+        "loadWorkspace",
+        "saveWorkspace",
+        "loadGuestWorkspace"
       ],
-      "imports": ["lib/types.ts", "lib/kanban-rules.ts"],
-      "description": "Server-side multi-tenant JSON workspace persistence with write-serialization lock and atomic temp-file swap."
+      "imports": ["lib/types.ts"],
+      "description": "DOM-free browser workspace persistence over an injected Storage: shape validation, corrupt-value quarantine to unique <key>.corrupt-<ts> keys (blocked when that fails or storage is unreadable), quota-safe saves, one-time adoption of the legacy guest snapshot."
     },
     {
       "id": "lib/scraper.ts",
@@ -271,7 +224,6 @@
         "validateAndNormalizeUrl",
         "decodeHtmlEntities",
         "extractMetaContent",
-        "extractYouTubeChannelName",
         "parseHtmlMetadata",
         "scrapeUrlMetadata"
       ],

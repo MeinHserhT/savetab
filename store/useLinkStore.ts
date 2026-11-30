@@ -1,27 +1,39 @@
 'use client';
 
 import { create } from 'zustand';
-import { Folder, LinkItem, LinkStatus, TabGroupColor } from '@/lib/types';
+import {
+  Folder,
+  LinkItem,
+  LinkStatus,
+  ScrapedMetadata,
+  TabGroupColor,
+} from '@/lib/types';
 import {
   consolidateLinksAcrossGroups,
   ConsolidateLinksResult,
   extractYouTubeVideoIdFromUrl,
   findDuplicateLinkByUrl,
   findExistingGroupForLinkSource,
-  getLinkSourceBucketKey,
+  getDescendantFolderIds,
   isPlaceholderLikeTitle,
   moveAndReorderGroupLinks,
   normalizeLinkSourceDomain,
   normalizeLinkUrlKey,
+  parseHttpUrl,
+  placeNewLinkInLane,
   resolveYouTubeChannelFromLink,
-  sortGroupLinks,
 } from '@/lib/kanban-rules';
+import { pickNextTabGroupColor } from '@/lib/tab-group-drop';
 import {
-  getOrCreateClientUserId,
-  setAuthenticatedClientUserId,
-  clearAuthenticatedClientUserId,
-  USER_HEADER_NAME,
-} from '@/lib/user-session';
+  GUEST_WORKSPACE_KEY,
+  KeyValueStorage,
+  WORKSPACE_CACHE_KEY_PREFIX,
+  loadGuestWorkspace,
+  loadWorkspace,
+  saveWorkspace,
+  serializeWorkspaceData,
+  WorkspaceLoad,
+} from '@/lib/workspace-storage';
 import {
   canSyncWithFirestore,
   upsertUserProfileInFirestore,
@@ -60,23 +72,26 @@ interface CreateLinkPayload {
   status?: LinkStatus;
   title?: string;
   description?: string;
-  image_url?: string | null;
   target_link_id?: string | null;
   position?: 'before' | 'after';
 }
 
-function getUserHeaders(includeJsonContentType = false): Record<string, string> {
-  const uid = getOrCreateClientUserId();
-  const headers: Record<string, string> = {
-    [USER_HEADER_NAME]: uid,
-  };
-  if (includeJsonContentType) {
-    headers['Content-Type'] = 'application/json';
-  }
-  return headers;
-}
-
 let activeFirestoreUnsubscribe: (() => void) | null = null;
+function stopFirestoreSubscription() {
+  activeFirestoreUnsubscribe?.();
+  activeFirestoreUnsubscribe = null;
+}
+// Bumped on every syncAuthUser call; async work from an older call must not touch state.
+let authSessionToken = 0;
+
+/**
+ * True while the workspace owned by `uid` (undefined = guest) is still the active one.
+ * Checked before any set() after an await, so a late Firestore callback or rollback
+ * never writes one workspace's data into the other (e.g. cloud data into the guest key).
+ */
+function isActiveWorkspace(uid: string | undefined): boolean {
+  return useLinkStore.getState().authUser?.uid === uid;
+}
 const manuallyMovedLinkIds = new Set<string>();
 const explicitlyDeletedLinkIds = new Set<string>();
 const restoredMissingCloudLinkIds = new Set<string>();
@@ -93,59 +108,127 @@ const pendingReorderOverrides = new Map<
 >();
 
 const VIDEO_META_STORAGE_KEY = 'tabflow_video_meta_v1';
-const WORKSPACE_SNAPSHOT_STORAGE_KEY = 'tabflow_workspace_snapshot_v1';
 
-interface WorkspaceSnapshotEntry {
-  userScope: string;
+const GUEST_STORAGE_BLOCKED_MESSAGE =
+  'Không thể đọc dữ liệu tab đã lưu trong trình duyệt; thay đổi sẽ không được lưu.';
+const GUEST_SAVE_FAILED_MESSAGE =
+  'Không thể lưu tab vào trình duyệt (bộ nhớ đầy hoặc bị chặn). Thay đổi chỉ còn trong phiên này.';
+
+// Guest workspace persistence state (localStorage is the guest source of truth).
+// Hidden duplicate twins found at load are kept here and saved with the visible links
+// so consolidation never deletes a saved tab (AGENTS rule 6).
+let hiddenGuestDuplicates: LinkItem[] = [];
+let guestStorageBlocked = false;
+let lastGuestRaw: string | null = null;
+let guestSaveFailed = false;
+
+function getBrowserStorage(): KeyValueStorage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function signedInCacheKey(uid: string): string {
+  return `${WORKSPACE_CACHE_KEY_PREFIX}${uid}`;
+}
+
+function guestPersistPayload(folders: Folder[], links: LinkItem[]) {
+  const visibleIds = new Set(links.map((item) => item.id));
+  return {
+    folders,
+    links: [
+      ...links,
+      ...hiddenGuestDuplicates.filter((item) => !visibleIds.has(item.id)),
+    ],
+  };
+}
+
+/**
+ * Reads the guest workspace from localStorage. Corrupt data is quarantined by
+ * `loadGuestWorkspace`; unreadable data blocks all guest writes for this session.
+ */
+function readGuestWorkspace(): {
   folders: Folder[];
   links: LinkItem[];
-  updatedAt: number;
+  errorMessage: string | null;
+} {
+  const storage = getBrowserStorage();
+  const load: WorkspaceLoad = storage
+    ? loadGuestWorkspace(storage)
+    : { status: 'blocked', data: { folders: [], links: [] } };
+  guestStorageBlocked = load.status === 'blocked';
+  let consolidated: ReturnType<typeof consolidateLinksAcrossGroups>;
+  try {
+    consolidated = consolidateLinksAcrossGroups(
+      mergeCachedVideoDuration(load.data.links, []),
+      load.data.folders,
+      manuallyMovedLinkIds
+    );
+  } catch (error) {
+    // Stored data passed validation but still broke consolidation: show an empty
+    // board and never write the guest key this session (the stored value stays intact).
+    console.error('Guest workspace load error:', error);
+    guestStorageBlocked = true;
+    hiddenGuestDuplicates = [];
+    return { folders: [], links: [], errorMessage: GUEST_STORAGE_BLOCKED_MESSAGE };
+  }
+  hiddenGuestDuplicates = consolidated.removedDuplicateLinks;
+  lastGuestRaw = serializeWorkspaceData(
+    guestPersistPayload(load.data.folders, consolidated.links)
+  );
+  return {
+    folders: load.data.folders,
+    links: consolidated.links,
+    errorMessage:
+      load.status === 'blocked'
+        ? GUEST_STORAGE_BLOCKED_MESSAGE
+        : load.status === 'quarantined'
+        ? `Dữ liệu tab đã lưu trong trình duyệt bị hỏng; bản gốc được giữ lại ở khoá "${load.quarantineKey}".`
+        : null,
+  };
 }
 
-function readWorkspaceSnapshot(
-  userScope: string
-): WorkspaceSnapshotEntry | null {
-  if (typeof window === 'undefined' || !userScope) return null;
+async function fetchScrapedMetadata(url: string): Promise<ScrapedMetadata | null> {
   try {
-    const raw = window.localStorage.getItem(
-      `${WORKSPACE_SNAPSHOT_STORAGE_KEY}:${userScope}`
-    );
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as WorkspaceSnapshotEntry;
-    if (
-      parsed &&
-      parsed.userScope === userScope &&
-      Array.isArray(parsed.folders) &&
-      Array.isArray(parsed.links)
-    ) {
-      return parsed;
-    }
-    return null;
+    const response = await fetch('/api/scrape', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data?.metadata ?? null;
   } catch {
     return null;
   }
 }
 
-function writeWorkspaceSnapshot(
-  userScope: string,
+function buildFolder(
+  name: string,
+  parentId: string | null,
+  color: TabGroupColor | undefined,
   folders: Folder[],
-  links: LinkItem[]
-): void {
-  if (typeof window === 'undefined' || !userScope) return;
-  try {
-    const payload: WorkspaceSnapshotEntry = {
-      userScope,
-      folders,
-      links,
-      updatedAt: Date.now(),
-    };
-    window.localStorage.setItem(
-      `${WORKSPACE_SNAPSHOT_STORAGE_KEY}:${userScope}`,
-      JSON.stringify(payload)
-    );
-  } catch {
-    // Ignore storage quota errors
+  userId: string
+): Folder {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    throw new Error('Group name cannot be empty.');
   }
+  const maxSiblingOrder = folders
+    .filter((f) => (f.parent_id ?? null) === parentId)
+    .reduce((max, f) => Math.max(max, f.order_index ?? 0), -1);
+  return {
+    id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    user_id: userId,
+    name: trimmed,
+    parent_id: parentId,
+    order_index: maxSiblingOrder + 1,
+    color: color ?? pickNextTabGroupColor(folders.length),
+    collapsed: false,
+  };
 }
 
 interface CachedVideoMeta {
@@ -273,76 +356,6 @@ function mergeCachedVideoDuration(
   });
 }
 
-/**
- * Re-applies every manual drag-and-drop move that is still inside its
- * `pendingReorderOverrides` window on top of a links list returned by the local API.
- *
- * Local API responses (PUT/DELETE on links, DELETE on folders, initial GET) replace the
- * whole client list. If the move PUT itself was slow or landed on a stale/cold serverless
- * instance (404), the very next unrelated response would otherwise silently put the moved
- * tab back into its old Tab Group. This mirrors the override handling already applied to
- * Firestore snapshots.
- */
-function applyPendingReorderOverrides(
-  incomingLinks: LinkItem[],
-  folders: Folder[] = []
-): LinkItem[] {
-  if (pendingReorderOverrides.size === 0) {
-    return incomingLinks;
-  }
-
-  const now = Date.now();
-  const validFolderIds = new Set(folders.map((f) => f.id));
-  let nextLinks = incomingLinks;
-
-  for (const [linkId, pending] of pendingReorderOverrides.entries()) {
-    if (now > pending.expiresAt) {
-      pendingReorderOverrides.delete(linkId);
-      continue;
-    }
-    // Sibling entries only carry a re-index; the moved link's re-application below
-    // normalizes every affected lane, so they need no separate handling here.
-    if (pending.folder_id === undefined) continue;
-    if (explicitlyDeletedLinkIds.has(linkId)) continue;
-
-    const targetFolderId = pending.folder_id ?? null;
-    if (
-      targetFolderId &&
-      validFolderIds.size > 0 &&
-      !validFolderIds.has(targetFolderId)
-    ) {
-      continue;
-    }
-
-    const existing = nextLinks.find((item) => item.id === linkId);
-    if (
-      existing &&
-      (existing.folder_id ?? null) === targetFolderId &&
-      existing.order_index === pending.order_index
-    ) {
-      continue;
-    }
-
-    const baseLinks = existing
-      ? nextLinks
-      : [
-          ...nextLinks,
-          {
-            ...pending.item,
-            folder_id: targetFolderId,
-            order_index: pending.order_index,
-          },
-        ];
-    nextLinks = moveAndReorderGroupLinks(baseLinks, {
-      linkId,
-      targetFolderId,
-      targetIndex: pending.order_index,
-    });
-  }
-
-  return nextLinks;
-}
-
 async function persistConsolidatedState(
   consolidated: ConsolidateLinksResult,
   authUser: AuthUserSummary | null
@@ -377,31 +390,11 @@ async function persistConsolidatedState(
           // Ignore transient cloud sync errors during auto-consolidation
         }
       }
-
-      try {
-        await fetch(`/api/links/${encodeURIComponent(linkId)}`, {
-          method: 'PUT',
-          credentials: 'same-origin',
-          headers: getUserHeaders(true),
-          body: JSON.stringify({
-            title: updatedItem.title,
-            description: updatedItem.description,
-            folder_id: updatedItem.folder_id,
-            order_index: updatedItem.order_index,
-            channel_name: updatedItem.channel_name,
-            video_duration: updatedItem.video_duration,
-            image_url: updatedItem.image_url,
-          }),
-        });
-      } catch {
-        // Ignore transient local API errors during auto-consolidation
-      }
     })
   );
 }
 
 interface LinkStoreState {
-  userId: string;
   authUser: AuthUserSummary | null;
   isAuthReady: boolean;
   isCloudSynced: boolean;
@@ -476,7 +469,6 @@ interface LinkStoreState {
 }
 
 export const useLinkStore = create<LinkStoreState>((set, get) => ({
-  userId: '',
   authUser: null,
   isAuthReady: false,
   isCloudSynced: false,
@@ -493,139 +485,82 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   highlightedLinkId: null,
 
   fetchInitialData: async () => {
-    const uid = getOrCreateClientUserId();
-    const cachedSnapshot = readWorkspaceSnapshot(uid);
-    if (
-      cachedSnapshot &&
-      (cachedSnapshot.folders.length > 0 || cachedSnapshot.links.length > 0) &&
-      get().folders.length === 0 &&
-      get().links.length === 0
-    ) {
-      set({
-        userId: uid,
-        folders: cachedSnapshot.folders,
-        links: cachedSnapshot.links,
-        isLoading: false,
-        errorMessage: null,
-      });
-    } else {
-      set({
-        isLoading: get().folders.length === 0 && get().links.length === 0,
-        errorMessage: null,
-        userId: uid,
-      });
-    }
-    try {
-      const response = await fetch('/api/links', {
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: getUserHeaders(false),
-      });
-      if (!response.ok) {
-        throw new Error('Failed to load workspace data.');
-      }
-      const data = await response.json();
-      const loadedFolders: Folder[] = data.folders ?? [];
-      const mergedLinks = mergeCachedVideoDuration(
-        data.links ?? [],
-        get().links
-      );
-      const consolidated = consolidateLinksAcrossGroups(
-        applyPendingReorderOverrides(mergedLinks, loadedFolders),
-        loadedFolders,
-        manuallyMovedLinkIds
-      );
-
-      const resolvedUid = data.user?.id ?? uid;
-      const shouldKeepHydratedCloudCache =
-        Boolean(get().authUser) &&
-        canSyncWithFirestore(get().authUser) &&
-        loadedFolders.length === 0 &&
-        consolidated.links.length === 0 &&
-        (get().folders.length > 0 || get().links.length > 0);
-
-      if (!shouldKeepHydratedCloudCache) {
-        set({
-          userId: resolvedUid,
-          links: consolidated.links,
-          folders: loadedFolders,
-          isLoading: false,
-        });
-      } else {
-        set({
-          userId: resolvedUid,
-          isLoading: false,
-        });
-      }
-
-      void persistConsolidatedState(consolidated, null);
-    } catch (error) {
-      set({
-        isLoading: false,
-        errorMessage:
-          get().folders.length > 0 || get().links.length > 0
-            ? null
-            : error instanceof Error
-            ? error.message
-            : 'Unable to fetch links.',
-      });
-    }
+    // Signed-in workspaces come from the cached snapshot + Firestore (`syncAuthUser`).
+    if (get().authUser) return;
+    const guest = readGuestWorkspace();
+    set({
+      folders: guest.folders,
+      links: guest.links,
+      isLoading: false,
+      errorMessage: guest.errorMessage,
+    });
   },
 
   syncAuthUser: async (user) => {
-    if (activeFirestoreUnsubscribe) {
-      activeFirestoreUnsubscribe();
-      activeFirestoreUnsubscribe = null;
-    }
+    const session = ++authSessionToken;
+    const isStale = () => session !== authSessionToken;
+    stopFirestoreSubscription();
 
     if (!user) {
-      const wasLoggedIn = get().authUser !== null;
-      if (wasLoggedIn) {
-        clearAuthenticatedClientUserId();
+      if (get().authUser === null) {
+        set({
+          isAuthReady: true,
+          isCloudSynced: false,
+          activeFolderId: null,
+        });
+        return;
       }
+      // Restore the guest workspace in the same update that clears authUser, so the
+      // persistence subscriber never writes the signed-in board into the guest key.
+      const guest = readGuestWorkspace();
       set({
         authUser: null,
         isAuthReady: true,
         isCloudSynced: false,
         activeFolderId: null,
+        folders: guest.folders,
+        links: guest.links,
+        isLoading: false,
+        errorMessage: guest.errorMessage,
       });
-      if (wasLoggedIn) {
-        await get().fetchInitialData();
-      }
       return;
     }
 
-    const mappedSessionUid = setAuthenticatedClientUserId(user.uid);
-    const cachedUserSnapshot = readWorkspaceSnapshot(mappedSessionUid);
+    const storage = getBrowserStorage();
+    // Seed the cloud from the stored guest workspace (incl. hidden twins), not from memory.
+    const guestSeed = storage
+      ? loadGuestWorkspace(storage).data
+      : { folders: [], links: [] };
+    const cachedUserSnapshot = storage
+      ? loadWorkspace(storage, signedInCacheKey(user.uid))
+      : null;
+    const hasCachedUserSnapshot =
+      cachedUserSnapshot?.status === 'ok' && cachedUserSnapshot.raw !== null;
+    hiddenGuestDuplicates = [];
     set({
       authUser: user,
-      userId: mappedSessionUid,
       isAuthReady: true,
-      ...(cachedUserSnapshot
-        ? {
-            folders: cachedUserSnapshot.folders,
-            links: cachedUserSnapshot.links,
-            isLoading: false,
-          }
-        : { isLoading: true }),
+      folders: hasCachedUserSnapshot ? cachedUserSnapshot.data.folders : [],
+      links: hasCachedUserSnapshot ? cachedUserSnapshot.data.links : [],
+      isLoading: !hasCachedUserSnapshot,
       errorMessage: null,
     });
-
-    // Load baseline workspace for this user ID
-    await get().fetchInitialData();
 
     if (canSyncWithFirestore(user)) {
       try {
         await upsertUserProfileInFirestore(user);
+        if (isStale()) return;
         await ensureUserWorkspaceSeededInFirestore(
           user.uid,
-          get().folders,
-          get().links
+          guestSeed.folders,
+          guestSeed.links
         );
+        if (isStale()) return;
 
-        activeFirestoreUnsubscribe = subscribeToUserWorkspace(
+        const unsubscribe = subscribeToUserWorkspace(
           user.uid,
           (cloudFolders) => {
+            if (isStale()) return;
             const activePinnedIds = new Set<string>([
               ...manuallyMovedLinkIds,
               ...pendingReorderOverrides.keys(),
@@ -642,6 +577,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             });
           },
           (cloudLinks, meta) => {
+            if (isStale()) return;
             const now = Date.now();
             const cloudIds = new Set(cloudLinks.map((item) => item.id));
             const cloudUrlKeys = new Set(
@@ -790,8 +726,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             });
           }
         );
+        stopFirestoreSubscription();
+        activeFirestoreUnsubscribe = unsubscribe;
       } catch (error) {
         console.error('Cloud sync setup error:', error);
+        if (isStale()) return;
         set({ isCloudSynced: false, isLoading: false });
       }
     } else {
@@ -807,13 +746,20 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   clearHighlightedLinkId: () => set({ highlightedLinkId: null }),
 
   addLink: async (payload) => {
-    const urlKey =
-      normalizeLinkUrlKey(payload.url) || payload.url.trim().toLowerCase();
-    if (urlKey) {
-      const existingInFlight = inFlightAddByUrlKey.get(urlKey);
-      if (existingInFlight) {
-        return existingInFlight;
-      }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = parseHttpUrl(payload.url);
+    } catch {
+      set({
+        errorMessage: 'URL không hợp lệ. Vui lòng kiểm tra lại đường dẫn.',
+      });
+      return null;
+    }
+    const linkUrl = parsedUrl.toString();
+    const urlKey = normalizeLinkUrlKey(linkUrl) || linkUrl;
+    const existingInFlight = inFlightAddByUrlKey.get(urlKey);
+    if (existingInFlight) {
+      return existingInFlight;
     }
 
     const runAddLink = async (): Promise<LinkItem | null> => {
@@ -831,7 +777,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           : null;
 
       const preExistingDuplicate = findDuplicateLinkByUrl(
-        payload.url,
+        linkUrl,
         previousLinks,
         previousFolders
       );
@@ -891,95 +837,51 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       }
 
     try {
+      // Metadata always comes from the stateless scraper (guest and signed-in alike);
+      // a failed scrape falls back to locally derived metadata so adding never fails.
+      const metadata = await fetchScrapedMetadata(linkUrl);
+      const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
+      const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
+      const authUser = get().authUser;
+      const nowIso = new Date().toISOString();
 
-      let data: {
-        link?: LinkItem;
-        folders?: Folder[];
-        links?: LinkItem[];
-        duplicateOfLinkId?: string | null;
-        error?: string;
-      } = {};
-      let responseOk = false;
-
-      try {
-        const response = await fetch('/api/links', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: getUserHeaders(true),
-          body: JSON.stringify({
-            ...payload,
-            folder_id: normalizedPayloadFolderId,
-          }),
-        });
-        responseOk = response.ok;
-        const rawText = await response.text();
-        if (rawText) {
-          data = JSON.parse(rawText);
-        }
-      } catch {
-        responseOk = false;
-      }
-
-      if (!responseOk || !data.link) {
-        if (preExistingDuplicate) {
-          set({ isScraping: false, errorMessage: null });
-          return preExistingDuplicate;
-        }
-        // Build a deterministic fallback LinkItem when the URL is valid so adding YouTube/web links never fails
-        let parsedFallbackUrl: URL;
-        try {
-          const trimmedRaw = payload.url.trim();
-          const withProto = /^https?:\/\//i.test(trimmedRaw)
-            ? trimmedRaw
-            : `https://${trimmedRaw}`;
-          parsedFallbackUrl = new URL(withProto);
-        } catch {
-          throw new Error(data.error || 'URL không hợp lệ. Vui lòng kiểm tra lại đường dẫn.');
-        }
-
-        const fallbackDomain = parsedFallbackUrl.hostname.replace(/^www\./i, '');
-        const ytId = extractYouTubeVideoIdFromUrl(parsedFallbackUrl.toString());
-        const fallbackFolder =
-          normalizedPayloadFolderId ||
-          get().folders[0]?.id ||
-          `fld-${Date.now()}`;
-
-        data.link = {
-          id: `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          user_id: get().authUser?.uid || 'usr-local',
-          folder_id: fallbackFolder,
-          url: parsedFallbackUrl.toString(),
-          domain: fallbackDomain,
-          title:
-            payload.title?.trim() ||
-            (ytId ? `YouTube Video (${ytId})` : fallbackDomain),
-          description:
-            payload.description?.trim() ||
-            (ytId
-              ? `YouTube video clip (https://www.youtube.com/watch?v=${ytId}).`
-              : `Saved link from ${fallbackDomain}.`),
-          image_url:
-            payload.image_url !== undefined
-              ? payload.image_url
-              : ytId
-              ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
-              : null,
-          favicon: ytId
+      const createdLink: LinkItem = {
+        id: `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        user_id: authUser?.uid || 'usr-local',
+        folder_id: null,
+        url: linkUrl,
+        domain: metadata?.domain || fallbackDomain,
+        title:
+          payload.title?.trim() ||
+          metadata?.title ||
+          (ytId ? `YouTube Video (${ytId})` : fallbackDomain),
+        description:
+          payload.description?.trim() ||
+          metadata?.description ||
+          (ytId
+            ? `YouTube video clip (https://www.youtube.com/watch?v=${ytId}).`
+            : `Saved link from ${fallbackDomain}.`),
+        image_url: metadata
+          ? metadata.image_url
+          : ytId
+          ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
+          : null,
+        favicon:
+          metadata?.favicon ||
+          (ytId
             ? 'https://www.youtube.com/favicon.ico'
-            : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`,
-          status: payload.status ?? LinkStatus.UNREAD,
-          tags: Array.isArray(payload.tags) ? payload.tags : [],
-          reading_minutes: 5,
-          video_duration: null,
-          channel_name: null,
-          order_index: 0,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          scrape_status: 'ok',
-        };
-      }
+            : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
+        status: payload.status ?? LinkStatus.UNREAD,
+        tags: Array.isArray(payload.tags) ? payload.tags : [],
+        reading_minutes: metadata?.reading_minutes || 5,
+        video_duration: metadata?.video_duration ?? null,
+        channel_name: metadata?.channel_name ?? null,
+        order_index: 0,
+        created_at: nowIso,
+        updated_at: nowIso,
+        scrape_status: metadata?.scrape_status ?? 'degraded',
+      };
 
-      const createdLink = data.link as LinkItem;
       if (createdLink.video_duration || createdLink.channel_name) {
         writeVideoMetaCache(createdLink.id, createdLink.url, {
           video_duration: createdLink.video_duration ?? undefined,
@@ -988,127 +890,74 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         });
       }
 
-      const authUser = get().authUser;
+      // Re-read state: it may have changed while the scrape was in flight.
+      const currentLinks = get().links;
       const currentFolders = get().folders;
-      const serverFolders: Folder[] = Array.isArray(data.folders)
-        ? data.folders
-        : currentFolders;
-      const effectiveFolders =
-        currentFolders.length > 0 ? currentFolders : serverFolders;
 
-      // Only detect a duplicate if the link actually exists in `previousLinks` (the user's active board)
+      // Case 1: the URL is already saved. Nothing new is stored; a placeholder title
+      // on the existing tab is enriched with the scraped metadata.
       const matchedDuplicate =
-        preExistingDuplicate ??
-        findDuplicateLinkByUrl(
-          createdLink.url,
-          previousLinks,
-          effectiveFolders
-        );
-
-      // Case 1: The user added a tab with the exact same URL as an existing tab in their current board
+        (preExistingDuplicate &&
+          currentLinks.find((item) => item.id === preExistingDuplicate.id)) ||
+        findDuplicateLinkByUrl(linkUrl, currentLinks, currentFolders);
       if (matchedDuplicate) {
-        const wasTransientCreatedId = createdLink.id !== matchedDuplicate.id;
-        // Only a fresh server insert may be cleaned up: when the server returned an
-        // existing link (`duplicateOfLinkId`, e.g. a hidden twin) or the link is a
-        // local fallback, deleting it would remove a saved tab.
-        const isFreshServerInsert = responseOk && !data.duplicateOfLinkId;
-        if (wasTransientCreatedId && isFreshServerInsert) {
-          try {
-            await fetch(`/api/links/${encodeURIComponent(createdLink.id)}`, {
-              method: 'DELETE',
-              credentials: 'same-origin',
-              headers: getUserHeaders(false),
-            });
-          } catch {
-            // Ignore local cleanup error
-          }
+        if (
+          isPlaceholderLikeTitle(matchedDuplicate.title, matchedDuplicate.domain) &&
+          !isPlaceholderLikeTitle(createdLink.title, createdLink.domain)
+        ) {
+          await get().updateLink(matchedDuplicate.id, {
+            title: createdLink.title,
+            description: matchedDuplicate.description || createdLink.description,
+            image_url: matchedDuplicate.image_url || createdLink.image_url,
+            video_duration:
+              matchedDuplicate.video_duration || createdLink.video_duration || null,
+            channel_name:
+              matchedDuplicate.channel_name || createdLink.channel_name || null,
+          });
         }
-
-        const combinedWithNewMeta = [
-          ...previousLinks,
-          ...(previousLinks.some((item) => item.id === createdLink.id)
-            ? []
-            : [createdLink]),
-        ];
-        const mergedLinks = mergeCachedVideoDuration(
-          combinedWithNewMeta,
-          previousLinks
-        );
-        const consolidated = consolidateLinksAcrossGroups(
-          mergedLinks,
-          effectiveFolders,
-          manuallyMovedLinkIds
-        );
-
         const keptLink =
-          consolidated.links.find((item) => item.id === matchedDuplicate.id) ??
-          consolidated.links.find((item) => item.id === createdLink.id) ??
+          get().links.find((item) => item.id === matchedDuplicate.id) ??
           matchedDuplicate;
-
         set({
-          folders:
-            !get().isCloudSynced && serverFolders.length > 0
-              ? serverFolders
-              : currentFolders.length === 0 && serverFolders.length > 0
-              ? serverFolders
-              : get().folders,
-          links: consolidated.links,
           isScraping: false,
           errorMessage: null,
           highlightedLinkId: keptLink.id,
           activeFolderId: keptLink.folder_id ?? get().activeFolderId,
           workspaceNotice: null,
         });
-
-        void persistConsolidatedState(consolidated, authUser);
         return keptLink;
       }
 
       // Case 2: Brand-new link in the user's workspace
       // Only auto-route to an existing group if no explicit target folder_id was specified
-      const matchedExistingFolderId = normalizedPayloadFolderId
+      // An unknown (stale/deleted) folder id is ignored, like the old server did.
+      const explicitFolderId =
+        normalizedPayloadFolderId &&
+        currentFolders.some((f) => f.id === normalizedPayloadFolderId)
+          ? normalizedPayloadFolderId
+          : null;
+      const matchedExistingFolderId = explicitFolderId
         ? null
         : findExistingGroupForLinkSource(
             createdLink,
-            previousLinks,
-            effectiveFolders,
+            currentLinks,
+            currentFolders,
             createdLink.id
           );
 
-      const rawFallbackFolderId =
-        normalizedPayloadFolderId ||
+      const fallbackFolderId =
+        explicitFolderId ||
         matchedExistingFolderId ||
         currentFolders[0]?.id ||
-        createdLink.folder_id ||
-        serverFolders[0]?.id ||
         `fld-${Date.now()}`;
-
-      const fallbackFolderId =
-        rawFallbackFolderId === '__ungrouped__'
-          ? currentFolders[0]?.id || serverFolders[0]?.id || `fld-${Date.now()}`
-          : rawFallbackFolderId;
 
       const finalCreatedLink: LinkItem = {
         ...createdLink,
         folder_id: fallbackFolderId,
       };
 
-      if (createdLink.folder_id !== fallbackFolderId) {
-        try {
-          await fetch(`/api/links/${encodeURIComponent(createdLink.id)}`, {
-            method: 'PUT',
-            credentials: 'same-origin',
-            headers: getUserHeaders(true),
-            body: JSON.stringify({ folder_id: fallbackFolderId }),
-          });
-        } catch {
-          // Ignore background sync error
-        }
-      }
-
       const targetFolderObj: Folder =
-        currentFolders.find((f) => f.id === fallbackFolderId) ??
-        serverFolders.find((f) => f.id === fallbackFolderId) ?? {
+        currentFolders.find((f) => f.id === fallbackFolderId) ?? {
           id: fallbackFolderId,
           user_id: authUser?.uid || 'usr-local',
           name: 'Tab đã lưu',
@@ -1118,48 +967,24 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           collapsed: false,
         };
 
-      const nextFolders = effectiveFolders.some((f) => f.id === fallbackFolderId)
-        ? effectiveFolders
-        : [...effectiveFolders, targetFolderObj];
+      const nextFolders = currentFolders.some((f) => f.id === fallbackFolderId)
+        ? currentFolders
+        : [...currentFolders, targetFolderObj];
 
       if (payload.target_link_id) {
         manuallyMovedLinkIds.add(finalCreatedLink.id);
       }
 
-      const rawCandidateLinks = [
-        ...previousLinks.filter((item) => item.id !== finalCreatedLink.id),
+      const positionedCandidateLinks = placeNewLinkInLane(
+        currentLinks,
         finalCreatedLink,
-      ];
-
-      let effectiveTargetLinkId = payload.target_link_id ?? null;
-      let effectivePosition: 'before' | 'after' = payload.position ?? 'after';
-      if (!effectiveTargetLinkId) {
-        const finalBucketKey = getLinkSourceBucketKey(finalCreatedLink);
-        const sameFolderLinks = sortGroupLinks(
-          previousLinks.filter((item) => item.folder_id === fallbackFolderId)
-        );
-        for (let i = sameFolderLinks.length - 1; i >= 0; i--) {
-          if (getLinkSourceBucketKey(sameFolderLinks[i]) === finalBucketKey) {
-            effectiveTargetLinkId = sameFolderLinks[i].id;
-            effectivePosition = 'after';
-            break;
-          }
-        }
-      }
-
-      const positionedCandidateLinks = moveAndReorderGroupLinks(
-        rawCandidateLinks,
-        {
-          linkId: finalCreatedLink.id,
-          targetFolderId: fallbackFolderId,
-          targetLinkId: effectiveTargetLinkId,
-          position: effectivePosition,
-        }
+        payload.target_link_id,
+        payload.position
       );
 
       const mergedLinks = mergeCachedVideoDuration(
         positionedCandidateLinks,
-        previousLinks
+        currentLinks
       );
       const consolidated = consolidateLinksAcrossGroups(
         mergedLinks,
@@ -1231,14 +1056,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     };
 
     const taskPromise = runAddLink().finally(() => {
-      if (urlKey) {
-        inFlightAddByUrlKey.delete(urlKey);
-      }
+      inFlightAddByUrlKey.delete(urlKey);
     });
 
-    if (urlKey) {
-      inFlightAddByUrlKey.set(urlKey, taskPromise);
-    }
+    inFlightAddByUrlKey.set(urlKey, taskPromise);
     return taskPromise;
   },
 
@@ -1324,39 +1145,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       patch.status !== undefined ||
       patch.order_index !== undefined;
 
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser) && hasFirestoreFields) {
         await updateLinkInFirestore(id, effectivePatch);
       }
 
-      const response = await fetch(`/api/links/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: getUserHeaders(true),
-        body: JSON.stringify(effectivePatch),
-      });
-      if (!response.ok && !get().isCloudSynced && hasFirestoreFields) {
-        throw new Error('Failed to update link.');
-      }
-      if (response.ok && !get().isCloudSynced) {
-        const data = await response.json();
-        if (Array.isArray(data.links)) {
-          set((state) => {
-            const merged = applyPendingReorderOverrides(
-              mergeCachedVideoDuration(data.links, state.links),
-              state.folders
-            );
-            const reconsolidated = consolidateLinksAcrossGroups(
-              merged,
-              state.folders,
-              manuallyMovedLinkIds
-            );
-            return { links: reconsolidated.links };
-          });
-        }
-      }
     } catch (error) {
+      if (!isActiveWorkspace(authUser?.uid)) return;
       if (patch.folder_id !== undefined || patch.status !== undefined) {
         set({
           links: previousLinks,
@@ -1470,8 +1266,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
     try {
       const authUser = get().authUser;
-      const updatedMovingLink = nextLinks.find((item) => item.id === linkId);
-
       if (authUser && canSyncWithFirestore(authUser)) {
         try {
           await syncReorderedLinksInFirestore(
@@ -1484,36 +1278,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           console.warn('Cloud reorder sync warning:', cloudError);
         }
       }
-
-      const response = await fetch(`/api/links/${encodeURIComponent(linkId)}`, {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: getUserHeaders(true),
-        body: JSON.stringify({
-          folder_id: targetFolderId,
-          order_index: updatedMovingLink?.order_index,
-          target_link_id: targetLinkId,
-          position,
-        }),
-      });
-
-      if (response.ok && !get().isCloudSynced) {
-        const data = await response.json();
-        if (Array.isArray(data.links)) {
-          set((state) => ({
-            links: applyPendingReorderOverrides(
-              mergeCachedVideoDuration(data.links, state.links),
-              state.folders
-            ),
-          }));
-        }
-      } else if (!response.ok && !get().isCloudSynced) {
-        console.warn(
-          `Local reorder sync warning: PUT /api/links/${linkId} responded ${response.status}`
-        );
-      }
-    } catch (error) {
-      console.warn('Local reorder sync warning:', error);
     } finally {
       setTimeout(clearPendingOverrides, 15100);
     }
@@ -1526,30 +1290,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     const previousLinks = get().links;
     set({ links: previousLinks.filter((item) => item.id !== id) });
 
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser)) {
         await deleteLinkInFirestore(id);
       }
-
-      const response = await fetch(`/api/links/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        credentials: 'same-origin',
-        headers: getUserHeaders(false),
-      });
-      if (!response.ok && !get().isCloudSynced) {
-        throw new Error('Failed to delete link.');
-      }
-      if (response.ok && !get().isCloudSynced) {
-        const data = await response.json();
-        if (Array.isArray(data.links)) {
-          set((state) => ({
-            links: applyPendingReorderOverrides(data.links, state.folders),
-          }));
-        }
-      }
     } catch (error) {
       explicitlyDeletedLinkIds.delete(id);
+      if (!isActiveWorkspace(authUser?.uid)) return;
       set({
         links: previousLinks,
         errorMessage:
@@ -1560,42 +1308,27 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
   createFolder: async (name, parentId, color) => {
     try {
-      const response = await fetch('/api/folders', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: getUserHeaders(true),
-        body: JSON.stringify({ name, parent_id: parentId, color }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to create group.');
-      }
-      const createdFolder = data.folder as Folder;
       const authUser = get().authUser;
       const currentFolders = get().folders;
-      const nextOrderIndex = currentFolders.length;
-      const folderWithOrder: Folder = {
-        ...createdFolder,
-        order_index: createdFolder.order_index ?? nextOrderIndex,
-      };
+      const createdFolder = buildFolder(
+        name,
+        parentId,
+        color,
+        currentFolders,
+        authUser?.uid || 'usr-local'
+      );
 
       // Immediately update local state and focus the newly created tab group
-      const updatedFolders = Array.isArray(data.folders) && !get().isCloudSynced
-        ? (data.folders as Folder[])
-        : currentFolders.some((f) => f.id === folderWithOrder.id)
-        ? currentFolders
-        : [...currentFolders, folderWithOrder];
-
       set({
-        folders: updatedFolders,
-        activeFolderId: folderWithOrder.id,
+        folders: [...currentFolders, createdFolder],
+        activeFolderId: createdFolder.id,
       });
 
       if (authUser && canSyncWithFirestore(authUser)) {
-        await createFolderInFirestore(authUser.uid, folderWithOrder);
+        await createFolderInFirestore(authUser.uid, createdFolder);
       }
 
-      return folderWithOrder;
+      return createdFolder;
     } catch (error) {
       set({
         errorMessage:
@@ -1613,36 +1346,20 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   }) => {
     set({ isImportingGroup: true, errorMessage: null });
     try {
-      const response = await fetch('/api/folders', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: getUserHeaders(true),
-        body: JSON.stringify({ name, parent_id: null, color }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to create group.');
-      }
-      const createdFolder = data.folder as Folder;
       const authUser = get().authUser;
       const currentFolders = get().folders;
-      const nextOrderIndex = currentFolders.length;
-      const folderWithOrder: Folder = {
-        ...createdFolder,
-        order_index: createdFolder.order_index ?? nextOrderIndex,
-      };
-
-      const updatedFolders =
-        Array.isArray(data.folders) && !get().isCloudSynced
-          ? (data.folders as Folder[])
-          : currentFolders.some((f) => f.id === folderWithOrder.id)
-          ? currentFolders
-          : [...currentFolders, folderWithOrder];
+      const folderWithOrder = buildFolder(
+        name,
+        null,
+        color,
+        currentFolders,
+        authUser?.uid || 'usr-local'
+      );
 
       // Keep activeFolderId: null so all groups stay visible on the board,
       // and set newlyCreatedGroupId so the new column scrolls into view and auto-focuses inline rename.
       set({
-        folders: updatedFolders,
+        folders: [...currentFolders, folderWithOrder],
         activeFolderId: null,
         newlyCreatedGroupId: focusInlineRename ? folderWithOrder.id : null,
       });
@@ -1706,28 +1423,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         f.id === id ? { ...f, ...patch } : f
       ),
     });
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser)) {
         await updateFolderInFirestore(id, patch);
       }
-
-      const response = await fetch('/api/folders', {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: getUserHeaders(true),
-        body: JSON.stringify({ id, ...patch }),
-      });
-      if (!response.ok && !get().isCloudSynced) {
-        throw new Error('Failed to update group.');
-      }
-      if (response.ok && !get().isCloudSynced) {
-        const data = await response.json();
-        if (Array.isArray(data.folders)) {
-          set({ folders: data.folders });
-        }
-      }
     } catch {
+      if (!isActiveWorkspace(authUser?.uid)) return;
       set({ folders: prevFolders });
     }
   },
@@ -1773,8 +1475,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
     set({ folders: reordered, errorMessage: null });
 
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser)) {
         await Promise.all(
           reordered.map((folder, index) =>
@@ -1782,25 +1484,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           )
         );
       }
-
-      const response = await fetch('/api/folders', {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: getUserHeaders(true),
-        body: JSON.stringify({
-          ordered_ids: reordered.map((f) => f.id),
-        }),
-      });
-      if (!response.ok && !get().isCloudSynced) {
-        throw new Error('Failed to reorder tab groups.');
-      }
-      if (response.ok && !get().isCloudSynced) {
-        const data = await response.json();
-        if (Array.isArray(data.folders)) {
-          set({ folders: data.folders });
-        }
-      }
     } catch {
+      if (!isActiveWorkspace(authUser?.uid)) return;
       set({ folders: prevFolders });
     }
   },
@@ -1808,45 +1493,37 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   deleteFolder: async (id) => {
     const prevFolders = get().folders;
     const prevLinks = get().links;
+    // Deleting a group removes its whole subtree (nested groups and their tabs).
+    const deletedFolderIds = getDescendantFolderIds(prevFolders, id);
+    const isInDeletedFolder = (l: LinkItem) =>
+      Boolean(l.folder_id && deletedFolderIds.has(l.folder_id));
     for (const l of prevLinks) {
-      if (l.folder_id === id) {
+      if (isInDeletedFolder(l)) {
         explicitlyDeletedLinkIds.add(l.id);
         pendingReorderOverrides.delete(l.id);
       }
     }
+    hiddenGuestDuplicates = hiddenGuestDuplicates.filter(
+      (l) => !isInDeletedFolder(l)
+    );
+    const activeFolderId = get().activeFolderId;
     set({
-      folders: prevFolders.filter((f) => f.id !== id),
-      links: prevLinks.filter((l) => l.folder_id !== id),
-      activeFolderId: get().activeFolderId === id ? null : get().activeFolderId,
+      folders: prevFolders.filter((f) => !deletedFolderIds.has(f.id)),
+      links: prevLinks.filter((l) => !isInDeletedFolder(l)),
+      activeFolderId:
+        activeFolderId && deletedFolderIds.has(activeFolderId)
+          ? null
+          : activeFolderId,
     });
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser)) {
-        await deleteFolderInFirestore(id, prevLinks);
-      }
-
-      const response = await fetch(
-        `/api/folders?id=${encodeURIComponent(id)}`,
-        {
-          method: 'DELETE',
-          credentials: 'same-origin',
-          headers: getUserHeaders(false),
+        for (const folderId of deletedFolderIds) {
+          await deleteFolderInFirestore(folderId, prevLinks);
         }
-      );
-      if (!response.ok && !get().isCloudSynced) {
-        throw new Error('Failed to delete group.');
-      }
-      if (response.ok && !get().isCloudSynced) {
-        const data = await response.json();
-        const nextFolders: Folder[] = data.folders ?? prevFolders;
-        set({
-          folders: nextFolders,
-          links: Array.isArray(data.links)
-            ? applyPendingReorderOverrides(data.links, nextFolders)
-            : prevLinks,
-        });
       }
     } catch {
+      if (!isActiveWorkspace(authUser?.uid)) return;
       set({ folders: prevFolders, links: prevLinks });
     }
   },
@@ -1865,9 +1542,42 @@ if (typeof window !== 'undefined') {
     }
     prevFoldersRef = state.folders;
     prevLinksRef = state.links;
-    const scope = state.userId || getOrCreateClientUserId();
-    if (scope) {
-      writeWorkspaceSnapshot(scope, state.folders, state.links);
+    const storage = getBrowserStorage();
+    if (!storage) return;
+
+    if (state.authUser) {
+      // Signed-in snapshot is only a fast-start cache for Firestore data; failures are ignored.
+      saveWorkspace(storage, signedInCacheKey(state.authUser.uid), {
+        folders: state.folders,
+        links: state.links,
+      });
+      return;
     }
+
+    if (guestStorageBlocked) return;
+    const payload = guestPersistPayload(state.folders, state.links);
+    const raw = serializeWorkspaceData(payload);
+    if (raw === lastGuestRaw) return;
+    if (saveWorkspace(storage, GUEST_WORKSPACE_KEY, payload)) {
+      lastGuestRaw = raw;
+      guestSaveFailed = false;
+    } else if (!guestSaveFailed) {
+      guestSaveFailed = true;
+      useLinkStore.setState({ errorMessage: GUEST_SAVE_FAILED_MESSAGE });
+    }
+  });
+
+  // Another tab changed the guest workspace: reload it so this tab never overwrites it with stale data.
+  window.addEventListener('storage', (event) => {
+    const state = useLinkStore.getState();
+    if (event.key !== GUEST_WORKSPACE_KEY || state.authUser || state.isLoading) {
+      return;
+    }
+    const guest = readGuestWorkspace();
+    useLinkStore.setState({
+      folders: guest.folders,
+      links: guest.links,
+      errorMessage: guest.errorMessage ?? state.errorMessage,
+    });
   });
 }
