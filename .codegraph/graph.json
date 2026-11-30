@@ -123,15 +123,15 @@
       "layer": "presentation",
       "exports": ["AuthControl"],
       "imports": ["lib/firebase.ts", "store/useLinkStore.ts", "store/useLanguageStore.ts"],
-      "description": "Firebase Google/Email/Guest Authentication control managing sign-in, sign-out, and cloud sync status."
+      "description": "Firebase Google/Email/Guest Authentication control; onAuthStateChanged is the only session driver, anonymous users upgrade to Google via linkWithPopup (credential-in-use → sign-in + seeding merge), guest sign-out asks for confirmation."
     },
     {
       "id": "store/useLinkStore.ts",
       "kind": "store",
       "layer": "state",
       "exports": ["useLinkStore", "AuthUserSummary", "WorkspaceNotice"],
-      "imports": ["lib/kanban-rules.ts", "lib/firebase.ts", "lib/workspace-storage.ts", "lib/tab-group-drop.ts", "lib/types.ts"],
-      "description": "Primary Zustand store orchestrating links, folders, optimistic updates, deduplication, highlight/focus state; guest workspace persisted to localStorage (hidden duplicate twins included), signed-in users synced to Firestore. Calls only the stateless /api/scrape."
+      "imports": ["lib/kanban-rules.ts", "lib/firebase.ts", "lib/workspace-storage.ts", "lib/cloud-sync.ts", "lib/auth-session.ts", "lib/tab-group-drop.ts", "lib/types.ts"],
+      "description": "Primary Zustand store orchestrating links, folders, optimistic updates, deduplication, highlight/focus state; guest workspace persisted to localStorage (hidden duplicate twins included), signed-in users synced to Firestore (session per uid via planAuthTransition; snapshots restore only this device's unconfirmed creates; in-flight adds never land in another workspace). Calls only the stateless /api/scrape."
     },
     {
       "id": "store/useThemeStore.ts",
@@ -170,6 +170,7 @@
         "findExistingGroupForLinkSource",
         "consolidateLinksAcrossGroups",
         "sortGroupLinks",
+        "changedOrderLinks",
         "moveAndReorderGroupLinks",
         "placeNewLinkInLane",
         "parseHttpUrl",
@@ -192,13 +193,37 @@
         "subscribeToUserWorkspace",
         "createFolderInFirestore",
         "updateFolderInFirestore",
-        "deleteFolderInFirestore",
+        "deleteFoldersInFirestore",
         "createLinkInFirestore",
         "updateLinkInFirestore",
+        "syncReorderedLinksInFirestore",
         "deleteLinkInFirestore"
       ],
-      "imports": ["firebase-applet-config.json", "lib/types.ts", "lib/kanban-rules.ts"],
-      "description": "Firebase Auth & Firestore client layer using user-scoped subcollections (/users/{uid}/folders and /users/{uid}/links) with automatic legacy top-level migration."
+      "imports": ["firebase-applet-config.json", "lib/types.ts", "lib/kanban-rules.ts", "lib/cloud-sync.ts"],
+      "description": "Firebase Auth & Firestore client layer using user-scoped subcollections (/users/{uid}/folders and /users/{uid}/links) with automatic legacy top-level migration; guest seeding and folder-subtree deletes are writeBatch-atomic (≤500 ops/chunk); snapshot listener errors go to an onError callback."
+    },
+    {
+      "id": "lib/cloud-sync.ts",
+      "kind": "domain-module",
+      "layer": "domain",
+      "exports": [
+        "mergeCloudSnapshotLinks",
+        "planWorkspaceSeed",
+        "defaultSeedFolderId",
+        "chunkWrites",
+        "runCloudSyncSetup",
+        "cascadeLinkIds"
+      ],
+      "imports": ["lib/types.ts", "lib/kanban-rules.ts"],
+      "description": "Pure (Firebase-free, unit-tested) signed-in sync decisions: which local links a snapshot may restore, guest→cloud merge plan by normalizeLinkUrlKey, batch chunking, always-subscribe setup order, folder-delete cascade incl. hidden cloud twins."
+    },
+    {
+      "id": "lib/auth-session.ts",
+      "kind": "domain-module",
+      "layer": "domain",
+      "exports": ["planAuthTransition", "AuthTransition"],
+      "imports": [],
+      "description": "Pure auth transition rules for syncAuthUser: same-uid refresh, sign-out (clear cache), uid switch (anonymous workspace carried), noop."
     },
     {
       "id": "lib/workspace-storage.ts",
@@ -207,14 +232,18 @@
       "exports": [
         "GUEST_WORKSPACE_KEY",
         "WORKSPACE_CACHE_KEY_PREFIX",
+        "SEEDED_GUEST_IDS_KEY_PREFIX",
+        "isGuestWorkspaceStorageKey",
         "parseWorkspaceData",
         "serializeWorkspaceData",
         "loadWorkspace",
         "saveWorkspace",
+        "loadSeededGuestIds",
+        "recordSeededGuestIds",
         "loadGuestWorkspace"
       ],
       "imports": ["lib/types.ts"],
-      "description": "DOM-free browser workspace persistence over an injected Storage: shape validation, corrupt-value quarantine to unique <key>.corrupt-<ts> keys (blocked when that fails or storage is unreadable), quota-safe saves, one-time adoption of the legacy guest snapshot."
+      "description": "DOM-free browser workspace persistence over an injected Storage: shape validation, corrupt-value quarantine to unique <key>.corrupt-<ts> keys (blocked when that fails or storage is unreadable; the signed-in cache loads with quarantine:false), quota-safe saves, one-time adoption of the legacy guest snapshot, per-uid ledger of guest ids already seeded to the cloud."
     },
     {
       "id": "lib/scraper.ts",
