@@ -680,6 +680,21 @@ export function sortGroupLinks(links: LinkItem[]): LinkItem[] {
   });
 }
 
+/**
+ * Links present in both lists whose `order_index` or `folder_id` differs in `next`
+ * (returned as their `next` version): the writes a reorder/insert must sync.
+ */
+export function changedOrderLinks(prev: LinkItem[], next: LinkItem[]): LinkItem[] {
+  const prevById = new Map(prev.map((item) => [item.id, item]));
+  return next.filter((item) => {
+    const before = prevById.get(item.id);
+    return (
+      before !== undefined &&
+      (before.order_index !== item.order_index || before.folder_id !== item.folder_id)
+    );
+  });
+}
+
 export interface MoveAndReorderGroupLinkOptions {
   linkId: string;
   targetFolderId: string | null;

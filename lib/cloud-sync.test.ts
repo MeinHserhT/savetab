@@ -234,6 +234,42 @@ test('S7 legacy mock links and unused legacy seed folders are not seeded', () =>
   assert.deepEqual(plan.folders.map((f) => f.id), ['G1']);
 });
 
+test('S8 guest tabs uploaded by an earlier sign-in and then deleted in the cloud are not re-uploaded', () => {
+  const plan = planWorkspaceSeed(
+    {
+      folders: [F('G1'), F('G2', 'Empty', 1)],
+      links: [L('old', 'https://old.example/', 'G1'), L('new', 'https://new.example/', 'G1')],
+    },
+    { folders: [F('F1')], links: [] },
+    'uid-12345678',
+    new Set(['old', 'G1', 'G2'])
+  );
+  assert.deepEqual(ids(plan.links), ['new']);
+  // The folder of a new tab is re-created even if it was seeded (and deleted) before.
+  assert.deepEqual(plan.folders.map((f) => f.id), ['G1']);
+});
+
+test('S9 the same link carried twice (guest + anonymous workspace) is planned once', () => {
+  const g = L('g', 'https://b.example/', 'G1');
+  const plan = planWorkspaceSeed(
+    { folders: [F('G1'), F('G1')], links: [g, { ...g }] },
+    { folders: [], links: [] },
+    'uid-12345678'
+  );
+  assert.deepEqual(ids(plan.links), ['g']);
+  assert.deepEqual(plan.folders.map((f) => f.id), ['G1']);
+});
+
+test('S10 a guest link without any folder gets the default folder when the cloud is empty', () => {
+  const plan = planWorkspaceSeed(
+    { folders: [], links: [L('g', 'https://b.example/', null)] },
+    { folders: [], links: [] },
+    'uid-12345678'
+  );
+  assert.deepEqual(plan.folders.map((f) => f.id), ['fld-uid-1234-default']);
+  assert.equal(plan.links[0].folder_id, 'fld-uid-1234-default');
+});
+
 // ---------- batching ----------
 
 test('C1 chunkWrites splits into ≤500 chunks and keeps order', () => {

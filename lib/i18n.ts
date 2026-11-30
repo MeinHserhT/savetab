@@ -178,6 +178,7 @@ export interface Translations {
     errPopupBlocked: string;
     errGoogleFailed: string;
     errGuestNotAllowed: string;
+    confirmGuestSignOut: string;
     errMissingEmailPass: string;
     errMissingName: string;
     errShortPassword: string;
@@ -428,6 +429,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       errGuestNotAllowed:
         'Phương thức Anonymous (Guest Login) chưa được bật trong Firebase Console. Vui lòng vào Firebase Console → Authentication → Sign-in method → Anonymous → Enable, hoặc bấm "Tiếp tục với tài khoản Google" ở trên.',
       errMissingEmailPass: 'Vui lòng nhập đầy đủ email và mật khẩu.',
+      confirmGuestSignOut:
+        'Bạn đang dùng tài khoản Khách. Sau khi đăng xuất sẽ không thể đăng nhập lại tài khoản này và các tab đã lưu trên đó sẽ mất vĩnh viễn. Hãy đăng nhập bằng Google trước để giữ lại. Vẫn đăng xuất?',
       errMissingName: 'Vui lòng nhập tên hiển thị của bạn.',
       errShortPassword: 'Mật khẩu phải có ít nhất 6 ký tự.',
       errPasswordMismatch: 'Mật khẩu xác nhận không khớp.',
@@ -683,6 +686,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       errGuestNotAllowed:
         'Anonymous (Guest) sign-in is not enabled in Firebase Console yet. Enable it in Firebase Console → Authentication → Sign-in method → Anonymous → Enable, or click "Continue with Google" above.',
       errMissingEmailPass: 'Please enter both your email and password.',
+      confirmGuestSignOut:
+        'You are using a Guest account. After signing out you cannot sign back in to it, and the tabs saved in it will be lost permanently. Sign in with Google first to keep them. Sign out anyway?',
       errMissingName: 'Please enter your display name.',
       errShortPassword: 'Password must be at least 6 characters.',
       errPasswordMismatch: 'Confirmation password does not match.',

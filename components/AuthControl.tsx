@@ -14,6 +14,10 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   signOut,
+  linkWithPopup,
+  signInWithCredential,
+  GoogleAuthProvider,
+  type User,
 } from 'firebase/auth';
 import {
   LogIn,
@@ -38,7 +42,7 @@ import {
   browserPopupRedirectResolver,
   MAX_DISPLAY_NAME_LENGTH,
 } from '@/lib/firebase';
-import { useLinkStore } from '@/store/useLinkStore';
+import { AuthUserSummary, useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
 type AuthMode = 'login' | 'register';
@@ -54,6 +58,25 @@ function getSizedAvatarUrl(rawUrl: string, displayPx: number): string {
     }
   }
   return rawUrl;
+}
+
+function toAuthUserSummary(firebaseUser: User): AuthUserSummary {
+  return {
+    uid: firebaseUser.uid,
+    email: firebaseUser.email,
+    displayName:
+      firebaseUser.displayName ||
+      (firebaseUser.isAnonymous ? 'Guest User' : null),
+    photoURL: firebaseUser.photoURL,
+    emailVerified: firebaseUser.emailVerified,
+    isAnonymous: firebaseUser.isAnonymous,
+  };
+}
+
+function authErrorCode(err: unknown): string {
+  return typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code?: string }).code)
+    : '';
 }
 
 export function AuthControl() {
@@ -85,22 +108,11 @@ export function AuthControl() {
 
   const menuRef = useRef<HTMLDivElement>(null);
 
+  // The only driver of workspace sessions: syncAuthUser treats a repeated call for the
+  // same uid as a summary refresh, so other callers can never re-seed or re-subscribe.
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      if (firebaseUser) {
-        void syncAuthUser({
-          uid: firebaseUser.uid,
-          email: firebaseUser.email,
-          displayName:
-            firebaseUser.displayName ||
-            (firebaseUser.isAnonymous ? 'Guest User' : null),
-          photoURL: firebaseUser.photoURL,
-          emailVerified: firebaseUser.emailVerified,
-          isAnonymous: firebaseUser.isAnonymous,
-        });
-      } else {
-        void syncAuthUser(null);
-      }
+      void syncAuthUser(firebaseUser ? toAuthUserSummary(firebaseUser) : null);
     });
 
     return () => unsubscribe();
@@ -148,17 +160,39 @@ export function AuthControl() {
     setAuthSuccess(null);
     setUnauthorizedDomain(null);
     try {
-      await signInWithPopup(
-        auth,
-        googleProvider,
-        browserPopupRedirectResolver
-      );
+      const current = auth.currentUser;
+      if (current?.isAnonymous) {
+        // Upgrade the guest account in place so its uid (and cloud tabs) are kept.
+        try {
+          const result = await linkWithPopup(
+            current,
+            googleProvider,
+            browserPopupRedirectResolver
+          );
+          // Linking keeps the uid, so onAuthStateChanged does not fire: refresh the summary.
+          await syncAuthUser(toAuthUserSummary(result.user));
+        } catch (linkErr) {
+          if (authErrorCode(linkErr) !== 'auth/credential-already-in-use') {
+            throw linkErr;
+          }
+          // The Google account already exists: sign in to it. The uid change starts a new
+          // session that merges the guest workspace into it (seeding by URL).
+          const credential = GoogleAuthProvider.credentialFromError(
+            linkErr as Parameters<typeof GoogleAuthProvider.credentialFromError>[0]
+          );
+          if (!credential) throw linkErr;
+          await signInWithCredential(auth, credential);
+        }
+      } else {
+        await signInWithPopup(
+          auth,
+          googleProvider,
+          browserPopupRedirectResolver
+        );
+      }
       setIsModalOpen(false);
     } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
+      const code = authErrorCode(err);
       const msg = err instanceof Error ? err.message : '';
       if (
         code === 'auth/unauthorized-domain' ||
@@ -200,14 +234,7 @@ export function AuthControl() {
           // Ignore optional profile update errors on anonymous auth
         }
       }
-      await syncAuthUser({
-        uid: cred.user.uid,
-        email: cred.user.email,
-        displayName: cred.user.displayName || 'Guest User',
-        photoURL: cred.user.photoURL,
-        emailVerified: cred.user.emailVerified,
-        isAnonymous: true,
-      });
+      // onAuthStateChanged starts the session; calling syncAuthUser here too raced it.
       setIsModalOpen(false);
     } catch (err: unknown) {
       const code =
@@ -380,12 +407,10 @@ export function AuthControl() {
         } catch {
           // Ignore verification email rate limits
         }
+        // Same uid as the session onAuthStateChanged started: only refreshes the display name.
         await syncAuthUser({
-          uid: cred.user.uid,
-          email: cred.user.email,
+          ...toAuthUserSummary(cred.user),
           displayName: trimmedName || cred.user.displayName,
-          photoURL: cred.user.photoURL,
-          emailVerified: cred.user.emailVerified,
         });
         setIsModalOpen(false);
       } else {
@@ -420,6 +445,10 @@ export function AuthControl() {
   };
 
   const handleSignOut = async () => {
+    // An anonymous account cannot be signed back into: its cloud tabs would be lost.
+    if (authUser?.isAnonymous && !window.confirm(t.auth.confirmGuestSignOut)) {
+      return;
+    }
     setIsMenuOpen(false);
     setIsSetPasswordOpen(false);
     setMenuFeedback(null);

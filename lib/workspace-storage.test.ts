@@ -5,9 +5,12 @@ import {
   WORKSPACE_CACHE_KEY_PREFIX,
   KeyValueStorage,
   WorkspaceData,
+  isGuestWorkspaceStorageKey,
   loadGuestWorkspace,
+  loadSeededGuestIds,
   loadWorkspace,
   parseWorkspaceData,
+  recordSeededGuestIds,
   saveWorkspace,
   serializeWorkspaceData,
 } from './workspace-storage';
@@ -258,4 +261,35 @@ test('loadGuestWorkspace ignores signed-in mappings and never replaces an existi
     [`${WORKSPACE_CACHE_KEY_PREFIX}usr-abcdef012345`]: serializeWorkspaceData(sample),
   });
   assert.deepEqual(loadGuestWorkspace(withGuest).data, existing);
+});
+
+test('loadWorkspace with quarantine:false ignores an invalid signed-in cache without copying it', () => {
+  const cacheKey = `${WORKSPACE_CACHE_KEY_PREFIX}firebase-uid-1`;
+  // A NaN order_index from a malformed Firestore doc is serialized as null.
+  const raw = JSON.stringify({
+    folders: [{ ...folder, order_index: null }],
+    links: [],
+  });
+  const storage = fakeStorage({ [cacheKey]: raw });
+  const load = loadWorkspace(storage, cacheKey, 1, { quarantine: false });
+  assert.deepEqual(load, { status: 'ok', data: { folders: [], links: [] }, raw: null });
+  assert.deepEqual([...storage.map.keys()], [cacheKey]);
+});
+
+test('isGuestWorkspaceStorageKey reacts to the guest key and to localStorage.clear()', () => {
+  assert.equal(isGuestWorkspaceStorageKey(GUEST_WORKSPACE_KEY), true);
+  assert.equal(isGuestWorkspaceStorageKey(null), true);
+  assert.equal(isGuestWorkspaceStorageKey(`${WORKSPACE_CACHE_KEY_PREFIX}x`), false);
+});
+
+test('seeded guest ids are recorded per uid and merged across sign-ins', () => {
+  const storage = fakeStorage();
+  assert.deepEqual([...loadSeededGuestIds(storage, 'uid-a')], []);
+  assert.equal(recordSeededGuestIds(storage, 'uid-a', ['l1', 'f1']), true);
+  assert.equal(recordSeededGuestIds(storage, 'uid-a', ['l2', 'l1']), true);
+  assert.deepEqual([...loadSeededGuestIds(storage, 'uid-a')].sort(), ['f1', 'l1', 'l2']);
+  assert.deepEqual([...loadSeededGuestIds(storage, 'uid-b')], []);
+
+  const corrupt = fakeStorage({ 'tabflow_seeded_guest_ids_v1:uid-a': '{oops' });
+  assert.deepEqual([...loadSeededGuestIds(corrupt, 'uid-a')], []);
 });

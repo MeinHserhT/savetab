@@ -39,7 +39,10 @@ export interface CloudSnapshotMergeResult {
 
 /**
  * Decides which local links stay visible (and get written to Firestore) when a
- * links snapshot does not contain them.
+ * links snapshot does not contain them. Only links this device created and that no
+ * snapshot has confirmed yet qualify: a link missing from the snapshot that was seen
+ * before (deleted on another device) or that only came from the cached snapshot is
+ * dropped, never re-created.
  */
 export function mergeCloudSnapshotLinks(
   input: CloudSnapshotMergeInput
@@ -54,7 +57,9 @@ export function mergeCloudSnapshotLinks(
   for (const localItem of input.localLinks) {
     if (
       input.explicitlyDeletedIds.has(localItem.id) ||
-      cloudIds.has(localItem.id)
+      cloudIds.has(localItem.id) ||
+      !input.pendingLocalCreateIds.has(localItem.id) ||
+      input.everSeenCloudIds.has(localItem.id)
     ) {
       continue;
     }
@@ -121,45 +126,75 @@ function defaultSeedFolder(uid: string): Folder {
 }
 
 /**
- * Plans which guest folders/links are uploaded to the signed-in workspace.
+ * Plans which guest folders/links are uploaded to the signed-in workspace. Merges
+ * into a non-empty cloud workspace instead of skipping it:
+ * - a guest link is skipped when its id is already in the cloud (reruns are idempotent),
+ *   when its URL key is already saved in the cloud (no visible duplicate), or when it was
+ *   uploaded by an earlier sign-in (`alreadySeededIds`, so a tab deleted in the cloud is
+ *   not re-uploaded from the guest copy). Skipping never touches the guest storage.
+ * - hidden guest twins whose URL key is new are all uploaded; the snapshot path hides them.
+ * - a guest folder is planned when it is not in the cloud and a planned link uses it, or it
+ *   is an empty non-legacy folder never seeded before.
+ * - a link without a usable folder goes to the first planned folder, else the first
+ *   cloud folder, else a default 'Tab đã lưu' folder.
  */
 export function planWorkspaceSeed(
   guest: SeedWorkspace,
   cloud: SeedWorkspace,
-  uid: string
+  uid: string,
+  alreadySeededIds: ReadonlySet<string> = new Set()
 ): WorkspaceSeedPlan {
+  const cloudLinkIds = new Set(cloud.links.map((l) => l.id));
+  const cloudUrlKeys = new Set(
+    cloud.links.map((l) => normalizeLinkUrlKey(l.url)).filter(Boolean)
+  );
+  const cloudFolderIds = new Set(cloud.folders.map((f) => f.id));
+
   const realLinks = guest.links.filter((l) => !isLegacyMockLink(l));
-  const usedFolderIds = new Set(
+  const seenLinkIds = new Set<string>();
+  const candidateLinks = realLinks.filter((l) => {
+    if (seenLinkIds.has(l.id)) return false;
+    seenLinkIds.add(l.id);
+    if (cloudLinkIds.has(l.id) || alreadySeededIds.has(l.id)) return false;
+    const urlKey = normalizeLinkUrlKey(l.url);
+    return !(urlKey && cloudUrlKeys.has(urlKey));
+  });
+
+  const usedByPlannedLinks = new Set(
+    candidateLinks.map((l) => l.folder_id).filter(Boolean)
+  );
+  const usedByGuestLinks = new Set(
     realLinks.map((l) => l.folder_id).filter(Boolean)
   );
-  const realFolders = guest.folders.filter(
-    (f) => !isLegacySeedFolder(f) || usedFolderIds.has(f.id)
-  );
+  const seenFolderIds = new Set<string>();
+  const folders = guest.folders
+    .filter((f) => {
+      if (seenFolderIds.has(f.id) || cloudFolderIds.has(f.id)) return false;
+      seenFolderIds.add(f.id);
+      if (usedByPlannedLinks.has(f.id)) return true;
+      return (
+        !usedByGuestLinks.has(f.id) &&
+        !isLegacySeedFolder(f) &&
+        !alreadySeededIds.has(f.id)
+      );
+    })
+    .map((f, i) => ({ ...f, order_index: clampOrderIndex(f.order_index, i) }));
 
-  if (realFolders.length === 0 && realLinks.length === 0) {
-    return { folders: [], links: [] };
-  }
-  if (cloud.folders.length > 0) {
-    return { folders: [], links: [] };
-  }
+  if (candidateLinks.length === 0) return { folders, links: [] };
 
-  const folders = realFolders.map((f, i) => ({
-    ...f,
-    order_index: clampOrderIndex(f.order_index, i),
-  }));
   const plannedFolderIds = new Set(folders.map((f) => f.id));
-  let fallbackFolderId = folders[0]?.id;
-  if (!fallbackFolderId && realLinks.length > 0) {
+  let fallbackFolderId = folders[0]?.id ?? cloud.folders[0]?.id;
+  if (!fallbackFolderId) {
     const fallback = defaultSeedFolder(uid);
     folders.push(fallback);
     fallbackFolderId = fallback.id;
   }
-  if (!fallbackFolderId) return { folders, links: [] };
 
-  const links = realLinks.map((l, i) => ({
+  const links = candidateLinks.map((l, i) => ({
     ...l,
     folder_id:
-      l.folder_id && plannedFolderIds.has(l.folder_id)
+      l.folder_id &&
+      (plannedFolderIds.has(l.folder_id) || cloudFolderIds.has(l.folder_id))
         ? l.folder_id
         : fallbackFolderId,
     order_index: clampOrderIndex(l.order_index, i),
@@ -186,25 +221,31 @@ export interface CloudSyncSetupSteps {
 
 /**
  * Runs profile upsert → guest seeding → snapshot subscription for a signed-in
- * session. Returns the unsubscribe function, or null when no subscription was made.
+ * session. A failed profile or seed step is reported and the subscription is still
+ * made, so the board always follows the cloud. Returns null only when the session
+ * went stale before subscribing.
  */
 export async function runCloudSyncSetup(
   steps: CloudSyncSetupSteps
 ): Promise<(() => void) | null> {
   try {
     await steps.upsertProfile();
-    if (steps.isStale()) return null;
+  } catch (error) {
+    steps.onStepError('profile', error);
+  }
+  if (steps.isStale()) return null;
+  try {
     await steps.seed();
-    if (steps.isStale()) return null;
-    return steps.subscribe();
   } catch (error) {
     steps.onStepError('seed', error);
-    return null;
   }
+  if (steps.isStale()) return null;
+  return steps.subscribe();
 }
 
 /**
- * Link ids whose documents must be deleted together with the given folders.
+ * Link ids whose documents must be deleted together with the given folders: visible
+ * links plus raw snapshot links (twins hidden by consolidation), without duplicates.
  */
 export function cascadeLinkIds(input: {
   folderIds: ReadonlySet<string>;
@@ -212,7 +253,9 @@ export function cascadeLinkIds(input: {
   // Raw snapshot links, including twins hidden by consolidation.
   cloudLinks: LinkItem[];
 }): string[] {
-  return input.visibleLinks
-    .filter((l) => Boolean(l.folder_id && input.folderIds.has(l.folder_id)))
-    .map((l) => l.id);
+  const ids = new Set<string>();
+  for (const l of [...input.visibleLinks, ...input.cloudLinks]) {
+    if (l.folder_id && input.folderIds.has(l.folder_id)) ids.add(l.id);
+  }
+  return [...ids];
 }
