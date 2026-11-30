@@ -6,6 +6,7 @@ import {
   attachUserCookie,
   resolveUserIdFromRequest,
 } from '@/lib/user-session';
+import { apiError, readJsonBody } from '@/lib/api-route';
 
 export async function PUT(
   request: NextRequest,
@@ -14,7 +15,10 @@ export async function PUT(
   try {
     const userId = resolveUserIdFromRequest(request);
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await readJsonBody(request);
+    if (!body) {
+      return apiError(400, 'Invalid JSON body.');
+    }
 
     const resolvedTitle =
       typeof body.title === 'string' && containsCJK(body.title)
@@ -50,13 +54,7 @@ export async function PUT(
 
     return attachUserCookie(NextResponse.json({ link, links }), userId);
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : 'Failed to update link.',
-      },
-      { status: 400 }
-    );
+    return apiError(500, 'Failed to update link.', error);
   }
 }
 

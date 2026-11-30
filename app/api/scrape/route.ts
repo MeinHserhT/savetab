@@ -1,15 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  parseHtmlMetadata,
-  scrapeUrlMetadata,
-  validateAndNormalizeUrl,
-} from '@/lib/scraper';
-import { containsCJK } from '@/lib/cjk-translate';
-import { translateCJKTitleIfNeeded } from '@/lib/cjk-translate-server';
+import { scrapeUrlMetadata, validateAndNormalizeUrl } from '@/lib/scraper';
+import { apiError, readJsonBody } from '@/lib/api-route';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await readJsonBody(request);
+    if (!body) {
+      return apiError(400, 'Invalid JSON body.');
+    }
     const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
     if (!rawUrl) {
       return NextResponse.json(
@@ -27,24 +25,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // If raw HTML fixture is supplied (e.g. from Scraper Lab or integration test), parse deterministically
-    if (typeof body.htmlFixture === 'string') {
-      const metadata = parseHtmlMetadata(body.htmlFixture, rawUrl);
-      if (containsCJK(metadata.title)) {
-        metadata.title = await translateCJKTitleIfNeeded(metadata.title);
-      }
-      return NextResponse.json({ metadata });
-    }
-
     const metadata = await scrapeUrlMetadata(rawUrl);
     return NextResponse.json({ metadata });
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : 'Scraper inspection failed.',
-      },
-      { status: 500 }
-    );
+    return apiError(500, 'Scraper inspection failed.', error);
   }
 }

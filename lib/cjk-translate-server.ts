@@ -3,6 +3,7 @@ import {
   normalizeCJKDialectPhrases,
   sanitizeTranslatedTitle,
 } from './cjk-translate';
+import { safeFetch } from './safe-fetch';
 
 const translationMemoryCache = new Map<string, string>();
 const MAX_CACHE_ENTRIES = 1000;
@@ -27,21 +28,19 @@ async function translateViaGoogleGtxFallback(
   )}`;
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const response = await fetch(endpoint, {
+    const response = await safeFetch(endpoint, {
       method: 'GET',
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         Accept: 'application/json',
       },
-      signal: controller.signal,
+      timeoutMs,
+      allowedContentTypes: ['application/json', 'text/javascript'],
     });
-    clearTimeout(timer);
 
     if (!response.ok) return null;
-    const data = (await response.json()) as unknown;
+    const data = JSON.parse(response.body) as unknown;
     if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
 
     const segments = data[0] as Array<unknown>;

@@ -34,6 +34,8 @@ Machine-readable graph: `/.codegraph/graph.json`
 | `/store/useLinkStore.ts` | `useLinkStore` (`links`, `folders`, `highlightedLinkId`, `addLink`, `reorderLink`, `syncAuthUser`) | `/app/page.tsx`, `/components/KanbanBoard.tsx`, `/components/Sidebar.tsx`, `/components/AddLinkModal.tsx`, `/components/ChromeTabGroupImportModal.tsx`, `/components/AuthControl.tsx` |
 | `/lib/firebase.ts` | `subscribeToUserWorkspace`, `ensureUserWorkspaceSeededInFirestore`, `createLinkInFirestore`, `updateLinkInFirestore` | `/store/useLinkStore.ts`, `/components/AuthControl.tsx` |
 | `/lib/db.ts` | `getWorkspaceData`, `createLink`, `updateLink`, `deleteLink`, `createFolder` | `/app/api/**` (with automatic `/tmp` serverless fallback) |
+| `/lib/safe-fetch.ts` | `safeFetch`, `isBlockedAddress`, `SafeFetchError` | `/lib/scraper.ts`, `/lib/cjk-translate-server.ts` |
+| `/lib/api-route.ts` | `readJsonBody`, `apiError` | `/app/api/**` |
 
 ### Firestore Data Hierarchy
 - `/users/{userId}` — User profile document (`UserProfile`).
@@ -59,7 +61,10 @@ Machine-readable graph: `/.codegraph/graph.json`
 6. **Never Auto-Delete Saved Tabs**:
    - `normalizeLinkUrlKey` lowercases only the host and keeps userinfo, non-default port, path, query values and the full fragment (bit.ly codes, Gmail `#inbox/<id>`, SPA `#/route`, `localhost:3000` vs `:5173`, `mailto:` addresses stay distinct); only real trackers (`utm_*`, `fbclid`, `gclid`, …) are stripped. Duplicates are blocked only when *adding* a tab; `consolidateLinksAcrossGroups`/`deduplicateLinks` merely hide twins in memory and their removed lists must never be hard-deleted. `addLink` only deletes a server copy that `POST /api/links` freshly inserted (never one returned via `duplicateOfLinkId`).
    - `/lib/db.ts` writes atomically (tmp file next to the real path of the data file — a symlinked file keeps its link and its target is updated — then rename); when the directory or mount blocks the tmp file/rename (`EBUSY`/`EXDEV`/`EACCES`/`EPERM`, e.g. a single-file bind mount or a writable file in a read-only dir) it writes the file in place like before (non-atomic, as on main), and any other error (`ENOSPC`, `EIO`, …) leaves the file untouched. It quarantines a corrupt/wrong-shape file to a unique `<file>.corrupt-<ts>-<pid>` instead of overwriting it, then loads the next existing candidate file (TMP → data dir → bundled); files that could not be quarantined are never overwritten (in-place fallback included). A read error (unreadable file, EIO, stale NFS) yields an uncached, never-persisted empty store and mutations fail until the file is readable again. The empty fallback store is never written over an existing unreadable or corrupt file; after a quarantine the next write (even a new guest user) may create a fresh file at that path, while the original stays preserved in its quarantine file. File selection and the TMP write fallback are otherwise unchanged (an existing TMP copy wins; a failed primary write switches to TMP for the process).
-7. **Verification Gate**:
+7. **Server Outbound Fetch Guard**:
+   - Every server-side outbound HTTP request goes through `safeFetch` in `/lib/safe-fetch.ts`: each hop is DNS-resolved and *every* resolved address must be public (private/loopback/link-local/metadata/CGNAT/reserved IPv4; IPv6 only `2000::/3` minus Teredo/6to4/documentation, so mapped/NAT64/ULA are rejected), the connection is pinned to the validated address (no DNS rebinding), redirects are manual and re-checked (≤3 hops, GET only), one deadline covers DNS + hops + body read, the body is capped at 512 KB after decompression, and each call passes a content-type allowlist. Never call global `fetch` on the server.
+   - Scrape failures (blocked, timeout, non-2xx, wrong type, …) all return one generic degraded result; `resolveAbsoluteUrl` returns only http(s) URLs. Route handlers parse bodies with `readJsonBody` (400 on bad JSON) and return generic errors via `apiError` (the cause is only logged server-side).
+8. **Verification Gate**:
    - Run `npm run predeploy:check` (`npm run typecheck && npm run lint && npm run build`) before deployment.
 
 ---
