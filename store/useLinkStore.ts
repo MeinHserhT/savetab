@@ -77,6 +77,21 @@ interface CreateLinkPayload {
 }
 
 let activeFirestoreUnsubscribe: (() => void) | null = null;
+function stopFirestoreSubscription() {
+  activeFirestoreUnsubscribe?.();
+  activeFirestoreUnsubscribe = null;
+}
+// Bumped on every syncAuthUser call; async work from an older call must not touch state.
+let authSessionToken = 0;
+
+/**
+ * True while the workspace owned by `uid` (undefined = guest) is still the active one.
+ * Checked before any set() after an await, so a late Firestore callback or rollback
+ * never writes one workspace's data into the other (e.g. cloud data into the guest key).
+ */
+function isActiveWorkspace(uid: string | undefined): boolean {
+  return useLinkStore.getState().authUser?.uid === uid;
+}
 const manuallyMovedLinkIds = new Set<string>();
 const explicitlyDeletedLinkIds = new Set<string>();
 const restoredMissingCloudLinkIds = new Set<string>();
@@ -145,11 +160,21 @@ function readGuestWorkspace(): {
     ? loadGuestWorkspace(storage)
     : { status: 'blocked', data: { folders: [], links: [] } };
   guestStorageBlocked = load.status === 'blocked';
-  const consolidated = consolidateLinksAcrossGroups(
-    mergeCachedVideoDuration(load.data.links, []),
-    load.data.folders,
-    manuallyMovedLinkIds
-  );
+  let consolidated: ReturnType<typeof consolidateLinksAcrossGroups>;
+  try {
+    consolidated = consolidateLinksAcrossGroups(
+      mergeCachedVideoDuration(load.data.links, []),
+      load.data.folders,
+      manuallyMovedLinkIds
+    );
+  } catch (error) {
+    // Stored data passed validation but still broke consolidation: show an empty
+    // board and never write the guest key this session (the stored value stays intact).
+    console.error('Guest workspace load error:', error);
+    guestStorageBlocked = true;
+    hiddenGuestDuplicates = [];
+    return { folders: [], links: [], errorMessage: GUEST_STORAGE_BLOCKED_MESSAGE };
+  }
   hiddenGuestDuplicates = consolidated.removedDuplicateLinks;
   lastGuestRaw = serializeWorkspaceData(
     guestPersistPayload(load.data.folders, consolidated.links)
@@ -472,10 +497,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   },
 
   syncAuthUser: async (user) => {
-    if (activeFirestoreUnsubscribe) {
-      activeFirestoreUnsubscribe();
-      activeFirestoreUnsubscribe = null;
-    }
+    const session = ++authSessionToken;
+    const isStale = () => session !== authSessionToken;
+    stopFirestoreSubscription();
 
     if (!user) {
       if (get().authUser === null) {
@@ -525,15 +549,18 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     if (canSyncWithFirestore(user)) {
       try {
         await upsertUserProfileInFirestore(user);
+        if (isStale()) return;
         await ensureUserWorkspaceSeededInFirestore(
           user.uid,
           guestSeed.folders,
           guestSeed.links
         );
+        if (isStale()) return;
 
-        activeFirestoreUnsubscribe = subscribeToUserWorkspace(
+        const unsubscribe = subscribeToUserWorkspace(
           user.uid,
           (cloudFolders) => {
+            if (isStale()) return;
             const activePinnedIds = new Set<string>([
               ...manuallyMovedLinkIds,
               ...pendingReorderOverrides.keys(),
@@ -550,6 +577,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             });
           },
           (cloudLinks, meta) => {
+            if (isStale()) return;
             const now = Date.now();
             const cloudIds = new Set(cloudLinks.map((item) => item.id));
             const cloudUrlKeys = new Set(
@@ -698,8 +726,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             });
           }
         );
+        stopFirestoreSubscription();
+        activeFirestoreUnsubscribe = unsubscribe;
       } catch (error) {
         console.error('Cloud sync setup error:', error);
+        if (isStale()) return;
         set({ isCloudSynced: false, isLoading: false });
       }
     } else {
@@ -899,7 +930,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
       // Case 2: Brand-new link in the user's workspace
       // Only auto-route to an existing group if no explicit target folder_id was specified
-      const matchedExistingFolderId = normalizedPayloadFolderId
+      // An unknown (stale/deleted) folder id is ignored, like the old server did.
+      const explicitFolderId =
+        normalizedPayloadFolderId &&
+        currentFolders.some((f) => f.id === normalizedPayloadFolderId)
+          ? normalizedPayloadFolderId
+          : null;
+      const matchedExistingFolderId = explicitFolderId
         ? null
         : findExistingGroupForLinkSource(
             createdLink,
@@ -909,7 +946,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           );
 
       const fallbackFolderId =
-        normalizedPayloadFolderId ||
+        explicitFolderId ||
         matchedExistingFolderId ||
         currentFolders[0]?.id ||
         `fld-${Date.now()}`;
@@ -1108,13 +1145,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       patch.status !== undefined ||
       patch.order_index !== undefined;
 
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser) && hasFirestoreFields) {
         await updateLinkInFirestore(id, effectivePatch);
       }
 
     } catch (error) {
+      if (!isActiveWorkspace(authUser?.uid)) return;
       if (patch.folder_id !== undefined || patch.status !== undefined) {
         set({
           links: previousLinks,
@@ -1252,13 +1290,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     const previousLinks = get().links;
     set({ links: previousLinks.filter((item) => item.id !== id) });
 
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser)) {
         await deleteLinkInFirestore(id);
       }
     } catch (error) {
       explicitlyDeletedLinkIds.delete(id);
+      if (!isActiveWorkspace(authUser?.uid)) return;
       set({
         links: previousLinks,
         errorMessage:
@@ -1384,12 +1423,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         f.id === id ? { ...f, ...patch } : f
       ),
     });
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser)) {
         await updateFolderInFirestore(id, patch);
       }
     } catch {
+      if (!isActiveWorkspace(authUser?.uid)) return;
       set({ folders: prevFolders });
     }
   },
@@ -1435,8 +1475,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
     set({ folders: reordered, errorMessage: null });
 
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser)) {
         await Promise.all(
           reordered.map((folder, index) =>
@@ -1445,6 +1485,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         );
       }
     } catch {
+      if (!isActiveWorkspace(authUser?.uid)) return;
       set({ folders: prevFolders });
     }
   },
@@ -1474,14 +1515,15 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           ? null
           : activeFolderId,
     });
+    const authUser = get().authUser;
     try {
-      const authUser = get().authUser;
       if (authUser && canSyncWithFirestore(authUser)) {
         for (const folderId of deletedFolderIds) {
           await deleteFolderInFirestore(folderId, prevLinks);
         }
       }
     } catch {
+      if (!isActiveWorkspace(authUser?.uid)) return;
       set({ folders: prevFolders, links: prevLinks });
     }
   },

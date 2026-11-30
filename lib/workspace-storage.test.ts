@@ -21,6 +21,10 @@ function fakeStorage(init: Record<string, string> = {}) {
     setItem: (key, value) => {
       map.set(key, value);
     },
+    key: (index) => [...map.keys()][index] ?? null,
+    get length() {
+      return map.size;
+    },
   };
   return storage;
 }
@@ -124,10 +128,64 @@ test('quarantine keys are unique and never overwrite an earlier quarantine', () 
   assert.equal(storage.getItem(`${GUEST_WORKSPACE_KEY}.corrupt-7-1`), 'second-bad');
 });
 
+test('reloading a still-corrupt key reuses the identical quarantine copy', () => {
+  const storage = fakeStorage({ [GUEST_WORKSPACE_KEY]: 'still-bad' });
+  const first = loadWorkspace(storage, GUEST_WORKSPACE_KEY, 1);
+  const second = loadWorkspace(storage, GUEST_WORKSPACE_KEY, 2);
+  assert.equal(second.status, 'quarantined');
+  assert.equal(
+    second.status === 'quarantined' && second.quarantineKey,
+    first.status === 'quarantined' && first.quarantineKey
+  );
+  assert.deepEqual([...storage.map.keys()], [GUEST_WORKSPACE_KEY, `${GUEST_WORKSPACE_KEY}.corrupt-1`]);
+  assert.equal(storage.getItem(GUEST_WORKSPACE_KEY), 'still-bad');
+
+  // A different corrupt value still gets its own copy.
+  storage.setItem(GUEST_WORKSPACE_KEY, 'other-bad');
+  const third = loadWorkspace(storage, GUEST_WORKSPACE_KEY, 3);
+  assert.equal(third.status === 'quarantined' && third.quarantineKey, `${GUEST_WORKSPACE_KEY}.corrupt-3`);
+  assert.equal(storage.getItem(`${GUEST_WORKSPACE_KEY}.corrupt-1`), 'still-bad');
+  assert.equal(storage.getItem(`${GUEST_WORKSPACE_KEY}.corrupt-3`), 'other-bad');
+});
+
+test('wrong-typed fields are rejected so they are quarantined, not loaded', () => {
+  const link = makeLink('l-1', 'https://example.com/a');
+  const badLinks = [
+    { ...link, folder_id: 42 },
+    { ...link, folder_id: {} },
+    { ...link, url: null },
+    { ...link, id: 7 },
+    { ...link, created_at: undefined },
+    { ...link, title: 1 },
+    { ...link, order_index: '0' },
+    { ...link, tags: 'x' },
+    { ...link, image_url: 3 },
+  ];
+  for (const bad of badLinks) {
+    const raw = JSON.stringify({ folders: [folder], links: [bad] });
+    assert.equal(parseWorkspaceData(raw), null, raw);
+  }
+  const badFolders = [
+    { ...folder, parent_id: 5 },
+    { ...folder, order_index: null },
+    { ...folder, name: ['x'] },
+  ];
+  for (const bad of badFolders) {
+    assert.equal(parseWorkspaceData(JSON.stringify({ folders: [bad], links: [] })), null);
+  }
+  // null / absent optional fields stay valid.
+  const ungrouped = { ...link, folder_id: null, video_duration: null };
+  const minimalFolder = { id: 'f-2', name: 'Bare' };
+  assert.notEqual(
+    parseWorkspaceData(JSON.stringify({ folders: [minimalFolder], links: [ungrouped] })),
+    null
+  );
+});
+
 test('a failed quarantine copy blocks writes and leaves the original untouched', () => {
   const storage = fakeStorage({ [GUEST_WORKSPACE_KEY]: 'not json' });
   const failing: KeyValueStorage = {
-    getItem: storage.getItem,
+    ...storage,
     setItem: () => {
       throw new Error('QuotaExceededError');
     },
@@ -144,6 +202,8 @@ test('getItem throwing (privacy mode) yields blocked', () => {
       throw new Error('SecurityError');
     },
     setItem: () => {},
+    key: () => null,
+    length: 0,
   };
   assert.equal(loadWorkspace(throwing, GUEST_WORKSPACE_KEY).status, 'blocked');
   assert.equal(loadGuestWorkspace(throwing).status, 'blocked');
@@ -152,7 +212,7 @@ test('getItem throwing (privacy mode) yields blocked', () => {
 test('saveWorkspace returns false on quota errors and keeps the previous value', () => {
   const storage = fakeStorage({ [GUEST_WORKSPACE_KEY]: serializeWorkspaceData(sample) });
   const full: KeyValueStorage = {
-    getItem: storage.getItem,
+    ...storage,
     setItem: () => {
       const error = new Error('quota');
       error.name = 'QuotaExceededError';
