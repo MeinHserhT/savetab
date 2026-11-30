@@ -232,6 +232,12 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
   if (!trimmed) return '';
   try {
     const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+    // Opaque URLs (`mailto:`, `tel:`, …) have no host: the whole address is the
+    // identity. A digit after the colon means `host:port` (e.g. `localhost:3000`).
+    if (!hasScheme && /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed)) {
+      const colon = trimmed.indexOf(':');
+      return `${trimmed.slice(0, colon).toLowerCase()}${trimmed.slice(colon)}`;
+    }
     const candidate = hasScheme ? trimmed : `https://${trimmed}`;
     const parsed = new URL(candidate);
     const host = parsed.hostname
@@ -242,6 +248,12 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
       return `youtube.com/watch?v=${ytId}`;
     }
 
+    // `parsed.port` is '' for the scheme's default port (:443/:80), so only a
+    // non-default port (localhost:3000 vs :5173) stays part of the key.
+    const port = parsed.port ? `:${parsed.port}` : '';
+    const userInfo = parsed.username
+      ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@`
+      : '';
     const path = parsed.pathname.replace(/\/+$/, '') || '/';
     const keptParams: Array<[string, string]> = [];
     parsed.searchParams.forEach((value, key) => {
@@ -260,7 +272,7 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
         : '';
 
     // `parsed.hash` is '' for both `x` and `x#`, so a bare trailing `#` still matches.
-    return `${host}${path}${queryString}${parsed.hash}`;
+    return `${userInfo}${host}${port}${path}${queryString}${parsed.hash}`;
   } catch {
     return trimmed
       .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '')

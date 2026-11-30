@@ -11,7 +11,11 @@ const DB_MODULE_PATH = path.join(__dirname, 'db.ts');
  * `lib/db.ts` resolves its file paths at import time and keeps a module-level
  * store, so each scenario runs in a fresh Node process with an isolated data dir.
  */
-function runDbScenario(dataDir: string, body: string): void {
+function runDbScenario(
+  dataDir: string,
+  body: string,
+  tmpDir: string = path.dirname(dataDir)
+): void {
   const script = `
     const mod = await import(${JSON.stringify(DB_MODULE_PATH)});
     const db = mod.default ?? mod;
@@ -19,7 +23,7 @@ function runDbScenario(dataDir: string, body: string): void {
   `;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    TMPDIR: path.dirname(dataDir),
+    TMPDIR: tmpDir,
     TABFLOW_DATA_DIR: dataDir,
   };
   delete env.VERCEL;
@@ -180,4 +184,131 @@ test('GET snapshot never deletes stored duplicate tabs', () => {
     stored.links.map((l: { id: string }) => l.id).sort(),
     ['a', 'b']
   );
+});
+
+// Real-world layout: `$TMPDIR/tabflow-data` is a different file from the data dir.
+function makeSeparateTmpDir(): { tmpDir: string; tmpDbFile: string } {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tabflow-db-tmp-'));
+  return { tmpDir, tmpDbFile: path.join(tmpDir, 'tabflow-data', 'tabflow-db.json') };
+}
+
+const SEEDED_TWO_LINKS = {
+  users: [{ id: 'u1', email: 'u1@x', name: 'U1', created_at: '2026-10-01T00:00:00.000Z' }],
+  folders: [FOLDER],
+  links: [makeLink('a', 'https://example.com/a', 0), makeLink('b', 'https://example.com/b', 1)],
+};
+
+test('a corrupt TMP file is quarantined and loading falls back to the data-dir file', () => {
+  const dataDir = makeDataDir();
+  const dbFile = path.join(dataDir, 'tabflow-db.json');
+  fs.writeFileSync(dbFile, JSON.stringify(SEEDED_TWO_LINKS), 'utf-8');
+  const { tmpDir, tmpDbFile } = makeSeparateTmpDir();
+  fs.mkdirSync(path.dirname(tmpDbFile), { recursive: true });
+  fs.writeFileSync(tmpDbFile, '{bad json', 'utf-8');
+
+  runDbScenario(
+    dataDir,
+    `
+    const snapshot = db.getDatabaseSnapshot('u1');
+    if (snapshot.links.length !== 2) throw new Error('expected 2 links, got ' + snapshot.links.length);
+  `,
+    tmpDir
+  );
+
+  assert.equal(fs.existsSync(tmpDbFile), false);
+  assert.equal(
+    fs.readdirSync(path.dirname(tmpDbFile)).filter((n) => n.includes('.corrupt-')).length,
+    1
+  );
+  assert.equal(JSON.parse(fs.readFileSync(dbFile, 'utf-8')).links.length, 2);
+});
+
+test('a transient read error never creates a TMP file that hides the real data', () => {
+  const dataDir = makeDataDir();
+  const dbFile = path.join(dataDir, 'tabflow-db.json');
+  const original = JSON.stringify(SEEDED_TWO_LINKS);
+  fs.writeFileSync(dbFile, original, 'utf-8');
+  const { tmpDir, tmpDbFile } = makeSeparateTmpDir();
+
+  runDbScenario(
+    dataDir,
+    `
+    const fs = (await import('fs')).default;
+    const realRead = fs.readFileSync;
+    let failNext = true;
+    fs.readFileSync = function (file, ...rest) {
+      if (failNext && file === ${JSON.stringify(dbFile)}) {
+        failNext = false;
+        throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      }
+      return realRead.call(this, file, ...rest);
+    };
+    // Guest GET for a new user while the file is unreadable: works, writes nothing.
+    const during = db.getDatabaseSnapshot('guest-new');
+    if (during.links.length !== 0) throw new Error('unexpected links');
+    // Next request: the read succeeds again and the real data is served.
+    const after = db.getDatabaseSnapshot('u1');
+    if (after.links.length !== 2) throw new Error('expected 2 links, got ' + after.links.length);
+  `,
+    tmpDir
+  );
+
+  assert.equal(fs.existsSync(tmpDbFile), false);
+  assert.equal(JSON.parse(fs.readFileSync(dbFile, 'utf-8')).links.length, 2);
+});
+
+test('mutations fail instead of writing while the DB file is unreadable', () => {
+  const dataDir = makeDataDir();
+  const dbFile = path.join(dataDir, 'tabflow-db.json');
+  const original = JSON.stringify(SEEDED_TWO_LINKS);
+  fs.writeFileSync(dbFile, original, 'utf-8');
+  const { tmpDir, tmpDbFile } = makeSeparateTmpDir();
+
+  runDbScenario(
+    dataDir,
+    `
+    const fs = (await import('fs')).default;
+    const realRead = fs.readFileSync;
+    fs.readFileSync = function (file, ...rest) {
+      if (file === ${JSON.stringify(dbFile)}) {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      }
+      return realRead.call(this, file, ...rest);
+    };
+    let threw = false;
+    try {
+      db.insertFolder('Reading', null, undefined, 'u1');
+    } catch {
+      threw = true;
+    }
+    if (!threw) throw new Error('insertFolder should refuse to write');
+  `,
+    tmpDir
+  );
+
+  assert.equal(fs.existsSync(tmpDbFile), false);
+  assert.equal(fs.readFileSync(dbFile, 'utf-8'), original);
+});
+
+test('quarantine never overwrites an earlier quarantine file from the same millisecond', () => {
+  const dataDir = makeDataDir();
+  const dbFile = path.join(dataDir, 'tabflow-db.json');
+  fs.writeFileSync(dbFile, '{new', 'utf-8');
+
+  runDbScenario(
+    dataDir,
+    `
+    const fs = (await import('fs')).default;
+    Date.now = () => 42;
+    fs.writeFileSync(${JSON.stringify(dbFile)} + '.corrupt-42-' + process.pid, '{old', 'utf-8');
+    db.getDatabaseSnapshot('u1');
+  `
+  );
+
+  const contents = fs
+    .readdirSync(dataDir)
+    .filter((name) => name.startsWith('tabflow-db.json.corrupt-42-'))
+    .map((name) => fs.readFileSync(path.join(dataDir, name), 'utf-8'))
+    .sort();
+  assert.deepEqual(contents, ['{new', '{old']);
 });

@@ -1008,7 +1008,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       // Case 1: The user added a tab with the exact same URL as an existing tab in their current board
       if (matchedDuplicate) {
         const wasTransientCreatedId = createdLink.id !== matchedDuplicate.id;
-        if (wasTransientCreatedId) {
+        // Only a fresh server insert may be cleaned up: when the server returned an
+        // existing link (`duplicateOfLinkId`, e.g. a hidden twin) or the link is a
+        // local fallback, deleting it would remove a saved tab.
+        const isFreshServerInsert = responseOk && !data.duplicateOfLinkId;
+        if (wasTransientCreatedId && isFreshServerInsert) {
           try {
             await fetch(`/api/links/${encodeURIComponent(createdLink.id)}`, {
               method: 'DELETE',

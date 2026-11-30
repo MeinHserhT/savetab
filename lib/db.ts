@@ -54,44 +54,43 @@ let memoryStore: DatabaseState | null = null;
 // Set when a DB file is unreadable or a corrupt file could not be quarantined
 // (e.g. read-only FS): that file must never be overwritten.
 let protectedDbFilePath: string | null = null;
+// True while the store is an empty stand-in for an unreadable DB file. It is
+// neither cached nor persisted: a write would create a (TMP) file that shadows
+// the real data, and the next request retries the read.
+let isUnreadableFallbackStore = false;
 
 const DEFAULT_COLORS = TAB_GROUP_COLORS;
 
-function resolveReadableDbFilePath(): string | null {
-  if (fs.existsSync(TMP_DB_FILE_PATH)) {
-    activeDbFilePath = TMP_DB_FILE_PATH;
-    return TMP_DB_FILE_PATH;
-  }
-  if (fs.existsSync(activeDbFilePath)) {
-    return activeDbFilePath;
-  }
-  if (activeDbFilePath !== BUNDLED_DB_FILE_PATH && fs.existsSync(BUNDLED_DB_FILE_PATH)) {
-    return BUNDLED_DB_FILE_PATH;
-  }
-  return null;
+/** Existing DB files in load priority order (TMP first, bundled seed last). */
+function listExistingDbFilePaths(): string[] {
+  return [...new Set([TMP_DB_FILE_PATH, activeDbFilePath, BUNDLED_DB_FILE_PATH])].filter(
+    (filePath) => fs.existsSync(filePath)
+  );
 }
 
 /**
- * Reads and shape-checks a DB file. Returns null when the file is unusable:
- * a parse error or wrong shape quarantines it to `<file>.corrupt-<ts>`; an
- * unreadable file (EACCES/EIO is not proof of corruption) is kept and protected.
+ * Reads and shape-checks a DB file. A parse error or wrong shape quarantines it
+ * to `<file>.corrupt-<ts>` and returns 'corrupt'; an unreadable file (EACCES/EIO
+ * is not proof of corruption) is kept, protected and returns 'unreadable'.
  */
-function readDbFile(filePath: string): DatabaseState | null {
+function readDbFile(filePath: string): DatabaseState | 'corrupt' | 'unreadable' {
   let raw: string;
   try {
     raw = fs.readFileSync(filePath, 'utf-8');
   } catch (readErr) {
     protectedDbFilePath = filePath;
     console.error('[tabflow-db] Could not read database file:', readErr);
-    return null;
+    return 'unreadable';
   }
+  // A transient read error is over: the file may be written again.
+  if (protectedDbFilePath === filePath) protectedDbFilePath = null;
 
   let parsed: Partial<DatabaseState> | null;
   try {
     parsed = JSON.parse(raw) as Partial<DatabaseState> | null;
   } catch (parseErr) {
     quarantineCorruptDbFile(filePath, (parseErr as Error).message);
-    return null;
+    return 'corrupt';
   }
 
   if (
@@ -101,15 +100,28 @@ function readDbFile(filePath: string): DatabaseState | null {
     !Array.isArray(parsed.folders)
   ) {
     quarantineCorruptDbFile(filePath, 'unexpected shape');
-    return null;
+    return 'corrupt';
   }
   return parsed as DatabaseState;
 }
 
 function loadStore(): DatabaseState {
   if (memoryStore) return memoryStore;
-  const readablePath = resolveReadableDbFilePath();
-  const parsed = readablePath ? readDbFile(readablePath) : null;
+  isUnreadableFallbackStore = false;
+  let parsed: DatabaseState | null = null;
+  for (const filePath of listExistingDbFilePaths()) {
+    const result = readDbFile(filePath);
+    if (result === 'unreadable') {
+      isUnreadableFallbackStore = true;
+      return { users: [DEFAULT_USER], folders: [], links: [] };
+    }
+    // A corrupt file is quarantined/protected: fall back to the next candidate.
+    if (result !== 'corrupt') {
+      if (filePath === TMP_DB_FILE_PATH) activeDbFilePath = TMP_DB_FILE_PATH;
+      parsed = result;
+      break;
+    }
+  }
   if (parsed) {
     const realLinks = parsed.links.filter((l) => !isLegacyMockLink(l));
     const usedFolderIds = new Set(
@@ -138,9 +150,9 @@ function loadStore(): DatabaseState {
     return memoryStore;
   }
 
-  // Fallback to an in-memory empty store on a missing/corrupt/unreadable file. It
-  // is NOT persisted here: the next real mutation writes a fresh file, and a
-  // corrupt original stays preserved under `<file>.corrupt-<ts>`.
+  // Fallback to an in-memory empty store on a missing/corrupt file. It is NOT
+  // persisted here: the next real mutation writes a fresh file, and a corrupt
+  // original stays preserved under `<file>.corrupt-<ts>`.
   memoryStore = {
     users: [DEFAULT_USER],
     folders: [],
@@ -150,7 +162,12 @@ function loadStore(): DatabaseState {
 }
 
 function quarantineCorruptDbFile(filePath: string, reason: string): void {
-  const quarantinePath = `${filePath}.corrupt-${Date.now()}`;
+  // pid + existence check: never overwrite an earlier quarantine file.
+  const basePath = `${filePath}.corrupt-${Date.now()}-${process.pid}`;
+  let quarantinePath = basePath;
+  for (let n = 1; fs.existsSync(quarantinePath); n += 1) {
+    quarantinePath = `${basePath}-${n}`;
+  }
   try {
     fs.renameSync(filePath, quarantinePath);
     console.error(
@@ -188,6 +205,11 @@ function writeFileAtomic(filePath: string, data: string): void {
 }
 
 function persistStore(state: DatabaseState): void {
+  if (isUnreadableFallbackStore) {
+    throw new Error(
+      'Database file is temporarily unreadable; refusing to write so saved tabs are not hidden.'
+    );
+  }
   memoryStore = state;
   const serialized = JSON.stringify(state, null, 2);
   try {
@@ -224,6 +246,8 @@ function ensureUserExists(store: DatabaseState, userId: string): DatabaseState {
     links: store.links,
   };
 
+  // A read-only GET must still work while the DB file is unreadable.
+  if (isUnreadableFallbackStore) return updated;
   persistStore(updated);
   return updated;
 }

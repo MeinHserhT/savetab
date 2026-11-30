@@ -430,11 +430,19 @@ const DISTINCT_URL_PAIRS: Array<[string, string, string]> = [
   ['source param kept', 'https://example.com/p?source=x', 'https://example.com/p'],
   ['query value case', 'https://example.com/p?id=AbC', 'https://example.com/p?id=abc'],
   ['path case', 'https://example.com/Docs', 'https://example.com/docs'],
+  ['non-default ports', 'http://localhost:3000/', 'http://localhost:5173/'],
+  ['port vs no port', 'https://example.com:8443/a', 'https://example.com/a'],
+  ['bare host:port', 'localhost:3000', 'localhost:5173'],
+  ['userinfo', 'https://alice@example.com/a', 'https://bob@example.com/a'],
+  ['mailto addresses', 'mailto:alice@example.com', 'mailto:bob@example.com'],
 ];
 
 const EQUIVALENT_URL_PAIRS: Array<[string, string, string]> = [
   ['host case and www', 'HTTPS://WWW.Example.com/a', 'https://example.com/a'],
   ['trailing slash', 'https://example.com/a/', 'https://example.com/a'],
+  ['default https port', 'https://example.com:443/a', 'https://example.com/a'],
+  ['default http port', 'http://example.com:80/a', 'http://example.com/a'],
+  ['mailto scheme case', 'MAILTO:alice@example.com', 'mailto:alice@example.com'],
   [
     'tracker params',
     'https://example.com/a?utm_source=x&utm_whatever=y&fbclid=1&gclid=2&msclkid=3',
