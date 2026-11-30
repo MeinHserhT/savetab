@@ -177,23 +177,33 @@ function quarantineCorruptDbFile(filePath: string, reason: string): void {
   }
 }
 
+// The directory or mount blocks tmp+rename, but the file itself may be writable
+// (single-file bind mount, writable file in a read-only dir).
+const IN_PLACE_WRITE_FALLBACK_CODES = new Set(['EBUSY', 'EXDEV', 'EACCES', 'EPERM']);
+
 function writeFileAtomic(filePath: string, data: string): void {
-  if (protectedDbFilePaths.has(filePath)) {
+  // Write through a symlinked data file so its persistent target stays updated.
+  const targetPath = fs.existsSync(filePath) ? fs.realpathSync(filePath) : filePath;
+  if (protectedDbFilePaths.has(filePath) || protectedDbFilePaths.has(targetPath)) {
     throw new Error(`Refusing to overwrite protected database file ${filePath}`);
   }
-  const dir = path.dirname(filePath);
+  const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
   try {
     fs.writeFileSync(tmpPath, data, 'utf-8');
-    fs.renameSync(tmpPath, filePath);
+    fs.renameSync(tmpPath, targetPath);
   } catch (err) {
     try {
       fs.unlinkSync(tmpPath);
     } catch {
       // tmp file may not exist
+    }
+    if (IN_PLACE_WRITE_FALLBACK_CODES.has((err as NodeJS.ErrnoException).code ?? '')) {
+      fs.writeFileSync(targetPath, data, 'utf-8');
+      return;
     }
     throw err;
   }

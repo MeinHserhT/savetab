@@ -410,3 +410,97 @@ test('corrupt files that cannot be quarantined are all protected, TMP included',
   assert.equal(fs.readFileSync(dbFile, 'utf-8'), '{data-corrupt');
   assert.equal(fs.readFileSync(tmpDbFile, 'utf-8'), '{tmp-corrupt-with-links');
 });
+
+test('a symlinked DB file keeps its link and the persistent target is updated', () => {
+  const dataDir = makeDataDir();
+  const dbFile = path.join(dataDir, 'tabflow-db.json');
+  const diskDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tabflow-db-disk-'));
+  const diskFile = path.join(diskDir, 'db.json');
+  fs.writeFileSync(diskFile, JSON.stringify(SEEDED_TWO_LINKS), 'utf-8');
+  fs.symlinkSync(diskFile, dbFile);
+  const { tmpDir, tmpDbFile } = makeSeparateTmpDir();
+
+  runDbScenario(dataDir, `db.insertFolder('Reading', null, undefined, 'u1');`, tmpDir);
+
+  assert.ok(fs.lstatSync(dbFile).isSymbolicLink());
+  assert.equal(JSON.parse(fs.readFileSync(diskFile, 'utf-8')).folders.length, 2);
+  assert.deepEqual(fs.readdirSync(diskDir), ['db.json']);
+  assert.equal(fs.existsSync(tmpDbFile), false);
+});
+
+test('a rename blocked with EBUSY (single-file bind mount) writes the primary in place, not TMP', () => {
+  const dataDir = makeDataDir();
+  const dbFile = path.join(dataDir, 'tabflow-db.json');
+  fs.writeFileSync(dbFile, JSON.stringify(SEEDED_TWO_LINKS), 'utf-8');
+  const { tmpDir, tmpDbFile } = makeSeparateTmpDir();
+
+  runDbScenario(
+    dataDir,
+    `
+    const fs = (await import('fs')).default;
+    const realRename = fs.renameSync;
+    fs.renameSync = function (from, to) {
+      if (to === ${JSON.stringify(dbFile)}) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      return realRename.call(this, from, to);
+    };
+    db.insertFolder('Reading', null, undefined, 'u1');
+  `,
+    tmpDir
+  );
+
+  assert.equal(JSON.parse(fs.readFileSync(dbFile, 'utf-8')).folders.length, 2);
+  assert.deepEqual(fs.readdirSync(dataDir), ['tabflow-db.json']);
+  assert.equal(fs.existsSync(tmpDbFile), false);
+});
+
+test(
+  'a writable DB file in a read-only dir (EACCES on tmp create) is written in place, not TMP',
+  { skip: process.getuid?.() === 0 ? 'root ignores directory permissions' : false },
+  () => {
+    const dataDir = makeDataDir();
+    const dbFile = path.join(dataDir, 'tabflow-db.json');
+    fs.writeFileSync(dbFile, JSON.stringify(SEEDED_TWO_LINKS), 'utf-8');
+    fs.chmodSync(dbFile, 0o666);
+    fs.chmodSync(dataDir, 0o555);
+    const { tmpDir, tmpDbFile } = makeSeparateTmpDir();
+
+    try {
+      runDbScenario(dataDir, `db.insertFolder('Reading', null, undefined, 'u1');`, tmpDir);
+    } finally {
+      fs.chmodSync(dataDir, 0o755);
+    }
+
+    assert.equal(JSON.parse(fs.readFileSync(dbFile, 'utf-8')).folders.length, 2);
+    assert.deepEqual(fs.readdirSync(dataDir), ['tabflow-db.json']);
+    assert.equal(fs.existsSync(tmpDbFile), false);
+  }
+);
+
+test('the in-place write fallback never overwrites a protected corrupt file', () => {
+  const dataDir = makeDataDir();
+  const dbFile = path.join(dataDir, 'tabflow-db.json');
+  fs.writeFileSync(dbFile, '{data-corrupt', 'utf-8');
+  const { tmpDir } = makeSeparateTmpDir();
+
+  runDbScenario(
+    dataDir,
+    `
+    const fs = (await import('fs')).default;
+    // Every rename is blocked: quarantine fails AND the atomic write would fall back in place.
+    fs.renameSync = function () {
+      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    };
+    db.getDatabaseSnapshot('u1');
+    try {
+      db.insertFolder('Reading', null, undefined, 'u1');
+    } catch {
+      // refusing to write is fine; overwriting a protected file is not
+    }
+  `,
+    tmpDir
+  );
+
+  assert.equal(fs.readFileSync(dbFile, 'utf-8'), '{data-corrupt');
+});
