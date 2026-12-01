@@ -9,6 +9,7 @@ export const MAX_CHANNEL_NAME_LENGTH = 200;
 export const MAX_VIDEO_DURATION_LENGTH = 32;
 export const MAX_LINK_TAGS = 20;
 export const MAX_TAG_LENGTH = 40;
+export const MAX_DISPLAY_NAME_LENGTH = 80;
 
 export enum LinkStatus {
   UNREAD = 'UNREAD',

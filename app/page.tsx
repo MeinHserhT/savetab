@@ -117,6 +117,10 @@ export default function HomePage() {
     []
   );
 
+  const handleOpenImportModal = useCallback(() => {
+    setIsImportGroupModalOpen(true);
+  }, []);
+
   const isPageModalOpen =
     isAddModalOpen || isImportGroupModalOpen || isCommandPaletteOpen;
   const isCompact = cardDensity === 'compact';
@@ -238,7 +242,7 @@ export default function HomePage() {
           <Sidebar />
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
-            onOpenImportModal={() => setIsImportGroupModalOpen(true)}
+            onOpenImportModal={handleOpenImportModal}
           />
         </main>
       </WorkspaceDndProvider>

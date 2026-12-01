@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { Folder, TabGroupColor } from '@/lib/types';
-import { getTabGroupStyles } from '@/components/KanbanBoard';
+import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { parseTabGroupFromTextOrHtml } from '@/lib/tab-group-drop';

@@ -8,6 +8,18 @@ import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
   GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+  updatePassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signOut,
+  linkWithPopup,
+  signInWithCredential,
   type Auth,
 } from 'firebase/auth';
 import {
@@ -33,6 +45,7 @@ import {
   LinkItem,
   LinkStatus,
   MAX_CHANNEL_NAME_LENGTH,
+  MAX_DISPLAY_NAME_LENGTH,
   MAX_LINK_DESCRIPTION_LENGTH,
   MAX_LINK_TITLE_LENGTH,
   MAX_VIDEO_DURATION_LENGTH,
@@ -66,16 +79,31 @@ function initClientAuth(): Auth {
 }
 
 export const auth = initClientAuth();
-export { browserPopupRedirectResolver };
+export {
+  browserPopupRedirectResolver,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+  updatePassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signOut,
+  linkWithPopup,
+  signInWithCredential,
+};
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Validation Constants synchronized with firebase-blueprint.json & firestore.rules
-// (link field caps live in ./types).
+// (link/profile field caps live in ./types).
 export const BLUEPRINT_ID_PATTERN = '^[a-zA-Z0-9_\\-]+$';
 export const BLUEPRINT_ID_REGEX = new RegExp(BLUEPRINT_ID_PATTERN);
 export const MAX_ID_LENGTH = 128;
-export const MAX_DISPLAY_NAME_LENGTH = 80;
+export { MAX_DISPLAY_NAME_LENGTH };
 export const MAX_FOLDER_NAME_LENGTH = 120;
 
 const ALLOWED_COLORS: readonly TabGroupColor[] = TAB_GROUP_COLORS;

@@ -10,7 +10,7 @@ export const GUEST_WORKSPACE_KEY = 'tabflow_guest_workspace_v1';
 export const WORKSPACE_CACHE_KEY_PREFIX = 'tabflow_workspace_snapshot_v1:';
 const LEGACY_UID_KEY = 'tabflow_uid';
 // Legacy guest ids were `usr-` + 12 hex (or ≤14 base36) chars; mapped Firebase uids are longer/mixed case.
-const LEGACY_GUEST_UID_PATTERN = /^usr-[a-z0-9]{6,16}$/;
+export const LEGACY_GUEST_UID_PATTERN = /^usr-[a-z0-9]{6,16}$/;
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'key' | 'length'>;
 
