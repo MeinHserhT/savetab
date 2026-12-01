@@ -149,59 +149,75 @@ body {
   height: 100%;
   display: grid;
   place-items: center;
-  z-index: 2;
-  transform-origin: center center;
-  transition:
-    transform 500ms ease,
-    opacity 300ms ease;
-  opacity: 0;
+  border-radius: 50%;
+  z-index: 1;
   pointer-events: none;
+  /* Outgoing disc stays visible underneath until the incoming one covers it. */
+  clip-path: circle(0% at 50% 50%);
+  transition: clip-path 0s linear 480ms;
 }
 
 .icon--moon {
   color: #212121;
   background-color: #e8e8e8;
-  border-radius: 50%;
 }
 
 .icon--sun {
   color: #e8e8e8;
   background-color: #212121;
-  border-radius: 50%;
-}
-
-.icon--moon,
-.icon--sun {
-  transform: rotate(0deg) scale(0);
-  opacity: 0;
-}
-
-#checkboxInput:not(:checked) + .toggleSwitch .icon--sun {
-  transform: rotate(360deg) scale(1);
-  opacity: 1;
-}
-
-#checkboxInput:not(:checked) + .toggleSwitch .icon--moon {
-  transform: rotate(0deg) scale(0);
-  opacity: 0;
-}
-
-#checkboxInput:checked + .toggleSwitch .icon--moon {
-  transform: rotate(360deg) scale(1);
-  opacity: 1;
-}
-
-#checkboxInput:checked + .toggleSwitch .icon--sun {
-  transform: rotate(0deg) scale(0);
-  opacity: 0;
-}
-
-#checkboxInput:active + .toggleSwitch {
-  transform: scale(0.94);
 }
 
 .icon svg {
   fill: currentColor !important;
+  transition: transform 480ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.icon--sun svg {
+  transform: rotate(-120deg) scale(0.5);
+}
+
+.icon--moon svg {
+  transform: rotate(50deg) scale(0.5);
+}
+
+#checkboxInput:not(:checked) + .toggleSwitch .icon--sun,
+#checkboxInput:checked + .toggleSwitch .icon--moon {
+  z-index: 2;
+  clip-path: circle(50% at 50% 50%);
+  transition: clip-path 480ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#checkboxInput:not(:checked) + .toggleSwitch .icon--sun svg,
+#checkboxInput:checked + .toggleSwitch .icon--moon svg {
+  transform: rotate(0deg) scale(1);
+}
+
+@media (hover: hover) {
+  #checkboxInput:not(:checked) + .toggleSwitch:hover .icon--sun svg {
+    transform: rotate(22.5deg) scale(1.06);
+  }
+
+  #checkboxInput:checked + .toggleSwitch:hover .icon--moon svg {
+    transform: rotate(-16deg) scale(1.06);
+  }
+}
+
+.toggleSwitch:active,
+#checkboxInput:active + .toggleSwitch {
+  transform: scale(0.92);
+}
+
+/* Theme switch: ThemeSwitcher grows ::view-transition-new(root) as a circle from the toggle. */
+html[data-theme-switching] :not(.icon, .icon > svg),
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+html[data-theme-switching='reveal']::view-transition-old(root),
+html[data-theme-switching='reveal']::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {
