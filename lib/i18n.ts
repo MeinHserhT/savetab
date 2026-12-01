@@ -223,6 +223,47 @@ export interface Translations {
     cloudSeedFailed: string;
     cloudSaveFailed: string;
   };
+  commandPalette: {
+    triggerLabel: string;
+    triggerAria: string;
+    triggerTitle: string;
+    dialogTitle: string;
+    inputLabel: string;
+    inputPlaceholder: string;
+    clearSearchAria: string;
+    closeAria: string;
+    resultsAria: string;
+    sectionGroups: string;
+    sectionTabs: string;
+    sectionRecentTabs: string;
+    sectionActions: string;
+    ungroupedLabel: string;
+    openExternalAria: (title: string) => string;
+    openExternalTitle: string;
+    emptyWorkspaceTitle: string;
+    emptyWorkspaceDesc: string;
+    noResultsTitle: (query: string) => string;
+    noResultsDesc: string;
+    resetSearchBtn: string;
+    resultsSummary: (shown: number, total: number) => string;
+    hintNavigate: string;
+    hintJump: string;
+    hintOpen: string;
+    hintClose: string;
+  };
+  exportWorkspace: {
+    triggerBtn: string;
+    triggerAria: string;
+    triggerTitle: string;
+    menuAria: string;
+    bookmarksHtmlLabel: string;
+    bookmarksHtmlDesc: string;
+    jsonBackupLabel: string;
+    jsonBackupDesc: string;
+    emptyHint: string;
+    exportedSuccess: string;
+    exportFailed: string;
+  };
 }
 
 export const TRANSLATIONS: Record<LanguageCode, Translations> = {
@@ -503,6 +544,48 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       cloudSeedFailed: 'Không thể tải các tab khách lên đám mây. Chúng vẫn được giữ trong trình duyệt này.',
       cloudSaveFailed: 'Không thể lưu tab mới lên đám mây. Kiểm tra kết nối và thử lại.',
     },
+    commandPalette: {
+      triggerLabel: 'Tìm nhanh tab...',
+      triggerAria: 'Tìm nhanh tab',
+      triggerTitle: 'Tìm kiếm nhanh (Ctrl/⌘+K)',
+      dialogTitle: 'Tìm kiếm nhanh TabFlow',
+      inputLabel: 'Tìm tab hoặc nhóm tab',
+      inputPlaceholder: 'Tìm theo tiêu đề, tên miền, kênh YouTube, thẻ, nhóm...',
+      clearSearchAria: 'Xoá từ khoá tìm kiếm',
+      closeAria: 'Đóng tìm kiếm nhanh',
+      resultsAria: 'Kết quả tìm kiếm',
+      sectionGroups: 'Nhóm tab',
+      sectionTabs: 'Tab đã lưu',
+      sectionRecentTabs: 'Tab gần đây',
+      sectionActions: 'Thao tác nhanh',
+      ungroupedLabel: 'Chưa phân nhóm',
+      openExternalAria: (title) => `Mở "${title}" trong tab mới`,
+      openExternalTitle: 'Mở trong tab mới',
+      emptyWorkspaceTitle: 'Chưa có tab nào được lưu',
+      emptyWorkspaceDesc: 'Thêm liên kết hoặc nhập Tab Group để tìm kiếm nhanh tại đây.',
+      noResultsTitle: (query) => `Không tìm thấy kết quả cho "${query}"`,
+      noResultsDesc: 'Thử từ khoá khác theo tiêu đề, tên miền, kênh hoặc tên nhóm.',
+      resetSearchBtn: 'Xoá bộ lọc',
+      resultsSummary: (shown, total) =>
+        shown < total ? `Hiển thị ${shown}/${total} tab` : `${total} kết quả`,
+      hintNavigate: 'di chuyển',
+      hintJump: 'tới thẻ trên bảng',
+      hintOpen: 'mở tab mới',
+      hintClose: 'đóng',
+    },
+    exportWorkspace: {
+      triggerBtn: 'Xuất dữ liệu',
+      triggerAria: 'Xuất dữ liệu không gian làm việc',
+      triggerTitle: 'Xuất bookmarks.html hoặc sao lưu JSON',
+      menuAria: 'Tuỳ chọn xuất dữ liệu',
+      bookmarksHtmlLabel: 'Xuất Chrome Bookmarks (.html)',
+      bookmarksHtmlDesc: 'Định dạng Netscape HTML, nhập trực tiếp vào Chrome, Edge, Firefox',
+      jsonBackupLabel: 'Sao lưu JSON (.json)',
+      jsonBackupDesc: 'Bản sao lưu đầy đủ nhóm tab và siêu dữ liệu TabFlow',
+      emptyHint: 'Chưa có tab hoặc nhóm nào để xuất.',
+      exportedSuccess: 'Đã tải xuống!',
+      exportFailed: 'Không thể tạo tệp xuất dữ liệu. Vui lòng thử lại.',
+    },
   },
   en: {
     header: {
@@ -780,6 +863,50 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       cloudSyncFailed: 'Cloud sync paused. Changes may not sync until reconnected.',
       cloudSeedFailed: 'Could not upload guest tabs to cloud. They are still kept in this browser.',
       cloudSaveFailed: 'Could not save the new tab to the cloud. Check your connection and try again.',
+    },
+    commandPalette: {
+      triggerLabel: 'Search tabs...',
+      triggerAria: 'Search tabs',
+      triggerTitle: 'Quick search (Ctrl/⌘+K)',
+      dialogTitle: 'TabFlow Quick Search',
+      inputLabel: 'Search tabs or groups',
+      inputPlaceholder: 'Search by title, domain, YouTube channel, tags, or group...',
+      clearSearchAria: 'Clear search query',
+      closeAria: 'Close quick search',
+      resultsAria: 'Search results',
+      sectionGroups: 'Tab Groups',
+      sectionTabs: 'Saved Tabs',
+      sectionRecentTabs: 'Recent Tabs',
+      sectionActions: 'Quick Actions',
+      ungroupedLabel: 'Ungrouped',
+      openExternalAria: (title) => `Open "${title}" in new tab`,
+      openExternalTitle: 'Open in new tab',
+      emptyWorkspaceTitle: 'No saved tabs yet',
+      emptyWorkspaceDesc: 'Add a link or import a Tab Group to search them here.',
+      noResultsTitle: (query) => `No results for "${query}"`,
+      noResultsDesc: 'Try another keyword matching a title, domain, channel, or group name.',
+      resetSearchBtn: 'Clear search',
+      resultsSummary: (shown, total) =>
+        shown < total
+          ? `Showing ${shown} of ${total} tabs`
+          : `${total} result${total === 1 ? '' : 's'}`,
+      hintNavigate: 'navigate',
+      hintJump: 'jump to card',
+      hintOpen: 'open tab',
+      hintClose: 'close',
+    },
+    exportWorkspace: {
+      triggerBtn: 'Export',
+      triggerAria: 'Export workspace',
+      triggerTitle: 'Export bookmarks.html or JSON backup',
+      menuAria: 'Export options',
+      bookmarksHtmlLabel: 'Export Chrome Bookmarks (.html)',
+      bookmarksHtmlDesc: 'Netscape HTML format, importable into Chrome, Edge, and Firefox',
+      jsonBackupLabel: 'Export JSON Backup (.json)',
+      jsonBackupDesc: 'Full TabFlow backup of folders, links, and metadata',
+      emptyHint: 'No tabs or groups to export yet.',
+      exportedSuccess: 'Exported!',
+      exportFailed: 'Could not generate export file. Please try again.',
     },
   },
 };

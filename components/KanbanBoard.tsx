@@ -1387,6 +1387,7 @@ export function KanbanBoard({
   const errorMessage = useLinkStore((s) => s.errorMessage);
   const workspaceNotice = useLinkStore((s) => s.workspaceNotice);
   const highlightedLinkId = useLinkStore((s) => s.highlightedLinkId);
+  const highlightNonce = useLinkStore((s) => s.highlightNonce);
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
   const clearNewlyCreatedGroupId = useLinkStore(
     (s) => s.clearNewlyCreatedGroupId
@@ -1498,16 +1499,21 @@ export function KanbanBoard({
     return () => window.clearTimeout(timer);
   }, [workspaceNotice, clearNotice, setActiveFolderId]);
 
-  // Automatically scroll to, focus, and highlight newly added tabs at their exact board position
+  // Automatically scroll to, focus, and highlight newly added or jumped-to tabs at their exact board position
   useEffect(() => {
     if (!highlightedLinkId) return;
-    const targetLink = useLinkStore
-      .getState()
-      .links.find((l) => l.id === highlightedLinkId);
-    const targetFolderId = targetLink?.folder_id ?? '__ungrouped__';
+    const state = useLinkStore.getState();
+    const targetLink = state.links.find((l) => l.id === highlightedLinkId);
+    const hasFolder = Boolean(
+      targetLink?.folder_id &&
+        state.folders.some((f) => f.id === targetLink.folder_id)
+    );
+    const targetFolderId = hasFolder ? targetLink!.folder_id! : '__ungrouped__';
 
-    if (targetFolderId !== '__ungrouped__') {
+    if (hasFolder) {
       setActiveFolderId(targetFolderId);
+    } else {
+      setActiveFolderId(null);
     }
 
     const focusAndScrollTimer = window.setTimeout(() => {
@@ -1522,7 +1528,7 @@ export function KanbanBoard({
       window.clearTimeout(focusAndScrollTimer);
       window.clearTimeout(clearTimer);
     };
-  }, [highlightedLinkId, clearHighlightedLinkId, setActiveFolderId]);
+  }, [highlightedLinkId, highlightNonce, clearHighlightedLinkId, setActiveFolderId]);
 
   // Auto-scroll and focus + select the inline rename input whenever a new Tab Group is created via drop/import
   useEffect(() => {

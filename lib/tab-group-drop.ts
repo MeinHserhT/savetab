@@ -345,6 +345,93 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
         }
       }
 
+      if (Array.isArray(obj.folders) && Array.isArray(obj.links)) {
+        const folderMetaById = new Map<
+          string,
+          { name?: string; color?: TabGroupColor; order: number }
+        >();
+        obj.folders.forEach((rawFolder, index) => {
+          if (!rawFolder || typeof rawFolder !== 'object') return;
+          const rec = rawFolder as Record<string, unknown>;
+          if (typeof rec.id !== 'string' || !rec.id.trim()) return;
+          const name =
+            typeof rec.name === 'string' && rec.name.trim()
+              ? rec.name.trim()
+              : undefined;
+          const color =
+            typeof rec.color === 'string'
+              ? mapChromeColorToTabGroupColor(rec.color)
+              : undefined;
+          const order =
+            typeof rec.order_index === 'number' && Number.isFinite(rec.order_index)
+              ? rec.order_index
+              : index;
+          folderMetaById.set(rec.id, { name, color, order });
+        });
+
+        const tabsByFolderId = new Map<string, ParsedTabItem[]>();
+        const ungroupedTabs: ParsedTabItem[] = [];
+        for (const rawLink of obj.links) {
+          if (!rawLink || typeof rawLink !== 'object') continue;
+          const rec = rawLink as Record<string, unknown>;
+          const candidateUrl =
+            typeof rec.url === 'string' ? normalizeCandidateUrl(rec.url) : null;
+          if (!candidateUrl) continue;
+          const tab: ParsedTabItem = {
+            url: candidateUrl,
+            title:
+              typeof rec.title === 'string' && rec.title.trim()
+                ? rec.title.trim()
+                : undefined,
+          };
+          const fid =
+            typeof rec.folder_id === 'string' && folderMetaById.has(rec.folder_id)
+              ? rec.folder_id
+              : null;
+          if (fid) {
+            const list = tabsByFolderId.get(fid) ?? [];
+            list.push(tab);
+            tabsByFolderId.set(fid, list);
+          } else {
+            ungroupedTabs.push(tab);
+          }
+        }
+
+        const orderedFolderIds = Array.from(folderMetaById.entries())
+          .sort((a, b) => a[1].order - b[1].order)
+          .map(([id]) => id);
+
+        const backupSections: ParsedTabGroupSection[] = [];
+        for (const fid of orderedFolderIds) {
+          const sectionTabs = deduplicateParsedTabs(tabsByFolderId.get(fid) ?? []);
+          if (sectionTabs.length === 0) continue;
+          const meta = folderMetaById.get(fid)!;
+          backupSections.push({
+            groupName: meta.name,
+            color: meta.color,
+            tabs: sectionTabs,
+          });
+        }
+        const uniqueUngrouped = deduplicateParsedTabs(ungroupedTabs);
+        if (uniqueUngrouped.length > 0) {
+          backupSections.push({ tabs: uniqueUngrouped });
+        }
+
+        if (backupSections.length > 0) {
+          const allTabs = deduplicateParsedTabs(
+            backupSections.flatMap((g) => g.tabs)
+          );
+          return {
+            groupName: backupSections[0].groupName,
+            color: backupSections[0].color,
+            tabs: allTabs,
+            isGroupPayload: true,
+            isFolderPayload: true,
+            groups: backupSections,
+          };
+        }
+      }
+
       if (obj.roots && typeof obj.roots === 'object') {
         const treeSections: ParsedTabGroupSection[] = [];
         for (const rootVal of Object.values(
@@ -1316,25 +1403,33 @@ export function scrollToBoardColumn(
   cardId?: string | null
 ): void {
   if (typeof document === 'undefined' || !folderId) return;
-  const colEl = document.getElementById(`tab-group-col-${folderId}`);
-  colEl?.scrollIntoView({
-    behavior: 'smooth',
-    inline: 'center',
-    block: 'nearest',
-  });
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const behavior: ScrollBehavior = prefersReducedMotion ? 'auto' : 'smooth';
+
   if (cardId) {
     const cardEl = document.getElementById(
       `tab-link-card-${cardId}`
     ) as HTMLElement | null;
     if (cardEl) {
       cardEl.scrollIntoView({
-        behavior: 'smooth',
+        behavior,
         block: 'center',
-        inline: 'nearest',
+        inline: 'center',
       });
       cardEl.focus({ preventScroll: true });
+      return;
     }
   }
+
+  const colEl = document.getElementById(`tab-group-col-${folderId}`);
+  colEl?.scrollIntoView({
+    behavior,
+    inline: 'center',
+    block: 'nearest',
+  });
 }
 
 export function formatFaviconUrl(
