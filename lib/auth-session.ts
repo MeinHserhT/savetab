@@ -45,6 +45,12 @@ export function planAuthTransition(
   };
 }
 
+function isSignedInWorkspaceCacheKey(key: string): boolean {
+  if (!key.startsWith(WORKSPACE_CACHE_KEY_PREFIX)) return false;
+  const suffix = key.slice(WORKSPACE_CACHE_KEY_PREFIX.length);
+  return suffix.length > 0 && !LEGACY_GUEST_UID_PATTERN.test(suffix);
+}
+
 /**
  * Synchronous localStorage check for an active/returning Firebase Auth session.
  * Intentionally ignores `SEEDED_GUEST_IDS_KEY_PREFIX` (which persists after sign-out)
@@ -65,11 +71,8 @@ export function hasSyncAuthSessionHint(
       if (key.startsWith(FIREBASE_AUTH_USER_PREFIX)) {
         return true;
       }
-      if (key.startsWith(WORKSPACE_CACHE_KEY_PREFIX)) {
-        const suffix = key.slice(WORKSPACE_CACHE_KEY_PREFIX.length);
-        if (suffix.length > 0 && !LEGACY_GUEST_UID_PATTERN.test(suffix)) {
-          return true;
-        }
+      if (isSignedInWorkspaceCacheKey(key)) {
+        return true;
       }
     }
     return false;
@@ -91,6 +94,32 @@ export function setAuthSessionHint(
     }
   } catch {
     // Ignore storage write failures (privacy mode / quota)
+  }
+}
+
+/**
+ * Removes orphaned signed-in snapshot cache entries (`tabflow_workspace_snapshot_v1:<firebaseUid>`)
+ * once Firebase confirms the browser is signed out, while preserving guest data and legacy
+ * `usr-*` guest snapshots (AGENTS.md §2.6).
+ */
+export function clearStaleSignedInSnapshotCaches(
+  storage: Pick<Storage, 'key' | 'length' | 'removeItem'> | null | undefined
+): void {
+  if (!storage) return;
+  try {
+    const keysToRemove: string[] = [];
+    const len = storage.length;
+    for (let i = 0; i < len; i++) {
+      const key = storage.key(i);
+      if (key && isSignedInWorkspaceCacheKey(key)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      storage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage read/write failures (privacy mode / blocked storage)
   }
 }
 

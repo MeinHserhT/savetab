@@ -354,6 +354,7 @@
         "AUTH_SESSION_HINT_KEY",
         "hasSyncAuthSessionHint",
         "setAuthSessionHint",
+        "clearStaleSignedInSnapshotCaches",
         "hasIndexedDbAuthSession",
         "detectSavedAuthSession"
       ],

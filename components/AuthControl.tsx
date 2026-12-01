@@ -24,6 +24,7 @@ import {
 import { MAX_DISPLAY_NAME_LENGTH } from '@/lib/types';
 import {
   AUTH_SESSION_HINT_KEY,
+  clearStaleSignedInSnapshotCaches,
   detectSavedAuthSession,
   setAuthSessionHint,
 } from '@/lib/auth-session';
@@ -67,6 +68,15 @@ function authErrorCode(err: unknown): string {
   return typeof err === 'object' && err !== null && 'code' in err
     ? String((err as { code?: string }).code)
     : '';
+}
+
+function getSafeLocalStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
 }
 
 export function AuthControl() {
@@ -115,8 +125,12 @@ export function AuthControl() {
             authUnsubRef.current = fb.onAuthStateChanged(
               fb.auth,
               (firebaseUser) => {
-                if (typeof window !== 'undefined') {
-                  setAuthSessionHint(window.localStorage, Boolean(firebaseUser));
+                const storage = getSafeLocalStorage();
+                if (storage) {
+                  setAuthSessionHint(storage, Boolean(firebaseUser));
+                  if (!firebaseUser) {
+                    clearStaleSignedInSnapshotCaches(storage);
+                  }
                 }
                 void syncAuthUser(
                   firebaseUser ? toAuthUserSummary(firebaseUser) : null
@@ -145,11 +159,17 @@ export function AuthControl() {
     mountedRef.current = true;
 
     void detectSavedAuthSession().then((hasSession) => {
-      if (cancelled) return;
+      if (cancelled || authUnsubRef.current || subscribePromiseRef.current) {
+        return;
+      }
       if (hasSession) {
         void ensureAuthSubscribed().catch((err) => {
           console.error('Firebase auth resume error:', err);
-          if (!cancelled) {
+          if (
+            !cancelled &&
+            !authUnsubRef.current &&
+            !subscribePromiseRef.current
+          ) {
             void syncAuthUser(null);
           }
         });
@@ -550,9 +570,7 @@ export function AuthControl() {
     try {
       const fb = await ensureAuthSubscribed();
       await fb.signOut(fb.auth);
-      if (typeof window !== 'undefined') {
-        setAuthSessionHint(window.localStorage, false);
-      }
+      setAuthSessionHint(getSafeLocalStorage(), false);
     } catch (err) {
       console.error('Sign out error:', err);
     }

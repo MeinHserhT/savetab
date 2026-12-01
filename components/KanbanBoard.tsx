@@ -1233,7 +1233,9 @@ export function KanbanBoard({
       const current = useLinkStore
         .getState()
         .folders.find((f) => f.id === groupId);
-      editingGroupIdRef.current = null;
+      if (editingGroupIdRef.current === groupId) {
+        editingGroupIdRef.current = null;
+      }
       setEditingGroupId((prev) => (prev === groupId ? null : prev));
       if (!trimmed || !current || trimmed === current.name) return;
       void updateFolder(groupId, { name: trimmed });

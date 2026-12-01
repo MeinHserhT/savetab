@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AUTH_SESSION_HINT_KEY,
+  clearStaleSignedInSnapshotCaches,
   hasIndexedDbAuthSession,
   hasSyncAuthSessionHint,
   planAuthTransition,
@@ -147,6 +148,65 @@ test('hasSyncAuthSessionHint and setAuthSessionHint safely handle throwing stora
   setAuthSessionHint(storage, false);
   assert.equal(map.has(AUTH_SESSION_HINT_KEY), false);
   assert.equal(hasSyncAuthSessionHint(storage), false);
+});
+
+test('clearStaleSignedInSnapshotCaches removes signed-in caches and preserves guest, legacy, ledger, empty-suffix, and unrelated keys', () => {
+  const { storage, map } = createMemoryStorage({
+    [`${WORKSPACE_CACHE_KEY_PREFIX}FirebaseUidOne111`]: '{"folders":[],"links":[]}',
+    [`${WORKSPACE_CACHE_KEY_PREFIX}FirebaseUidTwo222`]: '{"folders":[],"links":[]}',
+    [GUEST_WORKSPACE_KEY]: '{"folders":[],"links":[{"id":"g1"}]}',
+    [`${WORKSPACE_CACHE_KEY_PREFIX}usr-abc123def456`]: '{"folders":[],"links":[{"id":"l1"}]}',
+    [`${SEEDED_GUEST_IDS_KEY_PREFIX}FirebaseUidOne111`]: '["g1"]',
+    [WORKSPACE_CACHE_KEY_PREFIX]: 'empty-suffix-value',
+    tabflow_theme: 'dark',
+    tabflow_uid: 'usr-abc123def456',
+  });
+
+  assert.equal(hasSyncAuthSessionHint(storage), true);
+
+  clearStaleSignedInSnapshotCaches(storage);
+
+  assert.equal(map.has(`${WORKSPACE_CACHE_KEY_PREFIX}FirebaseUidOne111`), false);
+  assert.equal(map.has(`${WORKSPACE_CACHE_KEY_PREFIX}FirebaseUidTwo222`), false);
+  assert.equal(map.get(GUEST_WORKSPACE_KEY), '{"folders":[],"links":[{"id":"g1"}]}');
+  assert.equal(
+    map.get(`${WORKSPACE_CACHE_KEY_PREFIX}usr-abc123def456`),
+    '{"folders":[],"links":[{"id":"l1"}]}'
+  );
+  assert.equal(map.get(`${SEEDED_GUEST_IDS_KEY_PREFIX}FirebaseUidOne111`), '["g1"]');
+  assert.equal(map.get(WORKSPACE_CACHE_KEY_PREFIX), 'empty-suffix-value');
+  assert.equal(map.get('tabflow_theme'), 'dark');
+  assert.equal(map.get('tabflow_uid'), 'usr-abc123def456');
+  assert.equal(hasSyncAuthSessionHint(storage), false);
+});
+
+test('clearStaleSignedInSnapshotCaches handles null/undefined and throwing storage without throwing', () => {
+  assert.doesNotThrow(() => clearStaleSignedInSnapshotCaches(null));
+  assert.doesNotThrow(() => clearStaleSignedInSnapshotCaches(undefined));
+
+  const throwingOnLength = {
+    get length(): number {
+      throw new Error('blocked');
+    },
+    key(): string | null {
+      throw new Error('blocked');
+    },
+    removeItem(): void {
+      throw new Error('blocked');
+    },
+  };
+  assert.doesNotThrow(() => clearStaleSignedInSnapshotCaches(throwingOnLength));
+
+  const throwingOnRemove = {
+    length: 1,
+    key(index: number): string | null {
+      return index === 0 ? `${WORKSPACE_CACHE_KEY_PREFIX}FirebaseUidErr` : null;
+    },
+    removeItem(): void {
+      throw new Error('quota/security');
+    },
+  };
+  assert.doesNotThrow(() => clearStaleSignedInSnapshotCaches(throwingOnRemove));
 });
 
 interface FakeIdbOptions {
