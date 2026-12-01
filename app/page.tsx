@@ -166,7 +166,7 @@ export default function HomePage() {
               data-testid="quick-search-trigger"
               onClick={openCommandPalette}
               title={t.commandPalette.triggerTitle}
-              className="inline-flex items-center justify-center lg:justify-between gap-1.5 lg:gap-2 h-8 w-8 lg:w-52 xl:w-60 lg:px-2.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] lg:bg-[var(--tf-canvas)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center lg:justify-between gap-1.5 lg:gap-2 h-8 w-8 lg:w-52 xl:w-60 lg:px-2.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] lg:bg-[var(--tf-canvas)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press whitespace-nowrap shrink-0"
             >
               <span className="inline-flex items-center gap-1.5 min-w-0">
                 <Search
@@ -189,7 +189,7 @@ export default function HomePage() {
               onClick={() => setIsImportGroupModalOpen(true)}
               aria-label={t.header.importTabGroupBtn}
               title={t.header.importTabGroupTitle}
-              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press whitespace-nowrap shrink-0"
             >
               <FolderPlus className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">
@@ -206,7 +206,7 @@ export default function HomePage() {
                   : t.header.densitySwitchToCompactTitle
               }
               onClick={() => setCardDensity(isCompact ? 'rich' : 'compact')}
-              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border bg-[var(--tf-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border bg-[var(--tf-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press whitespace-nowrap shrink-0 ${
                 isCompact
                   ? 'border-[var(--tf-border-strong)] text-[var(--tf-text)]'
                   : 'border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)]'

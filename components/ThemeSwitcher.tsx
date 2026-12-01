@@ -21,15 +21,21 @@ export function ThemeSwitcher() {
   const isDark = mode === 'dark';
 
   // The new theme grows as a circle out of the toggle. Browsers without View
-  // Transitions fall back to the plain color fade on <body>.
+  // Transitions swap all colors in one frame instead of per-element fades.
   const handleToggle = () => {
     const label = labelRef.current;
+    const root = document.documentElement;
     if (!label || typeof document.startViewTransition !== 'function') {
-      toggleMode();
+      root.dataset.themeSwitching = 'instant';
+      flushSync(toggleMode);
+      // Commit the new colors while transitions are off, so unfreezing starts none.
+      void getComputedStyle(document.body).color;
+      requestAnimationFrame(() => {
+        if (!activeTransition.current) delete root.dataset.themeSwitching;
+      });
       return;
     }
 
-    const root = document.documentElement;
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const { left, top, width, height } = label.getBoundingClientRect();
     const x = left + width / 2;

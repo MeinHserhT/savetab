@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { ClientRect, Modifier } from '@dnd-kit/core';
+import { RUBBER_BAND_LIMIT, rubberBand, rubberBandToWindow } from './rubber-band';
+
+type ModifierArgs = Parameters<Modifier>[0];
+
+function assertClose(actual: number, expected: number) {
+  assert.ok(Math.abs(actual - expected) < 1e-9, `expected ${actual} to be close to ${expected}`);
+}
+
+const CARD: ClientRect = { left: 100, right: 344, top: 100, bottom: 160, width: 244, height: 60 };
+const WINDOW: ClientRect = { left: 0, right: 1000, top: 0, bottom: 800, width: 1000, height: 800 };
+
+function applyTo(
+  x: number,
+  y: number,
+  rects: { draggingNodeRect?: ClientRect | null; windowRect?: ClientRect | null } = {}
+) {
+  const args: ModifierArgs = {
+    activatorEvent: null,
+    active: null,
+    activeNodeRect: null,
+    draggingNodeRect: rects.draggingNodeRect === undefined ? CARD : rects.draggingNodeRect,
+    containerNodeRect: null,
+    over: null,
+    overlayNodeRect: null,
+    scrollableAncestors: [],
+    scrollableAncestorRects: [],
+    transform: { x, y, scaleX: 1, scaleY: 1 },
+    windowRect: rects.windowRect === undefined ? WINDOW : rects.windowRect,
+  };
+  return { input: args.transform, output: rubberBandToWindow(args) };
+}
+
+test('rubberBand returns 0 for no overflow and for a non-positive limit', () => {
+  assert.equal(rubberBand(0), 0);
+  assert.equal(rubberBand(120, 0), 0);
+  assert.equal(rubberBand(120, -5), 0);
+});
+
+test('rubberBand is odd-symmetric', () => {
+  for (const x of [1, 10, 48, 300]) {
+    assert.equal(rubberBand(-x), -rubberBand(x));
+  }
+});
+
+test('rubberBand tracks ~1:1 near the edge so crossing it does not jump', () => {
+  assert.ok(Math.abs(rubberBand(1) - 1) < 0.05);
+});
+
+test('rubberBand grows monotonically but never reaches the limit', () => {
+  let previous = 0;
+  for (const x of [1, 5, 20, 48, 100, 500, 5000]) {
+    const value = rubberBand(x);
+    assert.ok(value > previous, `rubberBand(${x}) should exceed rubberBand of a smaller overflow`);
+    assert.ok(value < x, `rubberBand(${x}) should be dampened below the raw overflow`);
+    previous = value;
+  }
+  assert.ok(rubberBand(1e6) < RUBBER_BAND_LIMIT);
+  assert.ok(rubberBand(1e6) > RUBBER_BAND_LIMIT - 0.01);
+  // Half the limit is reached when the overflow equals the limit.
+  assert.equal(rubberBand(RUBBER_BAND_LIMIT), RUBBER_BAND_LIMIT / 2);
+});
+
+test('rubberBandToWindow leaves a transform that stays inside the window unchanged', () => {
+  const { output } = applyTo(250, -50);
+  assert.deepEqual(output, { x: 250, y: -50, scaleX: 1, scaleY: 1 });
+});
+
+test('rubberBandToWindow resists, but does not clamp, overflow past the left edge', () => {
+  // Card left at 100; x = -200 would put it 100px past the left edge.
+  const { output } = applyTo(-200, 0);
+  assert.ok(output.x > -200, 'movement past the edge is dampened');
+  assert.ok(output.x < -100, 'card still moves past the edge (no hard clamp)');
+  assertClose(-100 - output.x, rubberBand(100));
+  assert.equal(output.y, 0);
+});
+
+test('rubberBandToWindow resists overflow past the right and bottom edges', () => {
+  // Card right at 344 -> 656px to the right edge; bottom 160 -> 640px to the bottom edge.
+  const { output } = applyTo(656 + 80, 640 + 30);
+  assertClose(output.x - 656, rubberBand(80));
+  assertClose(output.y - 640, rubberBand(30));
+});
+
+test('rubberBandToWindow resists overflow past the top edge', () => {
+  const { output } = applyTo(0, -160);
+  assertClose(-100 - output.y, rubberBand(60));
+});
+
+test('rubberBandToWindow returns the same transform when rects are not measured yet', () => {
+  const noCard = applyTo(-500, 0, { draggingNodeRect: null });
+  assert.equal(noCard.output, noCard.input);
+  const noWindow = applyTo(-500, 0, { windowRect: null });
+  assert.equal(noWindow.output, noWindow.input);
+});

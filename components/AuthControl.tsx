@@ -594,7 +594,7 @@ export function AuthControl() {
                 setIsMenuOpen((prev) => !prev);
                 setMenuFeedback(null);
               }}
-              className="h-8 pl-2 pr-2.5 rounded-md border border-[var(--tf-border)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] flex items-center gap-2 text-xs font-medium transition-colors"
+              className="h-8 pl-2 pr-2.5 rounded-md border border-[var(--tf-border)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] flex items-center gap-2 text-xs font-medium transition-colors tf-press"
               title={t.auth.accountSyncTitle}
             >
               {authUser.photoURL ? (
@@ -631,7 +631,7 @@ export function AuthControl() {
             </button>
 
             {isMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-72 rounded-lg border border-[var(--tf-border)] bg-[var(--tf-surface)] shadow-xl p-3 z-50 space-y-2.5">
+              <div className="absolute right-0 mt-1.5 w-72 rounded-lg border border-[var(--tf-border)] bg-[var(--tf-surface)] shadow-xl p-3 z-50 space-y-2.5 tf-pop-in origin-top-right">
                 <div className="flex items-start gap-2.5 pb-2.5 border-b border-[var(--tf-border)]">
                   {authUser.photoURL ? (
                     <img
@@ -683,7 +683,7 @@ export function AuthControl() {
                         setIsSetPasswordOpen((prev) => !prev);
                         setMenuFeedback(null);
                       }}
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border)] transition-colors"
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border)] transition-colors tf-press"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       <span>{t.auth.setPasswordMenuBtn}</span>
@@ -707,7 +707,7 @@ export function AuthControl() {
                         <button
                           type="submit"
                           disabled={isMenuBusy}
-                          className="w-full py-1.5 px-3 rounded bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] text-xs font-semibold flex items-center justify-center gap-1.5 transition-opacity disabled:opacity-50"
+                          className="w-full py-1.5 px-3 rounded bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] text-xs font-semibold flex items-center justify-center gap-1.5 transition-opacity tf-press disabled:opacity-50"
                         >
                           {isMenuBusy && (
                             <Loader2 className="w-3 h-3 animate-spin" />
@@ -727,10 +727,11 @@ export function AuthControl() {
 
                     {menuFeedback && (
                       <div
+                        key={menuFeedback.text}
                         className={`p-2 rounded-md border text-[11px] flex items-start gap-1.5 leading-relaxed ${
                           menuFeedback.type === 'success'
                             ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
-                            : 'bg-rose-500/10 border-rose-500/30 text-rose-500'
+                            : 'bg-rose-500/10 border-rose-500/30 text-rose-500 tf-shake'
                         }`}
                       >
                         {menuFeedback.type === 'success' ? (
@@ -751,7 +752,7 @@ export function AuthControl() {
                       setIsMenuOpen(false);
                       openModal('login');
                     }}
-                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border)] transition-colors"
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border)] transition-colors tf-press"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>{t.auth.switchAccountBtn}</span>
@@ -761,7 +762,7 @@ export function AuthControl() {
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-rose-500 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors"
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-rose-500 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors tf-press"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>{t.auth.signOut}</span>
@@ -778,7 +779,7 @@ export function AuthControl() {
               onClick={handleGuestSignIn}
               disabled={isSubmitting}
               data-testid="header-guest-login-btn"
-              className="h-8 px-2.5 sm:px-3 rounded-md border border-[var(--tf-border-strong)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap disabled:opacity-50"
+              className="h-8 px-2.5 sm:px-3 rounded-md border border-[var(--tf-border-strong)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] text-xs font-semibold flex items-center gap-1.5 transition-colors tf-press shrink-0 whitespace-nowrap disabled:opacity-50"
               title={t.auth.guestBtnTitle}
             >
               {isSubmitting ? (
@@ -795,7 +796,7 @@ export function AuthControl() {
               onPointerEnter={preloadAuth}
               onFocus={preloadAuth}
               onClick={() => openModal('login')}
-              className="h-8 px-2.5 sm:px-3 rounded-md bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] text-xs font-semibold flex items-center gap-1.5 transition-opacity shrink-0 whitespace-nowrap"
+              className="h-8 px-2.5 sm:px-3 rounded-md bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] text-xs font-semibold flex items-center gap-1.5 transition-opacity tf-press shrink-0 whitespace-nowrap"
               title={t.auth.signInBtnTitle}
             >
               <LogIn className="w-3.5 h-3.5 shrink-0" />
@@ -809,7 +810,7 @@ export function AuthControl() {
       {/* Login / Register Modal */}
       {isModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 tf-fade-in"
           role="dialog"
           aria-modal="true"
           aria-labelledby="auth-modal-title"
@@ -819,7 +820,7 @@ export function AuthControl() {
             }
           }}
         >
-          <div className="w-full max-w-md rounded-xl border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text)] shadow-2xl overflow-hidden">
+          <div className="w-full max-w-md rounded-xl border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text)] shadow-2xl overflow-hidden tf-pop-in">
             {/* Modal Header */}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-card)]">
               <div className="flex items-center gap-2">
@@ -841,7 +842,7 @@ export function AuthControl() {
                 type="button"
                 onClick={() => setIsModalOpen(false)}
                 aria-label={t.auth.closeModalAria}
-                className="p-1 rounded-md text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors"
+                className="p-1 rounded-md text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors tf-press"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -852,7 +853,7 @@ export function AuthControl() {
               <button
                 type="button"
                 onClick={() => resetForm('login')}
-                className={`py-2 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
+                className={`py-2 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors tf-press ${
                   authMode === 'login'
                     ? 'bg-[var(--tf-text)] text-[var(--tf-canvas)] shadow-xs'
                     : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -864,7 +865,7 @@ export function AuthControl() {
               <button
                 type="button"
                 onClick={() => resetForm('register')}
-                className={`py-2 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
+                className={`py-2 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors tf-press ${
                   authMode === 'register'
                     ? 'bg-[var(--tf-text)] text-[var(--tf-canvas)] shadow-xs'
                     : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -881,7 +882,7 @@ export function AuthControl() {
                 type="button"
                 onClick={handleGoogleSignIn}
                 disabled={isSubmitting}
-                className="w-full py-2.5 px-4 rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                className="w-full py-2.5 px-4 rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors tf-press disabled:opacity-50"
               >
                 <GlobeBadge />
                 <span>
@@ -897,7 +898,7 @@ export function AuthControl() {
                 onClick={handleGuestSignIn}
                 disabled={isSubmitting}
                 data-testid="modal-guest-login-btn"
-                className="w-full py-2.5 px-4 rounded-lg border border-[var(--tf-border)] bg-[var(--tf-canvas)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                className="w-full py-2.5 px-4 rounded-lg border border-[var(--tf-border)] bg-[var(--tf-canvas)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors tf-press disabled:opacity-50"
               >
                 <UserIcon className="w-3.5 h-3.5 shrink-0" />
                 <span>{t.auth.guestModalBtn}</span>
@@ -1018,8 +1019,9 @@ export function AuthControl() {
 
                 {authError && (
                   <div
+                    key={authError}
                     role="alert"
-                    className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[11px] space-y-2 leading-relaxed"
+                    className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[11px] space-y-2 leading-relaxed tf-shake"
                   >
                     <div className="flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -1073,7 +1075,7 @@ export function AuthControl() {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-2.5 px-4 rounded-lg bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] text-xs font-semibold flex items-center justify-center gap-2 transition-opacity disabled:opacity-50"
+                  className="w-full py-2.5 px-4 rounded-lg bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] text-xs font-semibold flex items-center justify-center gap-2 transition-opacity tf-press disabled:opacity-50"
                 >
                   {isSubmitting && (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

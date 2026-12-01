@@ -32,6 +32,7 @@ export function EmptyLaneState({
   const [inlineUrl, setInlineUrl] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [shake, setShake] = useState(false);
 
   const { mode } = useThemeStore();
   const { t } = useLanguageStore();
@@ -68,6 +69,7 @@ export function EmptyLaneState({
     const candidate = inlineUrl.trim();
     if (!candidate) {
       setFeedbackError(t.emptyLane.errEmptyUrl);
+      setShake(true);
       return;
     }
     setFeedbackError(null);
@@ -79,6 +81,7 @@ export function EmptyLaneState({
       setShowInlineInput(false);
     } else {
       setFeedbackError(t.emptyLane.errSaveFailed);
+      setShake(true);
     }
   };
 
@@ -116,7 +119,7 @@ export function EmptyLaneState({
           disabled={isSaving}
           onClick={handleClipboardPaste}
           aria-label={t.emptyLane.pasteUrlAria(group.name)}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] bg-[var(--tf-surface)] hover:bg-[var(--tf-elevated)] border border-[var(--tf-border)] rounded transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--tf-accent)]"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] bg-[var(--tf-surface)] hover:bg-[var(--tf-elevated)] border border-[var(--tf-border)] rounded transition-colors tf-press whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--tf-accent)]"
         >
           {isSaving ? (
             <Loader2 className="w-3 h-3 animate-spin" />
@@ -131,7 +134,7 @@ export function EmptyLaneState({
           disabled={isSaving}
           onClick={() => onAddViaModal(group.id)}
           aria-label={t.emptyLane.addLinkAria(group.name)}
-          className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold border rounded transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--tf-accent)] ${style.badgeBg} ${style.badgeText}`}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold border rounded transition-opacity tf-press hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--tf-accent)] ${style.badgeBg} ${style.badgeText}`}
         >
           <Plus className="w-3 h-3" />
           <span>{t.emptyLane.addLink}</span>
@@ -144,7 +147,12 @@ export function EmptyLaneState({
           onSubmit={handleInlineSubmit}
           className="pt-2 border-t border-[var(--tf-border)] space-y-2"
         >
-          <div className="flex items-center gap-1.5">
+          <div
+            onAnimationEnd={(e) => {
+              if (e.animationName === 'tf-shake') setShake(false);
+            }}
+            className={`flex items-center gap-1.5 ${shake ? 'tf-shake' : ''}`}
+          >
             <input
               type="text"
               value={inlineUrl}
@@ -158,7 +166,7 @@ export function EmptyLaneState({
               type="submit"
               disabled={isSaving}
               aria-label={t.emptyLane.saveQuickAria(group.name)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded transition-opacity whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded transition-opacity tf-press whitespace-nowrap shrink-0"
             >
               {isSaving ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -174,7 +182,7 @@ export function EmptyLaneState({
                 setFeedbackError(null);
               }}
               aria-label={t.emptyLane.cancelQuickAria}
-              className="p-1 text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] rounded hover:bg-[var(--tf-surface)]"
+              className="p-1 text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] rounded hover:bg-[var(--tf-surface)] tf-press"
             >
               <X className="w-3.5 h-3.5" />
             </button>

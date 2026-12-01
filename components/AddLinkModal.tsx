@@ -26,6 +26,7 @@ export function AddLinkModal({
   const [url, setUrl] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [shake, setShake] = useState(false);
 
   const targetFolderId =
     defaultFolderId ?? activeFolderId ?? folders[0]?.id ?? null;
@@ -48,6 +49,7 @@ export function AddLinkModal({
     const trimmed = rawUrl.trim();
     if (!trimmed) {
       setValidationError(t.addModal.errEmptyUrl);
+      setShake(true);
       return;
     }
 
@@ -62,6 +64,8 @@ export function AddLinkModal({
     if (created) {
       setUrl('');
       onClose();
+    } else {
+      setShake(true);
     }
   };
 
@@ -79,6 +83,7 @@ export function AddLinkModal({
       parseTabGroupFromDataTransfer(e.dataTransfer).tabs[0]?.url ?? '';
     if (!droppedUrl) {
       setValidationError(t.addModal.errInvalidDrop);
+      setShake(true);
       return;
     }
     setUrl(droppedUrl);
@@ -93,9 +98,9 @@ export function AddLinkModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !isScraping) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs tf-fade-in"
     >
-      <div className="w-full max-w-md rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden tf-pop-in">
         <div className="px-4 py-3 border-b border-[var(--tf-border)] flex items-center justify-between">
           <h2
             id="add-link-modal-title"
@@ -108,7 +113,7 @@ export function AddLinkModal({
             type="button"
             onClick={onClose}
             aria-label={t.addModal.closeAria}
-            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-md hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
+            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-md hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] tf-press"
           >
             <X className="w-4 h-4" />
           </button>
@@ -129,11 +134,14 @@ export function AddLinkModal({
           className="p-4 space-y-3"
         >
           <div
+            onAnimationEnd={(e) => {
+              if (e.animationName === 'tf-shake') setShake(false);
+            }}
             className={`rounded-md border border-dashed p-3 transition-colors ${
               isDragOver
                 ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
                 : 'border-[var(--tf-border)] bg-[var(--tf-surface)]'
-            }`}
+            } ${shake ? 'tf-shake' : ''}`}
           >
             <div className="flex items-center gap-2">
               <label htmlFor="save-link-url" className="sr-only">
@@ -156,7 +164,7 @@ export function AddLinkModal({
               <button
                 type="submit"
                 disabled={isScraping}
-                className="px-3.5 py-2 text-xs font-medium text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-md transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="px-3.5 py-2 text-xs font-medium text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-md transition-opacity tf-press inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 {isScraping && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{t.addModal.save}</span>

@@ -5,6 +5,12 @@
   --font-mono: var(--font-ui-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+/* Motion easing tokens (also generate the `ease-out` / `ease-in-out` utilities). */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
 :root,
 [data-theme="dark"] {
   /*
@@ -205,6 +211,70 @@ body {
 .toggleSwitch:active,
 #checkboxInput:active + .toggleSwitch {
   transform: scale(0.92);
+}
+
+/* Motion primitives. They use the individual `scale`/`translate` properties so they
+   compose with inline `transform`s (e.g. the TabCard preview's translateY(-100%)).
+   Unlayered on purpose: `.tf-press` must beat Tailwind's layered transition-* utilities. */
+@keyframes tf-pop-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+@keyframes tf-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes tf-shake {
+  0%,
+  100% {
+    translate: 0;
+  }
+  20% {
+    translate: -6px 0;
+  }
+  40% {
+    translate: 5px 0;
+  }
+  60% {
+    translate: -3px 0;
+  }
+  80% {
+    translate: 2px 0;
+  }
+}
+
+.tf-pop-in {
+  animation: tf-pop-in 180ms var(--ease-out);
+}
+
+.tf-fade-in {
+  animation: tf-fade-in 150ms var(--ease-out);
+}
+
+.tf-shake {
+  animation: tf-shake 320ms var(--ease-in-out);
+}
+
+.tf-press {
+  transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke,
+    opacity, box-shadow, scale;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+}
+
+.tf-press:not(:disabled):active {
+  scale: 0.97;
+}
+
+/* LanguageSwitcher pill slides toward the chosen language. Keyed on <html lang> so the
+   pre-paint script places it before hydration and it only slides on a real switch. */
+html[lang='en'] .lang-indicator {
+  translate: 100%;
 }
 
 /* Theme switch: ThemeSwitcher grows ::view-transition-new(root) as a circle from the toggle. */

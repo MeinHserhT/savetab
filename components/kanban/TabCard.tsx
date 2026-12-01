@@ -73,6 +73,12 @@ function isVideoUrl(url: string): boolean {
 
 const attemptedImageScrapeIds = new Set<string>();
 
+const PREVIEW_OPEN_DELAY_MS = 180;
+// Shared across cards: a preview closed less than this long ago makes the next
+// card's preview open instantly, with no delay and no enter animation.
+const PREVIEW_SKIP_DELAY_WINDOW_MS = 300;
+let lastPreviewClosedAt = Number.NEGATIVE_INFINITY;
+
 const MAX_CONCURRENT_BACKGROUND_TASKS = 2;
 let activeBackgroundTaskCount = 0;
 const pendingBackgroundQueue: Array<{
@@ -169,6 +175,7 @@ export const TabCard = React.memo(function TabCard({
     left: number;
     width: number;
     placeAbove: boolean;
+    instant: boolean;
   } | null>(null);
 
   const clearHoverTimer = useCallback(() => {
@@ -322,7 +329,7 @@ export const TabCard = React.memo(function TabCard({
 
   const faviconUrl = formatFaviconUrl(link.favicon, link.domain);
 
-  const updateHoverPosition = useCallback(() => {
+  const updateHoverPosition = useCallback((instant: boolean) => {
     if (effectiveIsDragging) return;
     const el = rowRef.current;
     if (!el || typeof window === 'undefined') return;
@@ -339,24 +346,31 @@ export const TabCard = React.memo(function TabCard({
       left: clampedLeft,
       width: cardWidth,
       placeAbove,
+      instant,
     });
   }, [effectiveIsDragging]);
 
   const scheduleHoverOpen = useCallback(() => {
     if (effectiveIsDragging) return;
     clearHoverTimer();
-    if (typeof window !== 'undefined') {
-      hoverTimerRef.current = window.setTimeout(() => {
-        hoverTimerRef.current = null;
-        updateHoverPosition();
-      }, 180);
+    if (typeof window === 'undefined') return;
+    if (performance.now() - lastPreviewClosedAt < PREVIEW_SKIP_DELAY_WINDOW_MS) {
+      updateHoverPosition(true);
+      return;
     }
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      updateHoverPosition(false);
+    }, PREVIEW_OPEN_DELAY_MS);
   }, [effectiveIsDragging, clearHoverTimer, updateHoverPosition]);
 
   const handleMouseLeaveCard = useCallback(() => {
     clearHoverTimer();
+    // Only a preview that was actually shown warms the skip window, so sweeping
+    // the cursor across a lane does not make previews pop.
+    if (isPreviewOpen) lastPreviewClosedAt = performance.now();
     setHoverRect(null);
-  }, [clearHoverTimer]);
+  }, [clearHoverTimer, isPreviewOpen]);
 
   useEffect(() => {
     if (!hoverRect) return;
@@ -598,7 +612,9 @@ export const TabCard = React.memo(function TabCard({
               width: `${hoverRect.width}px`,
               transform: hoverRect.placeAbove ? 'translateY(-100%)' : undefined,
             }}
-            className="z-[120] pointer-events-none rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl overflow-hidden transition-opacity duration-100"
+            className={`z-[120] pointer-events-none rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl overflow-hidden ${
+              hoverRect.instant ? '' : 'tf-pop-in origin-top'
+            }`}
           >
             <div className="px-3.5 py-2.5">
               <p className="text-[13px] font-semibold text-[var(--tf-text)] leading-[1.35] whitespace-normal break-words line-clamp-4">

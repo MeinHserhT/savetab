@@ -160,7 +160,7 @@ export const LaneColumn = React.memo(function LaneColumn({
       onDragOver={(e) => onDragOverLane(e, group.id)}
       onDragLeave={(e) => onDragLeaveLane(e, group.id)}
       onDrop={(e) => onDropOnLane(e, group.id)}
-      className={`relative w-[calc(100vw-3.5rem)] max-w-[288px] sm:w-[264px] md:w-[276px] lg:w-[288px] shrink-0 flex flex-col max-h-full rounded-lg border bg-[var(--tf-surface)] overflow-hidden transition-all ${
+      className={`relative w-[calc(100vw-3.5rem)] max-w-[288px] sm:w-[264px] md:w-[276px] lg:w-[288px] shrink-0 flex flex-col max-h-full rounded-lg border bg-[var(--tf-surface)] overflow-hidden transition-[opacity,scale,border-color,box-shadow] ${
         isDraggingThisGroup
           ? 'opacity-50 scale-[0.98] border-dashed border-[var(--tf-accent)]'
           : isGroupReorderTarget
@@ -260,7 +260,7 @@ export const LaneColumn = React.memo(function LaneColumn({
             }}
             aria-label={t.board.changeColorAria(group.name)}
             title={t.board.changeColorTitle}
-            className="p-1.5 rounded hover:bg-[var(--tf-surface)] flex items-center justify-center"
+            className="p-1.5 rounded hover:bg-[var(--tf-surface)] flex items-center justify-center tf-press"
           >
             <span className={`w-2.5 h-2.5 rounded-full ${style.dot}`} />
           </button>
@@ -268,7 +268,7 @@ export const LaneColumn = React.memo(function LaneColumn({
           {isColorPickerOpen && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-30 p-3 rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl grid grid-cols-6 gap-2.5 w-max"
+              className="absolute right-0 top-8 z-30 p-3 rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl grid grid-cols-6 gap-2.5 w-max tf-pop-in origin-top-right"
             >
               {TAB_GROUP_COLORS.map((cKey) => (
                 <button
@@ -299,7 +299,7 @@ export const LaneColumn = React.memo(function LaneColumn({
             }}
             title={t.board.addLinkToGroupTitle(group.name)}
             aria-label={t.board.addLinkToGroupAria(group.name)}
-            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded transition-colors"
+            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded transition-colors tf-press"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -312,7 +312,7 @@ export const LaneColumn = React.memo(function LaneColumn({
             }}
             aria-expanded={isActionsMenuOpen}
             aria-label={t.board.groupActionsAria(group.name)}
-            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors"
+            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press"
           >
             <MoreVertical className="w-3.5 h-3.5" />
           </button>
@@ -320,7 +320,7 @@ export const LaneColumn = React.memo(function LaneColumn({
           {isActionsMenuOpen && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-30 min-w-[148px] p-1 rounded-md border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xl flex flex-col gap-0.5"
+              className="absolute right-0 top-8 z-30 min-w-[148px] p-1 rounded-md border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xl flex flex-col gap-0.5 tf-pop-in origin-top-right"
             >
               <button
                 type="button"

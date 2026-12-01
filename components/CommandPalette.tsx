@@ -303,9 +303,9 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
           closeAndRestoreFocus();
         }
       }}
-      className="fixed inset-0 z-[60] flex items-start justify-center px-3 sm:px-4 pt-[8vh] sm:pt-[14vh] bg-black/60"
+      className="fixed inset-0 z-[60] flex items-start justify-center px-3 sm:px-4 pt-[8vh] sm:pt-[14vh] bg-black/60 tf-fade-in"
     >
-      <div className="w-full max-w-xl max-h-[78dvh] flex flex-col rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[78dvh] flex flex-col rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden tf-pop-in origin-top">
         <h2 id="command-palette-title" className="sr-only">
           {t.commandPalette.dialogTitle}
         </h2>
@@ -350,7 +350,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                 inputRef.current?.focus();
               }}
               aria-label={t.commandPalette.clearSearchAria}
-              className="p-1 rounded-md text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors shrink-0"
+              className="p-1 rounded-md text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press shrink-0"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -359,7 +359,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
             type="button"
             onClick={closeAndRestoreFocus}
             aria-label={t.commandPalette.closeAria}
-            className="px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-elevated)] font-mono text-[11px] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors shrink-0"
+            className="px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-elevated)] font-mono text-[11px] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press shrink-0"
           >
             Esc
           </button>
@@ -414,7 +414,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                   setActiveIndex(0);
                   inputRef.current?.focus();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border-strong)] bg-[var(--tf-surface)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border-strong)] bg-[var(--tf-surface)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press"
               >
                 {t.commandPalette.resetSearchBtn}
               </button>
