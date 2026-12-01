@@ -1,15 +1,24 @@
 import { Folder, LinkItem, LinkStatus, MAX_LINK_URL_LENGTH } from './types';
 
+const HTML_ENTITY_MAP: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&#x27;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' ',
+  '&mdash;': '—',
+  '&ndash;': '–',
+};
+
 export function decodeHtmlEntities(text: string): string {
   return text
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&#x27;|&apos;/gi, "'")
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&mdash;/gi, '—')
-    .replace(/&ndash;/gi, '–')
+    .replace(
+      /&(?:amp|lt|gt|quot|#39|#x27|apos|nbsp|mdash|ndash);/gi,
+      (entity) => HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity
+    )
     .replace(/\s+/g, ' ')
     .trim();
 }

@@ -10,7 +10,7 @@
   /*
    * Dark Theme: Black, Grey, and Bluish-White Palette:
    * - Obsidian Black Canvas:      #090A0D
-   * - Charcoal & Slate Greys:     #12141A / #1B1E26 / #262A34 / #9BA3B2
+   * - Charcoal & Slate Greys:     #12141A / #1B1E26 / #262A34 / #B0B9C8
    * - Bluish-White Text & Accent: #F0F7FF / #D8ECFF
    */
   --tf-canvas: #090a0d;
@@ -21,7 +21,7 @@
   --tf-border: #262a34;
   --tf-border-strong: #b8dcff;
   --tf-text: #f0f7ff;
-  --tf-text-secondary: #9ba3b2;
+  --tf-text-secondary: #b0b9c8;
   --tf-text-muted: #8d96a6;
   --tf-accent: #d8ecff;
   --tf-accent-soft: rgba(216, 236, 255, 0.14);

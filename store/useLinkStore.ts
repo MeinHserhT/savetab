@@ -512,6 +512,7 @@ interface LinkStoreState {
   errorMessage: string | null;
   workspaceNotice: WorkspaceNotice | null;
   highlightedLinkId: string | null;
+  highlightNonce: number;
 
   fetchInitialData: () => Promise<void>;
   syncAuthUser: (user: AuthUserSummary | null) => Promise<void>;
@@ -523,6 +524,7 @@ interface LinkStoreState {
   clearNotice: () => void;
   notifyPopupsBlocked: (blockedCount: number) => void;
   clearHighlightedLinkId: () => void;
+  highlightLink: (linkId: string) => void;
 
   addLink: (payload: CreateLinkPayload) => Promise<LinkItem | null>;
   updateLink: (
@@ -589,6 +591,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   errorMessage: null,
   workspaceNotice: null,
   highlightedLinkId: null,
+  highlightNonce: 0,
 
   fetchInitialData: async () => {
     // Signed-in workspaces come from the cached snapshot + Firestore (`syncAuthUser`).
@@ -928,6 +931,22 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     });
   },
   clearHighlightedLinkId: () => set({ highlightedLinkId: null }),
+  highlightLink: (linkId) => {
+    const { links, folders } = get();
+    const target = links.find((l) => l.id === linkId);
+    if (!target) return;
+    const targetFolder = target.folder_id
+      ? folders.find((f) => f.id === target.folder_id) ?? null
+      : null;
+    if (targetFolder?.collapsed) {
+      void get().updateFolder(targetFolder.id, { collapsed: false });
+    }
+    set((state) => ({
+      highlightedLinkId: linkId,
+      highlightNonce: state.highlightNonce + 1,
+      activeFolderId: targetFolder ? targetFolder.id : null,
+    }));
+  },
 
   addLink: async (payload) => {
     let parsedUrl: URL;

@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import { FolderPlus, Rows2, Rows3 } from 'lucide-react';
+import { FolderPlus, Rows2, Rows3, Search } from 'lucide-react';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -28,6 +28,11 @@ const ChromeTabGroupModal = dynamic(
   { ssr: false }
 );
 
+const CommandPalette = dynamic(
+  () => import('@/components/CommandPalette').then((m) => m.CommandPalette),
+  { ssr: false }
+);
+
 export default function HomePage() {
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
   const fetchInitialData = useLinkStore((s) => s.fetchInitialData);
@@ -37,17 +42,68 @@ export default function HomePage() {
   const { t } = useLanguageStore();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isImportGroupModalOpen, setIsImportGroupModalOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [shortcutHint, setShortcutHint] = useState<'Ctrl+K' | '⌘K'>('Ctrl+K');
   const [modalDefaultStatus, setModalDefaultStatus] = useState<LinkStatus>(
     LinkStatus.UNREAD
   );
   const [modalDefaultFolderId, setModalDefaultFolderId] = useState<
     string | null
   >(null);
+  const paletteReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  const openCommandPalette = useCallback(() => {
+    // Capture before React applies inert to <header>/<main> (which blurs activeElement).
+    paletteReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setIsCommandPaletteOpen(true);
+  }, []);
+
+  const handleCloseCommandPalette = useCallback((restoreFocus = true) => {
+    setIsCommandPaletteOpen(false);
+    const target = paletteReturnFocusRef.current;
+    paletteReturnFocusRef.current = null;
+    if (restoreFocus && target) {
+      requestAnimationFrame(() => {
+        if (target.isConnected) {
+          target.focus();
+        }
+      });
+    }
+  }, []);
 
   useEffect(() => {
     initCardDensity();
     fetchInitialData();
   }, [initCardDensity, fetchInitialData]);
+
+  useEffect(() => {
+    if (
+      typeof navigator !== 'undefined' &&
+      /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
+    ) {
+      setShortcutHint('⌘K');
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.altKey || e.shiftKey) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!isCommandPaletteOpen && document.querySelector('[role="dialog"]')) {
+          return;
+        }
+        e.preventDefault();
+        if (isCommandPaletteOpen) {
+          handleCloseCommandPalette(true);
+        } else {
+          openCommandPalette();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isCommandPaletteOpen, openCommandPalette, handleCloseCommandPalette]);
 
   const handleOpenAddModal = useCallback(
     (
@@ -61,7 +117,8 @@ export default function HomePage() {
     []
   );
 
-  const isPageModalOpen = isAddModalOpen || isImportGroupModalOpen;
+  const isPageModalOpen =
+    isAddModalOpen || isImportGroupModalOpen || isCommandPaletteOpen;
   const isCompact = cardDensity === 'compact';
 
   return (
@@ -71,7 +128,7 @@ export default function HomePage() {
     >
       <header
         inert={isPageModalOpen}
-        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-2.5 lg:gap-3 px-2.5 sm:px-4 lg:px-6 py-2 sm:py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
+        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-1.5 lg:gap-3 px-2.5 sm:px-3 lg:px-6 py-2 sm:py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
       >
         <h1 className="m-0 flex items-center shrink-0 order-1">
           <a
@@ -80,7 +137,7 @@ export default function HomePage() {
               e.preventDefault();
               setActiveFolderId(null);
             }}
-            className="inline-flex items-center gap-1.5 sm:gap-2.5 text-sm sm:text-base font-bold tracking-tight text-[var(--tf-text)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded-lg"
+            className="inline-flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-bold tracking-tight text-[var(--tf-text)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded-lg"
           >
             <Image
               src={logoMark}
@@ -98,14 +155,37 @@ export default function HomePage() {
           </a>
         </h1>
 
-        <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 lg:gap-2.5">
-          <div className="flex items-center gap-1.5 sm:gap-2 lg:gap-2.5">
+        <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 lg:gap-2.5">
+          <div className="flex items-center gap-1.5 lg:gap-2.5">
+            <button
+              type="button"
+              data-testid="quick-search-trigger"
+              onClick={openCommandPalette}
+              title={t.commandPalette.triggerTitle}
+              className="inline-flex items-center justify-center lg:justify-between gap-1.5 lg:gap-2 h-8 w-8 lg:w-52 xl:w-60 lg:px-2.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] lg:bg-[var(--tf-canvas)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Search
+                  className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="sr-only lg:not-sr-only truncate">
+                  {t.commandPalette.triggerLabel}
+                </span>
+              </span>
+              <kbd
+                aria-hidden="true"
+                className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-surface)] font-mono text-[11px] leading-none text-[var(--tf-text-muted)] shrink-0"
+              >
+                {shortcutHint}
+              </kbd>
+            </button>
             <button
               type="button"
               onClick={() => setIsImportGroupModalOpen(true)}
               aria-label={t.header.importTabGroupBtn}
               title={t.header.importTabGroupTitle}
-              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 md:px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0"
             >
               <FolderPlus className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">
@@ -138,7 +218,7 @@ export default function HomePage() {
               </span>
             </button>
           </div>
-          <div className="flex items-center gap-1.5 sm:gap-2 lg:gap-2.5">
+          <div className="flex items-center gap-1.5 lg:gap-2.5">
             <LanguageSwitcher />
             <ThemeSwitcher />
           </div>
@@ -178,6 +258,14 @@ export default function HomePage() {
         <ChromeTabGroupModal
           isOpen={isImportGroupModalOpen}
           onClose={() => setIsImportGroupModalOpen(false)}
+        />
+      )}
+
+      {/* Quick Search & Command Palette (Ctrl/⌘+K) */}
+      {isCommandPaletteOpen && (
+        <CommandPalette
+          isOpen={isCommandPaletteOpen}
+          onClose={handleCloseCommandPalette}
         />
       )}
     </div>

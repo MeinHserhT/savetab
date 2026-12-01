@@ -1,10 +1,15 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   ChevronRight,
+  Download,
+  FileCode2,
+  FileJson2,
   FolderPlus,
   GripVertical,
   Layers,
@@ -40,6 +45,12 @@ import {
   pickNextTabGroupColor,
   scrollToBoardColumn,
 } from '@/lib/tab-group-drop';
+import {
+  buildExportFilename,
+  serializeWorkspaceToBookmarksHtml,
+  serializeWorkspaceToJson,
+  triggerBrowserDownload,
+} from '@/lib/workspace-export';
 
 interface SidebarFolderRowProps {
   folder: Folder;
@@ -338,6 +349,199 @@ export function Sidebar() {
   const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<
     string | null
   >(null);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [exportMenuPos, setExportMenuPos] = useState<{
+    left: number;
+    bottom: number;
+    width: number;
+  } | null>(null);
+  const [exportFeedback, setExportFeedback] = useState<
+    'idle' | 'success' | 'error'
+  >('idle');
+  const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const exportFeedbackTimerRef = useRef<number | null>(null);
+
+  const hasExportableData = links.length > 0 || folders.length > 0;
+
+  const computeExportMenuPosition = useCallback(() => {
+    const trigger = exportTriggerRef.current;
+    if (!trigger || typeof window === 'undefined') return null;
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(272, Math.max(220, window.innerWidth - 16));
+    const left = isCollapsed
+      ? Math.max(8, Math.min(rect.right + 8, window.innerWidth - width - 8))
+      : Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const anchorY = isCollapsed ? rect.bottom : rect.top - 6;
+    const bottom = Math.max(8, Math.min(window.innerHeight - anchorY, window.innerHeight - 120));
+    return { left, bottom, width };
+  }, [isCollapsed]);
+
+  const closeExportMenu = useCallback((restoreFocus = false) => {
+    setIsExportMenuOpen(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => {
+        exportTriggerRef.current?.focus();
+      });
+    }
+  }, []);
+
+  const toggleExportMenu = useCallback(() => {
+    if (isExportMenuOpen) {
+      setIsExportMenuOpen(false);
+      return;
+    }
+    const pos = computeExportMenuPosition();
+    if (pos) {
+      setExportFeedback((prev) => (prev === 'error' ? 'idle' : prev));
+      setExportMenuPos(pos);
+      setIsExportMenuOpen(true);
+    }
+  }, [isExportMenuOpen, computeExportMenuPosition]);
+
+  const handleExportWorkspace = useCallback(
+    (kind: 'bookmarks' | 'json') => {
+      if (!hasExportableData) return;
+      const content =
+        kind === 'bookmarks'
+          ? serializeWorkspaceToBookmarksHtml(folders, links)
+          : serializeWorkspaceToJson(folders, links);
+      const filename = buildExportFilename(kind);
+      const mimeType =
+        kind === 'bookmarks'
+          ? 'text/html;charset=utf-8'
+          : 'application/json;charset=utf-8';
+      const ok = triggerBrowserDownload(content, filename, mimeType);
+      if (exportFeedbackTimerRef.current !== null) {
+        window.clearTimeout(exportFeedbackTimerRef.current);
+      }
+      if (ok) {
+        setExportFeedback('success');
+        closeExportMenu(true);
+        exportFeedbackTimerRef.current = window.setTimeout(() => {
+          setExportFeedback('idle');
+        }, 2200);
+      } else {
+        setExportFeedback('error');
+        useLinkStore.setState({ errorMessage: t.exportWorkspace.exportFailed });
+      }
+    },
+    [hasExportableData, folders, links, t.exportWorkspace.exportFailed, closeExportMenu]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (exportFeedbackTimerRef.current !== null) {
+        window.clearTimeout(exportFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isExportMenuOpen) return;
+
+    const frame = requestAnimationFrame(() => {
+      const firstEnabled = exportMenuRef.current?.querySelector<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled)'
+      );
+      if (firstEnabled) {
+        firstEnabled.focus();
+      } else {
+        exportMenuRef.current?.focus();
+      }
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        closeExportMenu(false);
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      const activeEl = document.activeElement;
+      const isFocusInside =
+        activeEl instanceof Node &&
+        (Boolean(exportMenuRef.current?.contains(activeEl)) ||
+          Boolean(exportTriggerRef.current?.contains(activeEl)));
+      if (!isFocusInside) return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeExportMenu(true);
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const items = Array.from(
+          exportMenuRef.current?.querySelectorAll<HTMLButtonElement>(
+            '[role="menuitem"]:not(:disabled)'
+          ) ?? []
+        );
+        if (items.length === 0) return;
+        e.preventDefault();
+        const activeIdx = items.findIndex((el) => el === document.activeElement);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? (activeIdx + 1 + items.length) % items.length
+            : (activeIdx - 1 + items.length) % items.length;
+        items[nextIdx]?.focus();
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (exportMenuRef.current?.contains(target) ||
+          exportTriggerRef.current?.contains(target))
+      ) {
+        return;
+      }
+      closeExportMenu(false);
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (exportMenuRef.current?.contains(target) ||
+          exportTriggerRef.current?.contains(target))
+      ) {
+        return;
+      }
+      closeExportMenu(false);
+    };
+
+    const handleViewportChange = (e: Event) => {
+      if (e.type === 'scroll') {
+        if (
+          !(e.target instanceof Node) ||
+          exportMenuRef.current?.contains(e.target) ||
+          !exportTriggerRef.current ||
+          !e.target.contains(exportTriggerRef.current)
+        ) {
+          return;
+        }
+      }
+      closeExportMenu(false);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('focusin', handleFocusIn);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('focusin', handleFocusIn);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [isExportMenuOpen, closeExportMenu]);
+
+  useEffect(() => {
+    setIsExportMenuOpen(false);
+  }, [isCollapsed]);
 
   const folderPendingDelete =
     folders.find((f) => f.id === confirmDeleteFolderId) ?? null;
@@ -916,6 +1120,50 @@ export function Sidebar() {
           </div>
         </div>
 
+        {/* Pinned Export Workspace Footer */}
+        <div className="shrink-0 border-t border-[var(--tf-border)] p-1.5 sm:p-2">
+          <button
+            ref={exportTriggerRef}
+            type="button"
+            data-testid="export-workspace-trigger"
+            aria-haspopup="menu"
+            aria-expanded={isExportMenuOpen}
+            title={t.exportWorkspace.triggerTitle}
+            onClick={toggleExportMenu}
+            className={`w-full flex items-center ${
+              isCollapsed ? 'justify-center p-2' : 'justify-between gap-2 px-2.5 py-1.5'
+            } rounded-md text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] ${
+              isExportMenuOpen
+                ? 'border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)]'
+                : 'border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)]'
+            }`}
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              {exportFeedback === 'success' ? (
+                <Check
+                  className="w-3.5 h-3.5 shrink-0 text-emerald-500"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Download
+                  className="w-3.5 h-3.5 shrink-0 text-[var(--tf-accent)]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className={isCollapsed ? 'sr-only' : 'truncate'}>
+                {exportFeedback === 'success'
+                  ? t.exportWorkspace.exportedSuccess
+                  : t.exportWorkspace.triggerBtn}
+              </span>
+            </span>
+          </button>
+          {exportFeedback === 'success' && (
+            <span role="status" className="sr-only">
+              {t.exportWorkspace.exportedSuccess}
+            </span>
+          )}
+        </div>
+
         {/* Delete Group Confirmation Modal */}
         {folderPendingDelete && (
           <div
@@ -1009,6 +1257,89 @@ export function Sidebar() {
           </div>
         )}
       </aside>
+
+      {isExportMenuOpen &&
+        exportMenuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={exportMenuRef}
+            role="menu"
+            tabIndex={-1}
+            aria-label={t.exportWorkspace.menuAria}
+            data-testid="export-workspace-menu"
+            style={{
+              position: 'fixed',
+              left: `${exportMenuPos.left}px`,
+              bottom: `${exportMenuPos.bottom}px`,
+              width: `${exportMenuPos.width}px`,
+            }}
+            className="z-50 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl p-1.5 space-y-1 focus:outline-none"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="export-bookmarks-html-btn"
+              disabled={!hasExportableData}
+              onClick={() => handleExportWorkspace('bookmarks')}
+              className="w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-md text-xs transition-colors enabled:hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] disabled:opacity-50"
+            >
+              <FileCode2
+                className="w-4 h-4 text-[var(--tf-accent)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-[var(--tf-text)] leading-snug">
+                  {t.exportWorkspace.bookmarksHtmlLabel}
+                </span>
+                <span className="block text-[11px] text-[var(--tf-text-muted)] leading-snug mt-0.5">
+                  {t.exportWorkspace.bookmarksHtmlDesc}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="export-json-backup-btn"
+              disabled={!hasExportableData}
+              onClick={() => handleExportWorkspace('json')}
+              className="w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-md text-xs transition-colors enabled:hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] disabled:opacity-50"
+            >
+              <FileJson2
+                className="w-4 h-4 text-[var(--tf-accent)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-[var(--tf-text)] leading-snug">
+                  {t.exportWorkspace.jsonBackupLabel}
+                </span>
+                <span className="block text-[11px] text-[var(--tf-text-muted)] leading-snug mt-0.5">
+                  {t.exportWorkspace.jsonBackupDesc}
+                </span>
+              </span>
+            </button>
+
+            {!hasExportableData && (
+              <p
+                data-testid="export-empty-hint"
+                className="px-2.5 py-1.5 text-[11px] text-[var(--tf-text-muted)] border-t border-[var(--tf-border)]"
+              >
+                {t.exportWorkspace.emptyHint}
+              </p>
+            )}
+
+            {exportFeedback === 'error' && (
+              <p
+                role="alert"
+                className="px-2.5 py-1.5 text-[11px] text-rose-500 border-t border-[var(--tf-border)]"
+              >
+                {t.exportWorkspace.exportFailed}
+              </p>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
