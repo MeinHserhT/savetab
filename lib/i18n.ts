@@ -10,13 +10,10 @@ export interface Translations {
     langViTitle: string;
     langEnTitle: string;
     importTabGroupBtn: string;
-    importTabGroupMobile: string;
     importTabGroupTitle: string;
     densityCompactLabel: string;
-    densityComfortableLabel: string;
     densitySwitchToCompactTitle: string;
     densitySwitchToComfortableTitle: string;
-    densityToggleAria: string;
   };
   theme: {
     selectorAria: string;
@@ -237,14 +234,11 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       langViTitle: 'Tiếng Việt',
       langEnTitle: 'English (Tiếng Anh)',
       importTabGroupBtn: 'Nhập Tab Group',
-      importTabGroupMobile: 'Nhập Group',
       importTabGroupTitle:
         'Kéo thả tab/thư mục Bookmark hoặc dán nhanh nhiều URL để tạo Tab Group',
       densityCompactLabel: 'Gọn',
-      densityComfortableLabel: 'Thoáng',
       densitySwitchToCompactTitle: 'Chuyển sang chế độ thẻ 1 dòng gọn',
       densitySwitchToComfortableTitle: 'Chuyển sang chế độ thẻ đầy đủ',
-      densityToggleAria: 'Chuyển mật độ hiển thị thẻ tab',
     },
     theme: {
       selectorAria: 'Chọn chế độ giao diện Sáng / Tối',
@@ -518,14 +512,11 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       langViTitle: 'Tiếng Việt (Vietnamese)',
       langEnTitle: 'English',
       importTabGroupBtn: 'Import Tab Group',
-      importTabGroupMobile: 'Import',
       importTabGroupTitle:
         'Drag & drop tabs/Bookmark folders or paste multiple URLs to create a Tab Group',
       densityCompactLabel: 'Compact',
-      densityComfortableLabel: 'Comfortable',
       densitySwitchToCompactTitle: 'Switch to compact 1-line card view',
       densitySwitchToComfortableTitle: 'Switch to comfortable card view',
-      densityToggleAria: 'Toggle tab card density',
     },
     theme: {
       selectorAria: 'Select Light or Dark theme mode',

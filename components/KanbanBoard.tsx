@@ -903,9 +903,9 @@ const TabLinkRow = React.memo(function TabLinkRow({
     const cardWidth = Math.min(Math.max(rect.width, 250), 300);
     const maxLeft = Math.max(8, window.innerWidth - cardWidth - 8);
     const clampedLeft = Math.min(Math.max(8, rect.left), maxLeft);
-    // Prefer showing the hover card below the tab unless near the very bottom of the viewport
+    // Prefer showing the hover card below the tab unless near the bottom of the viewport
     const placeAbove =
-      window.innerHeight - rect.bottom < 220 && rect.top > 230;
+      window.innerHeight - rect.bottom < 300 && rect.top > 280;
     setHoverRect({
       top: rect.top,
       bottom: rect.bottom,
@@ -1084,7 +1084,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
                 <h3
                   className={
                     density === 'compact'
-                      ? 'text-[12.5px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.35] truncate'
+                      ? 'text-[12.5px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.45] truncate'
                       : 'text-[13px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.35] tracking-[-0.005em] line-clamp-2'
                   }
                 >
@@ -1174,7 +1174,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
             className="z-[120] pointer-events-none rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl overflow-hidden transition-opacity duration-100"
           >
             <div className="px-3.5 py-2.5">
-              <p className="text-[13px] font-semibold text-[var(--tf-text)] leading-[1.35] whitespace-normal break-words">
+              <p className="text-[13px] font-semibold text-[var(--tf-text)] leading-[1.35] whitespace-normal break-words line-clamp-4">
                 {link.title}
               </p>
               <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--tf-text-muted)]">
@@ -1220,16 +1220,16 @@ const TabLinkRow = React.memo(function TabLinkRow({
                     <span className="truncate max-w-[160px]">
                       {cleanDomain || 'OPENGRAPH'}
                     </span>
-                    <span className="inline-flex items-center gap-1 shrink-0 opacity-75">
+                    <span className="inline-flex items-center gap-1 shrink-0">
                       <ImageIcon className="w-2.5 h-2.5" />
                       <span>OG</span>
                     </span>
                   </div>
                   <div className="flex items-end justify-between gap-2">
-                    <span className="text-xl font-semibold tracking-tight text-[var(--tf-text-secondary)] opacity-35 font-mono uppercase leading-none">
+                    <span className="text-xl font-medium tracking-tight text-[var(--tf-text-secondary)] opacity-35 font-mono uppercase leading-none">
                       {(cleanDomain || link.title || 'TF').slice(0, 2)}
                     </span>
-                    <span className="text-[11px] font-mono tabular-nums opacity-60">
+                    <span className="text-[11px] font-mono tabular-nums">
                       {t.board.ogCoverPlaceholderLabel}
                     </span>
                   </div>
@@ -2544,7 +2544,7 @@ export function KanbanBoard({
                   <p className="text-xs font-semibold text-[var(--tf-text)] leading-snug">
                     {t.board.boardDropZoneTitle}
                   </p>
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] border border-[var(--tf-accent)]/35 whitespace-nowrap">
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] border border-[var(--tf-accent)]/35 whitespace-nowrap">
                     {t.board.boardDropZoneBadge}
                   </span>
                 </div>

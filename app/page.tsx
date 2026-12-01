@@ -71,9 +71,9 @@ export default function HomePage() {
     >
       <header
         inert={isPageModalOpen}
-        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-3 px-2.5 sm:px-5 lg:px-6 py-2 sm:py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
+        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-2.5 lg:gap-3 px-2.5 sm:px-4 lg:px-6 py-2 sm:py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
       >
-        <h1 className="m-0 shrink-0">
+        <h1 className="m-0 flex items-center shrink-0 order-1">
           <a
             href="#all-groups"
             onClick={(e) => {
@@ -98,49 +98,53 @@ export default function HomePage() {
           </a>
         </h1>
 
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1 sm:gap-2.5">
-          <button
-            type="button"
-            onClick={() => setIsImportGroupModalOpen(true)}
-            aria-label={t.header.importTabGroupBtn}
-            title={t.header.importTabGroupTitle}
-            className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0"
-          >
-            <FolderPlus className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {t.header.importTabGroupBtn}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-testid="card-density-toggle"
-            aria-pressed={isCompact}
-            aria-label={t.header.densityToggleAria}
-            title={
-              isCompact
-                ? t.header.densitySwitchToComfortableTitle
-                : t.header.densitySwitchToCompactTitle
-            }
-            onClick={() => setCardDensity(isCompact ? 'rich' : 'compact')}
-            className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border bg-[var(--tf-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0 ${
-              isCompact
-                ? 'border-[var(--tf-border-strong)] text-[var(--tf-text)]'
-                : 'border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)]'
-            }`}
-          >
-            {isCompact ? (
-              <Rows3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Rows2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span className="hidden md:inline">
-              {isCompact
-                ? t.header.densityCompactLabel
-                : t.header.densityComfortableLabel}
-            </span>
-          </button>
-          <LanguageSwitcher />
-          <ThemeSwitcher />
+        <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 lg:gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2 lg:gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsImportGroupModalOpen(true)}
+              aria-label={t.header.importTabGroupBtn}
+              title={t.header.importTabGroupTitle}
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 md:px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0"
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">
+                {t.header.importTabGroupBtn}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="card-density-toggle"
+              aria-pressed={isCompact}
+              title={
+                isCompact
+                  ? t.header.densitySwitchToComfortableTitle
+                  : t.header.densitySwitchToCompactTitle
+              }
+              onClick={() => setCardDensity(isCompact ? 'rich' : 'compact')}
+              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border bg-[var(--tf-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0 ${
+                isCompact
+                  ? 'border-[var(--tf-border-strong)] text-[var(--tf-text)]'
+                  : 'border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)]'
+              }`}
+            >
+              {isCompact ? (
+                <Rows3 className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" aria-hidden="true" />
+              ) : (
+                <Rows2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="sr-only lg:not-sr-only">
+                {t.header.densityCompactLabel}
+              </span>
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 sm:gap-2 lg:gap-2.5">
+            <LanguageSwitcher />
+            <ThemeSwitcher />
+          </div>
+        </div>
+
+        <div className="order-2 sm:order-3 shrink-0">
           <AuthControl />
         </div>
       </header>
