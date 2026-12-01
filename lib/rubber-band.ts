@@ -20,9 +20,13 @@ function rubberBandAxis(
   boundEnd: number,
   delta: number
 ): number {
-  const overStart = boundStart - (start + delta);
+  // Overflow the card already had when the drag started is allowed, so the overlay
+  // never jumps at activation (card partly off-screen, or larger than the viewport).
+  const lo = Math.min(boundStart, start);
+  const hi = Math.max(boundEnd, end);
+  const overStart = lo - (start + delta);
   if (overStart > 0) return delta + overStart - rubberBand(overStart);
-  const overEnd = end + delta - boundEnd;
+  const overEnd = end + delta - hi;
   if (overEnd > 0) return delta - overEnd + rubberBand(overEnd);
   return delta;
 }

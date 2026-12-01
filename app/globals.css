@@ -271,6 +271,12 @@ body {
   scale: 0.97;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .tf-press:not(:disabled):active {
+    scale: none;
+  }
+}
+
 /* LanguageSwitcher pill slides toward the chosen language. Keyed on <html lang> so the
    pre-paint script places it before hydration and it only slides on a real switch. */
 html[lang='en'] .lang-indicator {

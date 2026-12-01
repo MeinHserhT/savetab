@@ -27,12 +27,15 @@ export function ThemeSwitcher() {
     const root = document.documentElement;
     if (!label || typeof document.startViewTransition !== 'function') {
       root.dataset.themeSwitching = 'instant';
-      flushSync(toggleMode);
-      // Commit the new colors while transitions are off, so unfreezing starts none.
-      void getComputedStyle(document.body).color;
-      requestAnimationFrame(() => {
-        if (!activeTransition.current) delete root.dataset.themeSwitching;
-      });
+      try {
+        flushSync(toggleMode);
+        // Commit the new colors while transitions are off, so unfreezing starts none.
+        void getComputedStyle(document.body).color;
+      } finally {
+        requestAnimationFrame(() => {
+          delete root.dataset.themeSwitching;
+        });
+      }
       return;
     }
 

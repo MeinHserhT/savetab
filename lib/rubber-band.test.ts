@@ -95,3 +95,48 @@ test('rubberBandToWindow returns the same transform when rects are not measured 
   const noWindow = applyTo(-500, 0, { windowRect: null });
   assert.equal(noWindow.output, noWindow.input);
 });
+
+function sweepX(card: ClientRect, windowRect: ClientRect, from: number, to: number, step = 0.5) {
+  const outputs: number[] = [];
+  for (let x = from; x <= to; x += step) {
+    outputs.push(applyTo(x, 0, { draggingNodeRect: card, windowRect }).output.x);
+  }
+  return outputs;
+}
+
+function assertContinuousAndMonotonic(outputs: number[], step: number) {
+  for (let i = 1; i < outputs.length; i += 1) {
+    const diff = outputs[i] - outputs[i - 1];
+    assert.ok(diff >= 0, `output must not move backwards (step ${i}: ${outputs[i - 1]} -> ${outputs[i]})`);
+    assert.ok(diff <= step + 1e-9, `output must not jump (step ${i}: ${diff}px for a ${step}px input step)`);
+  }
+}
+
+test('rubberBandToWindow does not move a card that starts partly off-screen at drag activation', () => {
+  // Card in a lane clipped by the right window edge: 144px of it is already off-screen.
+  const offRight: ClientRect = { left: 900, right: 1144, top: 100, bottom: 160, width: 244, height: 60 };
+  // Card partly below the bottom edge.
+  const offBottom: ClientRect = { left: 100, right: 344, top: 770, bottom: 830, width: 244, height: 60 };
+  assert.deepEqual(applyTo(0, 0, { draggingNodeRect: offRight }).output, { x: 0, y: 0, scaleX: 1, scaleY: 1 });
+  assert.deepEqual(applyTo(0, 0, { draggingNodeRect: offBottom }).output, { x: 0, y: 0, scaleX: 1, scaleY: 1 });
+
+  // Moving back toward the viewport is free; pulling further out is resisted from the start position.
+  assert.equal(applyTo(-40, 0, { draggingNodeRect: offRight }).output.x, -40);
+  assertClose(applyTo(30, 0, { draggingNodeRect: offRight }).output.x, rubberBand(30));
+  assertClose(applyTo(0, 25, { draggingNodeRect: offBottom }).output.y, rubberBand(25));
+
+  assertContinuousAndMonotonic(sweepX(offRight, WINDOW, -1500, 1500), 0.5);
+});
+
+test('rubberBandToWindow stays continuous and monotonic when the overlay is wider than the viewport', () => {
+  const narrowWindow: ClientRect = { left: 0, right: 200, top: 0, bottom: 600, width: 200, height: 600 };
+  const wideCard: ClientRect = { left: 0, right: 244, top: 100, bottom: 160, width: 244, height: 60 };
+  const card = { draggingNodeRect: wideCard, windowRect: narrowWindow };
+  assert.equal(applyTo(0, 0, card).output.x, 0);
+  assertClose(applyTo(-0.5, 0, card).output.x, -rubberBand(0.5));
+  assertClose(applyTo(0.5, 0, card).output.x, rubberBand(0.5));
+
+  const outputs = sweepX(wideCard, narrowWindow, -3000, 3000);
+  assertContinuousAndMonotonic(outputs, 0.5);
+  for (const x of outputs) assert.ok(Math.abs(x) < RUBBER_BAND_LIMIT);
+});

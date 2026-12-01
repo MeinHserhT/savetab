@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   Check,
@@ -309,6 +309,28 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
     </div>
   );
 });
+
+const SUBTREE_TRANSITION = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const;
+
+// Height 0↔auto reveal for a sub-folder tree. Clips only while animating, so ring
+// outlines and sortable row transforms are not cut off at rest.
+function SidebarSubtreeReveal({ children }: { children: React.ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  const [isAnimating, setIsAnimating] = useState(false);
+  return (
+    <motion.div
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: 'auto', opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={reduceMotion ? { duration: 0 } : SUBTREE_TRANSITION}
+      style={{ overflow: isAnimating ? 'hidden' : 'visible' }}
+      onAnimationStart={() => setIsAnimating(true)}
+      onAnimationComplete={() => setIsAnimating(false)}
+    >
+      {children}
+    </motion.div>
+  );
+}
 
 export function Sidebar() {
   const links = useLinkStore((s) => s.links);
@@ -862,21 +884,14 @@ export function Sidebar() {
 
         <AnimatePresence initial={false}>
           {!isCollapsed && hasChildren && isTreeExpanded && (
-            // Clip only while animating so sortable row transforms are never cut off.
-            <motion.div
-              key="subtree"
-              initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
-              animate={{ height: 'auto', opacity: 1, transitionEnd: { overflow: 'visible' } }}
-              exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
-              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-            >
+            <SidebarSubtreeReveal key="subtree">
               <div
                 data-testid={`sidebar-subfolder-tree-${folder.id}`}
                 className="ml-3.5 mt-0.5 pl-2 border-l border-[var(--tf-border)] space-y-0.5"
               >
                 {children.map((child) => renderFolderNode(child, depth + 1))}
               </div>
-            </motion.div>
+            </SidebarSubtreeReveal>
           )}
         </AnimatePresence>
       </div>
