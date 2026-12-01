@@ -57,7 +57,10 @@ function resolveExportDate(exportedAt?: Date | number): Date {
     return exportedAt;
   }
   if (typeof exportedAt === 'number' && Number.isFinite(exportedAt)) {
-    return new Date(exportedAt);
+    const parsed = new Date(exportedAt);
+    if (Number.isFinite(parsed.getTime())) {
+      return parsed;
+    }
   }
   return new Date();
 }
@@ -96,7 +99,9 @@ export function serializeWorkspaceToBookmarksHtml(
 ): string {
   const exportDate = resolveExportDate(options.exportedAt);
   const fallbackSeconds = Math.max(0, Math.floor(exportDate.getTime() / 1000));
-  const rootTitle = escapeHtml(options.rootTitle?.trim() || 'TabFlow Bookmarks');
+  const rootTitle =
+    escapeHtml(typeof options.rootTitle === 'string' ? options.rootTitle : '') ||
+    'TabFlow Bookmarks';
 
   const sortedFolders = sortFoldersDeterministically(folders);
   const folderById = new Map<string, Folder>();
@@ -154,9 +159,10 @@ export function serializeWorkspaceToBookmarksHtml(
 
   const emitLinkLine = (entry: { link: LinkItem; safeUrl: string }, indent: string) => {
     const addDate = toUnixSeconds(entry.link.created_at, fallbackSeconds);
-    const displayTitle = escapeHtml(
-      entry.link.title?.trim() || entry.link.domain?.trim() || entry.safeUrl
-    );
+    const displayTitle =
+      escapeHtml(typeof entry.link.title === 'string' ? entry.link.title : '') ||
+      escapeHtml(typeof entry.link.domain === 'string' ? entry.link.domain : '') ||
+      escapeHtml(entry.safeUrl);
     const escapedHref = escapeHtml(entry.safeUrl);
     lines.push(`${indent}<DT><A HREF="${escapedHref}" ADD_DATE="${addDate}">${displayTitle}</A>`);
   };
@@ -182,7 +188,9 @@ export function serializeWorkspaceToBookmarksHtml(
       lastModified = Math.max(...updatedValues);
     }
 
-    const folderName = escapeHtml(folder.name || 'Untitled Group');
+    const folderName =
+      escapeHtml(typeof folder.name === 'string' ? folder.name : '') ||
+      'Untitled Group';
     lines.push(
       `${indent}<DT><H3 ADD_DATE="${addDate}" LAST_MODIFIED="${lastModified}">${folderName}</H3>`
     );

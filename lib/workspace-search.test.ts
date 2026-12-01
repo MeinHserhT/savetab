@@ -253,3 +253,81 @@ test('searchWorkspace handles regex metacharacters and special punctuation safel
   assert.equal(res.links.length, 1);
   assert.equal(res.links[0].link.id, 'l-special');
 });
+
+test('searchWorkspace safely handles prototype-key folder colors, malformed tags, and missing folder names', () => {
+  const malformedFolders = [
+    makeFolder({
+      id: 'f-ctor',
+      name: 'Alpha',
+      color: 'constructor' as unknown as Folder['color'],
+      order_index: 0,
+    }),
+    makeFolder({
+      id: 'f-tostr',
+      name: undefined as unknown as string,
+      color: 'toString' as unknown as Folder['color'],
+      order_index: 1,
+    }),
+  ];
+  const malformedLinks = [
+    makeLink({
+      id: 'l-malformed',
+      folder_id: 'f-tostr',
+      url: 'https://safe.example.com/ok',
+      title: 'Safe Tab',
+      tags: ['ok', null, 123] as unknown as string[],
+    }),
+  ];
+
+  const byTag = searchWorkspace('ok', malformedLinks, malformedFolders, {
+    colorLabels: { blue: 'Blue' },
+  });
+  assert.deepEqual(
+    byTag.links.map((h) => h.link.id),
+    ['l-malformed']
+  );
+  assert.equal(byTag.links[0].matchedTag, 'ok');
+
+  const byFolder = searchWorkspace('alpha', malformedLinks, malformedFolders, {
+    colorLabels: { blue: 'Blue' },
+  });
+  assert.deepEqual(
+    byFolder.folders.map((h) => h.folder.id),
+    ['f-ctor']
+  );
+});
+
+test('searchWorkspace collapses whitespace, guards NaN limits, and breaks equal-epoch ISO ties deterministically', () => {
+  assert.equal(normalizeSearchText('  react   docs \t '), 'react docs');
+
+  const links: LinkItem[] = [
+    makeLink({
+      id: 'l-second',
+      url: 'https://example.com/2',
+      title: 'React Docs',
+      order_index: 2,
+      updated_at: '2026-11-10T10:00:00Z',
+    }),
+    makeLink({
+      id: 'l-first',
+      url: 'https://example.com/1',
+      title: 'React Docs',
+      order_index: 1,
+      updated_at: '2026-11-10T10:00:00.000Z',
+    }),
+  ];
+
+  const singleSpace = searchWorkspace('react docs', links, [], {
+    maxLinks: Number.NaN,
+    maxFolders: Number.NaN,
+  });
+  const multiSpace = searchWorkspace('react    docs', links, []);
+  assert.equal(singleSpace.links.length, 2);
+  assert.equal(singleSpace.links[0].score, multiSpace.links[0].score);
+
+  const emptyOrder = searchWorkspace('', links, [], { maxLinks: Number.NaN });
+  assert.deepEqual(
+    emptyOrder.links.map((h) => h.link.id),
+    ['l-first', 'l-second']
+  );
+});

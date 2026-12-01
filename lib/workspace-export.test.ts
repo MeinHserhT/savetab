@@ -11,7 +11,11 @@ import {
   toUnixSeconds,
 } from './workspace-export';
 import { parseWorkspaceData } from './workspace-storage';
-import { parseTabGroupFromTextOrHtml } from './tab-group-drop';
+import {
+  mapChromeColorToTabGroupColor,
+  parseTabGroupFromTextOrHtml,
+} from './tab-group-drop';
+import { decodeHtmlEntities, normalizeLinkUrlKey } from './kanban-rules';
 
 function makeFolder(overrides: Partial<Folder> & { id: string; name: string }): Folder {
   return {
@@ -263,4 +267,99 @@ test('serializeWorkspaceToJson strips user_id, sorts deterministically, and roun
     dropParsed.groups[1].tabs.map((t) => t.url),
     ['https://read.example.com/1']
   );
+});
+
+test('bookmarks HTML export and parseTabGroupFromTextOrHtml preserve multi-query & URLs and avoid entity double-decoding', () => {
+  const queryUrl = 'https://www.google.com/search?q=tabflow&hl=vi&page=2';
+  const folders: Folder[] = [
+    makeFolder({ id: 'f-q', name: 'Search & Research', order_index: 0 }),
+  ];
+  const links: LinkItem[] = [
+    makeLink({
+      id: 'l-query',
+      folder_id: 'f-q',
+      url: queryUrl,
+      domain: 'google.com',
+      title: 'TabFlow Search',
+    }),
+  ];
+
+  const html = serializeWorkspaceToBookmarksHtml(folders, links, {
+    exportedAt: new Date('2026-12-01T00:00:00.000Z'),
+  });
+  assert.ok(html.includes('HREF="https://www.google.com/search?q=tabflow&amp;hl=vi&amp;page=2"'));
+
+  const importedHtml = parseTabGroupFromTextOrHtml(html, html);
+  assert.equal(importedHtml.tabs.length, 1);
+  assert.equal(importedHtml.tabs[0].url, queryUrl);
+  assert.equal(
+    normalizeLinkUrlKey(importedHtml.tabs[0].url),
+    normalizeLinkUrlKey(queryUrl)
+  );
+
+  const importedText = parseTabGroupFromTextOrHtml(html);
+  assert.equal(importedText.tabs.length, 1);
+  assert.equal(importedText.tabs[0].url, queryUrl);
+  assert.equal(
+    normalizeLinkUrlKey(importedText.tabs[0].url),
+    normalizeLinkUrlKey(queryUrl)
+  );
+
+  assert.equal(decodeHtmlEntities('&amp;lt;script&amp;gt;'), '&lt;script&gt;');
+  assert.equal(decodeHtmlEntities('&amp;amp;'), '&amp;');
+});
+
+test('mapChromeColorToTabGroupColor and JSON backup import reject Object.prototype color keys', () => {
+  assert.equal(mapChromeColorToTabGroupColor('constructor'), undefined);
+  assert.equal(mapChromeColorToTabGroupColor('toString'), undefined);
+  assert.equal(mapChromeColorToTabGroupColor('__proto__'), undefined);
+  assert.equal(mapChromeColorToTabGroupColor('emerald'), 'emerald');
+
+  const hostileJson = JSON.stringify({
+    folders: [
+      { id: 'f1', name: 'Proto Folder', color: 'constructor', order_index: 0 },
+      { id: 'f2', name: 'String Folder', color: 'toString', order_index: 1 },
+    ],
+    links: [
+      { id: 'l1', folder_id: 'f1', url: 'https://proto.example.com' },
+      { id: 'l2', folder_id: 'f2', url: 'https://string.example.com' },
+    ],
+  });
+  const parsed = parseTabGroupFromTextOrHtml(hostileJson);
+  assert.equal(parsed.groups?.length, 2);
+  assert.equal(parsed.groups?.[0].color, undefined);
+  assert.equal(parsed.groups?.[1].color, undefined);
+});
+
+test('workspace export handles out-of-range exportedAt and control-only names without crashing or emitting empty tags', () => {
+  const folders: Folder[] = [
+    makeFolder({ id: 'f-ctrl', name: '\r\n\x00\t   ', order_index: 0 }),
+  ];
+  const links: LinkItem[] = [
+    makeLink({
+      id: 'l-ctrl',
+      folder_id: 'f-ctrl',
+      url: 'https://ctrl.example.com/page',
+      domain: 'ctrl.example.com',
+      title: '\x00\r\n   ',
+      created_at: 'not-a-date',
+      updated_at: 'not-a-date',
+    }),
+  ];
+
+  const html = serializeWorkspaceToBookmarksHtml(folders, links, {
+    exportedAt: 1e20,
+    rootTitle: '\x00\t\n ',
+  });
+  assert.ok(html.includes('<TITLE>TabFlow Bookmarks</TITLE>'));
+  assert.ok(html.includes('<H1>TabFlow Bookmarks</H1>'));
+  assert.ok(html.includes('>Untitled Group</H3>'));
+  assert.ok(html.includes('>ctrl.example.com</A>'));
+  assert.ok(!html.includes('NaN'));
+  assert.ok(!html.includes('></H3>'));
+  assert.ok(!html.includes('></A>'));
+
+  const json = serializeWorkspaceToJson(folders, links, { exportedAt: 1e20 });
+  const parsed = JSON.parse(json) as { exported_at: string };
+  assert.ok(Number.isFinite(Date.parse(parsed.exported_at)));
 });

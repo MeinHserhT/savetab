@@ -68,9 +68,11 @@ const CHROME_COLOR_MAP: Record<string, TabGroupColor> = {
 export function mapChromeColorToTabGroupColor(
   chromeColor?: string | null
 ): TabGroupColor | undefined {
-  if (!chromeColor) return undefined;
+  if (typeof chromeColor !== 'string' || !chromeColor) return undefined;
   const key = chromeColor.trim().toLowerCase();
-  return CHROME_COLOR_MAP[key];
+  return Object.prototype.hasOwnProperty.call(CHROME_COLOR_MAP, key)
+    ? CHROME_COLOR_MAP[key]
+    : undefined;
 }
 
 // Alternates opposing/complementary colors across the color wheel so adjacent groups are maximally distinct
@@ -616,7 +618,7 @@ function parseHtmlBookmarkOrAnchors(html: string): {
     }
 
     if (anchorHref !== undefined) {
-      const validUrl = normalizeCandidateUrl(anchorHref);
+      const validUrl = normalizeCandidateUrl(decodeHtmlEntities(anchorHref));
       if (!validUrl) continue;
       const rawTitle = decodeHtmlEntities(
         (anchorInner ?? '').replace(/<[^>]+>/g, '')
@@ -818,9 +820,12 @@ export function parseTabGroupFromTextOrHtml(
   const htmlResult = rawHtml ? parseHtmlBookmarkOrAnchors(rawHtml) : null;
 
   // 4. Extract URLs from moz-url, uri-list, and plain text (deduplicated across MIME types)
+  const isRawTextHtml = Boolean(rawText && /<a\b[^>]*href=/i.test(rawText));
   const mozTabs = mozUrl ? parseMozUrlPayload(mozUrl) : [];
   const textTabs = extractUrlsFromText(
-    [uriList || '', rawText || '', directUrl || ''].filter(Boolean).join('\n')
+    [uriList || '', isRawTextHtml ? '' : rawText || '', directUrl || '']
+      .filter(Boolean)
+      .join('\n')
   );
   const combinedTextTabs = deduplicateParsedTabs([...mozTabs, ...textTabs]);
 

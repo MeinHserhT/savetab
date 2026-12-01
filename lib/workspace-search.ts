@@ -47,6 +47,7 @@ export function normalizeSearchText(input: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[đĐ]/g, 'd')
     .toLowerCase()
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -69,7 +70,7 @@ function compareTimestampDesc(a: string | undefined, b: string | undefined): num
   const tb = b ? Date.parse(b) : Number.NaN;
   const aValid = Number.isFinite(ta);
   const bValid = Number.isFinite(tb);
-  if (aValid && bValid && ta !== tb) {
+  if (aValid && bValid) {
     return tb - ta;
   }
   if (aValid !== bValid) {
@@ -84,8 +85,14 @@ export function searchWorkspace(
   folders: readonly Folder[],
   options: SearchWorkspaceOptions = {}
 ): WorkspaceSearchResult {
-  const maxLinks = Math.max(0, options.maxLinks ?? DEFAULT_MAX_LINKS);
-  const maxFolders = Math.max(0, options.maxFolders ?? DEFAULT_MAX_FOLDERS);
+  const maxLinks =
+    typeof options.maxLinks === 'number' && Number.isFinite(options.maxLinks)
+      ? Math.max(0, options.maxLinks)
+      : DEFAULT_MAX_LINKS;
+  const maxFolders =
+    typeof options.maxFolders === 'number' && Number.isFinite(options.maxFolders)
+      ? Math.max(0, options.maxFolders)
+      : DEFAULT_MAX_FOLDERS;
   const colorLabels = options.colorLabels ?? {};
 
   const folderById = new Map<string, Folder>();
@@ -149,13 +156,18 @@ export function searchWorkspace(
     const normTitle = normalizeSearchText(link.title || '');
     const normChannel = channelName ? normalizeSearchText(channelName) : '';
     const normDomain = normalizeSearchText(cleanDomain);
-    const normFolder = folder ? normalizeSearchText(folder.name) : '';
+    const normFolder =
+      folder && typeof folder.name === 'string'
+        ? normalizeSearchText(folder.name)
+        : '';
     const normUrl = normalizeSearchText(link.url || '');
     const normDescription = normalizeSearchText(link.description || '');
-    const normTags = (link.tags || []).map((tag) => ({
-      raw: tag,
-      norm: normalizeSearchText(tag),
-    }));
+    const normTags = (Array.isArray(link.tags) ? link.tags : [])
+      .filter((tag): tag is string => typeof tag === 'string')
+      .map((tag) => ({
+        raw: tag,
+        norm: normalizeSearchText(tag),
+      }));
 
     let totalScore = 0;
     let allTokensMatched = true;
@@ -261,11 +273,18 @@ export function searchWorkspace(
   const matchedFolders: SearchFolderHit[] = [];
 
   for (const folder of folders) {
-    const normName = normalizeSearchText(folder.name || '');
-    const colorKey = folder.color ? normalizeSearchText(folder.color) : '';
+    const normName =
+      typeof folder.name === 'string' ? normalizeSearchText(folder.name) : '';
+    const colorKey =
+      typeof folder.color === 'string' ? normalizeSearchText(folder.color) : '';
+    const rawColorLabel =
+      typeof folder.color === 'string' &&
+      Object.prototype.hasOwnProperty.call(colorLabels, folder.color)
+        ? colorLabels[folder.color]
+        : undefined;
     const colorLabel =
-      folder.color && colorLabels[folder.color]
-        ? normalizeSearchText(colorLabels[folder.color]!)
+      typeof rawColorLabel === 'string'
+        ? normalizeSearchText(rawColorLabel)
         : '';
 
     let totalScore = 0;
@@ -317,7 +336,9 @@ export function searchWorkspace(
     if (a.folder.order_index !== b.folder.order_index) {
       return a.folder.order_index - b.folder.order_index;
     }
-    const nameCmp = (a.folder.name || '').localeCompare(b.folder.name || '');
+    const aName = typeof a.folder.name === 'string' ? a.folder.name : '';
+    const bName = typeof b.folder.name === 'string' ? b.folder.name : '';
+    const nameCmp = aName.localeCompare(bName);
     if (nameCmp !== 0) return nameCmp;
     return a.folder.id.localeCompare(b.folder.id);
   });

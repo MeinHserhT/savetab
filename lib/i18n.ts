@@ -225,7 +225,6 @@ export interface Translations {
   };
   commandPalette: {
     triggerLabel: string;
-    triggerAria: string;
     triggerTitle: string;
     dialogTitle: string;
     inputLabel: string;
@@ -253,7 +252,6 @@ export interface Translations {
   };
   exportWorkspace: {
     triggerBtn: string;
-    triggerAria: string;
     triggerTitle: string;
     menuAria: string;
     bookmarksHtmlLabel: string;
@@ -546,7 +544,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     },
     commandPalette: {
       triggerLabel: 'Tìm nhanh tab...',
-      triggerAria: 'Tìm nhanh tab',
       triggerTitle: 'Tìm kiếm nhanh (Ctrl/⌘+K)',
       dialogTitle: 'Tìm kiếm nhanh TabFlow',
       inputLabel: 'Tìm tab hoặc nhóm tab',
@@ -575,7 +572,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     },
     exportWorkspace: {
       triggerBtn: 'Xuất dữ liệu',
-      triggerAria: 'Xuất dữ liệu không gian làm việc',
       triggerTitle: 'Xuất bookmarks.html hoặc sao lưu JSON',
       menuAria: 'Tuỳ chọn xuất dữ liệu',
       bookmarksHtmlLabel: 'Xuất Chrome Bookmarks (.html)',
@@ -866,7 +862,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     },
     commandPalette: {
       triggerLabel: 'Search tabs...',
-      triggerAria: 'Search tabs',
       triggerTitle: 'Quick search (Ctrl/⌘+K)',
       dialogTitle: 'TabFlow Quick Search',
       inputLabel: 'Search tabs or groups',
@@ -897,7 +892,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     },
     exportWorkspace: {
       triggerBtn: 'Export',
-      triggerAria: 'Export workspace',
       triggerTitle: 'Export bookmarks.html or JSON backup',
       menuAria: 'Export options',
       bookmarksHtmlLabel: 'Export Chrome Bookmarks (.html)',

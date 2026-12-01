@@ -393,6 +393,7 @@ export function Sidebar() {
     }
     const pos = computeExportMenuPosition();
     if (pos) {
+      setExportFeedback((prev) => (prev === 'error' ? 'idle' : prev));
       setExportMenuPos(pos);
       setIsExportMenuOpen(true);
     }
@@ -416,7 +417,7 @@ export function Sidebar() {
       }
       if (ok) {
         setExportFeedback('success');
-        setIsExportMenuOpen(false);
+        closeExportMenu(true);
         exportFeedbackTimerRef.current = window.setTimeout(() => {
           setExportFeedback('idle');
         }, 2200);
@@ -425,7 +426,7 @@ export function Sidebar() {
         useLinkStore.setState({ errorMessage: t.exportWorkspace.exportFailed });
       }
     },
-    [hasExportableData, folders, links, t.exportWorkspace.exportFailed]
+    [hasExportableData, folders, links, t.exportWorkspace.exportFailed, closeExportMenu]
   );
 
   useEffect(() => {
@@ -451,6 +452,18 @@ export function Sidebar() {
     });
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        closeExportMenu(false);
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      const activeEl = document.activeElement;
+      const isFocusInside =
+        activeEl instanceof Node &&
+        (Boolean(exportMenuRef.current?.contains(activeEl)) ||
+          Boolean(exportTriggerRef.current?.contains(activeEl)));
+      if (!isFocusInside) return;
+
       if (e.key === 'Escape') {
         e.preventDefault();
         closeExportMenu(true);
@@ -473,7 +486,19 @@ export function Sidebar() {
       }
     };
 
-    const handlePointerDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (exportMenuRef.current?.contains(target) ||
+          exportTriggerRef.current?.contains(target))
+      ) {
+        return;
+      }
+      closeExportMenu(false);
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
       const target = e.target as Node | null;
       if (
         target &&
@@ -500,13 +525,15 @@ export function Sidebar() {
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('focusin', handleFocusIn);
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('scroll', handleViewportChange, true);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('focusin', handleFocusIn);
       window.removeEventListener('resize', handleViewportChange);
       window.removeEventListener('scroll', handleViewportChange, true);
     };
@@ -1247,7 +1274,7 @@ export function Sidebar() {
               bottom: `${exportMenuPos.bottom}px`,
               width: `${exportMenuPos.width}px`,
             }}
-            className="z-50 rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl p-1.5 space-y-1 focus:outline-none"
+            className="z-50 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl p-1.5 space-y-1 focus:outline-none"
           >
             <button
               type="button"
