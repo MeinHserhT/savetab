@@ -234,7 +234,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
                 }
               }}
               aria-label={editGroupNameAria}
-              className="font-group-name w-full min-w-0 bg-[var(--tf-canvas)] text-xs font-medium text-[var(--tf-text)] truncate rounded px-1 py-0.5 -mx-0.5 border border-[var(--tf-accent)] focus:outline-none transition-colors cursor-text"
+              className="w-full min-w-0 bg-[var(--tf-canvas)] text-xs font-medium text-[var(--tf-text)] truncate rounded px-1 py-0.5 -mx-0.5 border border-[var(--tf-accent)] focus:outline-none transition-colors cursor-text"
             />
           ) : (
             <button
@@ -251,13 +251,13 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
                 }
               }}
               title={editGroupNameTitle}
-              className="font-group-name w-full min-w-0 text-left bg-transparent text-xs font-medium text-inherit truncate rounded px-1 py-0.5 -mx-0.5 border border-transparent hover:border-[var(--tf-border)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors cursor-pointer"
+              className="w-full min-w-0 text-left bg-transparent text-xs font-medium text-inherit truncate rounded px-1 py-0.5 -mx-0.5 border border-transparent hover:border-[var(--tf-border)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors cursor-pointer"
             >
               {folder.name}
             </button>
           )}
         </span>
-        <span className="font-mono text-[10px] tabular-nums text-[var(--tf-text-muted)] ml-1.5 shrink-0">
+        <span className="font-mono text-[11px] tabular-nums text-[var(--tf-text-muted)] ml-1.5 shrink-0">
           {count}
         </span>
       </div>

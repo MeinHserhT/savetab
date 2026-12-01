@@ -141,6 +141,7 @@ const pendingReorderOverrides = new Map<
 >();
 
 const VIDEO_META_STORAGE_KEY = 'tabflow_video_meta_v1';
+const CARD_DENSITY_STORAGE_KEY = 'tabflow_card_density';
 
 const storeErr = () => useLanguageStore.getState().t.storeErrors;
 
@@ -515,6 +516,7 @@ interface LinkStoreState {
   fetchInitialData: () => Promise<void>;
   syncAuthUser: (user: AuthUserSummary | null) => Promise<void>;
   setActiveFolderId: (folderId: string | null) => void;
+  initCardDensity: () => void;
   setCardDensity: (density: 'rich' | 'compact') => void;
   clearNewlyCreatedGroupId: () => void;
   clearError: () => void;
@@ -891,7 +893,27 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
   },
 
   setActiveFolderId: (folderId) => set({ activeFolderId: folderId }),
-  setCardDensity: (density) => set({ cardDensity: density }),
+  initCardDensity: () => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = window.localStorage.getItem(CARD_DENSITY_STORAGE_KEY);
+      if (saved === 'compact' || saved === 'rich') {
+        set({ cardDensity: saved });
+      }
+    } catch {
+      // Ignore unreadable storage (privacy mode)
+    }
+  },
+  setCardDensity: (density) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(CARD_DENSITY_STORAGE_KEY, density);
+      } catch {
+        // Ignore storage write failure
+      }
+    }
+    set({ cardDensity: density });
+  },
   clearNewlyCreatedGroupId: () => set({ newlyCreatedGroupId: null }),
   clearError: () => set({ errorMessage: null }),
   clearNotice: () => set({ workspaceNotice: null, highlightedLinkId: null }),

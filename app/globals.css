@@ -1,9 +1,14 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-ui-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-ui-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 :root,
 [data-theme="dark"] {
   /*
-   * Dark Theme — Black, Grey, and Bluish-White Palette:
+   * Dark Theme: Black, Grey, and Bluish-White Palette:
    * - Obsidian Black Canvas:      #090A0D
    * - Charcoal & Slate Greys:     #12141A / #1B1E26 / #262A34 / #9BA3B2
    * - Bluish-White Text & Accent: #F0F7FF / #D8ECFF
@@ -28,7 +33,7 @@
 
 [data-theme="light"] {
   /*
-   * Light Theme — Exact 4-Color Palette:
+   * Light Theme: Exact 4-Color Palette:
    * - #FFFAFF (Snow White Canvas & Cards)
    * - #0A2463 (Royal Oxford Navy Text & Primary Structure)
    * - #3E92CC (Celestial Blue Primary Accent)
@@ -52,38 +57,38 @@
   --tf-highlight-text: #d8315b;
 }
 
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]),
+  a[href],
+  summary,
+  select:not(:disabled),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [role="button"][aria-disabled="true"],
+  [role="tab"][aria-disabled="true"],
+  [role="switch"][aria-disabled="true"],
+  select:disabled,
+  input[type="checkbox"]:disabled,
+  input[type="radio"]:disabled {
+    cursor: not-allowed;
+  }
+}
+
 body {
   background-color: var(--tf-canvas);
   color: var(--tf-text);
-  font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: background-color 180ms ease, color 180ms ease;
-}
-
-.font-sans {
-  font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-}
-
-.font-display {
-  font-family: var(--font-display), var(--font-sans), system-ui, -apple-system, sans-serif;
-}
-
-.font-mono {
-  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-.font-web-title {
-  font-family: var(--font-petrona), "Petrona", Georgia, serif;
-}
-
-.font-web-link {
-  font-family: var(--font-darker-grotesque), "Darker Grotesque", var(--font-sans), sans-serif;
-}
-
-.font-group-name {
-  font-family: var(--font-itim), "Itim", var(--font-sans), sans-serif;
 }
 
 /* Custom subtle scrollbars */
