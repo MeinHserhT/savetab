@@ -633,10 +633,10 @@ function BottomNavFolderButton({
       }`}
     >
       <span className={`w-2 h-2 rounded-full shrink-0 ${style.dot}`} />
-      <span className="font-group-name max-w-[110px] sm:max-w-[140px] truncate">
+      <span className="max-w-[110px] sm:max-w-[140px] truncate">
         {group.name}
       </span>
-      <span className="font-mono text-[10px] tabular-nums opacity-75">
+      <span className="font-mono text-[11px] tabular-nums opacity-75">
         {count}
       </span>
     </button>
@@ -646,6 +646,7 @@ function BottomNavFolderButton({
 const TabLinkRow = React.memo(function TabLinkRow({
   link,
   groupId,
+  density,
   isDragging,
   isHighlighted,
   dropPosition,
@@ -658,6 +659,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
 }: {
   link: LinkItem;
   groupId: string;
+  density: 'rich' | 'compact';
   isDragging: boolean;
   isHighlighted?: boolean;
   dropPosition: 'before' | 'after' | null;
@@ -901,9 +903,9 @@ const TabLinkRow = React.memo(function TabLinkRow({
     const cardWidth = Math.min(Math.max(rect.width, 250), 300);
     const maxLeft = Math.max(8, window.innerWidth - cardWidth - 8);
     const clampedLeft = Math.min(Math.max(8, rect.left), maxLeft);
-    // Prefer showing the hover card below the tab unless near the very bottom of the viewport
+    // Prefer showing the hover card below the tab unless near the bottom of the viewport
     const placeAbove =
-      window.innerHeight - rect.bottom < 220 && rect.top > 230;
+      window.innerHeight - rect.bottom < 300 && rect.top > 280;
     setHoverRect({
       top: rect.top,
       bottom: rect.bottom,
@@ -1015,8 +1017,20 @@ const TabLinkRow = React.memo(function TabLinkRow({
             className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-[var(--tf-accent)] animate-pulse"
           />
         )}
-        <div className="p-2.5 flex flex-col gap-2 text-[11px]">
-          <div className="flex items-start justify-between gap-1.5">
+        <div
+          className={
+            density === 'compact'
+              ? 'px-2 py-1.5'
+              : 'px-2.5 py-2 flex flex-col gap-1.5'
+          }
+        >
+          <div
+            className={
+              density === 'compact'
+                ? 'flex items-center justify-between gap-1.5'
+                : 'flex items-start justify-between gap-1.5'
+            }
+          >
             <button
               type="button"
               {...attributes}
@@ -1025,7 +1039,9 @@ const TabLinkRow = React.memo(function TabLinkRow({
                 listeners?.onKeyDown?.(e);
               }}
               aria-label={t.board.dragLinkAria(link.title)}
-              className="mt-0.5 -ml-1 p-0.5 rounded-xs touch-none text-[var(--tf-text-muted)] opacity-55 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
+              className={`${
+                density === 'compact' ? '-ml-0.5' : 'mt-0.5 -ml-1'
+              } p-0.5 rounded-xs touch-none text-[var(--tf-text-muted)] opacity-55 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-opacity shrink-0 cursor-grab active:cursor-grabbing`}
             >
               <GripVertical className="w-3 h-3" />
             </button>
@@ -1036,11 +1052,15 @@ const TabLinkRow = React.memo(function TabLinkRow({
               target="_blank"
               rel="noopener noreferrer"
               draggable={false}
-              className="flex items-start gap-2 min-w-0 flex-1 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] focus-visible:underline"
+              className={`flex ${
+                density === 'compact' ? 'items-center gap-1.5' : 'items-start gap-2'
+              } min-w-0 flex-1 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] focus-visible:underline`}
             >
               <span
                 data-testid="link-favicon-slot"
-                className="w-4 h-4 mt-0.5 rounded-xs bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden"
+                className={`w-4 h-4 ${
+                  density === 'compact' ? '' : 'mt-[2px]'
+                } rounded-xs bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden`}
               >
                 {!faviconFailed && faviconUrl ? (
                   <img
@@ -1061,7 +1081,13 @@ const TabLinkRow = React.memo(function TabLinkRow({
               </span>
 
               <div className="min-w-0 flex-1">
-                <h3 className="font-web-title text-[11px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-snug line-clamp-2">
+                <h3
+                  className={
+                    density === 'compact'
+                      ? 'text-[12.5px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.45] truncate'
+                      : 'text-[13px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.35] tracking-[-0.005em] line-clamp-2'
+                  }
+                >
                   {link.title}
                 </h3>
               </div>
@@ -1084,33 +1110,37 @@ const TabLinkRow = React.memo(function TabLinkRow({
                 }}
                 onClick={() => onDelete(link.id)}
                 aria-label={t.board.deleteLinkAria(link.title)}
-                className="w-6 h-6 -mt-1 -mr-1 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-rose-500 rounded hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] shrink-0 transition-colors"
+                className={`w-6 h-6 ${
+                  density === 'compact' ? '-mr-1' : '-mt-1 -mr-1'
+                } inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-rose-500 rounded hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] shrink-0 transition-colors`}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Swiss Minimalist Metadata Footer: Domain Pill + Reading Estimate */}
-          <div className="pl-4 flex items-center justify-between gap-2 pt-0.5">
-            <span
-              data-testid="link-domain-pill"
-              title={domainLabel}
-              className="font-web-link inline-flex items-center px-1.5 py-0.5 rounded-xs text-[10px] bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] truncate max-w-[145px]"
-            >
-              {domainLabel}
-            </span>
-
-            {readingEstimateText && (
+          {/* Swiss Minimalist Metadata Footer: Domain + Reading Estimate */}
+          {density !== 'compact' && (
+            <div className="pl-5 flex items-center justify-between gap-2">
               <span
-                data-testid="link-reading-estimate"
-                className="inline-flex items-center gap-1 font-mono text-[10px] tabular-nums text-[var(--tf-text-muted)] shrink-0"
+                data-testid="link-domain-pill"
+                title={domainLabel}
+                className="text-[11px] text-[var(--tf-text-muted)] truncate max-w-[155px]"
               >
-                <Clock className="w-2.5 h-2.5 opacity-70" />
-                <span>{readingEstimateText}</span>
+                {domainLabel}
               </span>
-            )}
-          </div>
+
+              {readingEstimateText && (
+                <span
+                  data-testid="link-reading-estimate"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0"
+                >
+                  <Clock className="w-2.5 h-2.5 opacity-70" />
+                  <span>{readingEstimateText}</span>
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </article>
 
@@ -1144,17 +1174,17 @@ const TabLinkRow = React.memo(function TabLinkRow({
             className="z-[120] pointer-events-none rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl overflow-hidden transition-opacity duration-100"
           >
             <div className="px-3.5 py-2.5">
-              <p className="font-web-title text-[12px] font-semibold text-[var(--tf-text)] leading-snug whitespace-normal break-words">
+              <p className="text-[13px] font-semibold text-[var(--tf-text)] leading-[1.35] whitespace-normal break-words line-clamp-4">
                 {link.title}
               </p>
               <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--tf-text-muted)]">
-                <span className="font-web-link truncate">
+                <span className="truncate">
                   {isYt && effectiveChannelName
                     ? `${cleanDomain || 'youtube.com'} • ${effectiveChannelName}`
                     : cleanDomain || link.domain}
                 </span>
                 {readingEstimateText && (
-                  <span className="font-mono text-[10px] tabular-nums shrink-0">
+                  <span className="font-mono text-[11px] tabular-nums shrink-0">
                     {readingEstimateText}
                   </span>
                 )}
@@ -1186,20 +1216,20 @@ const TabLinkRow = React.memo(function TabLinkRow({
                   data-testid="link-og-placeholder"
                   className="w-full h-full flex flex-col justify-between p-3 bg-[var(--tf-surface)] text-[var(--tf-text-muted)]"
                 >
-                  <div className="flex items-center justify-between text-[9px] font-mono uppercase tracking-[0.08em]">
+                  <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.06em]">
                     <span className="truncate max-w-[160px]">
                       {cleanDomain || 'OPENGRAPH'}
                     </span>
-                    <span className="inline-flex items-center gap-1 shrink-0 opacity-75">
+                    <span className="inline-flex items-center gap-1 shrink-0">
                       <ImageIcon className="w-2.5 h-2.5" />
                       <span>OG</span>
                     </span>
                   </div>
                   <div className="flex items-end justify-between gap-2">
-                    <span className="text-xl font-semibold tracking-tight text-[var(--tf-text-secondary)] opacity-35 font-mono uppercase leading-none">
+                    <span className="text-xl font-medium tracking-tight text-[var(--tf-text-secondary)] opacity-35 font-mono uppercase leading-none">
                       {(cleanDomain || link.title || 'TF').slice(0, 2)}
                     </span>
-                    <span className="text-[9px] font-mono tabular-nums opacity-60">
+                    <span className="text-[11px] font-mono tabular-nums">
                       {t.board.ogCoverPlaceholderLabel}
                     </span>
                   </div>
@@ -1216,6 +1246,7 @@ const TabLinkRow = React.memo(function TabLinkRow({
 const TabSubGroupBlock = React.memo(function TabSubGroupBlock({
   subGroup,
   groupId,
+  density,
   draggedLinkId,
   highlightedLinkId,
   activeDropLinkId,
@@ -1229,6 +1260,7 @@ const TabSubGroupBlock = React.memo(function TabSubGroupBlock({
 }: {
   subGroup: TabSubGroup;
   groupId: string;
+  density: 'rich' | 'compact';
   draggedLinkId: string | null;
   highlightedLinkId?: string | null;
   activeDropLinkId: string | null;
@@ -1268,7 +1300,9 @@ const TabSubGroupBlock = React.memo(function TabSubGroupBlock({
     <div
       data-testid={`tab-subgroup-${subGroup.key}`}
       data-dnd-group-container="true"
-      className={`rounded-md border p-1.5 space-y-1.5 transition-colors ${
+      className={`rounded-md border p-1.5 ${
+        density === 'compact' ? 'space-y-1' : 'space-y-1.5'
+      } transition-colors ${
         mode === 'light'
           ? 'bg-[#DFEAF7] border-[#B6CBE6]'
           : 'bg-[#1C2230] border-[#323A4E]'
@@ -1302,22 +1336,23 @@ const TabSubGroupBlock = React.memo(function TabSubGroupBlock({
           )}
           <span
             title={subGroup.label}
-            className="font-web-link text-[11px] font-semibold text-[var(--tf-text-secondary)] truncate"
+            className="text-xs font-semibold text-[var(--tf-text-secondary)] truncate"
           >
             {subGroup.label}
           </span>
         </div>
-        <span className="font-mono text-[10px] tabular-nums text-[var(--tf-text-muted)] shrink-0">
+        <span className="font-mono text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0">
           {subGroup.links.length}
         </span>
       </div>
 
-      <div className="space-y-1.5">
+      <div className={density === 'compact' ? 'space-y-1' : 'space-y-1.5'}>
         {subGroup.links.map((link) => (
           <TabLinkRow
             key={link.id}
             link={link}
             groupId={groupId}
+            density={density}
             isDragging={draggedLinkId === link.id}
             isHighlighted={highlightedLinkId === link.id}
             dropPosition={
@@ -1345,6 +1380,7 @@ export function KanbanBoard({
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
   const activeFolderId = useLinkStore((s) => s.activeFolderId);
+  const cardDensity = useLinkStore((s) => s.cardDensity);
   const newlyCreatedGroupId = useLinkStore((s) => s.newlyCreatedGroupId);
   const isImportingGroup = useLinkStore((s) => s.isImportingGroup);
   const isLoading = useLinkStore((s) => s.isLoading);
@@ -2501,14 +2537,14 @@ export function KanbanBoard({
               className="flex items-center gap-3 px-4 py-2.5 rounded-xl border border-[var(--tf-accent)] bg-[var(--tf-elevated)]/95 backdrop-blur-md shadow-2xl max-w-xl"
             >
               <div className="w-8 h-8 rounded-lg bg-[var(--tf-accent-soft)] border border-[var(--tf-accent)]/40 flex items-center justify-center text-[var(--tf-accent)] shrink-0">
-                <FolderPlus className="w-4 h-4 animate-bounce" />
+                <FolderPlus className="w-4 h-4" />
               </div>
               <div className="min-w-0 text-left">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-semibold text-[var(--tf-text)] leading-snug">
                     {t.board.boardDropZoneTitle}
                   </p>
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] border border-[var(--tf-accent)]/35 whitespace-nowrap">
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] border border-[var(--tf-accent)]/35 whitespace-nowrap">
                     {t.board.boardDropZoneBadge}
                   </span>
                 </div>
@@ -2904,7 +2940,7 @@ export function KanbanBoard({
               )}
 
               {/* Google Chrome Tab Group Colored Top Accent Line */}
-              <div className={`h-1 w-full shrink-0 ${style.topBar}`} />
+              <div className={`h-[3px] w-full shrink-0 ${style.topBar}`} />
 
               {/* Collapsible & Draggable Tab Group Header */}
               <header
@@ -2922,10 +2958,9 @@ export function KanbanBoard({
                     : ''
                 }`}
               >
-                <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
-                  <div
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border ${style.badgeBg} ${style.badgeText} min-w-0 max-w-[148px] sm:max-w-[164px]`}
-                  >
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <h2 className="sr-only">{group.name}</h2>
+                  <div className="inline-flex items-center gap-1.5 min-w-0 max-w-[164px] sm:max-w-[176px]">
                     <input
                       id={`tab-group-title-input-${group.id}`}
                       type="text"
@@ -2949,7 +2984,7 @@ export function KanbanBoard({
                       }}
                       aria-label={t.sidebar.editGroupNameAria(group.name)}
                       title={t.board.editGroupTitle}
-                      className="font-group-name w-full min-w-0 bg-transparent text-xs font-semibold text-inherit truncate rounded px-1 -mx-0.5 border border-transparent focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
+                      className="w-full min-w-0 bg-transparent text-[13px] font-semibold text-[var(--tf-text)] truncate rounded px-1 -mx-0.5 border border-transparent focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
                     />
                   </div>
 
@@ -3088,7 +3123,9 @@ export function KanbanBoard({
                   }
                 }}
                 onDrop={(e) => handleDropOnGroup(e, group.id)}
-                className={`p-2 space-y-1.5 flex-1 min-h-0 overflow-y-auto overscroll-contain transition-colors ${
+                className={`p-2 ${
+                  cardDensity === 'compact' ? 'space-y-1' : 'space-y-1.5'
+                } flex-1 min-h-0 overflow-y-auto overscroll-contain transition-colors ${
                   isDropTarget ? 'bg-[var(--tf-accent-soft)]' : ''
                 }`}
               >
@@ -3122,6 +3159,7 @@ export function KanbanBoard({
                           key={entry.subGroup.key}
                           subGroup={entry.subGroup}
                           groupId={group.id}
+                          density={cardDensity}
                           draggedLinkId={effectiveDraggedLinkId}
                           highlightedLinkId={highlightedLinkId}
                           activeDropLinkId={activeGroupDropLinkId}
@@ -3138,6 +3176,7 @@ export function KanbanBoard({
                           key={entry.link.id}
                           link={entry.link}
                           groupId={group.id}
+                          density={cardDensity}
                           isDragging={effectiveDraggedLinkId === entry.link.id}
                           isHighlighted={highlightedLinkId === entry.link.id}
                           dropPosition={
@@ -3210,7 +3249,7 @@ export function KanbanBoard({
             </div>
 
             <div className="space-y-1">
-              <h3 className="text-xs font-semibold text-[var(--tf-text)]">
+              <h2 className="text-xs font-semibold text-[var(--tf-text)]">
                 {isImportingGroup
                   ? t.board.creatingGroupStatus
                   : dragOverGroupId === '__new_group_drop__' ||
@@ -3218,7 +3257,7 @@ export function KanbanBoard({
                     dndIsOverNewGroupZone
                   ? t.board.dropNewGroupActive
                   : t.board.dropNewGroupTitle}
-              </h3>
+              </h2>
               <p className="text-[11px] text-[var(--tf-text-muted)] leading-relaxed">
                 {t.board.dropNewGroupSubtext}
               </p>

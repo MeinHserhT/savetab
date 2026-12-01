@@ -1,63 +1,23 @@
 import type { Metadata } from 'next';
-import {
-  Plus_Jakarta_Sans,
-  Be_Vietnam_Pro,
-  JetBrains_Mono,
-  Petrona,
-  Darker_Grotesque,
-  Itim,
-} from 'next/font/google';
+import { Hanken_Grotesk, IBM_Plex_Mono } from 'next/font/google';
 import './globals.css';
 
-const plusJakarta = Plus_Jakarta_Sans({
+const hankenGrotesk = Hanken_Grotesk({
   subsets: ['latin', 'vietnamese'],
-  weight: ['600', '700'],
-  variable: '--font-display',
-  display: 'swap',
-  preload: false,
-});
-
-const beVietnamPro = Be_Vietnam_Pro({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-sans',
+  variable: '--font-ui-sans',
   display: 'swap',
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const ibmPlexMono = IBM_Plex_Mono({
   subsets: ['latin', 'vietnamese'],
   weight: ['400', '500'],
-  variable: '--font-mono',
-  display: 'swap',
-  preload: false,
-});
-
-const petrona = Petrona({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-petrona',
-  display: 'swap',
-  preload: false,
-});
-
-const darkerGrotesque = Darker_Grotesque({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['500', '600', '700'],
-  variable: '--font-darker-grotesque',
-  display: 'swap',
-  preload: false,
-});
-
-const itim = Itim({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400'],
-  variable: '--font-itim',
+  variable: '--font-ui-mono',
   display: 'swap',
   preload: false,
 });
 
 export const metadata: Metadata = {
-  title: 'TabFlow — Swiss Minimalist Link Curation & Research Board',
+  title: 'TabFlow: Swiss Minimalist Link Curation & Research Board',
   description:
     'Swiss Minimalist Save-Links-for-Later research board with defensive OpenGraph scraping, multi-lane Kanban workflow, and high-thinking synthesis.',
   icons: {
@@ -69,7 +29,7 @@ export const metadata: Metadata = {
     apple: '/assets/aistudio/logo-mark.png',
   },
   openGraph: {
-    title: 'TabFlow — Swiss Minimalist Link Curation & Research Board',
+    title: 'TabFlow: Swiss Minimalist Link Curation & Research Board',
     description:
       'Swiss Minimalist Save-Links-for-Later research board with defensive OpenGraph scraping, multi-lane Kanban workflow, and high-thinking synthesis.',
     type: 'website',
@@ -77,7 +37,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'TabFlow — Swiss Minimalist Link Curation & Research Board',
+    title: 'TabFlow: Swiss Minimalist Link Curation & Research Board',
     description:
       'Swiss Minimalist Save-Links-for-Later research board with defensive OpenGraph scraping, multi-lane Kanban workflow, and high-thinking synthesis.',
     images: ['/assets/aistudio/logo-mark.png'],
@@ -96,18 +56,9 @@ export default function RootLayout({
     <html
       lang="vi"
       suppressHydrationWarning
-      className={`dark ${plusJakarta.variable} ${beVietnamPro.variable} ${jetbrainsMono.variable} ${petrona.variable} ${darkerGrotesque.variable} ${itim.variable}`}
+      className={`dark ${hankenGrotesk.variable} ${ibmPlexMono.variable}`}
     >
       <head>
-        <link
-          rel="preconnect"
-          href="https://fonts.googleapis.com"
-        />
-        <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossOrigin="anonymous"
-        />
         <link
           rel="preconnect"
           href="https://cotuong-d864b.firebaseapp.com"
@@ -123,7 +74,7 @@ export default function RootLayout({
           href="https://www.googleapis.com"
           crossOrigin="anonymous"
         />
-        {/* Pre-paint theme & language sync (runs under static 'unsafe-inline' CSP — no hash). */}
+        {/* Pre-paint theme & language sync (runs under static 'unsafe-inline' CSP, no hash). */}
         <script
           dangerouslySetInnerHTML={{
             __html:

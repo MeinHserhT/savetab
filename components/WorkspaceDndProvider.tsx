@@ -495,15 +495,15 @@ export function WorkspaceDndProvider({
                     )}
                   </span>
                   <div className="min-w-0 flex-1 space-y-1">
-                    <p className="font-web-title text-[11px] font-semibold text-[var(--tf-text)] truncate leading-snug">
+                    <p className="text-[13px] font-medium text-[var(--tf-text)] truncate leading-[1.35]">
                       {activeLink.title}
                     </p>
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--tf-text-muted)]">
-                      <span className="font-web-link truncate text-[var(--tf-text-secondary)]">
+                    <div className="flex items-center gap-1.5 text-[11px] text-[var(--tf-text-muted)]">
+                      <span className="truncate text-[var(--tf-text-secondary)]">
                         {activeLink.domain}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span className="px-1.5 py-0.2 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[9px] font-sans font-semibold text-[var(--tf-text-secondary)] truncate max-w-[90px]">
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[11px] font-medium text-[var(--tf-text-secondary)] truncate max-w-[100px]">
                         {activeLinkFolderName}
                       </span>
                     </div>

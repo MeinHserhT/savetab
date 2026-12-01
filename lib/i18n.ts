@@ -10,8 +10,10 @@ export interface Translations {
     langViTitle: string;
     langEnTitle: string;
     importTabGroupBtn: string;
-    importTabGroupMobile: string;
     importTabGroupTitle: string;
+    densityCompactLabel: string;
+    densitySwitchToCompactTitle: string;
+    densitySwitchToComfortableTitle: string;
   };
   theme: {
     selectorAria: string;
@@ -232,9 +234,11 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       langViTitle: 'Tiếng Việt',
       langEnTitle: 'English (Tiếng Anh)',
       importTabGroupBtn: 'Nhập Tab Group',
-      importTabGroupMobile: 'Nhập Group',
       importTabGroupTitle:
         'Kéo thả tab/thư mục Bookmark hoặc dán nhanh nhiều URL để tạo Tab Group',
+      densityCompactLabel: 'Gọn',
+      densitySwitchToCompactTitle: 'Chuyển sang chế độ thẻ 1 dòng gọn',
+      densitySwitchToComfortableTitle: 'Chuyển sang chế độ thẻ đầy đủ',
     },
     theme: {
       selectorAria: 'Chọn chế độ giao diện Sáng / Tối',
@@ -312,11 +316,11 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       undoBtn: 'Hoàn tác',
       linkDeletedNotice: (title) => `Đã xoá "${title}".`,
       popupsBlockedNotice: (blocked) =>
-        `Trình duyệt đã chặn ${blocked} tab bật lên — hãy cho phép pop-up cho trang này để mở tất cả.`,
+        `Trình duyệt đã chặn ${blocked} tab bật lên, hãy cho phép pop-up cho trang này để mở tất cả.`,
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
-        `Cùng trang web/kênh "${sourceLabel}" — đã tự động gộp vào nhóm "${groupName}".`,
+        `Cùng trang web/kênh "${sourceLabel}": đã tự động gộp vào nhóm "${groupName}".`,
       bookmarkFolderDropAssistTitle: (groupName) =>
-        `Đã tạo cột nhóm "${groupName}" — Cách lấy toàn bộ link từ thư mục Chrome:`,
+        `Đã tạo cột nhóm "${groupName}". Cách lấy toàn bộ link từ thư mục Chrome:`,
       bookmarkFolderDropAssistDesc:
         'Do bảo mật của Google Chrome không gửi danh sách link khi kéo nguyên nút thư mục đóng từ Thanh dấu trang, bạn có thể: (1) Bấm mở thư mục trên Thanh dấu trang rồi kéo từng link vào cột vừa tạo; hoặc (2) Nhấn Ctrl/⌘+Shift+O (Quản lý dấu trang) → chọn thư mục → nhấn Ctrl/⌘+A, Ctrl/⌘+C rồi nhấn Ctrl/⌘+V vào đây; hoặc (3) Bấm "Chọn file bookmarks.html" để tự nhập và tách mọi thư mục.',
       bookmarkFolderDropPasteBtn: 'Dán từ Clipboard (Ctrl/⌘+V)',
@@ -432,7 +436,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       guestDisplayName: 'Khách (Guest)',
       guestAccountSubtext: 'Phiên Khách liên kết Firebase',
       switchAccountBtn: 'Đăng nhập tài khoản chính thức',
-      modalTitle: 'Tài khoản TabFlow — Lưu trữ Tab Group',
+      modalTitle: 'Tài khoản TabFlow: Lưu trữ Tab Group',
       closeModalAria: 'Đóng hộp thoại',
       tabLogin: 'Đăng nhập',
       tabRegister: 'Đăng ký',
@@ -508,9 +512,11 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       langViTitle: 'Tiếng Việt (Vietnamese)',
       langEnTitle: 'English',
       importTabGroupBtn: 'Import Tab Group',
-      importTabGroupMobile: 'Import',
       importTabGroupTitle:
         'Drag & drop tabs/Bookmark folders or paste multiple URLs to create a Tab Group',
+      densityCompactLabel: 'Compact',
+      densitySwitchToCompactTitle: 'Switch to compact 1-line card view',
+      densitySwitchToComfortableTitle: 'Switch to comfortable card view',
     },
     theme: {
       selectorAria: 'Select Light or Dark theme mode',
@@ -588,11 +594,11 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       undoBtn: 'Undo',
       linkDeletedNotice: (title) => `Deleted "${title}".`,
       popupsBlockedNotice: (blocked) =>
-        `Browser blocked ${blocked} pop-up tab${blocked === 1 ? '' : 's'} — allow pop-ups for this site to open all links.`,
+        `Browser blocked ${blocked} pop-up tab${blocked === 1 ? '' : 's'}. Allow pop-ups for this site to open all links.`,
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
-        `Same website/channel "${sourceLabel}" detected — automatically grouped into "${groupName}".`,
+        `Same website/channel "${sourceLabel}" detected, automatically grouped into "${groupName}".`,
       bookmarkFolderDropAssistTitle: (groupName) =>
-        `Created group "${groupName}" — How to import all links from a Chrome Bookmark folder:`,
+        `Created group "${groupName}". How to import all links from a Chrome Bookmark folder:`,
       bookmarkFolderDropAssistDesc:
         'Because Google Chrome security blocks web pages from reading inside a closed Bookmark Bar folder during drag-and-drop, you can: (1) Click the folder on your Bookmark Bar and drag individual links into this new column; or (2) Open Bookmark Manager (Ctrl/⌘+Shift+O) → select the folder → press Ctrl/⌘+A, Ctrl/⌘+C, then press Ctrl/⌘+V here; or (3) Click "Upload bookmarks.html" to auto-import all folders.',
       bookmarkFolderDropPasteBtn: 'Paste from Clipboard (Ctrl/⌘+V)',
@@ -708,7 +714,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       guestDisplayName: 'Guest User',
       guestAccountSubtext: 'Firebase-linked Guest session',
       switchAccountBtn: 'Sign in with Google / Email',
-      modalTitle: 'TabFlow Account — Save Tab Groups',
+      modalTitle: 'TabFlow Account: Save Tab Groups',
       closeModalAria: 'Close dialog',
       tabLogin: 'Sign In',
       tabRegister: 'Sign Up',
