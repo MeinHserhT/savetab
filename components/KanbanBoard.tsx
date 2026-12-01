@@ -159,7 +159,7 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
       onDragOver={(e) => onDragOverGroup(e, group.id)}
       onDragLeave={(e) => onDragLeaveGroup(e, group.id)}
       onDrop={(e) => onDropOnGroup(e, group.id)}
-      className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md text-[11px] font-medium transition-all whitespace-nowrap shrink-0 border ${
+      className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md text-[11px] font-medium tf-press whitespace-nowrap shrink-0 border ${
         isDropTarget
           ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] scale-[1.02] ring-1 ring-[var(--tf-accent)]'
           : isSelected
@@ -1548,7 +1548,7 @@ export function KanbanBoard({
       data-testid="kanban-workspace-container"
       data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
       data-external-drag-active={isExternalBoardDragOver ? 'true' : 'false'}
-      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-all duration-200 origin-center ${
+      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,border-radius] duration-200 origin-center ${
         isExternalBoardDragOver
           ? 'drag-over bg-[var(--tf-accent-soft)]/35 rounded-xl border-2 border-dashed border-[var(--tf-accent)] ring-4 ring-[var(--tf-accent)]/20'
           : 'border-2 border-transparent bg-[var(--tf-canvas)]'
@@ -1641,7 +1641,7 @@ export function KanbanBoard({
                       handleSelectBottomTab(workspaceNotice.folderId);
                     }
                   }}
-                  className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
+                  className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors tf-press whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
                 >
                   {t.board.viewGroupBtn}
                 </button>
@@ -1653,7 +1653,7 @@ export function KanbanBoard({
                 onClick={() => {
                   void restoreDeletedLink(workspaceNotice.deletedLink);
                 }}
-                className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
+                className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors tf-press whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
               >
                 {t.board.undoBtn}
               </button>
@@ -1662,7 +1662,7 @@ export function KanbanBoard({
               type="button"
               onClick={clearNotice}
               aria-label={t.board.dismissNoticeAria}
-              className="hover:opacity-80 p-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
+              className="hover:opacity-80 tf-press p-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1707,7 +1707,7 @@ export function KanbanBoard({
             <button
               type="button"
               onClick={handleAssistPasteFromClipboard}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-current/35 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-current/35 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors tf-press whitespace-nowrap"
             >
               <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
               <span>{t.board.bookmarkFolderDropPasteBtn}</span>
@@ -1715,7 +1715,7 @@ export function KanbanBoard({
             <button
               type="button"
               onClick={() => boardBookmarkFileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-current/35 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-current/35 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors tf-press whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
               <span>{t.board.bookmarkFolderDropUploadBtn}</span>
@@ -1724,7 +1724,7 @@ export function KanbanBoard({
               type="button"
               onClick={() => setBookmarkDropAssist(null)}
               aria-label={t.board.dismissNoticeAria}
-              className="hover:opacity-80 p-1"
+              className="hover:opacity-80 tf-press p-1"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1802,7 +1802,7 @@ export function KanbanBoard({
           }
           void handleDropToCreateNewGroup(e);
         }}
-        className={`p-3 sm:p-4 lg:p-6 pb-20 sm:pb-24 flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-all duration-150 ${
+        className={`p-3 sm:p-4 lg:p-6 pb-20 sm:pb-24 flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-[background-color,box-shadow] duration-150 ${
           isExternalBoardDragOver
             ? 'drag-over bg-[var(--tf-accent-soft)]/25 shadow-[inset_0_0_32px_rgba(56,189,248,0.14)]'
             : ''
@@ -1863,7 +1863,7 @@ export function KanbanBoard({
                   <button
                     type="button"
                     onClick={onOpenImportModal}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] hover:border-[var(--tf-accent)] transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] hover:border-[var(--tf-accent)] transition-colors tf-press whitespace-nowrap shrink-0"
                   >
                     <FolderPlus className="w-3.5 h-3.5 text-[var(--tf-accent)]" />
                     <span>{t.board.emptyBoardImportBtn}</span>
@@ -1975,12 +1975,12 @@ export function KanbanBoard({
               }
             }}
             onDrop={handleDropToCreateNewGroup}
-            className={`w-[240px] sm:w-[250px] md:w-[270px] shrink-0 rounded-lg border border-dashed p-4 flex flex-col items-center justify-center text-center gap-2.5 transition-all select-none ${
+            className={`w-[240px] sm:w-[250px] md:w-[270px] shrink-0 rounded-lg border border-dashed p-4 min-h-[180px] flex flex-col items-center justify-center text-center gap-2.5 transition-[color,background-color,border-color,box-shadow,scale] select-none ${
               dragOverGroupId === '__new_group_drop__' ||
               isDndOverNewGroup ||
               dndIsOverNewGroupZone
-                ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)] min-h-[210px]'
-                : 'border-[var(--tf-border)] bg-[var(--tf-surface)]/45 hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-surface)]/80 min-h-[180px]'
+                ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)] scale-[1.02]'
+                : 'border-[var(--tf-border)] bg-[var(--tf-surface)]/45 hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-surface)]/80'
             }`}
           >
             <div
@@ -2014,7 +2014,7 @@ export function KanbanBoard({
               <button
                 type="button"
                 onClick={onOpenImportModal}
-                className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors whitespace-nowrap shrink-0"
+                className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3 h-3" />
                 <span>{t.board.dropNewGroupPasteHint}</span>
@@ -2037,7 +2037,7 @@ export function KanbanBoard({
               onClick={() => handleScrollBoardBy(-320)}
               aria-label={t.board.scrollLeftAria}
               title={t.board.scrollLeftTitle}
-              className="p-1 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors shrink-0"
+              className="p-1 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors tf-press shrink-0"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -2069,7 +2069,7 @@ export function KanbanBoard({
               onClick={() => handleScrollBoardBy(320)}
               aria-label={t.board.scrollRightAria}
               title={t.board.scrollRightTitle}
-              className="p-1 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors shrink-0"
+              className="p-1 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors tf-press shrink-0"
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>

@@ -175,8 +175,8 @@
       "kind": "component",
       "layer": "presentation",
       "exports": ["WorkspaceDndProvider", "useWorkspaceDnd"],
-      "imports": ["store/useLinkStore.ts", "store/useLanguageStore.ts", "lib/tab-group-drop.ts", "lib/types.ts"],
-      "description": "Unified @dnd-kit drag-and-drop context (MouseSensor, TouchSensor, KeyboardSensor) wrapped in MotionConfig reducedMotion='user'."
+      "imports": ["store/useLinkStore.ts", "store/useLanguageStore.ts", "lib/tab-group-drop.ts", "lib/types.ts", "lib/rubber-band.ts"],
+      "description": "Unified @dnd-kit drag-and-drop context (MouseSensor, TouchSensor, KeyboardSensor) wrapped in MotionConfig reducedMotion='user'. DragOverlay uses the rubberBandToWindow modifier and a velocity-driven spring tilt (skipped for keyboard drags and reduced motion)."
     },
     {
       "id": "components/AddLinkModal.tsx",
@@ -427,6 +427,14 @@
       "exports": ["createTokenBucket", "clientIpFromHeaders", "tooManyRequests"],
       "imports": [],
       "description": "In-memory per-IP token-bucket rate limiter and IP header extractor for stateless API routes."
+    },
+    {
+      "id": "lib/rubber-band.ts",
+      "kind": "domain-module",
+      "layer": "domain",
+      "exports": ["rubberBand", "rubberBandToWindow", "RUBBER_BAND_LIMIT"],
+      "imports": [],
+      "description": "Pure rubber-band (dampened overflow) math and the @dnd-kit DragOverlay modifier that makes a dragged card resist being pulled past the viewport edges."
     },
     {
       "id": "lib/tab-group-drop.ts",

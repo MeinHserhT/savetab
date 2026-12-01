@@ -51,6 +51,7 @@ export function ChromeTabGroupModal({
   const [rawHtml, setRawHtml] = useState<string | undefined>(undefined);
   const [isDragOver, setIsDragOver] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [shake, setShake] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -163,6 +164,7 @@ export function ChromeTabGroupModal({
     const loaded = await readBookmarkFileText(file);
     if (!loaded) {
       setLocalError(t.chromeImport.errNoValidUrls);
+      setShake(true);
       return;
     }
     setRawInput(loaded.text);
@@ -181,6 +183,7 @@ export function ChromeTabGroupModal({
         setGroupName(dropped.groupName);
       }
       setLocalError(t.chromeImport.errChromeFolderBlocked);
+      setShake(true);
       return;
     }
 
@@ -199,6 +202,7 @@ export function ChromeTabGroupModal({
 
     if (parsedPayload.tabs.length === 0) {
       setLocalError(t.chromeImport.errNoValidUrls);
+      setShake(true);
       return;
     }
 
@@ -221,9 +225,9 @@ export function ChromeTabGroupModal({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs tf-fade-in"
     >
-      <div className="w-full max-w-xl rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
+      <div className="w-full max-w-xl rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden flex flex-col max-h-[90dvh] tf-pop-in">
         {/* Header */}
         <div className="px-4 py-3 border-b border-[var(--tf-border)] flex items-center justify-between gap-2 bg-[var(--tf-surface)] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -239,7 +243,7 @@ export function ChromeTabGroupModal({
             type="button"
             onClick={onClose}
             aria-label={t.chromeImport.closeAria}
-            className="p-1 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] transition-colors shrink-0"
+            className="p-1 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] transition-colors tf-press shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -315,7 +319,7 @@ export function ChromeTabGroupModal({
                     type="button"
                     data-testid="upload-bookmarks-file-btn"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap shrink-0"
                   >
                     <Upload className="w-3 h-3" />
                     <span>{t.chromeImport.uploadBookmarkFileBtn}</span>
@@ -323,7 +327,7 @@ export function ChromeTabGroupModal({
                   <button
                     type="button"
                     onClick={handlePasteFromClipboard}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap shrink-0"
                   >
                     <ClipboardPaste className="w-3 h-3" />
                     <span>{t.chromeImport.pasteFromClipboardBtn}</span>
@@ -342,11 +346,14 @@ export function ChromeTabGroupModal({
                   }
                 }}
                 onDrop={handleDropInBox}
+                onAnimationEnd={(e) => {
+                  if (e.animationName === 'tf-shake') setShake(false);
+                }}
                 className={`relative rounded-lg border transition-colors ${
                   isDragOver
                     ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
                     : 'border-[var(--tf-border)] bg-[var(--tf-canvas)]'
-                }`}
+                } ${shake ? 'tf-shake' : ''}`}
               >
                 <textarea
                   id="chrome-import-urls"
@@ -428,14 +435,14 @@ export function ChromeTabGroupModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-3 py-1.5 rounded-md text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors"
+                className="px-3 py-1.5 rounded-md text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors tf-press"
               >
                 {t.sidebar.cancel}
               </button>
               <button
                 type="submit"
                 disabled={isImportingGroup}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 transition-opacity tf-press whitespace-nowrap shrink-0"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
                 <span>

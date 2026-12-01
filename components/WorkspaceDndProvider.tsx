@@ -5,6 +5,7 @@ import {
   CollisionDetection,
   DndContext,
   DragEndEvent,
+  DragMoveEvent,
   DragOverEvent,
   DragOverlay,
   DragStartEvent,
@@ -18,7 +19,15 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import { MotionConfig } from 'motion/react';
+import {
+  MotionConfig,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useSpring,
+  useTransform,
+  useVelocity,
+} from 'motion/react';
 import { Globe, GripVertical, Layers } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -27,6 +36,10 @@ import {
   formatFaviconUrl,
   moveLinkToNewDefaultGroup,
 } from '@/lib/tab-group-drop';
+import { rubberBandToWindow } from '@/lib/rubber-band';
+
+// Module scope keeps the array referentially stable across renders.
+const OVERLAY_MODIFIERS = [rubberBandToWindow];
 
 interface WorkspaceDndContextValue {
   activeLink: LinkItem | null;
@@ -160,6 +173,16 @@ export function WorkspaceDndProvider({
   const [overPosition, setOverPosition] = useState<'before' | 'after'>('after');
   const [isOverNewGroupZone, setIsOverNewGroupZone] = useState(false);
 
+  // The dragged card leans with horizontal drag velocity (±6°) and springs back
+  // upright when the pointer slows. Motion values update without re-rendering.
+  const reduceMotion = useReducedMotion();
+  const dragX = useMotionValue(0);
+  const dragXVelocity = useVelocity(dragX);
+  const overlayTilt = useSpring(
+    useTransform(dragXVelocity, [-1200, 0, 1200], [-6, 0, 6]),
+    { stiffness: 380, damping: 26, mass: 0.6 }
+  );
+
   const sensors = useSensors(
     useSensor(MouseSensor, {
       activationConstraint: { distance: 5 },
@@ -182,6 +205,8 @@ export function WorkspaceDndProvider({
   };
 
   const handleDragStart = (event: DragStartEvent) => {
+    dragX.jump(0);
+    overlayTilt.jump(0);
     const data = event.active.data.current;
     if (data?.type === 'link' && data.link) {
       setActiveLink(data.link as LinkItem);
@@ -193,6 +218,12 @@ export function WorkspaceDndProvider({
       setActiveFolder(data.folder as Folder);
       setActiveLink(null);
     }
+  };
+
+  const handleDragMove = (event: DragMoveEvent) => {
+    // Keyboard drags move in 25px jumps, which would read as velocity spikes.
+    if (reduceMotion || event.activatorEvent instanceof KeyboardEvent) return;
+    dragX.set(event.delta.x);
   };
 
   const handleDragOver = (event: DragOverEvent) => {
@@ -464,16 +495,18 @@ export function WorkspaceDndProvider({
           sensors={sensors}
           collisionDetection={customCollisionDetection}
           onDragStart={handleDragStart}
+          onDragMove={handleDragMove}
           onDragOver={handleDragOver}
           onDragEnd={handleDragEnd}
           onDragCancel={resetDragState}
         >
           {children}
 
-          <DragOverlay dropAnimation={null}>
+          <DragOverlay dropAnimation={null} modifiers={OVERLAY_MODIFIERS}>
             {activeLink ? (
-              <div
+              <motion.div
                 data-testid="dnd-kit-drag-overlay-card"
+                style={{ rotate: reduceMotion ? 0 : overlayTilt }}
                 className="w-[244px] rounded-md border-2 border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-2.5 shadow-2xl ring-2 ring-[var(--tf-accent)]/30 pointer-events-none select-none rotate-[1.5deg] scale-[1.02]"
               >
                 <div className="flex items-start gap-2 text-[11px]">
@@ -509,7 +542,7 @@ export function WorkspaceDndProvider({
                     </div>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             ) : activeFolder ? (
               <div className="px-3 py-2 rounded-lg border-2 border-[var(--tf-accent)] bg-[var(--tf-elevated)] text-xs font-semibold text-[var(--tf-text)] shadow-2xl inline-flex items-center gap-2 pointer-events-none select-none">
                 <Layers className="w-3.5 h-3.5 text-[var(--tf-accent)]" />

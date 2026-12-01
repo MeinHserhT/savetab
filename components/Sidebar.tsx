@@ -2,10 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
   ChevronRight,
   Download,
   FileCode2,
@@ -218,11 +218,11 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
               aria-label={folder.name}
               className="p-0.5 rounded text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] shrink-0"
             >
-              {isTreeExpanded ? (
-                <ChevronDown className="w-3 h-3" />
-              ) : (
-                <ChevronRight className="w-3 h-3" />
-              )}
+              <ChevronRight
+                className={`w-3 h-3 transition-transform duration-200 ease-out ${
+                  isTreeExpanded ? 'rotate-90' : ''
+                }`}
+              />
             </button>
           ) : null}
 
@@ -283,7 +283,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
             }}
             aria-label={addSubfolderAria}
             title={addSubfolderTitle}
-            className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-canvas)] transition-all shrink-0"
+            className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-canvas)] tf-press shrink-0"
           >
             <Plus className="w-3 h-3" />
           </button>
@@ -297,7 +297,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
           }}
           aria-label={deleteGroupAria}
           title={deleteGroupTitle}
-          className={`p-1 rounded transition-colors shrink-0 ${
+          className={`p-1 rounded tf-press shrink-0 ${
             isConfirmingDelete
               ? 'text-rose-500 bg-rose-500/15'
               : 'text-[var(--tf-text-muted)] hover:text-rose-500 hover:bg-[var(--tf-canvas)]'
@@ -309,6 +309,28 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
     </div>
   );
 });
+
+const SUBTREE_TRANSITION = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const;
+
+// Height 0↔auto reveal for a sub-folder tree. Clips only while animating, so focus/drop
+// outlines and sortable row transforms are not cut off at rest.
+function SidebarSubtreeReveal({ children }: { children: React.ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  const [isAnimating, setIsAnimating] = useState(false);
+  return (
+    <motion.div
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: 'auto', opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={reduceMotion ? { duration: 0 } : SUBTREE_TRANSITION}
+      style={{ overflow: isAnimating ? 'hidden' : 'visible' }}
+      onAnimationStart={() => setIsAnimating(true)}
+      onAnimationComplete={() => setIsAnimating(false)}
+    >
+      {children}
+    </motion.div>
+  );
+}
 
 export function Sidebar() {
   const links = useLinkStore((s) => s.links);
@@ -784,7 +806,7 @@ export function Sidebar() {
     const count = countsByFolderId.get(folder.id) ?? 0;
 
     return (
-      <div key={folder.id} className="space-y-0.5">
+      <div key={folder.id}>
         <SidebarFolderRow
           folder={folder}
           style={style}
@@ -860,14 +882,18 @@ export function Sidebar() {
           onNativeDrop={handleDropOnSidebarGroup}
         />
 
-        {!isCollapsed && hasChildren && isTreeExpanded && (
-          <div
-            data-testid={`sidebar-subfolder-tree-${folder.id}`}
-            className="ml-3.5 pl-2 border-l border-[var(--tf-border)] space-y-0.5"
-          >
-            {children.map((child) => renderFolderNode(child, depth + 1))}
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {!isCollapsed && hasChildren && isTreeExpanded && (
+            <SidebarSubtreeReveal key="subtree">
+              <div
+                data-testid={`sidebar-subfolder-tree-${folder.id}`}
+                className="ml-3.5 mt-0.5 pl-2 border-l border-[var(--tf-border)] space-y-0.5"
+              >
+                {children.map((child) => renderFolderNode(child, depth + 1))}
+              </div>
+            </SidebarSubtreeReveal>
+          )}
+        </AnimatePresence>
       </div>
     );
   };
@@ -902,7 +928,7 @@ export function Sidebar() {
                   onClick={() => setIsCollapsed(false)}
                   aria-label={t.sidebar.expandSidebar}
                   title={t.sidebar.expandSidebar}
-                  className="p-2 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] transition-colors"
+                  className="p-2 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] transition-colors tf-press"
                 >
                   <PanelLeftOpen className="w-4 h-4" />
                 </button>
@@ -915,7 +941,7 @@ export function Sidebar() {
                   }}
                   aria-label={t.sidebar.newGroup}
                   title={t.sidebar.newGroup}
-                  className="p-2 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] transition-colors"
+                  className="p-2 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] transition-colors tf-press"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -930,7 +956,7 @@ export function Sidebar() {
                       setIsAddingGroup((prev) => !prev);
                     }}
                     aria-label={t.sidebar.newGroup}
-                    className="mr-auto inline-flex items-center justify-start gap-1 text-left text-[11px] font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors rounded px-1.5 py-0.5 whitespace-nowrap shrink-0"
+                    className="mr-auto inline-flex items-center justify-start gap-1 text-left text-[11px] font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors tf-press rounded px-1.5 py-0.5 whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-3 h-3" />
                     <span>{t.sidebar.newGroup}</span>
@@ -940,7 +966,7 @@ export function Sidebar() {
                     onClick={() => setIsCollapsed(true)}
                     aria-label={t.sidebar.collapseSidebar}
                     title={t.sidebar.collapseSidebar}
-                    className="p-1 rounded text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] transition-colors shrink-0"
+                    className="p-1 rounded text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] transition-colors tf-press shrink-0"
                   >
                     <PanelLeftClose className="w-3.5 h-3.5" />
                   </button>
@@ -1025,7 +1051,7 @@ export function Sidebar() {
                 </div>
                 <button
                   type="submit"
-                  className="w-full py-1.5 px-3 text-xs font-medium bg-[var(--tf-text)] text-[var(--tf-canvas)] rounded hover:opacity-90 transition-opacity whitespace-nowrap"
+                  className="w-full py-1.5 px-3 text-xs font-medium bg-[var(--tf-text)] text-[var(--tf-canvas)] rounded hover:opacity-90 transition-opacity tf-press whitespace-nowrap"
                 >
                   {t.sidebar.addTabGroup}
                 </button>
@@ -1175,9 +1201,9 @@ export function Sidebar() {
                 setConfirmDeleteFolderId(null);
               }
             }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs tf-fade-in"
           >
-            <div className="w-full max-w-sm rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden">
+            <div className="w-full max-w-sm rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden tf-pop-in">
               <div className="px-4 py-3 border-b border-[var(--tf-border)] flex items-center justify-between">
                 <h2
                   id="confirm-delete-group-title"
@@ -1190,7 +1216,7 @@ export function Sidebar() {
                   type="button"
                   onClick={() => setConfirmDeleteFolderId(null)}
                   aria-label={t.sidebar.closeConfirmAria}
-                  className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-md hover:bg-[var(--tf-surface)] transition-colors"
+                  className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-md hover:bg-[var(--tf-surface)] transition-colors tf-press"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1235,7 +1261,7 @@ export function Sidebar() {
                     type="button"
                     autoFocus
                     onClick={() => setConfirmDeleteFolderId(null)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors"
+                    className="px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press"
                   >
                     {t.sidebar.cancel}
                   </button>
@@ -1246,7 +1272,7 @@ export function Sidebar() {
                       setConfirmDeleteFolderId(null);
                       await deleteFolder(targetId);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-rose-600 hover:bg-rose-500 text-white transition-colors shadow-xs"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-rose-600 hover:bg-rose-500 text-white transition-colors tf-press shadow-xs"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{t.sidebar.confirmDeleteBtn}</span>
@@ -1274,7 +1300,7 @@ export function Sidebar() {
               bottom: `${exportMenuPos.bottom}px`,
               width: `${exportMenuPos.width}px`,
             }}
-            className="z-50 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl p-1.5 space-y-1 focus:outline-none"
+            className="z-50 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl p-1.5 space-y-1 focus:outline-none tf-pop-in origin-bottom"
           >
             <button
               type="button"

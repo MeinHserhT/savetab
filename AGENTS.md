@@ -38,6 +38,7 @@ Machine-readable graph: `/.codegraph/graph.json`
 | `/lib/safe-fetch.ts` | `safeFetch`, `isBlockedAddress`, `SafeFetchError` | `/lib/scraper.ts`, `/lib/cjk-translate-server.ts` |
 | `/lib/api-route.ts` | `readJsonBody` (64 KB cap, Content-Type check -> 415/413/400), `apiError`, `MAX_JSON_BODY_BYTES` | `/app/api/**` |
 | `/lib/rate-limit.ts` | `createTokenBucket`, `clientIpFromHeaders`, `tooManyRequests` | `/app/api/**` |
+| `/lib/rubber-band.ts` | `rubberBand`, `rubberBandToWindow` (DragOverlay modifier), `RUBBER_BAND_LIMIT` | `/components/WorkspaceDndProvider.tsx` |
 
 ### Firestore Data Hierarchy
 - `/users/{userId}` — User profile document (`UserProfile`).
