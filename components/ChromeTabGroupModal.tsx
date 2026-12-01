@@ -13,7 +13,7 @@ import {
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
-import { getTabGroupStyles } from '@/components/KanbanBoard';
+import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
 import {
   findDuplicateLinkByUrl,
   normalizeLinkUrlKey,

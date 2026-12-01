@@ -40,19 +40,7 @@ import {
   serializeWorkspaceData,
   WorkspaceLoad,
 } from '@/lib/workspace-storage';
-import {
-  canSyncWithFirestore,
-  upsertUserProfileInFirestore,
-  ensureUserWorkspaceSeededInFirestore,
-  subscribeToUserWorkspace,
-  createFolderInFirestore,
-  updateFolderInFirestore,
-  deleteFoldersInFirestore,
-  createLinkInFirestore,
-  updateLinkInFirestore,
-  syncReorderedLinksInFirestore,
-  deleteLinkInFirestore,
-} from '@/lib/firebase';
+import { loadFirebase } from '@/lib/firebase-loader';
 import {
   canCreateUnconfirmedLink,
   defaultSeedFolderId,
@@ -461,16 +449,25 @@ function mergeCachedVideoDuration(
 
 async function persistConsolidatedState(
   consolidated: ConsolidateLinksResult,
-  authUser: AuthUserSummary | null
+  authUser: AuthUserSummary | null,
+  sessionToken: number
 ): Promise<void> {
   // Hidden duplicates (`removedDuplicateLinks`) are never hard-deleted here: a
   // key collision must not destroy a saved tab. Only kept tabs that absorbed
   // richer metadata are persisted.
   const { links: consolidatedLinks, updatedKeptLinks } = consolidated;
 
-  if (updatedKeptLinks.length === 0) {
+  if (!authUser || updatedKeptLinks.length === 0) {
     return;
   }
+
+  let fb: Awaited<ReturnType<typeof loadFirebase>>;
+  try {
+    fb = await loadFirebase();
+  } catch {
+    return;
+  }
+  if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
 
   // Update any kept links that absorbed metadata
   const byId = new Map(consolidatedLinks.map((item) => [item.id, item]));
@@ -479,19 +476,18 @@ async function persistConsolidatedState(
   await Promise.all(
     Array.from(idsToUpdate).map(async (linkId) => {
       const updatedItem = byId.get(linkId);
-      if (!updatedItem) return;
+      if (!updatedItem || !updatedItem.folder_id) return;
+      if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
 
-      if (authUser && canSyncWithFirestore(authUser) && updatedItem.folder_id) {
-        try {
-          await updateLinkInFirestore(linkId, {
-            title: updatedItem.title,
-            description: updatedItem.description,
-            folder_id: updatedItem.folder_id,
-            order_index: updatedItem.order_index,
-          });
-        } catch {
-          // Ignore transient cloud sync errors during auto-consolidation
-        }
+      try {
+        await fb.updateLinkInFirestore(linkId, {
+          title: updatedItem.title,
+          description: updatedItem.description,
+          folder_id: updatedItem.folder_id,
+          order_index: updatedItem.order_index,
+        });
+      } catch {
+        // Ignore transient cloud sync errors during auto-consolidation
       }
     })
   );
@@ -612,15 +608,21 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     if (transition.kind === 'refresh' && user) {
       // Same uid (duplicate auth callback, profile edit, anonymous → Google link):
       // update the summary only; the running session keeps its subscription.
+      const sessionToken = authSessionToken;
       set({ authUser: user, isAuthReady: true });
       if (
         prevUser &&
         (prevUser.isAnonymous !== user.isAnonymous ||
           prevUser.displayName !== user.displayName)
       ) {
-        void upsertUserProfileInFirestore(user).catch((error) => {
-          console.warn('Profile refresh skipped:', error);
-        });
+        void loadFirebase()
+          .then((fb) => {
+            if (!isActiveWorkspace(user.uid, sessionToken)) return;
+            return fb.upsertUserProfileInFirestore(user);
+          })
+          .catch((error) => {
+            console.warn('Profile refresh skipped:', error);
+          });
       }
       return;
     }
@@ -693,35 +695,36 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       removeSignedInCache(transition.clearCacheUid);
     }
 
-    if (canSyncWithFirestore(user)) {
-      try {
-        const unsubscribe = await runCloudSyncSetup({
-          upsertProfile: () => upsertUserProfileInFirestore(user),
-          seed: async () => {
-            const seeded = await ensureUserWorkspaceSeededInFirestore(
+    try {
+      const fb = await loadFirebase();
+      if (isStale()) return;
+      const unsubscribe = await runCloudSyncSetup({
+        upsertProfile: () => fb.upsertUserProfileInFirestore(user),
+        seed: async () => {
+          const seeded = await fb.ensureUserWorkspaceSeededInFirestore(
+            user.uid,
+            seedFolders,
+            seedLinks,
+            alreadySeededIds
+          );
+          // Every guest id is now in the cloud (uploaded, or its URL was already saved):
+          // never upload it again, even if it is later deleted in the cloud. Not recorded
+          // when no seed ran (auth user changed) or this session is already stale.
+          if (seeded && storage && !isStale()) {
+            recordSeededGuestIds(
+              storage,
               user.uid,
-              seedFolders,
-              seedLinks,
-              alreadySeededIds
+              [...seedFolders, ...seedLinks].map((item) => item.id)
             );
-            // Every guest id is now in the cloud (uploaded, or its URL was already saved):
-            // never upload it again, even if it is later deleted in the cloud. Not recorded
-            // when no seed ran (auth user changed) or this session is already stale.
-            if (seeded && storage && !isStale()) {
-              recordSeededGuestIds(
-                storage,
-                user.uid,
-                [...seedFolders, ...seedLinks].map((item) => item.id)
-              );
-            }
-          },
-          isStale,
-          onStepError: (step, error) => {
-            console.error(`Cloud sync setup error (${step}):`, error);
-            if (isStale() || step !== 'seed') return;
-            set({ errorMessage: storeErr().cloudSeedFailed });
-          },
-          subscribe: () => subscribeToUserWorkspace(
+          }
+        },
+        isStale,
+        onStepError: (step, error) => {
+          console.error(`Cloud sync setup error (${step}):`, error);
+          if (isStale() || step !== 'seed') return;
+          set({ errorMessage: storeErr().cloudSeedFailed });
+        },
+        subscribe: () => fb.subscribeToUserWorkspace(
           user.uid,
           (cloudFolders) => {
             if (isStale()) return;
@@ -836,7 +839,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
                 const targetFolderObj = currentFolders.find(
                   (f) => f.id === itemToRestore.folder_id
                 );
-                void createLinkInFirestore(
+                void fb.createLinkInFirestore(
                   user.uid,
                   itemToRestore,
                   itemToRestore.folder_id || fallbackFid,
@@ -874,24 +877,21 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             });
           }
           ),
-        });
-        if (!unsubscribe || isStale()) {
-          unsubscribe?.();
-          return;
-        }
-        stopFirestoreSubscription();
-        activeFirestoreUnsubscribe = unsubscribe;
-      } catch (error) {
-        console.error('Cloud sync setup error:', error);
-        if (isStale()) return;
-        set({
-          isCloudSynced: false,
-          isLoading: false,
-          errorMessage: storeErr().cloudSyncFailed,
-        });
+      });
+      if (!unsubscribe || isStale()) {
+        unsubscribe?.();
+        return;
       }
-    } else {
-      set({ isCloudSynced: false, isLoading: false });
+      stopFirestoreSubscription();
+      activeFirestoreUnsubscribe = unsubscribe;
+    } catch (error) {
+      console.error('Cloud sync setup error:', error);
+      if (isStale()) return;
+      set({
+        isCloudSynced: false,
+        isLoading: false,
+        errorMessage: storeErr().cloudSyncFailed,
+      });
     }
   },
 
@@ -1040,7 +1040,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
           workspaceNotice: null,
         });
 
-        void persistConsolidatedState(immediateConsolidated, get().authUser);
+        void persistConsolidatedState(
+          immediateConsolidated,
+          sessionUser,
+          sessionToken
+        );
 
         const needsMetadataEnrichment = isPlaceholderLikeTitle(
           immediateKept.title
@@ -1244,7 +1248,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         };
       }
 
-      const syncToCloud = Boolean(authUser && canSyncWithFirestore(authUser));
+      const syncToCloud = Boolean(authUser);
       if (syncToCloud) {
         // Only this device's unconfirmed creates may be restored by a snapshot (BUG-4).
         pendingLocalCreateIds.add(placedLink.id);
@@ -1265,8 +1269,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
       if (authUser && syncToCloud) {
         void (async () => {
+          let fb: Awaited<ReturnType<typeof loadFirebase>>;
           try {
-            await createLinkInFirestore(
+            fb = await loadFirebase();
+            if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+            await fb.createLinkInFirestore(
               authUser.uid,
               placedLink,
               placedLink.folder_id ?? fallbackFolderId,
@@ -1286,7 +1293,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             isActiveWorkspace(authUser.uid, sessionToken)
           ) {
             try {
-              await syncReorderedLinksInFirestore(
+              await fb.syncReorderedLinksInFirestore(
                 authUser.uid,
                 placedLink.id,
                 renumberedSiblings,
@@ -1303,7 +1310,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         })();
       }
 
-      void persistConsolidatedState(consolidated, authUser);
+      void persistConsolidatedState(consolidated, authUser, sessionToken);
 
       return placedLink;
     } catch (error) {
@@ -1402,7 +1409,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
     set({ links: nextLinks });
 
-    void persistConsolidatedState(consolidated, get().authUser);
+    const authUser = get().authUser;
+    const sessionToken = authSessionToken;
+    void persistConsolidatedState(consolidated, authUser, sessionToken);
 
     // If this link itself was removed as a duplicate during consolidation, do not send a PUT for it
     if (consolidated.removedDuplicateLinks.some((d) => d.id === id)) {
@@ -1418,11 +1427,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       patch.channel_name !== undefined ||
       patch.video_duration !== undefined;
 
-    const authUser = get().authUser;
-    const sessionToken = authSessionToken;
     try {
-      if (authUser && canSyncWithFirestore(authUser) && hasFirestoreFields) {
-        await updateLinkInFirestore(id, effectivePatch);
+      if (authUser && hasFirestoreFields) {
+        const fb = await loadFirebase();
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+        await fb.updateLinkInFirestore(id, effectivePatch);
       }
 
     } catch (error) {
@@ -1497,9 +1506,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
 
     const authUser = get().authUser;
     const sessionToken = authSessionToken;
-    if (authUser && canSyncWithFirestore(authUser)) {
+    if (authUser) {
       try {
-        const stillInCloud = await syncReorderedLinksInFirestore(
+        const fb = await loadFirebase();
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+        const stillInCloud = await fb.syncReorderedLinksInFirestore(
           authUser.uid,
           linkId,
           changedLinks,
@@ -1546,8 +1557,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     const authUser = get().authUser;
     const sessionToken = authSessionToken;
     try {
-      if (authUser && canSyncWithFirestore(authUser)) {
-        await deleteLinkInFirestore(id);
+      if (authUser) {
+        const fb = await loadFirebase();
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+        await fb.deleteLinkInFirestore(id);
       }
     } catch (error) {
       explicitlyDeletedLinkIds.delete(id);
@@ -1593,7 +1606,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       (item) => item.id !== restoredId
     );
 
-    if (authUser && canSyncWithFirestore(authUser)) {
+    if (authUser) {
       pendingLocalCreateIds.add(restoredId);
     }
 
@@ -1603,11 +1616,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
       highlightedLinkId: restoredId,
     });
 
-    if (authUser && canSyncWithFirestore(authUser)) {
+    if (authUser) {
       const resolvedFolderId = targetFolderId ?? defaultSeedFolderId(authUser.uid);
       const targetFolder = state.folders.find((f) => f.id === resolvedFolderId);
       try {
-        await createLinkInFirestore(
+        const fb = await loadFirebase();
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+        await fb.createLinkInFirestore(
           authUser.uid,
           placedLink,
           resolvedFolderId,
@@ -1615,7 +1630,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         );
         if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
         if (siblingUpdates.length > 0) {
-          await syncReorderedLinksInFirestore(
+          await fb.syncReorderedLinksInFirestore(
             authUser.uid,
             placedLink.id,
             siblingUpdates,
@@ -1658,8 +1673,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         activeFolderId: createdFolder.id,
       });
 
-      if (authUser && canSyncWithFirestore(authUser)) {
-        await createFolderInFirestore(authUser.uid, createdFolder);
+      if (authUser) {
+        const fb = await loadFirebase();
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return null;
+        await fb.createFolderInFirestore(authUser.uid, createdFolder);
       }
 
       return createdFolder;
@@ -1701,16 +1718,18 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
         newlyCreatedGroupId: focusInlineRename ? folderWithOrder.id : null,
       });
 
-      if (authUser && canSyncWithFirestore(authUser)) {
-        await createFolderInFirestore(authUser.uid, folderWithOrder);
-      }
-      // Signed in/out meanwhile: stop, and never run the cleanup delete below in the
-      // other workspace.
       const abortIfSessionChanged = () => {
         if (isActiveWorkspace(authUser?.uid, sessionToken)) return false;
         set({ isImportingGroup: false });
         return true;
       };
+      if (authUser) {
+        const fb = await loadFirebase();
+        if (abortIfSessionChanged()) return null;
+        await fb.createFolderInFirestore(authUser.uid, folderWithOrder);
+      }
+      // Signed in/out meanwhile: stop, and never run the cleanup delete below in the
+      // other workspace.
       if (abortIfSessionChanged()) return null;
 
       const validTabs = tabs.filter((t) => Boolean(t.url && t.url.trim()));
@@ -1777,8 +1796,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     const authUser = get().authUser;
     const sessionToken = authSessionToken;
     try {
-      if (authUser && canSyncWithFirestore(authUser)) {
-        await updateFolderInFirestore(id, patch);
+      if (authUser) {
+        const fb = await loadFirebase();
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+        await fb.updateFolderInFirestore(id, patch);
       }
     } catch {
       if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
@@ -1830,10 +1851,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     const authUser = get().authUser;
     const sessionToken = authSessionToken;
     try {
-      if (authUser && canSyncWithFirestore(authUser)) {
+      if (authUser) {
+        const fb = await loadFirebase();
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
         await Promise.all(
           reordered.map((folder, index) =>
-            updateFolderInFirestore(folder.id, { order_index: index })
+            fb.updateFolderInFirestore(folder.id, { order_index: index })
           )
         );
       }
@@ -1872,9 +1895,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
     const authUser = get().authUser;
     const sessionToken = authSessionToken;
     try {
-      if (authUser && canSyncWithFirestore(authUser)) {
+      if (authUser) {
+        const fb = await loadFirebase();
+        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
         // One batched cascade for the whole subtree, incl. cloud twins hidden by consolidation.
-        await deleteFoldersInFirestore([...deletedFolderIds], prevLinks);
+        await fb.deleteFoldersInFirestore([...deletedFolderIds], prevLinks);
       }
     } catch {
       if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;

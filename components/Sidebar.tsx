@@ -33,7 +33,7 @@ import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
 import {
   getTabGroupStyles,
   TabGroupStyleEntry,
-} from '@/components/KanbanBoard';
+} from '@/components/kanban/tab-group-styles';
 import { Folder, LinkStatus, TAB_GROUP_COLORS, TabGroupColor } from '@/lib/types';
 import { getDescendantFolderIds } from '@/lib/kanban-rules';
 import {

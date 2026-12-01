@@ -4,7 +4,7 @@
   "project": {
     "name": "TabFlow — Visual Link & Knowledge Manager",
     "framework": "Next.js 15 App Router (TypeScript)",
-    "database": "Firebase Firestore (User-Scoped Subcollections, signed-in) + browser localStorage (guest)"
+    "database": "Firebase Firestore (User-Scoped Subcollections, signed-in, lazy-loaded) + browser localStorage (guest)"
   },
   "nodes": [
     {
@@ -13,7 +13,7 @@
       "layer": "presentation",
       "exports": ["RootLayout", "metadata"],
       "imports": ["app/globals.css"],
-      "description": "Root Next.js App Router layout with typography, SEO metadata, and pre-paint theme/language bootstrap script."
+      "description": "Root Next.js App Router layout with Hanken Grotesk + IBM Plex Mono typography, SEO metadata, and pre-paint theme/language bootstrap script."
     },
     {
       "id": "app/page.tsx",
@@ -33,7 +33,7 @@
         "store/useLinkStore.ts",
         "store/useLanguageStore.ts"
       ],
-      "description": "Primary workspace route coordinating Sidebar, KanbanBoard, modals, Quick Search CommandPalette (Ctrl/Cmd+K), and header controls."
+      "description": "Primary workspace route coordinating Sidebar, KanbanBoard, modals, Quick Search CommandPalette (Ctrl/Cmd+K), density toggle, and header controls."
     },
     {
       "id": "app/api/scrape/route.ts",
@@ -55,19 +55,85 @@
       "id": "components/KanbanBoard.tsx",
       "kind": "component",
       "layer": "presentation",
-      "exports": ["KanbanBoard", "getTabGroupStyles", "COLOR_KEYS", "TAB_GROUP_STYLES"],
+      "exports": ["KanbanBoard"],
       "imports": [
         "store/useLinkStore.ts",
         "store/useThemeStore.ts",
         "store/useLanguageStore.ts",
         "components/WorkspaceDndProvider.tsx",
-        "components/EmptyLaneState.tsx",
+        "components/kanban/tab-group-styles.ts",
+        "components/kanban/LaneColumn.tsx",
         "lib/kanban-rules.ts",
         "lib/tab-group-drop.ts",
-        "lib/cjk-translate.ts",
         "lib/types.ts"
       ],
-      "description": "Multi-column Tab Group board with sub-group clustering, chrome-tab-hover-card website preview, drag-and-drop, loading skeletons, delete undo, and auto-scroll/focus/highlight on newly added or jumped-to tabs."
+      "description": "Multi-column Tab Group board orchestrator with ref-stabilized drag handlers, per-lane cluster reference caching, global paste/drop, banners, delete undo, highlight/focus routing, and memoized bottom navigation."
+    },
+    {
+      "id": "components/kanban/tab-group-styles.ts",
+      "kind": "presentation-module",
+      "layer": "presentation",
+      "exports": ["TabGroupStyleEntry", "TAB_GROUP_STYLES", "LIGHT_TAB_GROUP_STYLES", "getTabGroupStyles"],
+      "imports": ["lib/types.ts"],
+      "description": "Pure 24-color Tab Group visual token dictionary for dark and light modes, shared across Kanban lanes, Sidebar, ChromeTabGroupModal, EmptyLaneState, and CommandPalette without circular imports."
+    },
+    {
+      "id": "components/kanban/LaneColumn.tsx",
+      "kind": "component",
+      "layer": "presentation",
+      "exports": ["LaneColumn", "LaneColumnProps", "LaneClusterEntry"],
+      "imports": [
+        "store/useLanguageStore.ts",
+        "lib/kanban-rules.ts",
+        "lib/types.ts",
+        "components/EmptyLaneState.tsx",
+        "components/kanban/tab-group-styles.ts",
+        "components/kanban/TabCard.tsx",
+        "components/kanban/TabSubGroup.tsx"
+      ],
+      "description": "React.memo Tab Group column with @dnd-kit droppable/sortable context, local inline-rename draft state, color/actions popovers, and subgroup-scoped drag/highlight props."
+    },
+    {
+      "id": "components/kanban/TabSubGroup.tsx",
+      "kind": "component",
+      "layer": "presentation",
+      "exports": ["TabSubGroup", "TabSubGroupProps"],
+      "imports": [
+        "store/useThemeStore.ts",
+        "lib/kanban-rules.ts",
+        "lib/types.ts",
+        "lib/tab-group-drop.ts",
+        "components/kanban/TabCard.tsx"
+      ],
+      "description": "React.memo source-clustered sub-group wrapper (YouTube channel or domain) rendering memoized TabCard rows."
+    },
+    {
+      "id": "components/kanban/TabCard.tsx",
+      "kind": "component",
+      "layer": "presentation",
+      "exports": ["TabCard", "TabCardProps", "TabCardMetaPatch"],
+      "imports": [
+        "store/useLanguageStore.ts",
+        "lib/kanban-rules.ts",
+        "lib/types.ts",
+        "lib/tab-group-drop.ts",
+        "lib/cjk-translate.ts"
+      ],
+      "description": "React.memo sortable tab card supporting rich and compact densities, concurrency-2 background metadata/CJK enrichment queue, and viewport-aware portal hover preview card."
+    },
+    {
+      "id": "components/EmptyLaneState.tsx",
+      "kind": "component",
+      "layer": "presentation",
+      "exports": ["EmptyLaneState"],
+      "imports": [
+        "lib/types.ts",
+        "components/kanban/tab-group-styles.ts",
+        "store/useThemeStore.ts",
+        "store/useLanguageStore.ts",
+        "lib/tab-group-drop.ts"
+      ],
+      "description": "Empty Tab Group lane prompt supporting quick URL input, clipboard paste, and modal trigger."
     },
     {
       "id": "components/Sidebar.tsx",
@@ -79,7 +145,7 @@
         "store/useThemeStore.ts",
         "store/useLanguageStore.ts",
         "components/WorkspaceDndProvider.tsx",
-        "components/KanbanBoard.tsx",
+        "components/kanban/tab-group-styles.ts",
         "lib/tab-group-drop.ts",
         "lib/kanban-rules.ts",
         "lib/workspace-export.ts",
@@ -96,7 +162,7 @@
         "store/useLinkStore.ts",
         "store/useThemeStore.ts",
         "store/useLanguageStore.ts",
-        "components/KanbanBoard.tsx",
+        "components/kanban/tab-group-styles.ts",
         "lib/kanban-rules.ts",
         "lib/tab-group-drop.ts",
         "lib/workspace-search.ts",
@@ -129,7 +195,7 @@
         "store/useLinkStore.ts",
         "store/useThemeStore.ts",
         "store/useLanguageStore.ts",
-        "components/KanbanBoard.tsx",
+        "components/kanban/tab-group-styles.ts",
         "lib/tab-group-drop.ts",
         "lib/kanban-rules.ts",
         "lib/types.ts"
@@ -141,16 +207,30 @@
       "kind": "component",
       "layer": "presentation",
       "exports": ["AuthControl"],
-      "imports": ["lib/firebase.ts", "store/useLinkStore.ts", "store/useLanguageStore.ts"],
-      "description": "Firebase Google/Email/Guest Authentication control; onAuthStateChanged is the only session driver, anonymous users upgrade to Google via linkWithPopup (credential-in-use → sign-in + seeding merge), guest sign-out asks for confirmation."
+      "imports": [
+        "lib/types.ts",
+        "lib/auth-session.ts",
+        "lib/firebase-loader.ts",
+        "store/useLinkStore.ts",
+        "store/useLanguageStore.ts"
+      ],
+      "description": "Lazy-loaded Firebase Google/Email/Guest Authentication control; detects saved sessions via localStorage/IndexedDB before loading Firebase, preloads on hover/focus/modal open for popup-blocker-safe Google sign-in, and drives sessions strictly via onAuthStateChanged."
     },
     {
       "id": "store/useLinkStore.ts",
       "kind": "store",
       "layer": "state",
       "exports": ["useLinkStore", "AuthUserSummary", "WorkspaceNotice"],
-      "imports": ["lib/kanban-rules.ts", "lib/firebase.ts", "lib/workspace-storage.ts", "lib/cloud-sync.ts", "lib/auth-session.ts", "lib/tab-group-drop.ts", "lib/types.ts"],
-      "description": "Primary Zustand store orchestrating links, folders, optimistic updates, deduplication, highlight/focus state; guest workspace persisted to localStorage (hidden duplicate twins included), signed-in users synced to Firestore (session per uid via planAuthTransition; snapshots restore only this device's unconfirmed creates; in-flight adds never land in another workspace). Calls only the stateless /api/scrape."
+      "imports": [
+        "lib/kanban-rules.ts",
+        "lib/firebase-loader.ts",
+        "lib/workspace-storage.ts",
+        "lib/cloud-sync.ts",
+        "lib/auth-session.ts",
+        "lib/tab-group-drop.ts",
+        "lib/types.ts"
+      ],
+      "description": "Primary Zustand store orchestrating links, folders, cardDensity persistence, optimistic updates, deduplication, highlightNonce/focus state; guest workspace persisted to localStorage (hidden duplicate twins included), signed-in users dynamically load Firestore via lib/firebase-loader.ts (session per uid via planAuthTransition; snapshots restore only this device's unconfirmed creates; in-flight adds never land in another workspace)."
     },
     {
       "id": "store/useThemeStore.ts",
@@ -201,6 +281,14 @@
       "description": "Pure deterministic domain engine for HTML entity decoding, URL canonicalization, deduplication, YouTube/domain sub-group clustering, and drag-and-drop lane ordering."
     },
     {
+      "id": "lib/firebase-loader.ts",
+      "kind": "infrastructure",
+      "layer": "data",
+      "exports": ["loadFirebase", "getLoadedFirebase", "FirebaseModule"],
+      "imports": ["lib/firebase.ts"],
+      "description": "Client singleton dynamic importer for lib/firebase.ts so Guest users never download Firebase Auth, Firestore, or re2js chunks on initial page load."
+    },
+    {
       "id": "lib/firebase.ts",
       "kind": "infrastructure",
       "layer": "data",
@@ -208,6 +296,21 @@
         "db",
         "auth",
         "googleProvider",
+        "browserPopupRedirectResolver",
+        "GoogleAuthProvider",
+        "onAuthStateChanged",
+        "signInWithPopup",
+        "signInAnonymously",
+        "signInWithEmailAndPassword",
+        "createUserWithEmailAndPassword",
+        "updateProfile",
+        "updatePassword",
+        "sendEmailVerification",
+        "sendPasswordResetEmail",
+        "signOut",
+        "linkWithPopup",
+        "signInWithCredential",
+        "MAX_DISPLAY_NAME_LENGTH",
         "canSyncWithFirestore",
         "upsertUserProfileInFirestore",
         "ensureUserWorkspaceSeededInFirestore",
@@ -221,7 +324,7 @@
         "deleteLinkInFirestore"
       ],
       "imports": ["firebase-applet-config.json", "lib/types.ts", "lib/kanban-rules.ts", "lib/cloud-sync.ts"],
-      "description": "Firebase Auth & Firestore client layer using user-scoped subcollections (/users/{uid}/folders and /users/{uid}/links) with automatic legacy top-level migration; guest seeding and folder-subtree deletes are writeBatch-atomic (≤500 ops/chunk); snapshot listener errors go to an onError callback."
+      "description": "Dynamically loaded Firebase Auth & Firestore client layer using user-scoped subcollections (/users/{uid}/folders and /users/{uid}/links) with automatic legacy top-level migration; guest seeding and folder-subtree deletes are writeBatch-atomic (≤500 ops/chunk); snapshot listener errors go to an onError callback."
     },
     {
       "id": "lib/cloud-sync.ts",
@@ -245,9 +348,18 @@
       "id": "lib/auth-session.ts",
       "kind": "domain-module",
       "layer": "domain",
-      "exports": ["planAuthTransition", "AuthTransition"],
-      "imports": [],
-      "description": "Pure auth transition rules for syncAuthUser: same-uid refresh, sign-out (clear cache), uid switch (anonymous workspace carried), noop."
+      "exports": [
+        "planAuthTransition",
+        "AuthTransition",
+        "AUTH_SESSION_HINT_KEY",
+        "hasSyncAuthSessionHint",
+        "setAuthSessionHint",
+        "clearStaleSignedInSnapshotCaches",
+        "hasIndexedDbAuthSession",
+        "detectSavedAuthSession"
+      ],
+      "imports": ["lib/workspace-storage.ts"],
+      "description": "Pure Firebase-free auth transition rules for syncAuthUser and hybrid localStorage/IndexedDB saved-session detection for lazy-loading Firebase."
     },
     {
       "id": "lib/workspace-storage.ts",
@@ -256,6 +368,7 @@
       "exports": [
         "GUEST_WORKSPACE_KEY",
         "WORKSPACE_CACHE_KEY_PREFIX",
+        "LEGACY_GUEST_UID_PATTERN",
         "SEEDED_GUEST_IDS_KEY_PREFIX",
         "isGuestWorkspaceStorageKey",
         "parseWorkspaceData",

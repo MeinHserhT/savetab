@@ -1,24 +1,9 @@
 'use client';
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import Image from 'next/image';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signInAnonymously,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  updateProfile,
-  updatePassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signOut,
-  linkWithPopup,
-  signInWithCredential,
-  GoogleAuthProvider,
-  type User,
-} from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import {
   LogIn,
   LogOut,
@@ -36,12 +21,18 @@ import {
   CheckCircle2,
   ChevronDown,
 } from 'lucide-react';
+import { MAX_DISPLAY_NAME_LENGTH } from '@/lib/types';
 import {
-  auth,
-  googleProvider,
-  browserPopupRedirectResolver,
-  MAX_DISPLAY_NAME_LENGTH,
-} from '@/lib/firebase';
+  AUTH_SESSION_HINT_KEY,
+  clearStaleSignedInSnapshotCaches,
+  detectSavedAuthSession,
+  setAuthSessionHint,
+} from '@/lib/auth-session';
+import {
+  type FirebaseModule,
+  getLoadedFirebase,
+  loadFirebase,
+} from '@/lib/firebase-loader';
 import { AuthUserSummary, useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
@@ -79,6 +70,15 @@ function authErrorCode(err: unknown): string {
     : '';
 }
 
+function getSafeLocalStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthControl() {
   const { authUser, isCloudSynced, syncAuthUser } = useLinkStore();
   const { t } = useLanguageStore();
@@ -107,16 +107,93 @@ export function AuthControl() {
   const [isMenuBusy, setIsMenuBusy] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+  const authUnsubRef = useRef<(() => void) | null>(null);
+  const subscribePromiseRef = useRef<Promise<FirebaseModule> | null>(null);
 
-  // The only driver of workspace sessions: syncAuthUser treats a repeated call for the
-  // same uid as a summary refresh, so other callers can never re-seed or re-subscribe.
+  const ensureAuthSubscribed = useCallback((): Promise<FirebaseModule> => {
+    if (authUnsubRef.current) {
+      const cached = getLoadedFirebase();
+      if (cached) {
+        return Promise.resolve(cached);
+      }
+    }
+    if (!subscribePromiseRef.current) {
+      subscribePromiseRef.current = loadFirebase()
+        .then((fb) => {
+          if (mountedRef.current && !authUnsubRef.current) {
+            authUnsubRef.current = fb.onAuthStateChanged(
+              fb.auth,
+              (firebaseUser) => {
+                const storage = getSafeLocalStorage();
+                if (storage) {
+                  setAuthSessionHint(storage, Boolean(firebaseUser));
+                  if (!firebaseUser) {
+                    clearStaleSignedInSnapshotCaches(storage);
+                  }
+                }
+                void syncAuthUser(
+                  firebaseUser ? toAuthUserSummary(firebaseUser) : null
+                );
+              }
+            );
+          }
+          return fb;
+        })
+        .catch((error) => {
+          subscribePromiseRef.current = null;
+          throw error;
+        });
+    }
+    return subscribePromiseRef.current;
+  }, [syncAuthUser]);
+
+  const preloadAuth = useCallback(() => {
+    void ensureAuthSubscribed().catch(() => {});
+  }, [ensureAuthSubscribed]);
+
+  // The only driver of workspace sessions: onAuthStateChanged attaches lazily only when
+  // a returning session is detected or the user interacts with sign-in controls.
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      void syncAuthUser(firebaseUser ? toAuthUserSummary(firebaseUser) : null);
+    let cancelled = false;
+    mountedRef.current = true;
+
+    void detectSavedAuthSession().then((hasSession) => {
+      if (cancelled || authUnsubRef.current || subscribePromiseRef.current) {
+        return;
+      }
+      if (hasSession) {
+        void ensureAuthSubscribed().catch((err) => {
+          console.error('Firebase auth resume error:', err);
+          if (
+            !cancelled &&
+            !authUnsubRef.current &&
+            !subscribePromiseRef.current
+          ) {
+            void syncAuthUser(null);
+          }
+        });
+      } else {
+        void syncAuthUser(null);
+      }
     });
 
-    return () => unsubscribe();
-  }, [syncAuthUser]);
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === AUTH_SESSION_HINT_KEY && event.newValue === '1') {
+        void ensureAuthSubscribed().catch(() => {});
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    return () => {
+      cancelled = true;
+      mountedRef.current = false;
+      window.removeEventListener('storage', handleStorage);
+      authUnsubRef.current?.();
+      authUnsubRef.current = null;
+      subscribePromiseRef.current = null;
+    };
+  }, [ensureAuthSubscribed, syncAuthUser]);
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
@@ -140,6 +217,7 @@ export function AuthControl() {
   };
 
   const openModal = (mode: AuthMode = 'login') => {
+    preloadAuth();
     resetForm(mode);
     setIsModalOpen(true);
   };
@@ -171,22 +249,26 @@ export function AuthControl() {
     setAuthSuccess(null);
     setUnauthorizedDomain(null);
     try {
-      const current = auth.currentUser;
+      // When Firebase is already preloaded & subscribed, invoke popup synchronously
+      // inside the click gesture (zero preceding await) so popup blockers never trigger.
+      const cachedFb = authUnsubRef.current ? getLoadedFirebase() : null;
+      const fb = cachedFb ?? (await ensureAuthSubscribed());
+      const current = fb.auth.currentUser;
       if (current?.isAnonymous) {
         // Upgrade the guest account in place so its uid (and cloud tabs) are kept.
         try {
-          const result = await linkWithPopup(
+          const result = await fb.linkWithPopup(
             current,
-            googleProvider,
-            browserPopupRedirectResolver
+            fb.googleProvider,
+            fb.browserPopupRedirectResolver
           );
           // Linking keeps the anonymous profile ('Guest User'): take name/photo from Google.
           const googleProfile = result.user.providerData.find(
-            (p) => p.providerId === GoogleAuthProvider.PROVIDER_ID
+            (p) => p.providerId === fb.GoogleAuthProvider.PROVIDER_ID
           );
           if (googleProfile?.displayName || googleProfile?.photoURL) {
             try {
-              await updateProfile(result.user, {
+              await fb.updateProfile(result.user, {
                 displayName: googleProfile.displayName || result.user.displayName,
                 photoURL: result.user.photoURL || googleProfile.photoURL,
               });
@@ -206,17 +288,17 @@ export function AuthControl() {
           }
           // The Google account already exists: sign in to it. The uid change starts a new
           // session that merges the guest workspace into it (seeding by URL).
-          const credential = GoogleAuthProvider.credentialFromError(
-            linkErr as Parameters<typeof GoogleAuthProvider.credentialFromError>[0]
+          const credential = fb.GoogleAuthProvider.credentialFromError(
+            linkErr as Parameters<typeof fb.GoogleAuthProvider.credentialFromError>[0]
           );
           if (!credential) throw linkErr;
-          await signInWithCredential(auth, credential);
+          await fb.signInWithCredential(fb.auth, credential);
         }
       } else {
-        await signInWithPopup(
-          auth,
-          googleProvider,
-          browserPopupRedirectResolver
+        await fb.signInWithPopup(
+          fb.auth,
+          fb.googleProvider,
+          fb.browserPopupRedirectResolver
         );
       }
       setIsModalOpen(false);
@@ -253,10 +335,11 @@ export function AuthControl() {
     setAuthSuccess(null);
     setUnauthorizedDomain(null);
     try {
-      const cred = await signInAnonymously(auth);
+      const fb = await ensureAuthSubscribed();
+      const cred = await fb.signInAnonymously(fb.auth);
       if (!cred.user.displayName) {
         try {
-          await updateProfile(cred.user, {
+          await fb.updateProfile(cred.user, {
             displayName: 'Guest User',
           });
         } catch {
@@ -308,7 +391,8 @@ export function AuthControl() {
 
     setIsSubmitting(true);
     try {
-      await sendPasswordResetEmail(auth, trimmedEmail);
+      const fb = await ensureAuthSubscribed();
+      await fb.sendPasswordResetEmail(fb.auth, trimmedEmail);
       setAuthSuccess(t.auth.resetEmailSent(trimmedEmail));
     } catch (err: unknown) {
       const code =
@@ -336,11 +420,11 @@ export function AuthControl() {
       return;
     }
 
-    if (!auth.currentUser) return;
-
     setIsMenuBusy(true);
     try {
-      await updatePassword(auth.currentUser, newPasswordInput);
+      const fb = await ensureAuthSubscribed();
+      if (!fb.auth.currentUser) return;
+      await fb.updatePassword(fb.auth.currentUser, newPasswordInput);
       setNewPasswordInput('');
       setMenuFeedback({
         type: 'success',
@@ -377,7 +461,8 @@ export function AuthControl() {
     setMenuFeedback(null);
     setIsMenuBusy(true);
     try {
-      await sendPasswordResetEmail(auth, authUser.email);
+      const fb = await ensureAuthSubscribed();
+      await fb.sendPasswordResetEmail(fb.auth, authUser.email);
       setMenuFeedback({
         type: 'success',
         text: t.auth.resetEmailSent(authUser.email),
@@ -422,17 +507,18 @@ export function AuthControl() {
 
     setIsSubmitting(true);
     try {
+      const fb = await ensureAuthSubscribed();
       if (authMode === 'register') {
-        const cred = await createUserWithEmailAndPassword(
-          auth,
+        const cred = await fb.createUserWithEmailAndPassword(
+          fb.auth,
           trimmedEmail,
           password
         );
         if (trimmedName) {
-          await updateProfile(cred.user, { displayName: trimmedName });
+          await fb.updateProfile(cred.user, { displayName: trimmedName });
         }
         try {
-          await sendEmailVerification(cred.user);
+          await fb.sendEmailVerification(cred.user);
         } catch {
           // Ignore verification email rate limits
         }
@@ -443,7 +529,7 @@ export function AuthControl() {
         });
         setIsModalOpen(false);
       } else {
-        await signInWithEmailAndPassword(auth, trimmedEmail, password);
+        await fb.signInWithEmailAndPassword(fb.auth, trimmedEmail, password);
         setIsModalOpen(false);
       }
     } catch (err: unknown) {
@@ -482,7 +568,9 @@ export function AuthControl() {
     setIsSetPasswordOpen(false);
     setMenuFeedback(null);
     try {
-      await signOut(auth);
+      const fb = await ensureAuthSubscribed();
+      await fb.signOut(fb.auth);
+      setAuthSessionHint(getSafeLocalStorage(), false);
     } catch (err) {
       console.error('Sign out error:', err);
     }
@@ -685,6 +773,8 @@ export function AuthControl() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onPointerEnter={preloadAuth}
+              onFocus={preloadAuth}
               onClick={handleGuestSignIn}
               disabled={isSubmitting}
               data-testid="header-guest-login-btn"
@@ -702,6 +792,8 @@ export function AuthControl() {
 
             <button
               type="button"
+              onPointerEnter={preloadAuth}
+              onFocus={preloadAuth}
               onClick={() => openModal('login')}
               className="h-8 px-2.5 sm:px-3 rounded-md bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] text-xs font-semibold flex items-center gap-1.5 transition-opacity shrink-0 whitespace-nowrap"
               title={t.auth.signInBtnTitle}
