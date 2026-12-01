@@ -128,6 +128,21 @@ test('rubberBandToWindow does not move a card that starts partly off-screen at d
   assertContinuousAndMonotonic(sweepX(offRight, WINDOW, -1500, 1500), 0.5);
 });
 
+test('rubberBandToWindow does not move a card that starts partly off the left or top edge at drag activation', () => {
+  // Card in a horizontally scrolled board: 100px past the left edge and 20px past the top edge.
+  const offTopLeft: ClientRect = { left: -100, right: 144, top: -20, bottom: 40, width: 244, height: 60 };
+  const card = { draggingNodeRect: offTopLeft };
+  assert.deepEqual(applyTo(0, 0, card).output, { x: 0, y: 0, scaleX: 1, scaleY: 1 });
+
+  // Moving back toward the viewport is free; pulling further out is resisted from the start position.
+  assert.equal(applyTo(40, 30, card).output.x, 40);
+  assert.equal(applyTo(40, 30, card).output.y, 30);
+  assertClose(applyTo(-0.5, 0, card).output.x, -rubberBand(0.5));
+  assertClose(applyTo(0, -25, card).output.y, -rubberBand(25));
+
+  assertContinuousAndMonotonic(sweepX(offTopLeft, WINDOW, -1500, 1500), 0.5);
+});
+
 test('rubberBandToWindow stays continuous and monotonic when the overlay is wider than the viewport', () => {
   const narrowWindow: ClientRect = { left: 0, right: 200, top: 0, bottom: 600, width: 200, height: 600 };
   const wideCard: ClientRect = { left: 0, right: 244, top: 100, bottom: 160, width: 244, height: 60 };

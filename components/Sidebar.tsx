@@ -312,7 +312,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
 
 const SUBTREE_TRANSITION = { duration: 0.2, ease: [0.23, 1, 0.32, 1] } as const;
 
-// Height 0↔auto reveal for a sub-folder tree. Clips only while animating, so ring
+// Height 0↔auto reveal for a sub-folder tree. Clips only while animating, so focus/drop
 // outlines and sortable row transforms are not cut off at rest.
 function SidebarSubtreeReveal({ children }: { children: React.ReactNode }) {
   const reduceMotion = useReducedMotion();

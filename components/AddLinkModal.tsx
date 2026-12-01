@@ -43,11 +43,7 @@ export function AddLinkModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isScraping, onClose, clearError]);
 
-  if (!isOpen) {
-    // A save that fails after the modal closed must not shake it on the next open.
-    if (shake) setShake(false);
-    return null;
-  }
+  if (!isOpen) return null;
 
   const saveUrl = async (rawUrl: string) => {
     const trimmed = rawUrl.trim();
