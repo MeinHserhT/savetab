@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import { Globe, Play } from 'lucide-react';
-import { useThemeStore } from '@/store/useThemeStore';
 import type { TabSubGroup as TabSubGroupModel } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
 import { formatFaviconUrl } from '@/lib/tab-group-drop';
@@ -46,19 +45,14 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   onDropOnLink,
 }: TabSubGroupProps) {
   const [iconFailed, setIconFailed] = useState(false);
-  const { mode } = useThemeStore();
 
   return (
     <div
       data-testid={`tab-subgroup-${subGroup.key}`}
       data-dnd-group-container="true"
-      className={`rounded-md border p-1.5 ${
+      className={`rounded-lg border p-1 ${
         density === 'compact' ? 'space-y-1' : 'space-y-1.5'
-      } transition-colors ${
-        mode === 'light'
-          ? 'bg-[#DFEAF7] border-[#B6CBE6]'
-          : 'bg-[#1C2230] border-[#323A4E]'
-      }`}
+      } transition-colors bg-[var(--tf-accent-soft)] border-[var(--tf-border)]`}
     >
       <div className="px-1 py-0.5 flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -93,7 +87,7 @@ export const TabSubGroup = React.memo(function TabSubGroup({
             {subGroup.label}
           </span>
         </div>
-        <span className="font-mono text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0">
+        <span className="text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0">
           {subGroup.links.length}
         </span>
       </div>

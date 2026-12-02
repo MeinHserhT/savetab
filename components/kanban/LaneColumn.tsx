@@ -160,7 +160,7 @@ export const LaneColumn = React.memo(function LaneColumn({
       onDragOver={(e) => onDragOverLane(e, group.id)}
       onDragLeave={(e) => onDragLeaveLane(e, group.id)}
       onDrop={(e) => onDropOnLane(e, group.id)}
-      className={`relative w-[calc(100vw-3.5rem)] max-w-[288px] sm:w-[264px] md:w-[276px] lg:w-[288px] shrink-0 flex flex-col max-h-full rounded-lg border bg-[var(--tf-surface)] overflow-hidden transition-[opacity,scale,border-color,box-shadow] ${
+      className={`relative w-[calc(100vw-3.5rem)] max-w-[288px] sm:w-[264px] md:w-[276px] lg:w-[288px] shrink-0 flex flex-col max-h-full rounded-xl border bg-[var(--tf-surface)] overflow-hidden transition-[opacity,scale,border-color,box-shadow] ${
         isDraggingThisGroup
           ? 'opacity-50 scale-[0.98] border-dashed border-[var(--tf-accent)]'
           : isGroupReorderTarget
@@ -241,11 +241,11 @@ export const LaneColumn = React.memo(function LaneColumn({
               }}
               aria-label={t.sidebar.editGroupNameAria(group.name)}
               title={t.board.editGroupTitle}
-              className="w-full min-w-0 bg-transparent text-[13px] font-semibold text-[var(--tf-text)] truncate rounded px-1 -mx-0.5 border border-transparent focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
+              className="w-full min-w-0 bg-transparent text-sm font-semibold text-[var(--tf-text)] truncate rounded px-1 -mx-0.5 border border-transparent focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
             />
           </div>
 
-          <span className="font-mono text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0">
+          <span className="text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0">
             {groupLinks.length}
           </span>
         </div>
@@ -320,7 +320,7 @@ export const LaneColumn = React.memo(function LaneColumn({
           {isActionsMenuOpen && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-30 min-w-[148px] p-1 rounded-md border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xl flex flex-col gap-0.5 tf-pop-in origin-top-right"
+              className="absolute right-0 top-8 z-30 min-w-[148px] p-1 rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xl flex flex-col gap-0.5 tf-pop-in origin-top-right"
             >
               <button
                 type="button"
@@ -341,7 +341,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                   onClosePopovers();
                   onOpenAllInGroup(groupLinks);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[11px] font-mono text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] disabled:opacity-40 disabled:pointer-events-none rounded transition-colors whitespace-nowrap"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] disabled:opacity-40 disabled:pointer-events-none rounded transition-colors whitespace-nowrap"
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 <span>{t.board.openAll}</span>
@@ -363,7 +363,7 @@ export const LaneColumn = React.memo(function LaneColumn({
         }`}
       >
         {isLoading ? (
-          <div className="h-14 rounded-md bg-[var(--tf-elevated)] animate-pulse" />
+          <div className="h-14 rounded bg-[var(--tf-elevated)] animate-pulse" />
         ) : groupLinks.length === 0 ? (
           <EmptyLaneState
             group={group}
@@ -435,7 +435,7 @@ export const LaneColumn = React.memo(function LaneColumn({
             })}
 
             {isDropTarget && !activeGroupDropLinkId && (
-              <div className="rounded-md border border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] px-3 py-2 text-center text-[11px] font-medium text-[var(--tf-accent-text)]">
+              <div className="rounded border border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] px-3 py-2 text-center text-[11px] font-medium text-[var(--tf-accent-text)]">
                 {t.board.dropToAdd(group.name)}
               </div>
             )}

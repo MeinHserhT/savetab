@@ -3,12 +3,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
   FolderPlus,
   Globe,
+  Info,
+  Loader2,
   Plus,
   Upload,
   X,
@@ -171,7 +172,7 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
       <span className="max-w-[110px] sm:max-w-[140px] truncate">
         {group.name}
       </span>
-      <span className="font-mono text-[11px] tabular-nums opacity-75">
+      <span className="tabular-nums">
         {count}
       </span>
     </button>
@@ -235,6 +236,10 @@ export function KanbanBoard({
     position: 'before' | 'after';
   } | null>(null);
   const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
+  const isNewGroupDropActive =
+    dragOverGroupId === '__new_group_drop__' ||
+    isDndOverNewGroup ||
+    dndIsOverNewGroupZone;
   const [draggedFolderId, setDraggedFolderId] = useState<string | null>(null);
   const [folderDropTarget, setFolderDropTarget] = useState<{
     groupId: string;
@@ -1565,7 +1570,7 @@ export function KanbanBoard({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.99 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-xl border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]/25 ring-4 ring-[var(--tf-accent)]/15 shadow-[inset_0_0_36px_rgba(56,189,248,0.16)] flex flex-col items-center justify-start pt-3 sm:pt-4 px-3"
+            className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-xl border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]/25 ring-4 ring-[var(--tf-accent)]/15 flex flex-col items-center justify-start pt-3 sm:pt-4 px-3"
           >
             <motion.div
               initial={{ y: -8, opacity: 0, scale: 0.96 }}
@@ -1576,20 +1581,13 @@ export function KanbanBoard({
                 stiffness: 420,
                 damping: 28,
               }}
-              className="flex items-center gap-3 px-4 py-2.5 rounded-xl border border-[var(--tf-accent)] bg-[var(--tf-elevated)]/95 backdrop-blur-md shadow-2xl max-w-xl"
+              className="flex items-center gap-3 px-4 py-2.5 rounded-xl border border-[var(--tf-accent)] bg-[var(--tf-elevated)] shadow-xl max-w-xl"
             >
-              <div className="w-8 h-8 rounded-lg bg-[var(--tf-accent-soft)] border border-[var(--tf-accent)]/40 flex items-center justify-center text-[var(--tf-accent)] shrink-0">
-                <FolderPlus className="w-4 h-4" />
-              </div>
+              <FolderPlus className="w-4 h-4 text-[var(--tf-accent)] shrink-0" />
               <div className="min-w-0 text-left">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-xs font-semibold text-[var(--tf-text)] leading-snug">
-                    {t.board.boardDropZoneTitle}
-                  </p>
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] border border-[var(--tf-accent)]/35 whitespace-nowrap">
-                    {t.board.boardDropZoneBadge}
-                  </span>
-                </div>
+                <p className="text-xs font-semibold text-[var(--tf-text)] leading-snug">
+                  {t.board.boardDropZoneTitle}
+                </p>
                 <p className="text-[11px] text-[var(--tf-text-secondary)] leading-snug mt-0.5">
                   {t.board.boardDropZoneSubtitle}
                 </p>
@@ -1602,14 +1600,14 @@ export function KanbanBoard({
       {errorMessage && (
         <div
           role="alert"
-          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3 py-2 rounded-md bg-rose-500/15 border border-rose-500/40 flex items-center justify-between text-xs text-rose-500 shrink-0"
+          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3 py-2 rounded-md bg-rose-500/15 border border-rose-500/40 flex items-center justify-between text-xs text-rose-800 dark:text-rose-300 shrink-0"
         >
           <span>{errorMessage}</span>
           <button
             type="button"
             onClick={clearError}
             aria-label={t.board.dismissErrorAria}
-            className="text-rose-500 hover:opacity-80 ml-4"
+            className="hover:opacity-80 ml-4"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1621,14 +1619,10 @@ export function KanbanBoard({
           role="status"
           aria-live="polite"
           data-testid="workspace-notice-banner"
-          className={`mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-3 text-xs shrink-0 shadow-sm ${
-            mode === 'light'
-              ? 'bg-sky-500/15 border-sky-500/60 text-sky-950'
-              : 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-          }`}
+          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-2.5 rounded-lg border border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] flex items-center justify-between gap-3 text-xs shrink-0 tf-pop-in"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-sky-500" />
+            <Info className="w-4 h-4 shrink-0 text-[var(--tf-accent)]" />
             <span className="font-semibold leading-snug truncate">{noticeMessage}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -1731,15 +1725,6 @@ export function KanbanBoard({
           </div>
         </div>
       )}
-
-      {/* Swiss Minimalist Board Sub-Toolbar: Group/Tab Counter */}
-      <div className="px-3 sm:px-4 lg:px-6 pt-2.5 pb-1.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)]/45 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[11px] font-mono text-[var(--tf-text-muted)] tabular-nums truncate">
-            {visibleGroups.length} · {links.length} {t.sidebar.tabUnit}
-          </span>
-        </div>
-      </div>
 
       {/* Google Chrome Tab Groups Board */}
       <div
@@ -1975,33 +1960,30 @@ export function KanbanBoard({
               }
             }}
             onDrop={handleDropToCreateNewGroup}
-            className={`w-[240px] sm:w-[250px] md:w-[270px] shrink-0 rounded-lg border border-dashed p-4 min-h-[180px] flex flex-col items-center justify-center text-center gap-2.5 transition-[color,background-color,border-color,box-shadow,scale] select-none ${
-              dragOverGroupId === '__new_group_drop__' ||
-              isDndOverNewGroup ||
-              dndIsOverNewGroupZone
+            className={`w-[240px] sm:w-[250px] md:w-[270px] shrink-0 rounded-xl border border-dashed p-4 min-h-[180px] flex flex-col items-center justify-center text-center gap-2.5 transition-[color,background-color,border-color,box-shadow,scale] select-none ${
+              isNewGroupDropActive
                 ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)] scale-[1.02]'
                 : 'border-[var(--tf-border)] bg-[var(--tf-surface)]/45 hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-surface)]/80'
             }`}
           >
-            <div
-              className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors ${
-                dragOverGroupId === '__new_group_drop__' ||
-                isDndOverNewGroup ||
-                dndIsOverNewGroupZone
-                  ? 'border-[var(--tf-accent)] bg-[var(--tf-elevated)] text-[var(--tf-accent)]'
-                  : 'border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)]'
-              }`}
-            >
-              <FolderPlus className="w-4 h-4" />
-            </div>
+            {isImportingGroup ? (
+              <Loader2 className="w-5 h-5 animate-spin text-[var(--tf-accent)]" aria-hidden="true" />
+            ) : (
+              <FolderPlus
+                aria-hidden="true"
+                className={`w-5 h-5 transition-colors ${
+                  isNewGroupDropActive
+                    ? 'text-[var(--tf-accent)]'
+                    : 'text-[var(--tf-text-secondary)]'
+                }`}
+              />
+            )}
 
             <div className="space-y-1">
               <h2 className="text-xs font-semibold text-[var(--tf-text)]">
                 {isImportingGroup
                   ? t.board.creatingGroupStatus
-                  : dragOverGroupId === '__new_group_drop__' ||
-                    isDndOverNewGroup ||
-                    dndIsOverNewGroupZone
+                  : isNewGroupDropActive
                   ? t.board.dropNewGroupActive
                   : t.board.dropNewGroupTitle}
               </h2>
@@ -2017,7 +1999,7 @@ export function KanbanBoard({
                 className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3 h-3" />
-                <span>{t.board.dropNewGroupPasteHint}</span>
+                <span>{t.board.emptyBoardImportBtn}</span>
               </button>
             )}
           </section>
@@ -2030,7 +2012,7 @@ export function KanbanBoard({
           <nav
             aria-label={t.board.bottomNavAria}
             onWheel={handleBottomNavWheel}
-            className="pointer-events-auto flex items-center gap-1 px-1 py-0.5 sm:px-1.5 sm:py-1 rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] backdrop-blur-md shadow-2xl max-w-full overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            className="pointer-events-auto flex items-center gap-1 px-1 py-0.5 sm:px-1.5 sm:py-1 rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xl max-w-full overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
           >
             <button
               type="button"

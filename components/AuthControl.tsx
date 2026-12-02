@@ -8,7 +8,6 @@ import {
   LogIn,
   LogOut,
   User as UserIcon,
-  Cloud,
   X,
   Mail,
   Lock,
@@ -616,17 +615,6 @@ export function AuthControl() {
               <span className="max-w-[110px] sm:max-w-[150px] truncate">
                 {userLabel}
               </span>
-              <span
-                className="hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-500"
-                title={
-                  isCloudSynced
-                    ? t.auth.cloudSyncedTitle
-                    : t.auth.accountSavedTitle
-                }
-              >
-                <Cloud className="w-2.5 h-2.5" />
-                <span>{t.auth.savedBadge}</span>
-              </span>
               <ChevronDown className="w-3 h-3 text-[var(--tf-text-muted)]" />
             </button>
 
@@ -664,7 +652,7 @@ export function AuthControl() {
                         {t.auth.guestAccountSubtext}
                       </p>
                     ) : null}
-                    <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-emerald-500 font-medium">
+                    <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
                       <CheckCircle2 className="w-3 h-3" />
                       <span>
                         {isCloudSynced
@@ -730,8 +718,8 @@ export function AuthControl() {
                         key={menuFeedback.text}
                         className={`p-2 rounded-md border text-[11px] flex items-start gap-1.5 leading-relaxed ${
                           menuFeedback.type === 'success'
-                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
-                            : 'bg-rose-500/10 border-rose-500/30 text-rose-500 tf-shake'
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-400 tf-shake'
                         }`}
                       >
                         {menuFeedback.type === 'success' ? (
@@ -762,7 +750,7 @@ export function AuthControl() {
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-rose-500 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors tf-press"
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors tf-press"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>{t.auth.signOut}</span>
@@ -906,7 +894,7 @@ export function AuthControl() {
 
               <div className="relative flex items-center justify-center">
                 <div className="border-t border-[var(--tf-border)] w-full" />
-                <span className="bg-[var(--tf-surface)] px-2.5 text-[10px] uppercase tracking-wider text-[var(--tf-text-muted)] shrink-0">
+                <span className="bg-[var(--tf-surface)] px-2.5 text-[11px] text-[var(--tf-text-muted)] shrink-0">
                   {t.auth.orUseEmail}
                 </span>
                 <div className="border-t border-[var(--tf-border)] w-full" />
@@ -1021,7 +1009,7 @@ export function AuthControl() {
                   <div
                     key={authError}
                     role="alert"
-                    className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[11px] space-y-2 leading-relaxed tf-shake"
+                    className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400 text-[11px] space-y-2 leading-relaxed tf-shake"
                   >
                     <div className="flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -1039,7 +1027,7 @@ export function AuthControl() {
                             {domainCopied ? (
                               <>
                                 <Check className="w-3 h-3 text-emerald-500" />
-                                <span className="text-emerald-500">
+                                <span className="text-emerald-700 dark:text-emerald-400">
                                   {t.auth.domainCopiedBtn}
                                 </span>
                               </>
@@ -1066,7 +1054,7 @@ export function AuthControl() {
                 )}
 
                 {authSuccess && (
-                  <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-[11px] flex items-start gap-2 leading-relaxed">
+                  <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-[11px] flex items-start gap-2 leading-relaxed tf-pop-in">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{authSuccess}</span>
                   </div>
