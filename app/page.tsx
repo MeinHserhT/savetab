@@ -132,7 +132,7 @@ export default function HomePage() {
     >
       <header
         inert={isPageModalOpen}
-        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-1.5 lg:gap-3 px-2.5 sm:px-3 lg:px-6 py-2 sm:py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
+        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-3 lg:gap-5 px-2.5 sm:px-3 lg:px-6 py-2 sm:py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
       >
         <h1 className="m-0 flex items-center shrink-0 order-1">
           <a
@@ -141,7 +141,7 @@ export default function HomePage() {
               e.preventDefault();
               setActiveFolderId(null);
             }}
-            className="inline-flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-bold tracking-tight text-[var(--tf-text)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded-lg"
+            className="inline-flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-bold tracking-tight text-[var(--tf-text)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] rounded-lg"
           >
             <Image
               src={logoMark}
@@ -159,8 +159,8 @@ export default function HomePage() {
           </a>
         </h1>
 
-        <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 lg:gap-2.5">
-          <div className="flex items-center gap-1.5 lg:gap-2.5">
+        <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto flex items-center justify-between sm:justify-end gap-3 lg:gap-5">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               data-testid="quick-search-trigger"
@@ -179,7 +179,7 @@ export default function HomePage() {
               </span>
               <kbd
                 aria-hidden="true"
-                className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-surface)] font-mono text-[11px] leading-none text-[var(--tf-text-muted)] shrink-0"
+                className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded-xs border border-[var(--tf-border)] bg-[var(--tf-surface)] font-mono text-[11px] leading-none text-[var(--tf-text-muted)] shrink-0"
               >
                 {shortcutHint}
               </kbd>
@@ -222,7 +222,7 @@ export default function HomePage() {
               </span>
             </button>
           </div>
-          <div className="flex items-center gap-1.5 lg:gap-2.5">
+          <div className="flex items-center gap-1.5">
             <LanguageSwitcher />
             <ThemeSwitcher />
           </div>

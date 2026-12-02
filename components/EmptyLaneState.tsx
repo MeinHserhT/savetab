@@ -4,7 +4,6 @@ import React, { useState } from 'react';
 import {
   Check,
   ClipboardPaste,
-  Globe,
   Loader2,
   Plus,
   X,
@@ -88,28 +87,19 @@ export function EmptyLaneState({
   return (
     <div
       data-testid={`empty-lane-${group.id}`}
-      className={`rounded-md border border-dashed transition-colors p-3 space-y-2.5 ${
+      className={`rounded border border-dashed transition-colors p-3 space-y-2.5 ${
         isDragOver
           ? `${style.badgeBg} border-current`
           : 'border-[var(--tf-border)] bg-[var(--tf-card)] hover:border-[var(--tf-border-strong)]'
       }`}
     >
-      {/* Compact Browser-Tab Geometry Row with Group-Colored Accent Icon */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <span
-          className={`w-6 h-6 rounded border flex items-center justify-center shrink-0 ${style.badgeBg} ${style.badgeText}`}
-        >
-          <Globe className="w-3.5 h-3.5" />
-        </span>
-
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-[var(--tf-text)] truncate">
-            {t.emptyLane.noLinksIn(group.name)}
-          </p>
-          <p className="text-[11px] text-[var(--tf-text-muted)] truncate">
-            {t.emptyLane.subtext}
-          </p>
-        </div>
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-[var(--tf-text)] truncate">
+          {t.emptyLane.noLinksIn(group.name)}
+        </p>
+        <p className="text-[11px] text-[var(--tf-text-muted)] truncate">
+          {t.emptyLane.subtext}
+        </p>
       </div>
 
       {/* Dual Action Controls: Clipboard Quick-Paste + Preselected Modal Button */}
@@ -191,7 +181,7 @@ export function EmptyLaneState({
       )}
 
       {feedbackError && (
-        <p role="alert" className="text-[11px] text-rose-500">
+        <p role="alert" className="text-[11px] text-rose-700 dark:text-rose-400">
           {feedbackError}
         </p>
       )}

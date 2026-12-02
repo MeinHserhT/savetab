@@ -180,7 +180,7 @@ export function AddLinkModal({
           </div>
 
           {(validationError || errorMessage) && (
-            <p role="alert" className="text-xs text-rose-500">
+            <p role="alert" className="text-xs text-rose-700 dark:text-rose-400">
               {validationError || errorMessage}
             </p>
           )}

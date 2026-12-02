@@ -3,10 +3,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   ClipboardPaste,
   FolderPlus,
   Layers,
-  Sparkles,
+  Loader2,
   Upload,
   X,
 } from 'lucide-react';
@@ -378,7 +379,7 @@ export function ChromeTabGroupModal({
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--tf-text-muted)]">
                 <span>{t.chromeImport.pasteDropHint}</span>
                 {parsedPayload.tabs.length > 0 && (
-                  <span className="font-mono tabular-nums text-[var(--tf-accent-text)] font-medium">
+                  <span className="tabular-nums text-[var(--tf-accent-text)] font-medium">
                     {t.chromeImport.detectedTabsCount(
                       parsedPayload.tabs.length
                     )}
@@ -398,7 +399,7 @@ export function ChromeTabGroupModal({
 
             <div className="p-3 rounded-lg border border-[var(--tf-border)] bg-[var(--tf-surface)] space-y-1">
               <div className="text-xs font-semibold text-[var(--tf-text)] flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" />
+                <Bookmark className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" aria-hidden="true" />
                 <span>{t.chromeImport.extBookmarkTipTitle}</span>
               </div>
               <p className="text-xs text-[var(--tf-text-secondary)] leading-relaxed">
@@ -410,7 +411,7 @@ export function ChromeTabGroupModal({
               <div
                 role="alert"
                 data-testid="chrome-import-duplicate-alert"
-                className="px-3 py-2.5 rounded-md bg-amber-500/15 border border-amber-500/60 flex items-start gap-2 text-xs text-amber-600 dark:text-amber-300"
+                className="px-3 py-2.5 rounded-md bg-amber-500/15 border border-amber-500/60 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
                 <span className="font-medium leading-snug">
@@ -425,7 +426,7 @@ export function ChromeTabGroupModal({
             {localError && (
               <div
                 role="alert"
-                className="px-3 py-2 rounded-md bg-rose-500/15 border border-rose-500/40 text-xs text-rose-400"
+                className="px-3 py-2 rounded-md bg-rose-500/15 border border-rose-500/40 text-xs text-rose-800 dark:text-rose-300"
               >
                 {localError}
               </div>
@@ -444,7 +445,11 @@ export function ChromeTabGroupModal({
                 disabled={isImportingGroup}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 transition-opacity tf-press whitespace-nowrap shrink-0"
               >
-                <FolderPlus className="w-3.5 h-3.5" />
+                {isImportingGroup ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
                 <span>
                   {isImportingGroup
                     ? t.chromeImport.creatingBtn

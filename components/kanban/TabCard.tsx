@@ -6,7 +6,6 @@ import {
   Clock,
   Globe,
   GripVertical,
-  Image as ImageIcon,
   X,
 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
@@ -442,22 +441,16 @@ export const TabCard = React.memo(function TabCard({
         onDrop={(e) => onDropOnLink(e, link, groupId)}
         onMouseEnter={scheduleHoverOpen}
         onMouseLeave={handleMouseLeaveCard}
-        className={`group relative select-none rounded-md border transition-colors duration-150 cursor-grab active:cursor-grabbing overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--tf-canvas)] ${
+        className={`group relative select-none rounded border transition-colors duration-150 cursor-grab active:cursor-grabbing overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--tf-canvas)] ${
           effectiveIsDragging
             ? 'opacity-40 scale-[0.98] border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
             : isHighlighted
-            ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] shadow-lg scale-[1.01] z-10'
+            ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] z-10'
             : dropPosition
             ? 'border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
             : 'border-[var(--tf-border)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)]'
         }`}
       >
-        {isHighlighted && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-[var(--tf-accent)] animate-pulse"
-          />
-        )}
         <div
           className={
             density === 'compact'
@@ -526,7 +519,7 @@ export const TabCard = React.memo(function TabCard({
                   className={
                     density === 'compact'
                       ? 'text-[12.5px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.45] truncate'
-                      : 'text-[13px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.35] tracking-[-0.005em] line-clamp-2'
+                      : 'text-[13px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.35] tracking-[-0.005em] line-clamp-2 text-pretty'
                   }
                 >
                   {link.title}
@@ -574,7 +567,7 @@ export const TabCard = React.memo(function TabCard({
               {readingEstimateText && (
                 <span
                   data-testid="link-reading-estimate"
-                  className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0"
+                  className="inline-flex items-center gap-1 text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0"
                 >
                   <Clock className="w-2.5 h-2.5 opacity-70" />
                   <span>{readingEstimateText}</span>
@@ -627,7 +620,7 @@ export const TabCard = React.memo(function TabCard({
                     : cleanDomain || link.domain}
                 </span>
                 {readingEstimateText && (
-                  <span className="font-mono text-[11px] tabular-nums shrink-0">
+                  <span className="tabular-nums shrink-0">
                     {readingEstimateText}
                   </span>
                 )}
@@ -635,11 +628,11 @@ export const TabCard = React.memo(function TabCard({
             </div>
 
             {/* Website Preview Image shown inside the bottom hover card */}
-            <div
-              data-testid="link-og-cover"
-              className="relative w-full h-32 sm:h-36 bg-[var(--tf-surface)] border-t border-[var(--tf-border)] overflow-hidden"
-            >
-              {activePreviewImageUrl ? (
+            {activePreviewImageUrl && (
+              <div
+                data-testid="link-og-cover"
+                className="relative w-full h-32 sm:h-36 bg-[var(--tf-surface)] border-t border-[var(--tf-border)] overflow-hidden"
+              >
                 <img
                   src={activePreviewImageUrl}
                   alt=""
@@ -654,31 +647,8 @@ export const TabCard = React.memo(function TabCard({
                   }}
                   className="w-full h-full object-cover object-top"
                 />
-              ) : (
-                <div
-                  data-testid="link-og-placeholder"
-                  className="w-full h-full flex flex-col justify-between p-3 bg-[var(--tf-surface)] text-[var(--tf-text-muted)]"
-                >
-                  <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.06em]">
-                    <span className="truncate max-w-[160px]">
-                      {cleanDomain || 'OPENGRAPH'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 shrink-0">
-                      <ImageIcon className="w-2.5 h-2.5" />
-                      <span>OG</span>
-                    </span>
-                  </div>
-                  <div className="flex items-end justify-between gap-2">
-                    <span className="text-xl font-medium tracking-tight text-[var(--tf-text-secondary)] opacity-35 font-mono uppercase leading-none">
-                      {(cleanDomain || link.title || 'TF').slice(0, 2)}
-                    </span>
-                    <span className="text-[11px] font-mono tabular-nums">
-                      {t.board.ogCoverPlaceholderLabel}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>,
           document.body
         )}

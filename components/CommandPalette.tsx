@@ -431,7 +431,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                   <div
                     id="command-palette-section-groups"
                     role="presentation"
-                    className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--tf-text-muted)]"
+                    className="px-2.5 py-1 text-[11px] font-semibold text-[var(--tf-text-muted)]"
                   >
                     {t.commandPalette.sectionGroups}
                   </div>
@@ -485,7 +485,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                           </span>
                         </div>
                         <span
-                          className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                          className={`text-[11px] tabular-nums shrink-0 ${
                             isActive
                               ? 'text-[var(--tf-text-secondary)]'
                               : 'text-[var(--tf-text-muted)]'
@@ -509,14 +509,14 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                   <div
                     id="command-palette-section-tabs"
                     role="presentation"
-                    className="px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--tf-text-muted)]"
+                    className="px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--tf-text-muted)]"
                   >
                     <span>
                       {trimmedQuery
                         ? t.commandPalette.sectionTabs
                         : t.commandPalette.sectionRecentTabs}
                     </span>
-                    <span className="font-mono font-normal normal-case tabular-nums">
+                    <span className="font-normal tabular-nums">
                       {t.commandPalette.resultsSummary(
                         searchResult.links.length,
                         searchResult.totalMatchedLinks
@@ -668,7 +668,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                   <div
                     id="command-palette-section-actions"
                     role="presentation"
-                    className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--tf-text-muted)]"
+                    className="px-2.5 py-1 text-[11px] font-semibold text-[var(--tf-text-muted)]"
                   >
                     {t.commandPalette.sectionActions}
                   </div>

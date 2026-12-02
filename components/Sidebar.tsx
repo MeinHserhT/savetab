@@ -268,7 +268,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
             </button>
           )}
         </span>
-        <span className="font-mono text-[11px] tabular-nums text-[var(--tf-text-muted)] ml-1.5 shrink-0">
+        <span className="text-[11px] tabular-nums text-[var(--tf-text-muted)] ml-1.5 shrink-0">
           {count}
         </span>
       </div>
@@ -1012,7 +1012,7 @@ export function Sidebar() {
                   <div className="space-y-1">
                     <label
                       htmlFor="sidebar-parent-folder"
-                      className="block text-[10px] font-mono uppercase tracking-wider text-[var(--tf-text-muted)]"
+                      className="block text-[11px] font-medium text-[var(--tf-text-secondary)]"
                     >
                       {t.sidebar.parentGroupLabel}
                     </label>
@@ -1079,7 +1079,7 @@ export function Sidebar() {
                 )}
               </span>
               {!isCollapsed && (
-                <span className="font-mono text-[10px] tabular-nums text-[var(--tf-text-muted)] ml-2">
+                <span className="text-[11px] tabular-nums text-[var(--tf-text-muted)] ml-2">
                   {links.length}
                 </span>
               )}
@@ -1245,13 +1245,13 @@ export function Sidebar() {
                       {folderPendingDelete.name}
                     </span>
                   </span>
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--tf-text-muted)] ml-2 shrink-0">
+                  <span className="text-[11px] tabular-nums text-[var(--tf-text-muted)] ml-2 shrink-0">
                     {pendingDeleteTabCount} {t.sidebar.tabUnit}
                   </span>
                 </div>
 
                 {pendingDeleteTabCount > 0 && (
-                  <p className="text-[11px] text-rose-400">
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300">
                     {t.sidebar.confirmDeleteWarning(pendingDeleteTabCount)}
                   </p>
                 )}
@@ -1358,7 +1358,7 @@ export function Sidebar() {
             {exportFeedback === 'error' && (
               <p
                 role="alert"
-                className="px-2.5 py-1.5 text-[11px] text-rose-500 border-t border-[var(--tf-border)]"
+                className="px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-400 border-t border-[var(--tf-border)]"
               >
                 {t.exportWorkspace.exportFailed}
               </p>
