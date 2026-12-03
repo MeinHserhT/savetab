@@ -61,7 +61,7 @@ export default function RootLayout({
       <head>
         <link
           rel="preconnect"
-          href="https://cotuong-d864b.firebaseapp.com"
+          href={`https://${process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim() || 'cotuong-d864b.firebaseapp.com'}`}
           crossOrigin="anonymous"
         />
         <link
