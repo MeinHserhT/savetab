@@ -7,11 +7,14 @@ export type BackgroundKind = 'preset' | 'custom-url' | 'custom-upload' | 'none';
 
 export type BackgroundFit = 'cover' | 'contain';
 
+export type BackgroundMediaType = 'image' | 'video';
+
 export interface WorkspaceBackgroundConfig {
   kind: BackgroundKind;
   presetId: BackgroundPresetId;
   customUrl: string | null;
   customFileName: string | null;
+  mediaType: BackgroundMediaType;
   dimOpacity: number;
   blurPx: number;
   fit: BackgroundFit;
@@ -37,7 +40,8 @@ export const MIN_BLUR_PX = 0;
 export const MAX_BLUR_PX = 16;
 export const DEFAULT_BLUR_PX = 0;
 
-export const MAX_CUSTOM_BG_FILE_BYTES = 12 * 1024 * 1024; // 12 MB
+export const MAX_CUSTOM_BG_FILE_BYTES = 12 * 1024 * 1024; // 12 MB for images / GIF / animated WebP
+export const MAX_CUSTOM_BG_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB for MP4 / WebM videos
 export const MAX_CUSTOM_BG_URL_LENGTH = 2048;
 
 export const ACCEPTED_BG_MIME_TYPES = [
@@ -48,7 +52,17 @@ export const ACCEPTED_BG_MIME_TYPES = [
   'image/gif',
 ] as const;
 
-export const ACCEPTED_BG_INPUT_ACCEPT = ACCEPTED_BG_MIME_TYPES.join(',');
+export const ACCEPTED_BG_VIDEO_MIME_TYPES = [
+  'video/mp4',
+  'video/webm',
+] as const;
+
+export const ACCEPTED_BG_INPUT_ACCEPT = [
+  ...ACCEPTED_BG_MIME_TYPES,
+  ...ACCEPTED_BG_VIDEO_MIME_TYPES,
+  '.mp4',
+  '.webm',
+].join(',');
 
 export const WORKSPACE_BACKGROUND_PRESETS: readonly BackgroundPreset[] = [
   {
@@ -85,6 +99,7 @@ export const DEFAULT_BACKGROUND_CONFIG: WorkspaceBackgroundConfig = {
   presetId: 'crimson-citadel',
   customUrl: null,
   customFileName: null,
+  mediaType: 'image',
   dimOpacity: DEFAULT_DIM_OPACITY,
   blurPx: DEFAULT_BLUR_PX,
   fit: 'cover',
@@ -124,11 +139,24 @@ export function normalizeBackgroundFit(value: unknown): BackgroundFit {
   return value === 'contain' ? 'contain' : 'cover';
 }
 
+export function normalizeBackgroundMediaType(value: unknown): BackgroundMediaType {
+  return value === 'video' ? 'video' : 'image';
+}
+
+export function isLikelyVideoUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return /\.(mp4|webm)$/i.test(parsed.pathname);
+  } catch {
+    return /\.(mp4|webm)(\?|$)/i.test(rawUrl);
+  }
+}
+
 export type CustomUrlValidationResult =
   | { ok: true; url: string }
   | { ok: false; reason: 'empty' | 'too-long' | 'https-required' | 'invalid' };
 
-/** Validates external wallpaper URLs against TabFlow's CSP (`img-src 'self' data: blob: https:`). */
+/** Validates external wallpaper URLs against TabFlow's CSP (`img-src` / `media-src` `https:`). */
 export function validateCustomBackgroundUrl(
   rawInput: string
 ): CustomUrlValidationResult {

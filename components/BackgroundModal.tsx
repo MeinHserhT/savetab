@@ -28,7 +28,7 @@ import {
 } from '@/lib/background-presets';
 import {
   prepareUploadedBackgroundFile,
-  probeExternalImageUrl,
+  probeExternalMediaUrl,
 } from '@/lib/background-storage';
 import {
   resolveActiveBackgroundSrc,
@@ -48,6 +48,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const config = useBackgroundStore((s) => s.config);
   const uploadedObjectUrl = useBackgroundStore((s) => s.uploadedObjectUrl);
   const uploadedFileName = useBackgroundStore((s) => s.uploadedFileName);
+  const uploadedMediaType = useBackgroundStore((s) => s.uploadedMediaType);
   const imageLoadError = useBackgroundStore((s) => s.imageLoadError);
   const storageWarning = useBackgroundStore((s) => s.storageWarning);
   const selectPreset = useBackgroundStore((s) => s.selectPreset);
@@ -148,14 +149,20 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
         setFeedbackError(
           prepared.reason === 'invalid-type'
             ? t.background.errInvalidFileType
-            : prepared.reason === 'too-large'
+            : prepared.reason === 'too-large-image'
             ? t.background.errFileTooLarge
+            : prepared.reason === 'too-large-video'
+            ? t.background.errVideoTooLarge
             : t.background.errDecodeFailed
         );
         setShake(true);
         return;
       }
-      await setCustomUpload(prepared.blob, prepared.fileName);
+      await setCustomUpload(
+        prepared.blob,
+        prepared.fileName,
+        prepared.mediaType
+      );
       setIsProcessingUpload(false);
     },
     [cancelPendingUrlCheck, setCustomUpload, t.background]
@@ -188,17 +195,17 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
     const requestId = ++urlRequestIdRef.current;
     setIsCheckingUrl(true);
-    const loadable = await probeExternalImageUrl(validated.url);
+    const probed = await probeExternalMediaUrl(validated.url);
     if (requestId !== urlRequestIdRef.current) return;
     setIsCheckingUrl(false);
 
-    if (!loadable) {
+    if (!probed.ok) {
       setFeedbackError(t.background.errUrlLoadFailed);
       setShake(true);
       return;
     }
 
-    setCustomUrl(validated.url);
+    setCustomUrl(validated.url, probed.mediaType);
   };
 
   if (!isOpen) return null;
@@ -258,24 +265,51 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
           >
             {hasWallpaper && activeSrc && !imageLoadError ? (
               <>
-                <img
-                  src={activeSrc}
-                  alt=""
-                  width={1376}
-                  height={768}
-                  referrerPolicy="no-referrer"
-                  style={
-                    config.blurPx > 0
-                      ? {
-                          filter: `blur(${Math.round(config.blurPx * 0.65)}px)`,
-                          transform: 'scale(1.06)',
-                        }
-                      : undefined
-                  }
-                  className={`w-full h-full ${
-                    config.fit === 'contain' ? 'object-contain' : 'object-cover'
-                  } object-center`}
-                />
+                {config.mediaType === 'video' ? (
+                  <video
+                    key={activeSrc}
+                    src={activeSrc}
+                    width={1376}
+                    height={768}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    disablePictureInPicture
+                    disableRemotePlayback
+                    tabIndex={-1}
+                    style={
+                      config.blurPx > 0
+                        ? {
+                            filter: `blur(${Math.round(config.blurPx * 0.65)}px)`,
+                            transform: 'scale(1.06)',
+                          }
+                        : undefined
+                    }
+                    className={`w-full h-full ${
+                      config.fit === 'contain' ? 'object-contain' : 'object-cover'
+                    } object-center`}
+                  />
+                ) : (
+                  <img
+                    src={activeSrc}
+                    alt=""
+                    width={1376}
+                    height={768}
+                    referrerPolicy="no-referrer"
+                    style={
+                      config.blurPx > 0
+                        ? {
+                            filter: `blur(${Math.round(config.blurPx * 0.65)}px)`,
+                            transform: 'scale(1.06)',
+                          }
+                        : undefined
+                    }
+                    className={`w-full h-full ${
+                      config.fit === 'contain' ? 'object-contain' : 'object-cover'
+                    } object-center`}
+                  />
+                )}
                 <div
                   aria-hidden="true"
                   className="absolute inset-0"
@@ -495,13 +529,30 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               {uploadedObjectUrl && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-border)] bg-[var(--tf-surface)]">
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <img
-                      src={uploadedObjectUrl}
-                      alt=""
-                      width={48}
-                      height={27}
-                      className="w-12 h-[27px] rounded-[var(--tf-radius-sm)] object-cover border border-[var(--tf-border)] shrink-0"
-                    />
+                    {uploadedMediaType === 'video' ? (
+                      <video
+                        src={uploadedObjectUrl}
+                        width={48}
+                        height={27}
+                        muted
+                        loop
+                        autoPlay
+                        playsInline
+                        disablePictureInPicture
+                        disableRemotePlayback
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        className="w-12 h-[27px] rounded-[var(--tf-radius-sm)] object-cover border border-[var(--tf-border)] shrink-0"
+                      />
+                    ) : (
+                      <img
+                        src={uploadedObjectUrl}
+                        alt=""
+                        width={48}
+                        height={27}
+                        className="w-12 h-[27px] rounded-[var(--tf-radius-sm)] object-cover border border-[var(--tf-border)] shrink-0"
+                      />
+                    )}
                     <div className="min-w-0">
                       <p className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
                         {uploadedFileName || t.background.uploadedLabel}
