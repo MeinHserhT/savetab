@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { FolderPlus, Rows2, Rows3, Search } from 'lucide-react';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
@@ -12,10 +13,23 @@ import { WorkspaceDndProvider } from '@/components/WorkspaceDndProvider';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { AuthControl } from '@/components/AuthControl';
-import { AddLinkModal } from '@/components/AddLinkModal';
-import { ChromeTabGroupModal } from '@/components/ChromeTabGroupModal';
-import { CommandPalette } from '@/components/CommandPalette';
 import { LinkStatus } from '@/lib/types';
+
+const AddLinkModal = dynamic(
+  () => import('@/components/AddLinkModal').then((m) => m.AddLinkModal),
+  { ssr: false }
+);
+const ChromeTabGroupModal = dynamic(
+  () =>
+    import('@/components/ChromeTabGroupModal').then(
+      (m) => m.ChromeTabGroupModal
+    ),
+  { ssr: false }
+);
+const CommandPalette = dynamic(
+  () => import('@/components/CommandPalette').then((m) => m.CommandPalette),
+  { ssr: false }
+);
 
 export default function HomePage() {
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
@@ -187,7 +201,6 @@ export default function HomePage() {
               width={28}
               height={28}
               priority
-              loading="eager"
               fetchPriority="high"
               sizes="28px"
               referrerPolicy="no-referrer"

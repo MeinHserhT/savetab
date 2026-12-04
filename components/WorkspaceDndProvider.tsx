@@ -4,6 +4,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -26,15 +27,6 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import {
-  MotionConfig,
-  motion,
-  useMotionValue,
-  useReducedMotion,
-  useSpring,
-  useTransform,
-  useVelocity,
-} from 'motion/react';
 import { Globe, GripVertical, Layers } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -231,14 +223,57 @@ export function WorkspaceDndProvider({
     );
   });
 
-  // Lean the dragged card with horizontal velocity (±6 deg) without React re-renders.
-  const reduceMotion = useReducedMotion();
-  const dragX = useMotionValue(0);
-  const dragXVelocity = useVelocity(dragX);
-  const overlayTilt = useSpring(
-    useTransform(dragXVelocity, [-1200, 0, 1200], [-6, 0, 6]),
-    { stiffness: 380, damping: 26, mass: 0.6 }
-  );
+  // Lean the dragged card with horizontal velocity (±6 deg) via rAF without React re-renders.
+  const overlayCardRef = useRef<HTMLDivElement | null>(null);
+  const tiltStateRef = useRef({
+    lastX: 0,
+    lastTime: 0,
+    currentDeg: 0,
+    targetDeg: 0,
+    rafId: 0,
+  });
+
+  const stopTiltAnimation = useCallback(() => {
+    const state = tiltStateRef.current;
+    if (state.rafId) {
+      cancelAnimationFrame(state.rafId);
+      state.rafId = 0;
+    }
+    state.currentDeg = 0;
+    state.targetDeg = 0;
+    if (overlayCardRef.current) {
+      overlayCardRef.current.style.rotate = '0deg';
+    }
+  }, []);
+
+  useEffect(() => stopTiltAnimation, [stopTiltAnimation]);
+
+  const scheduleTiltFrame = useCallback(() => {
+    const state = tiltStateRef.current;
+    if (state.rafId) return;
+    const step = () => {
+      state.rafId = 0;
+      const now = performance.now();
+      // Gently decay target tilt back to 0 when the pointer pauses.
+      if (now - state.lastTime > 48) {
+        state.targetDeg *= 0.72;
+        if (Math.abs(state.targetDeg) < 0.05) state.targetDeg = 0;
+      }
+      state.currentDeg += (state.targetDeg - state.currentDeg) * 0.24;
+      if (Math.abs(state.currentDeg) < 0.04 && state.targetDeg === 0) {
+        state.currentDeg = 0;
+        if (overlayCardRef.current) {
+          overlayCardRef.current.style.rotate = '0deg';
+        }
+        return;
+      }
+      if (overlayCardRef.current) {
+        overlayCardRef.current.style.rotate = `${state.currentDeg.toFixed(2)}deg`;
+      }
+      state.rafId = requestAnimationFrame(step);
+    };
+    state.rafId = requestAnimationFrame(step);
+  }, []);
 
   const sensors = useSensors(
     useSensor(MouseSensor, {
@@ -253,6 +288,7 @@ export function WorkspaceDndProvider({
   );
 
   const resetDragState = useCallback(() => {
+    stopTiltAnimation();
     overPositionRef.current = 'after';
     setActiveLink(null);
     setActiveFolder(null);
@@ -260,12 +296,13 @@ export function WorkspaceDndProvider({
     setOverLinkId(null);
     setOverPosition('after');
     setIsOverNewGroupZone(false);
-  }, []);
+  }, [stopTiltAnimation]);
 
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
-      dragX.jump(0);
-      overlayTilt.jump(0);
+      stopTiltAnimation();
+      tiltStateRef.current.lastX = 0;
+      tiltStateRef.current.lastTime = performance.now();
       overPositionRef.current = 'after';
       const data = event.active.data.current;
       if (data?.type === 'link' && data.link) {
@@ -279,14 +316,24 @@ export function WorkspaceDndProvider({
         setActiveLink(null);
       }
     },
-    [dragX, overlayTilt]
+    [stopTiltAnimation]
   );
 
   const handleDragMove = useCallback(
     (event: DragMoveEvent) => {
       // Keyboard drags move in 25px jumps, which would read as velocity spikes.
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (!reduceMotion && !(event.activatorEvent instanceof KeyboardEvent)) {
-        dragX.set(event.delta.x);
+        const now = performance.now();
+        const state = tiltStateRef.current;
+        const dt = Math.max(now - state.lastTime, 8);
+        const vx = ((event.delta.x - state.lastX) / dt) * 1000;
+        state.lastX = event.delta.x;
+        state.lastTime = now;
+        state.targetDeg = Math.max(-6, Math.min(6, (vx / 1200) * 6));
+        scheduleTiltFrame();
       }
 
       const { active, over } = event;
@@ -305,7 +352,7 @@ export function WorkspaceDndProvider({
         }
       }
     },
-    [reduceMotion, dragX]
+    [scheduleTiltFrame]
   );
 
   const handleDragOver = useCallback((event: DragOverEvent) => {
@@ -559,78 +606,76 @@ export function WorkspaceDndProvider({
   );
 
   return (
-    <MotionConfig reducedMotion="user">
-      <WorkspaceDndContext.Provider value={contextValue}>
-        <DndContext
-          sensors={sensors}
-          collisionDetection={customCollisionDetection}
-          onDragStart={handleDragStart}
-          onDragMove={handleDragMove}
-          onDragOver={handleDragOver}
-          onDragEnd={handleDragEnd}
-          onDragCancel={resetDragState}
-        >
-          {children}
+    <WorkspaceDndContext.Provider value={contextValue}>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={customCollisionDetection}
+        onDragStart={handleDragStart}
+        onDragMove={handleDragMove}
+        onDragOver={handleDragOver}
+        onDragEnd={handleDragEnd}
+        onDragCancel={resetDragState}
+      >
+        {children}
 
-          <DragOverlay dropAnimation={null} modifiers={OVERLAY_MODIFIERS}>
-            {activeLink ? (
-              <motion.div
-                data-testid="dnd-kit-drag-overlay-card"
-                style={{ rotate: reduceMotion ? 0 : overlayTilt }}
-                className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-3 tf-popover pointer-events-none select-none"
-              >
-                <div className="flex items-start gap-2.5">
-                  <GripVertical
-                    className="w-4 h-4 mt-0.5 text-[var(--tf-accent)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
-                    {activeLink.favicon ? (
-                      <img
-                        src={formatFaviconUrl(activeLink.favicon)}
-                        alt=""
-                        width={16}
-                        height={16}
-                        loading="eager"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="w-4 h-4 object-contain"
-                      />
-                    ) : (
-                      <Globe
-                        className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="text-[13px] leading-[1.35] font-medium text-[var(--tf-text)] truncate">
-                      {activeLink.title}
-                    </p>
-                    <p className="flex items-center gap-1.5 text-[12px] leading-[1.35] text-[var(--tf-text-muted)] truncate">
-                      <span className="truncate text-[var(--tf-text-secondary)]">
-                        {activeLink.domain}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">
-                        {resolvedActiveFolderLabel}
-                      </span>
-                    </p>
-                  </div>
-                </div>
-              </motion.div>
-            ) : activeFolder ? (
-              <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
-                <Layers
-                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+        <DragOverlay dropAnimation={null} modifiers={OVERLAY_MODIFIERS}>
+          {activeLink ? (
+            <div
+              ref={overlayCardRef}
+              data-testid="dnd-kit-drag-overlay-card"
+              className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-3 tf-popover pointer-events-none select-none"
+            >
+              <div className="flex items-start gap-2.5">
+                <GripVertical
+                  className="w-4 h-4 mt-0.5 text-[var(--tf-accent)] shrink-0"
                   aria-hidden="true"
                 />
-                <span>{activeFolder.name}</span>
+                <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
+                  {activeLink.favicon ? (
+                    <img
+                      src={formatFaviconUrl(activeLink.favicon)}
+                      alt=""
+                      width={16}
+                      height={16}
+                      loading="eager"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="w-4 h-4 object-contain"
+                    />
+                  ) : (
+                    <Globe
+                      className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-[13px] leading-[1.35] font-medium text-[var(--tf-text)] truncate">
+                    {activeLink.title}
+                  </p>
+                  <p className="flex items-center gap-1.5 text-[12px] leading-[1.35] text-[var(--tf-text-muted)] truncate">
+                    <span className="truncate text-[var(--tf-text-secondary)]">
+                      {activeLink.domain}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate">
+                      {resolvedActiveFolderLabel}
+                    </span>
+                  </p>
+                </div>
               </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
-      </WorkspaceDndContext.Provider>
-    </MotionConfig>
+            </div>
+          ) : activeFolder ? (
+            <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
+              <Layers
+                className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                aria-hidden="true"
+              />
+              <span>{activeFolder.name}</span>
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+    </WorkspaceDndContext.Provider>
   );
 }

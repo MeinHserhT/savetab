@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   Check,
@@ -53,12 +52,6 @@ import {
   pickNextTabGroupColor,
   scrollToBoardColumn,
 } from '@/lib/tab-group-drop';
-import {
-  buildExportFilename,
-  serializeWorkspaceToBookmarksHtml,
-  serializeWorkspaceToJson,
-  triggerBrowserDownload,
-} from '@/lib/workspace-export';
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -384,25 +377,8 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
   );
 });
 
-const SUBTREE_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] } as const;
-
-// Clip only while animating so focus outlines and sortable transforms stay intact at rest.
 function SidebarSubtreeReveal({ children }: { children: React.ReactNode }) {
-  const reduceMotion = useReducedMotion();
-  const [isAnimating, setIsAnimating] = useState(false);
-  return (
-    <motion.div
-      initial={{ height: 0, opacity: 0 }}
-      animate={{ height: 'auto', opacity: 1 }}
-      exit={{ height: 0, opacity: 0 }}
-      transition={reduceMotion ? { duration: 0 } : SUBTREE_TRANSITION}
-      style={{ overflow: isAnimating ? 'hidden' : 'visible' }}
-      onAnimationStart={() => setIsAnimating(true)}
-      onAnimationComplete={() => setIsAnimating(false)}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className="tf-fade-in">{children}</div>;
 }
 
 export function Sidebar() {
@@ -429,8 +405,9 @@ export function Sidebar() {
     });
   const groupStyles = useMemo(() => getTabGroupStyles(mode), [mode]);
 
-  const [isCollapsed, setIsCollapsed] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const isCollapsed = !isMobileDrawerOpen && isDesktopCollapsed;
   const [isAddingGroup, setIsAddingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupParentId, setNewGroupParentId] = useState<string | null>(null);
@@ -469,26 +446,29 @@ export function Sidebar() {
   const editingNameRef = useRef('');
 
   const hasExportableData = links.length > 0 || folders.length > 0;
-  const isMobileDrawerOpen = isMobileViewport && !isCollapsed;
 
   const openMobileDrawer = useCallback(() => {
-    setIsCollapsed(false);
+    setIsMobileDrawerOpen(true);
     requestAnimationFrame(() => {
       drawerCollapseBtnRef.current?.focus();
     });
   }, []);
 
   const handleExpandDesktopSidebar = useCallback(() => {
-    setIsCollapsed(false);
+    setIsDesktopCollapsed(false);
     requestAnimationFrame(() => {
       drawerCollapseBtnRef.current?.focus();
     });
   }, []);
 
   const closeSidebar = useCallback((restoreFocus = false) => {
-    setIsCollapsed(true);
-    if (!restoreFocus) return;
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    if (isMobile) {
+      setIsMobileDrawerOpen(false);
+    } else {
+      setIsDesktopCollapsed(true);
+    }
+    if (!restoreFocus) return;
     // Wait two frames on mobile so page-level inert clears before focusing the trigger.
     requestAnimationFrame(() => {
       if (isMobile) {
@@ -560,18 +540,29 @@ export function Sidebar() {
   }, [isExportMenuOpen, computeExportMenuPosition]);
 
   const handleExportWorkspace = useCallback(
-    (kind: 'bookmarks' | 'json') => {
+    async (kind: 'bookmarks' | 'json') => {
       if (!hasExportableData) return;
-      const content =
-        kind === 'bookmarks'
-          ? serializeWorkspaceToBookmarksHtml(folders, links)
-          : serializeWorkspaceToJson(folders, links);
-      const filename = buildExportFilename(kind);
-      const mimeType =
-        kind === 'bookmarks'
-          ? 'text/html;charset=utf-8'
-          : 'application/json;charset=utf-8';
-      const ok = triggerBrowserDownload(content, filename, mimeType);
+      let ok = false;
+      try {
+        const {
+          buildExportFilename,
+          serializeWorkspaceToBookmarksHtml,
+          serializeWorkspaceToJson,
+          triggerBrowserDownload,
+        } = await import('@/lib/workspace-export');
+        const content =
+          kind === 'bookmarks'
+            ? serializeWorkspaceToBookmarksHtml(folders, links)
+            : serializeWorkspaceToJson(folders, links);
+        const filename = buildExportFilename(kind);
+        const mimeType =
+          kind === 'bookmarks'
+            ? 'text/html;charset=utf-8'
+            : 'application/json;charset=utf-8';
+        ok = triggerBrowserDownload(content, filename, mimeType);
+      } catch {
+        ok = false;
+      }
       if (exportFeedbackTimerRef.current !== null) {
         window.clearTimeout(exportFeedbackTimerRef.current);
       }
@@ -701,7 +692,7 @@ export function Sidebar() {
 
   useEffect(() => {
     setIsExportMenuOpen(false);
-  }, [isCollapsed]);
+  }, [isCollapsed, isMobileDrawerOpen]);
 
   const folderPendingDelete =
     folders.find((f) => f.id === confirmDeleteFolderId) ?? null;
@@ -956,20 +947,17 @@ export function Sidebar() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const initialWidth = window.innerWidth;
-    prevWindowWidthRef.current = initialWidth;
-    setIsMobileViewport(initialWidth < 768);
-    if (initialWidth < 768) {
-      setIsCollapsed(true);
-    }
-    // Only auto-collapse when crossing the md breakpoint so mobile keyboard resizes keep the drawer open.
+    prevWindowWidthRef.current = window.innerWidth;
+    // Close the mobile drawer only when crossing the md breakpoint so mobile keyboard resizes keep it open.
     const handleResize = () => {
       const nextWidth = window.innerWidth;
       const prevWidth = prevWindowWidthRef.current ?? nextWidth;
       prevWindowWidthRef.current = nextWidth;
-      setIsMobileViewport(nextWidth < 768);
-      if (prevWidth >= 768 && nextWidth < 768) {
-        setIsCollapsed(true);
+      if (
+        (prevWidth < 768 && nextWidth >= 768) ||
+        (prevWidth >= 768 && nextWidth < 768)
+      ) {
+        setIsMobileDrawerOpen(false);
       }
     };
     window.addEventListener('resize', handleResize);
@@ -1001,7 +989,7 @@ export function Sidebar() {
       setIsAddingGroup(false);
       setActiveFolderId(created.id);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setIsCollapsed(true);
+        setIsMobileDrawerOpen(false);
       } else {
         requestAnimationFrame(() => {
           const el = document.getElementById(`sidebar-folder-${created.id}`);
@@ -1064,7 +1052,7 @@ export function Sidebar() {
     if (!canSetFolderParent(latestFolders, null, parentId, MAX_FOLDER_DEPTH)) {
       return;
     }
-    setIsCollapsed(false);
+    setIsDesktopCollapsed(false);
     setCollapsedTreeIds((prev) => ({ ...prev, [parentId]: false }));
     setNewGroupParentId(parentId);
     setNewGroupColor(pickNextTabGroupColor(latestFolders.length));
@@ -1247,7 +1235,7 @@ export function Sidebar() {
     (folderId: string) => {
       setActiveFolderId(folderId);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setIsCollapsed(true);
+        setIsMobileDrawerOpen(false);
       }
       requestAnimationFrame(() => scrollToBoardColumn(folderId));
     },
@@ -1341,23 +1329,21 @@ export function Sidebar() {
           </div>
         )}
 
-        <AnimatePresence initial={false}>
-          {!isCollapsed && hasChildren && isTreeExpanded && (
-            <SidebarSubtreeReveal key="subtree">
-              <SortableContext
-                items={childSortableIds}
-                strategy={verticalListSortingStrategy}
+        {!isCollapsed && hasChildren && isTreeExpanded && (
+          <SidebarSubtreeReveal>
+            <SortableContext
+              items={childSortableIds}
+              strategy={verticalListSortingStrategy}
+            >
+              <div
+                data-testid={`sidebar-subfolder-tree-${folder.id}`}
+                className="ml-3 mt-0.5 pl-2 border-l border-[var(--tf-border)] space-y-0.5"
               >
-                <div
-                  data-testid={`sidebar-subfolder-tree-${folder.id}`}
-                  className="ml-3 mt-0.5 pl-2 border-l border-[var(--tf-border)] space-y-0.5"
-                >
-                  {children.map((child) => renderFolderNode(child, depth + 1))}
-                </div>
-              </SortableContext>
-            </SidebarSubtreeReveal>
-          )}
-        </AnimatePresence>
+                {children.map((child) => renderFolderNode(child, depth + 1))}
+              </div>
+            </SortableContext>
+          </SidebarSubtreeReveal>
+        )}
       </div>
     );
   };
@@ -1377,11 +1363,11 @@ export function Sidebar() {
       aria-modal={isMobileDrawerOpen ? true : undefined}
       aria-label={t.sidebar.ariaLabel}
       className={`${
-        isCollapsed
-          ? 'hidden md:flex md:w-[52px]'
-          : isMobileDrawerOpen
+        isMobileDrawerOpen
           ? 'flex fixed inset-y-0 left-0 z-40 tf-modal-sheet w-[min(336px,88vw)]'
-          : 'flex max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:tf-modal-sheet w-[min(336px,88vw)] md:w-[268px] lg:w-[276px] xl:w-[284px]'
+          : isCollapsed
+          ? 'hidden md:flex md:w-[52px]'
+          : 'hidden md:flex md:w-[268px] lg:w-[276px] xl:w-[284px]'
       } h-full shrink-0 border-r border-[var(--tf-border)] bg-[var(--tf-surface)] flex-col justify-between select-none transition-colors duration-200 overflow-hidden`}
     >
       <div
@@ -1407,7 +1393,7 @@ export function Sidebar() {
               <button
                 type="button"
                 onClick={() => {
-                  setIsCollapsed(false);
+                  setIsDesktopCollapsed(false);
                   setNewGroupParentId(null);
                   setIsAddingGroup(true);
                 }}
@@ -1566,7 +1552,7 @@ export function Sidebar() {
             onClick={() => {
               setActiveFolderId(null);
               if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                setIsCollapsed(true);
+                setIsMobileDrawerOpen(false);
               }
             }}
             title={t.sidebar.allSavedTabs}
@@ -1632,7 +1618,7 @@ export function Sidebar() {
               }}
               onDrop={handleDropToCreateSidebarGroup}
               onClick={() => {
-                setIsCollapsed(false);
+                setIsDesktopCollapsed(false);
                 setNewGroupParentId(null);
                 setIsAddingGroup(true);
               }}
@@ -1717,7 +1703,7 @@ export function Sidebar() {
 
   return (
     <div className="md:relative h-full shrink-0 w-0 md:w-auto">
-      {isCollapsed && (
+      {!isMobileDrawerOpen && (
         <button
           ref={mobileDrawerTriggerRef}
           type="button"

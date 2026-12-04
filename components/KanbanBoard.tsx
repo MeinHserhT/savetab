@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -248,7 +247,6 @@ export function KanbanBoard({
 
   const mode = useThemeStore((s) => s.mode);
   const t = useLanguageStore((s) => s.t);
-  const shouldReduceMotion = useReducedMotion();
   const {
     activeLink: dndActiveLink,
     overFolderId: dndOverFolderId,
@@ -1773,7 +1771,7 @@ export function KanbanBoard({
       : null;
 
   return (
-    <motion.div
+    <div
       onWheel={handleBoardWheel}
       onDragEnterCapture={(e) => {
         if (isExternalDragEvent(e)) {
@@ -1803,67 +1801,37 @@ export function KanbanBoard({
           }
         }
       }}
-      initial={false}
-      animate={{
-        scale: !shouldReduceMotion && isExternalBoardDragOver ? 0.994 : 1,
-      }}
-      transition={
-        shouldReduceMotion
-          ? { duration: 0 }
-          : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const }
-      }
       data-testid="kanban-workspace-container"
       data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
       data-external-drag-active={isExternalBoardDragOver ? 'true' : 'false'}
-      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,border-radius] duration-[180ms] ease-out origin-center ${
+      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,border-radius,scale] duration-[180ms] ease-out origin-center ${
         isExternalBoardDragOver
-          ? 'drag-over bg-[var(--tf-accent-soft)] rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)]'
+          ? 'drag-over scale-[0.994] motion-reduce:scale-100 bg-[var(--tf-accent-soft)] rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)]'
           : 'border-2 border-transparent bg-[var(--tf-canvas)]'
       }`}
     >
-      <AnimatePresence>
-        {isExternalBoardDragOver && (
-          <motion.div
-            key="board-drop-zone-indicator"
-            aria-hidden="true"
-            data-testid="board-drop-zone-indicator"
-            initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.99 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.99 }}
-            transition={
-              shouldReduceMotion
-                ? { duration: 0 }
-                : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const }
-            }
-            className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] flex flex-col items-center justify-start pt-3 sm:pt-4 px-3"
-          >
-            <motion.div
-              initial={shouldReduceMotion ? { opacity: 1 } : { y: -6, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={shouldReduceMotion ? { opacity: 0 } : { y: -4, opacity: 0 }}
-              transition={
-                shouldReduceMotion
-                  ? { duration: 0 }
-                  : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const }
-              }
-              className="flex items-center gap-3 px-4 py-2.5 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover max-w-xl"
-            >
-              <FolderPlus
-                className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-                aria-hidden="true"
-              />
-              <div className="min-w-0 text-left">
-                <p className="tf-text-body font-semibold text-[var(--tf-text)] leading-snug">
-                  {t.board.boardDropZoneTitle}
-                </p>
-                <p className="tf-text-sm text-[var(--tf-text-secondary)] leading-snug mt-0.5">
-                  {t.board.boardDropZoneSubtitle}
-                </p>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {isExternalBoardDragOver && (
+        <div
+          aria-hidden="true"
+          data-testid="board-drop-zone-indicator"
+          className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] flex flex-col items-center justify-start pt-3 sm:pt-4 px-3 tf-fade-in"
+        >
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover max-w-xl tf-pop-in">
+            <FolderPlus
+              className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+              aria-hidden="true"
+            />
+            <div className="min-w-0 text-left">
+              <p className="tf-text-body font-semibold text-[var(--tf-text)] leading-snug">
+                {t.board.boardDropZoneTitle}
+              </p>
+              <p className="tf-text-sm text-[var(--tf-text-secondary)] leading-snug mt-0.5">
+                {t.board.boardDropZoneSubtitle}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {errorMessage && (
         <div
@@ -2452,6 +2420,6 @@ export function KanbanBoard({
           </div>,
           document.body
         )}
-    </motion.div>
+    </div>
   );
 }
