@@ -8,11 +8,8 @@ export type JsonBodyResult =
   | { body?: undefined; error: NextResponse };
 
 /**
- * Bounded JSON object body: 415 unless `Content-Type: application/json` (a JSON POST also
- * forces a CORS preflight, so cross-site forms cannot reach the routes), 413 above `maxBytes`
- * (declared Content-Length or the streamed size, since chunked bodies have no length), 400 for
- * invalid JSON / non-object payloads (arrays, primitives).
- * Values stay loosely typed: each route handler narrows the fields it reads.
+ * Parses a bounded JSON object body (415 non-JSON, forcing CORS preflight; 413 over `maxBytes`; 400 bad/non-object JSON).
+ * Checks both Content-Length and streamed byte count to handle chunked transfers; callers narrow field types.
  */
 export async function readJsonBody(
   request: Request,

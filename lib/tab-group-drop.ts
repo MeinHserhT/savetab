@@ -1,5 +1,24 @@
-import { TabGroupColor } from './types';
-import { decodeHtmlEntities, normalizeLinkUrlKey } from './kanban-rules';
+import {
+  Folder,
+  LinkStatus,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_LINK_DESCRIPTION_LENGTH,
+  MAX_LINK_DOMAIN_LENGTH,
+  MAX_LINK_TAGS,
+  MAX_LINK_TITLE_LENGTH,
+  MAX_TAG_LENGTH,
+  MAX_VIDEO_DURATION_LENGTH,
+  TabGroupColor,
+} from './types';
+import {
+  MAX_FOLDER_NAME_BYTES,
+  decodeHtmlEntities,
+  isLinkStatus,
+  normalizeLinkUrlKey,
+  sanitizeFolderHierarchy,
+  sanitizeFolderNameInput,
+  toHttpUrlOrEmpty,
+} from './kanban-rules';
 
 export interface ParsedTabItem {
   url: string;
@@ -12,6 +31,40 @@ export interface ParsedTabGroupSection {
   tabs: ParsedTabItem[];
 }
 
+export interface ParsedBackupFolder {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  order_index: number;
+  color?: TabGroupColor;
+  collapsed?: boolean;
+}
+
+export interface ParsedBackupLink {
+  id?: string;
+  folder_id: string | null;
+  url: string;
+  domain?: string;
+  title?: string;
+  description?: string;
+  image_url?: string | null;
+  favicon?: string;
+  status?: LinkStatus;
+  order_index?: number;
+  reading_minutes?: number;
+  video_duration?: string | null;
+  channel_name?: string | null;
+  tags?: string[];
+  scrape_status?: 'ok' | 'degraded' | 'manual';
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ParsedTabFlowBackup {
+  folders: ParsedBackupFolder[];
+  links: ParsedBackupLink[];
+}
+
 export interface ParsedTabGroupDrop {
   groupName?: string;
   color?: TabGroupColor;
@@ -19,6 +72,7 @@ export interface ParsedTabGroupDrop {
   isGroupPayload: boolean;
   isFolderPayload?: boolean;
   groups?: ParsedTabGroupSection[];
+  backup?: ParsedTabFlowBackup;
 }
 
 function deduplicateParsedTabs(items: ParsedTabItem[]): ParsedTabItem[] {
@@ -111,30 +165,230 @@ export function pickNextTabGroupColor(existingCount: number): TabGroupColor {
   );
 }
 
-function normalizeCandidateUrl(raw: string): string | null {
-  const trimmed = raw
-    .trim()
-    .replace(/^[<("']+/, '')
-    .replace(/[>)"',;]+$/, '');
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
+function stripUnbalancedTrailingParens(value: string): string {
+  let result = value;
+  while (result.endsWith(')')) {
+    let opens = 0;
+    let closes = 0;
+    for (const ch of result) {
+      if (ch === '(') opens += 1;
+      else if (ch === ')') closes += 1;
     }
-    return parsed.toString();
-  } catch {
-    if (
-      !/\s/.test(trimmed) &&
-      /^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(\/.*)?$/.test(trimmed)
-    ) {
-      try {
-        const withHttps = new URL(`https://${trimmed}`);
-        return withHttps.toString();
-      } catch {
+    if (closes > opens) {
+      result = result.slice(0, -1).replace(/[>"',;]+$/, '');
+    } else {
+      break;
+    }
+  }
+  return result;
+}
+
+function normalizeCandidateUrl(raw: string): string | null {
+  const trimmed = stripUnbalancedTrailingParens(
+    raw
+      .trim()
+      .replace(/^[<("']+/, '')
+      .replace(/[>"',;]+$/, '')
+  );
+  if (!trimmed) return null;
+
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  if (hasScheme) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
         return null;
       }
+      return parsed.toString();
+    } catch {
+      return null;
     }
+  }
+
+  // Reject opaque schemes like mailto:, javascript:, data:.
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed) || /\s/.test(trimmed)) {
+    return null;
+  }
+
+  // Accept scheme-less `host:port` (including localhost:3000) and dotted domains with optional / ? #.
+  const isSchemeLessHostPort =
+    /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*:\d{1,5}(?:[/?#].*)?$/.test(trimmed);
+  const isSchemeLessDomain =
+    /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:[/?#].*)?$/.test(trimmed);
+  if (isSchemeLessHostPort || isSchemeLessDomain) {
+    try {
+      const withHttps = new URL(`https://${trimmed}`);
+      return withHttps.toString();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function parseTabFlowBackupObject(
+  obj: Record<string, unknown>
+): ParsedTabFlowBackup | null {
+  if (!Array.isArray(obj.folders) || !Array.isArray(obj.links)) {
+    return null;
+  }
+
+  const rawFolders: Folder[] = [];
+  const seenFolderIds = new Set<string>();
+  obj.folders.forEach((rawFolder, index) => {
+    if (!rawFolder || typeof rawFolder !== 'object') return;
+    const rec = rawFolder as Record<string, unknown>;
+    if (typeof rec.id !== 'string' || !rec.id.trim()) return;
+    const id = rec.id.trim();
+    if (seenFolderIds.has(id)) return;
+    seenFolderIds.add(id);
+
+    const name =
+      sanitizeFolderNameInput(
+        typeof rec.name === 'string' ? rec.name : '',
+        MAX_FOLDER_NAME_BYTES
+      ) || 'Untitled Group';
+    const parentId =
+      typeof rec.parent_id === 'string' && rec.parent_id.trim()
+        ? rec.parent_id.trim()
+        : null;
+    const orderIndex =
+      typeof rec.order_index === 'number' && Number.isFinite(rec.order_index)
+        ? Math.max(0, Math.min(10000, Math.round(rec.order_index)))
+        : index;
+    const color =
+      typeof rec.color === 'string'
+        ? mapChromeColorToTabGroupColor(rec.color)
+        : undefined;
+
+    rawFolders.push({
+      id,
+      user_id: 'usr-backup',
+      name,
+      parent_id: parentId,
+      order_index: orderIndex,
+      color,
+      collapsed: typeof rec.collapsed === 'boolean' ? rec.collapsed : false,
+    });
+  });
+
+  const sanitizedFolders = sanitizeFolderHierarchy(rawFolders);
+  const validFolderIds = new Set(sanitizedFolders.map((f) => f.id));
+  const folders: ParsedBackupFolder[] = sanitizedFolders.map((f) => ({
+    id: f.id,
+    name: f.name,
+    parent_id: f.parent_id,
+    order_index: f.order_index,
+    ...(f.color ? { color: f.color } : {}),
+    ...(typeof f.collapsed === 'boolean' ? { collapsed: f.collapsed } : {}),
+  }));
+
+  const links: ParsedBackupLink[] = [];
+  const seenLinkUrlKeys = new Set<string>();
+  obj.links.forEach((rawLink, index) => {
+    if (!rawLink || typeof rawLink !== 'object') return;
+    const rec = rawLink as Record<string, unknown>;
+    const candidateUrl =
+      typeof rec.url === 'string' ? normalizeCandidateUrl(rec.url) : null;
+    if (!candidateUrl) return;
+    const urlKey = normalizeLinkUrlKey(candidateUrl) || candidateUrl.toLowerCase();
+    if (seenLinkUrlKeys.has(urlKey)) return;
+    seenLinkUrlKeys.add(urlKey);
+
+    const folderId =
+      typeof rec.folder_id === 'string' && validFolderIds.has(rec.folder_id.trim())
+        ? rec.folder_id.trim()
+        : null;
+    const rawTags = Array.isArray(rec.tags) ? rec.tags : [];
+    const tags = rawTags
+      .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      .map((t) => t.trim().slice(0, MAX_TAG_LENGTH))
+      .slice(0, MAX_LINK_TAGS);
+    const rawImage =
+      typeof rec.image_url === 'string' ? toHttpUrlOrEmpty(rec.image_url) : '';
+    const rawFavicon = typeof rec.favicon === 'string' ? rec.favicon.trim() : '';
+    const favicon =
+      rawFavicon && (/^\/\S*$/.test(rawFavicon) || toHttpUrlOrEmpty(rawFavicon))
+        ? rawFavicon
+        : undefined;
+    const orderIndex =
+      typeof rec.order_index === 'number' && Number.isFinite(rec.order_index)
+        ? Math.max(0, Math.min(10000, Math.round(rec.order_index)))
+        : index;
+    const readingMinutes =
+      typeof rec.reading_minutes === 'number' &&
+      Number.isFinite(rec.reading_minutes)
+        ? Math.max(1, Math.min(1000, Math.round(rec.reading_minutes)))
+        : undefined;
+
+    links.push({
+      id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : undefined,
+      folder_id: folderId,
+      url: candidateUrl,
+      domain:
+        typeof rec.domain === 'string' && rec.domain.trim()
+          ? rec.domain.trim().slice(0, MAX_LINK_DOMAIN_LENGTH)
+          : undefined,
+      title:
+        typeof rec.title === 'string' && rec.title.trim()
+          ? rec.title.trim().slice(0, MAX_LINK_TITLE_LENGTH)
+          : undefined,
+      description:
+        typeof rec.description === 'string'
+          ? rec.description.slice(0, MAX_LINK_DESCRIPTION_LENGTH)
+          : undefined,
+      image_url: rawImage || null,
+      favicon,
+      status: isLinkStatus(rec.status) ? rec.status : undefined,
+      order_index: orderIndex,
+      reading_minutes: readingMinutes,
+      video_duration:
+        typeof rec.video_duration === 'string' && rec.video_duration.trim()
+          ? rec.video_duration.trim().slice(0, MAX_VIDEO_DURATION_LENGTH)
+          : null,
+      channel_name:
+        typeof rec.channel_name === 'string' && rec.channel_name.trim()
+          ? rec.channel_name.trim().slice(0, MAX_CHANNEL_NAME_LENGTH)
+          : null,
+      tags,
+      scrape_status:
+        rec.scrape_status === 'ok' ||
+        rec.scrape_status === 'degraded' ||
+        rec.scrape_status === 'manual'
+          ? rec.scrape_status
+          : undefined,
+      created_at:
+        typeof rec.created_at === 'string' && rec.created_at.trim()
+          ? rec.created_at.trim()
+          : undefined,
+      updated_at:
+        typeof rec.updated_at === 'string' && rec.updated_at.trim()
+          ? rec.updated_at.trim()
+          : undefined,
+    });
+  });
+
+  if (folders.length === 0 && links.length === 0) {
+    return null;
+  }
+
+  return { folders, links };
+}
+
+/**
+ * Parses a TabFlow JSON backup payload, preserving folder hierarchy (`parent_id`),
+ * empty folders, and full link metadata (`tags`, `description`, `status`, video fields, etc.).
+ */
+export function parseTabFlowBackupJson(raw: string): ParsedTabFlowBackup | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    return parseTabFlowBackupObject(parsed as Record<string, unknown>);
+  } catch {
     return null;
   }
 }
@@ -348,88 +602,56 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
       }
 
       if (Array.isArray(obj.folders) && Array.isArray(obj.links)) {
-        const folderMetaById = new Map<
-          string,
-          { name?: string; color?: TabGroupColor; order: number }
-        >();
-        obj.folders.forEach((rawFolder, index) => {
-          if (!rawFolder || typeof rawFolder !== 'object') return;
-          const rec = rawFolder as Record<string, unknown>;
-          if (typeof rec.id !== 'string' || !rec.id.trim()) return;
-          const name =
-            typeof rec.name === 'string' && rec.name.trim()
-              ? rec.name.trim()
-              : undefined;
-          const color =
-            typeof rec.color === 'string'
-              ? mapChromeColorToTabGroupColor(rec.color)
-              : undefined;
-          const order =
-            typeof rec.order_index === 'number' && Number.isFinite(rec.order_index)
-              ? rec.order_index
-              : index;
-          folderMetaById.set(rec.id, { name, color, order });
-        });
-
-        const tabsByFolderId = new Map<string, ParsedTabItem[]>();
-        const ungroupedTabs: ParsedTabItem[] = [];
-        for (const rawLink of obj.links) {
-          if (!rawLink || typeof rawLink !== 'object') continue;
-          const rec = rawLink as Record<string, unknown>;
-          const candidateUrl =
-            typeof rec.url === 'string' ? normalizeCandidateUrl(rec.url) : null;
-          if (!candidateUrl) continue;
-          const tab: ParsedTabItem = {
-            url: candidateUrl,
-            title:
-              typeof rec.title === 'string' && rec.title.trim()
-                ? rec.title.trim()
-                : undefined,
-          };
-          const fid =
-            typeof rec.folder_id === 'string' && folderMetaById.has(rec.folder_id)
-              ? rec.folder_id
-              : null;
-          if (fid) {
-            const list = tabsByFolderId.get(fid) ?? [];
-            list.push(tab);
-            tabsByFolderId.set(fid, list);
-          } else {
-            ungroupedTabs.push(tab);
+        const backup = parseTabFlowBackupObject(obj);
+        if (backup) {
+          const tabsByFolderId = new Map<string, ParsedTabItem[]>();
+          const ungroupedTabs: ParsedTabItem[] = [];
+          for (const link of backup.links) {
+            const tab: ParsedTabItem = {
+              url: link.url,
+              title: link.title,
+            };
+            if (link.folder_id) {
+              const list = tabsByFolderId.get(link.folder_id) ?? [];
+              list.push(tab);
+              tabsByFolderId.set(link.folder_id, list);
+            } else {
+              ungroupedTabs.push(tab);
+            }
           }
-        }
 
-        const orderedFolderIds = Array.from(folderMetaById.entries())
-          .sort((a, b) => a[1].order - b[1].order)
-          .map(([id]) => id);
+          const sortedFolders = backup.folders
+            .slice()
+            .sort((a, b) => a.order_index - b.order_index);
 
-        const backupSections: ParsedTabGroupSection[] = [];
-        for (const fid of orderedFolderIds) {
-          const sectionTabs = deduplicateParsedTabs(tabsByFolderId.get(fid) ?? []);
-          if (sectionTabs.length === 0) continue;
-          const meta = folderMetaById.get(fid)!;
-          backupSections.push({
-            groupName: meta.name,
-            color: meta.color,
-            tabs: sectionTabs,
-          });
-        }
-        const uniqueUngrouped = deduplicateParsedTabs(ungroupedTabs);
-        if (uniqueUngrouped.length > 0) {
-          backupSections.push({ tabs: uniqueUngrouped });
-        }
+          const backupSections: ParsedTabGroupSection[] = [];
+          for (const folder of sortedFolders) {
+            const sectionTabs = deduplicateParsedTabs(
+              tabsByFolderId.get(folder.id) ?? []
+            );
+            if (sectionTabs.length === 0) continue;
+            backupSections.push({
+              groupName: folder.name,
+              color: folder.color,
+              tabs: sectionTabs,
+            });
+          }
+          const uniqueUngrouped = deduplicateParsedTabs(ungroupedTabs);
+          if (uniqueUngrouped.length > 0) {
+            backupSections.push({ tabs: uniqueUngrouped });
+          }
 
-        if (backupSections.length > 0) {
           const allTabs = deduplicateParsedTabs(
             backupSections.flatMap((g) => g.tabs)
           );
           return {
-            groupName: backupSections[0].groupName,
-            color: backupSections[0].color,
+            groupName: backupSections[0]?.groupName ?? sortedFolders[0]?.name,
+            color: backupSections[0]?.color ?? sortedFolders[0]?.color,
             tabs: allTabs,
             isGroupPayload: true,
             isFolderPayload: true,
             groups: backupSections,
+            backup,
           };
         }
       }
@@ -490,6 +712,17 @@ function tryParseJsonGroupPayload(raw: string): ParsedTabGroupDrop | null {
   return null;
 }
 
+function extractHttpHrefFromAttrs(attrs: string): string | null {
+  // Match double-quoted, single-quoted, or unquoted href separately so apostrophes inside "..." stay intact.
+  const match = attrs.match(
+    /\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i
+  );
+  const rawHref = match?.[1] ?? match?.[2] ?? match?.[3];
+  if (!rawHref) return null;
+  const decoded = decodeHtmlEntities(rawHref).trim();
+  return /^https?:\/\//i.test(decoded) ? decoded : null;
+}
+
 function parseHtmlBookmarkOrAnchors(html: string): {
   groupName?: string;
   color?: TabGroupColor;
@@ -498,15 +731,17 @@ function parseHtmlBookmarkOrAnchors(html: string): {
   isBookmarkStructure: boolean;
   groups: ParsedTabGroupSection[];
 } {
-  const groupAttrMatch = html.match(/data-tabflow-group-name=["']([^"']+)["']/i);
-  const colorAttrMatch = html.match(/data-tabflow-group-color=["']([^"']+)["']/i);
+  const groupAttrMatch = html.match(/data-tabflow-group-name=(?:"([^"]+)"|'([^']+)')/i);
+  const colorAttrMatch = html.match(/data-tabflow-group-color=(?:"([^"]+)"|'([^']+)')/i);
 
-  const groupAttrName = groupAttrMatch?.[1]
-    ? decodeHtmlEntities(groupAttrMatch[1]).trim()
+  const rawGroupAttr = groupAttrMatch?.[1] ?? groupAttrMatch?.[2];
+  const groupAttrName = rawGroupAttr
+    ? decodeHtmlEntities(rawGroupAttr).trim()
     : undefined;
 
-  const defaultColor = colorAttrMatch?.[1]
-    ? mapChromeColorToTabGroupColor(colorAttrMatch[1])
+  const rawColorAttr = colorAttrMatch?.[1] ?? colorAttrMatch?.[2];
+  const defaultColor = rawColorAttr
+    ? mapChromeColorToTabGroupColor(rawColorAttr)
     : undefined;
 
   const isNetscapeBookmarkMarkup =
@@ -551,18 +786,84 @@ function parseHtmlBookmarkOrAnchors(html: string): {
   let firstHeadingName: string | undefined;
   let pendingHeading: string | undefined;
 
+  const pushAnchorTab = (attrs: string, anchorInner: string): boolean => {
+    const anchorHref = extractHttpHrefFromAttrs(attrs);
+    if (!anchorHref) return false;
+    const validUrl = normalizeCandidateUrl(anchorHref);
+    if (!validUrl) return false;
+    const rawTitle = decodeHtmlEntities(
+      (anchorInner ?? '').replace(/<[^>]+>/g, '')
+    ).trim();
+
+    if (pendingHeading !== undefined) {
+      const sec = createSection(pendingHeading, defaultColor);
+      if (
+        folderStack.length > 0 &&
+        !folderStack[folderStack.length - 1].viaDl
+      ) {
+        folderStack[folderStack.length - 1] = {
+          sectionId: sec.id,
+          name: pendingHeading,
+          viaDl: false,
+        };
+      } else {
+        folderStack.push({
+          sectionId: sec.id,
+          name: pendingHeading,
+          viaDl: false,
+        });
+      }
+      pendingHeading = undefined;
+    }
+
+    if (folderStack.length === 0) {
+      const fallbackName = groupAttrName || firstHeadingName;
+      const sec = createSection(fallbackName, defaultColor);
+      folderStack.push({
+        sectionId: sec.id,
+        name: fallbackName,
+        viaDl: false,
+      });
+    }
+
+    const activeFolder = folderStack[folderStack.length - 1];
+    const targetSection = sectionById.get(activeFolder.sectionId);
+    if (targetSection) {
+      targetSection.tabs.push({
+        url: validUrl,
+        title: rawTitle && rawTitle !== validUrl ? rawTitle : undefined,
+      });
+      return true;
+    }
+    return false;
+  };
+
   const tokenRegex =
-    /<h[1-4]\b[^>]*>([\s\S]*?)<\/h[1-4]>|(<dl\b[^>]*>)|(<\/dl>)|<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    /<h[1-4]\b[^>]*>([\s\S]*?)<\/h[1-4]>|(<dl\b[^>]*>)|(<\/dl>)|<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  const nestedAnchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
 
   let match: RegExpExecArray | null;
   while ((match = tokenRegex.exec(html)) !== null) {
     const headingInner = match[1];
     const dlOpen = match[2];
     const dlClose = match[3];
-    const anchorHref = match[4];
+    const anchorAttrs = match[4];
     const anchorInner = match[5];
 
     if (headingInner !== undefined) {
+      // Extract <a href> links nested inside headings instead of turning linked headlines into folder names.
+      let foundNestedLink = false;
+      nestedAnchorRegex.lastIndex = 0;
+      let nestedMatch: RegExpExecArray | null;
+      while ((nestedMatch = nestedAnchorRegex.exec(headingInner)) !== null) {
+        if (pushAnchorTab(nestedMatch[1], nestedMatch[2])) {
+          foundNestedLink = true;
+        }
+      }
+      if (foundNestedLink) {
+        continue;
+      }
+
       const cleanedHeading = decodeHtmlEntities(
         headingInner.replace(/<[^>]+>/g, '')
       ).trim();
@@ -617,52 +918,8 @@ function parseHtmlBookmarkOrAnchors(html: string): {
       continue;
     }
 
-    if (anchorHref !== undefined) {
-      const validUrl = normalizeCandidateUrl(decodeHtmlEntities(anchorHref));
-      if (!validUrl) continue;
-      const rawTitle = decodeHtmlEntities(
-        (anchorInner ?? '').replace(/<[^>]+>/g, '')
-      ).trim();
-
-      if (pendingHeading !== undefined) {
-        const sec = createSection(pendingHeading, defaultColor);
-        if (
-          folderStack.length > 0 &&
-          !folderStack[folderStack.length - 1].viaDl
-        ) {
-          folderStack[folderStack.length - 1] = {
-            sectionId: sec.id,
-            name: pendingHeading,
-            viaDl: false,
-          };
-        } else {
-          folderStack.push({
-            sectionId: sec.id,
-            name: pendingHeading,
-            viaDl: false,
-          });
-        }
-        pendingHeading = undefined;
-      }
-
-      if (folderStack.length === 0) {
-        const fallbackName = groupAttrName || firstHeadingName;
-        const sec = createSection(fallbackName, defaultColor);
-        folderStack.push({
-          sectionId: sec.id,
-          name: fallbackName,
-          viaDl: false,
-        });
-      }
-
-      const activeFolder = folderStack[folderStack.length - 1];
-      const targetSection = sectionById.get(activeFolder.sectionId);
-      if (targetSection) {
-        targetSection.tabs.push({
-          url: validUrl,
-          title: rawTitle && rawTitle !== validUrl ? rawTitle : undefined,
-        });
-      }
+    if (anchorAttrs !== undefined) {
+      pushAnchorTab(anchorAttrs, anchorInner ?? '');
     }
   }
 
@@ -723,6 +980,8 @@ function parseMozUrlPayload(mozUrlRaw: string): ParsedTabItem[] {
 
 function extractUrlsFromText(text: string): ParsedTabItem[] {
   const tabs: ParsedTabItem[] = [];
+  const mdLinkRegex =
+    /\[([^\]]+)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)\)/gi;
 
   const lines = text.split(/\r?\n/);
   for (const rawLine of lines) {
@@ -739,48 +998,61 @@ function extractUrlsFromText(text: string): ParsedTabItem[] {
       }
     }
 
-    // Support Markdown format: [Title](https://example.com)
-    const mdMatch = line.match(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i);
-    if (mdMatch) {
-      const validUrl = normalizeCandidateUrl(mdMatch[2]);
-      if (validUrl) {
+    // Extract all Markdown links on the line (preserving balanced parens in URLs).
+    let mdCount = 0;
+    const remainingAfterMd = line.replace(
+      mdLinkRegex,
+      (full, titlePart: string, urlPart: string) => {
+        const validUrl = normalizeCandidateUrl(urlPart);
+        if (!validUrl) return full;
+        mdCount += 1;
         tabs.push({
           url: validUrl,
-          title: mdMatch[1].trim() || undefined,
+          title: titlePart.trim() || undefined,
         });
-        continue;
+        return ' ';
       }
-    }
+    );
 
-    const urlMatches = line.match(/https?:\/\/[^\s<>"']+/gi);
+    const urlMatches = remainingAfterMd.match(/https?:\/\/[^\s<>"']+/gi);
     if (urlMatches) {
       const seenOnLine = new Set<string>();
+      const singleUrlLine = mdCount === 0 && urlMatches.length === 1;
       for (const rawUrl of urlMatches) {
         const validUrl = normalizeCandidateUrl(rawUrl);
         if (!validUrl || seenOnLine.has(validUrl)) continue;
         seenOnLine.add(validUrl);
 
-        const titleCandidate = line
-          .replace(rawUrl, '')
-          .replace(/^[\s\-–—:|•*]+|[\s\-–—:|•*]+$/g, '')
-          .trim();
-
-        tabs.push({
-          url: validUrl,
-          title:
+        let title: string | undefined;
+        if (singleUrlLine) {
+          const titleCandidate = remainingAfterMd
+            .replace(rawUrl, '')
+            .replace(/^[\s\-–—:|•*]+|[\s\-–—:|•*]+$/g, '')
+            .trim();
+          if (
             titleCandidate &&
             titleCandidate.length >= 2 &&
             titleCandidate.length <= 160 &&
-            !titleCandidate.startsWith('http') &&
+            !/https?:\/\//i.test(titleCandidate) &&
             !/^<\/?[a-z]/i.test(titleCandidate)
-              ? titleCandidate
-              : undefined,
+          ) {
+            title = titleCandidate;
+          }
+        }
+
+        tabs.push({
+          url: validUrl,
+          title,
         });
       }
       continue;
     }
 
-    // Support scheme-less single domain/URL lines
+    if (mdCount > 0) {
+      continue;
+    }
+
+    // Support scheme-less single domain/URL lines (including localhost:3000 and domain?q=1).
     const schemeLessUrl = normalizeCandidateUrl(line);
     if (schemeLessUrl) {
       tabs.push({
@@ -800,26 +1072,31 @@ export function parseTabGroupFromTextOrHtml(
   directUrl?: string,
   mozUrl?: string
 ): ParsedTabGroupDrop {
-  // 1. Check dedicated custom MIME JSON payload
   if (customGroupJson) {
     const parsedCustom = tryParseJsonGroupPayload(customGroupJson);
-    if (parsedCustom && parsedCustom.tabs.length > 0) {
+    if (
+      parsedCustom &&
+      (parsedCustom.tabs.length > 0 ||
+        (parsedCustom.backup?.folders.length ?? 0) > 0)
+    ) {
       return parsedCustom;
     }
   }
 
-  // 2. Check if rawText is JSON payload from extension, Chrome Bookmarks JSON, or clipboard
   if (rawText) {
     const parsedJson = tryParseJsonGroupPayload(rawText);
-    if (parsedJson && parsedJson.tabs.length > 0) {
+    if (
+      parsedJson &&
+      (parsedJson.tabs.length > 0 ||
+        (parsedJson.backup?.folders.length ?? 0) > 0)
+    ) {
       return parsedJson;
     }
   }
 
-  // 3. Check HTML payload (Chrome Bookmark folder drag, multi-anchor selection, or extension drag card)
   const htmlResult = rawHtml ? parseHtmlBookmarkOrAnchors(rawHtml) : null;
 
-  // 4. Extract URLs from moz-url, uri-list, and plain text (deduplicated across MIME types)
+  // Deduplicate across MIME types since browsers populate multiple text/URL fields per dragged tab.
   const isRawTextHtml = Boolean(rawText && /<a\b[^>]*href=/i.test(rawText));
   const mozTabs = mozUrl ? parseMozUrlPayload(mozUrl) : [];
   const textTabs = extractUrlsFromText(
@@ -861,7 +1138,7 @@ export function parseTabGroupFromTextOrHtml(
     };
   }
 
-  // 5. Fallback if rawText itself contains HTML bookmark markup pasted into textarea or read from file
+  // Fallback for HTML bookmark markup pasted into plain text or read from a file.
   if (rawText && /<a\b[^>]*href=/i.test(rawText)) {
     const pastedHtmlResult = parseHtmlBookmarkOrAnchors(rawText);
     if (pastedHtmlResult.tabs.length > 0) {
@@ -951,7 +1228,7 @@ export function parseTabGroupFromDataTransfer(
   );
 }
 
-function parseShortcutFileContent(
+export function parseShortcutFileContent(
   content: string,
   fileName: string
 ): ParsedTabItem | null {
@@ -959,7 +1236,7 @@ function parseShortcutFileContent(
     .replace(/\.(url|webloc|desktop)$/i, '')
     .trim();
 
-  // 1. Windows .url Internet Shortcut ([InternetShortcut] \n URL=https://...)
+  // Windows .url Internet Shortcut
   const iniMatch = content.match(/^URL\s*=\s*(https?:\/\/[^\r\n]+)/im);
   if (iniMatch) {
     const valid = normalizeCandidateUrl(iniMatch[1]);
@@ -971,12 +1248,12 @@ function parseShortcutFileContent(
     }
   }
 
-  // 2. macOS .webloc XML plist (<key>URL</key><string>https://...</string>)
+  // macOS .webloc XML plist (decode XML/HTML entities such as &amp; in query strings)
   const plistMatch = content.match(
     /<key>\s*URL\s*<\/key>\s*<string>\s*(https?:\/\/[^<\s]+)\s*<\/string>/i
   );
   if (plistMatch) {
-    const valid = normalizeCandidateUrl(plistMatch[1]);
+    const valid = normalizeCandidateUrl(decodeHtmlEntities(plistMatch[1]));
     if (valid) {
       return {
         url: valid,
@@ -985,10 +1262,10 @@ function parseShortcutFileContent(
     }
   }
 
-  // 3. Fallback first http/https URL inside the shortcut file
+  // Fallback: first http(s) URL in the file
   const anyUrlMatch = content.match(/https?:\/\/[^\s<>"'\x00-\x1f]+/i);
   if (anyUrlMatch) {
-    const valid = normalizeCandidateUrl(anyUrlMatch[0]);
+    const valid = normalizeCandidateUrl(decodeHtmlEntities(anyUrlMatch[0]));
     if (valid) {
       return {
         url: valid,
@@ -1004,7 +1281,8 @@ async function processSingleDroppedFile(
   file: File,
   parentFolderName: string | undefined,
   fileSections: ParsedTabGroupSection[],
-  directShortcutTabs: ParsedTabItem[]
+  directShortcutTabs: ParsedTabItem[],
+  detectedBackups: ParsedTabFlowBackup[]
 ): Promise<void> {
   try {
     const isShortcutFile = /\.(url|webloc|desktop)$/i.test(file.name);
@@ -1036,6 +1314,10 @@ async function processSingleDroppedFile(
       content,
       isHtmlFile ? content : undefined
     );
+
+    if (parsedFile.backup) {
+      detectedBackups.push(parsedFile.backup);
+    }
 
     if (parsedFile.tabs.length === 0) return;
 
@@ -1071,7 +1353,8 @@ async function processSingleDroppedFile(
 async function readWebkitEntryRecursively(
   entry: FileSystemEntry,
   parentFolderName: string | undefined,
-  fileSections: ParsedTabGroupSection[]
+  fileSections: ParsedTabGroupSection[],
+  detectedBackups: ParsedTabFlowBackup[]
 ): Promise<void> {
   if (entry.isFile) {
     const fileEntry = entry as FileSystemFileEntry;
@@ -1087,7 +1370,8 @@ async function readWebkitEntryRecursively(
       file,
       parentFolderName,
       fileSections,
-      directShortcuts
+      directShortcuts,
+      detectedBackups
     );
     if (directShortcuts.length > 0) {
       fileSections.push({
@@ -1133,7 +1417,8 @@ async function readWebkitEntryRecursively(
             file,
             dirEntry.name,
             fileSections,
-            directShortcuts
+            directShortcuts,
+            detectedBackups
           );
         }
       }
@@ -1147,7 +1432,12 @@ async function readWebkitEntryRecursively(
     }
 
     for (const subDir of subDirs) {
-      await readWebkitEntryRecursively(subDir, dirEntry.name, fileSections);
+      await readWebkitEntryRecursively(
+        subDir,
+        dirEntry.name,
+        fileSections,
+        detectedBackups
+      );
     }
   }
 }
@@ -1155,7 +1445,7 @@ async function readWebkitEntryRecursively(
 export async function parseTabGroupFromDataTransferAsync(
   dataTransfer: DataTransfer
 ): Promise<ParsedTabGroupDrop> {
-  // CRITICAL: Read synchronous DataTransfer strings, FileSystemEntries, and Files BEFORE any await
+  // Read DataTransfer strings, entries, and files synchronously before any await (browsers clear them after the event turn).
   const syncParsed = parseTabGroupFromDataTransfer(dataTransfer);
 
   const webkitEntries: FileSystemEntry[] = [];
@@ -1186,10 +1476,16 @@ export async function parseTabGroupFromDataTransferAsync(
   }
 
   const fileSections: ParsedTabGroupSection[] = [];
+  const detectedBackups: ParsedTabFlowBackup[] = [];
 
   if (webkitEntries.length > 0) {
     for (const entry of webkitEntries) {
-      await readWebkitEntryRecursively(entry, undefined, fileSections);
+      await readWebkitEntryRecursively(
+        entry,
+        undefined,
+        fileSections,
+        detectedBackups
+      );
     }
   } else {
     const directShortcuts: ParsedTabItem[] = [];
@@ -1198,7 +1494,8 @@ export async function parseTabGroupFromDataTransferAsync(
         file,
         undefined,
         fileSections,
-        directShortcuts
+        directShortcuts,
+        detectedBackups
       );
     }
     if (directShortcuts.length > 0) {
@@ -1208,7 +1505,13 @@ export async function parseTabGroupFromDataTransferAsync(
     }
   }
 
-  if (fileSections.length === 0) {
+  const singleBackup =
+    detectedBackups.length === 1 &&
+    (rawFiles.length <= 1 && webkitEntries.length <= 1)
+      ? detectedBackups[0]
+      : undefined;
+
+  if (fileSections.length === 0 && !singleBackup) {
     return syncParsed;
   }
 
@@ -1217,12 +1520,13 @@ export async function parseTabGroupFromDataTransferAsync(
   );
 
   return {
-    groupName: fileSections[0].groupName,
-    color: fileSections[0].color,
+    groupName: fileSections[0]?.groupName ?? singleBackup?.folders[0]?.name,
+    color: fileSections[0]?.color ?? singleBackup?.folders[0]?.color,
     tabs: allTabs,
     isGroupPayload: true,
     isFolderPayload: true,
     groups: fileSections,
+    ...(singleBackup ? { backup: singleBackup } : {}),
   };
 }
 
@@ -1294,6 +1598,7 @@ export async function createFoldersFromParsedDrop(options: {
     tabs: ParsedTabItem[];
     focusInlineRename?: boolean;
   }) => Promise<unknown>;
+  importWorkspaceBackup?: (backup: ParsedTabFlowBackup) => Promise<unknown>;
   onFirstEmptyCandidate?: (
     firstSection: ParsedTabGroupSection,
     resolvedName: string
@@ -1306,9 +1611,17 @@ export async function createFoldersFromParsedDrop(options: {
     fallbackColor,
     getFolderCount,
     createFolderWithLinks,
+    importWorkspaceBackup,
     onFirstEmptyCandidate,
   } = options;
   const trimmedCustom = customGroupName.trim();
+
+  // Restore full folder hierarchy (parent_id, empty folders) and saved metadata for TabFlow JSON backups.
+  if (!trimmedCustom && parsed.backup && importWorkspaceBackup) {
+    const result = await importWorkspaceBackup(parsed.backup);
+    return Boolean(result);
+  }
+
   const sections =
     !trimmedCustom && parsed.groups && parsed.groups.length > 1
       ? parsed.groups.filter((g) => g.tabs.length > 0)

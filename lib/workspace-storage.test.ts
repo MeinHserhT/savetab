@@ -293,3 +293,41 @@ test('seeded guest ids are recorded per uid and merged across sign-ins', () => {
   const corrupt = fakeStorage({ 'tabflow_seeded_guest_ids_v1:uid-a': '{oops' });
   assert.deepEqual([...loadSeededGuestIds(corrupt, 'uid-a')], []);
 });
+
+test('parseWorkspaceData sanitizes absent optional fields, self-parenting, and non-string tags[] safely', () => {
+  const raw = JSON.stringify({
+    folders: [
+      { id: 'f-self', name: 'Self', parent_id: 'f-self' },
+      { id: 'f-min', name: 'Minimal' },
+    ],
+    links: [
+      {
+        id: 'l-min',
+        url: 'https://example.com/min',
+        created_at: '2026-11-01T00:00:00.000Z',
+        tags: ['valid', '', '  spaced  ', 42, null],
+      },
+    ],
+  });
+
+  const parsed = parseWorkspaceData(raw);
+  assert.ok(parsed);
+  assert.equal(parsed.folders[0].parent_id, null);
+  assert.equal(parsed.folders[0].order_index, 0);
+  assert.equal(parsed.folders[1].parent_id, null);
+  assert.equal(parsed.folders[1].order_index, 1);
+
+  assert.equal(parsed.links[0].title, 'https://example.com/min');
+  assert.equal(parsed.links[0].order_index, 0);
+  assert.equal(parsed.links[0].reading_minutes, 5);
+  assert.deepEqual(parsed.links[0].tags, ['valid', 'spaced']);
+  assert.equal(parsed.links[0].folder_id, null);
+});
+
+test('saveWorkspace supports preSerialized payload without re-serializing', () => {
+  const storage = fakeStorage();
+  const raw = serializeWorkspaceData(sample);
+  assert.equal(saveWorkspace(storage, GUEST_WORKSPACE_KEY, sample, raw), true);
+  assert.equal(storage.getItem(GUEST_WORKSPACE_KEY), raw);
+});
+

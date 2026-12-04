@@ -70,7 +70,10 @@ export function buildExportFilename(
   now: Date = new Date()
 ): string {
   const safeDate = Number.isFinite(now.getTime()) ? now : new Date();
-  const dateStamp = safeDate.toISOString().slice(0, 10);
+  const year = safeDate.getFullYear();
+  const month = String(safeDate.getMonth() + 1).padStart(2, '0');
+  const day = String(safeDate.getDate()).padStart(2, '0');
+  const dateStamp = `${year}-${month}-${day}`;
   return kind === 'bookmarks'
     ? `tabflow-bookmarks-${dateStamp}.html`
     : `tabflow-backup-${dateStamp}.json`;
@@ -125,7 +128,8 @@ export function serializeWorkspaceToBookmarksHtml(
   const ungroupedLinks: { link: LinkItem; safeUrl: string }[] = [];
 
   for (const link of links) {
-    const safeUrl = toHttpUrlOrEmpty(link.url);
+    // Allow valid http(s) URLs of any length so legacy guest links >2048 chars are never omitted from export.
+    const safeUrl = toHttpUrlOrEmpty(link.url, Number.POSITIVE_INFINITY);
     if (!safeUrl) continue;
     if (link.folder_id && folderById.has(link.folder_id)) {
       const bucket = linksByFolderId.get(link.folder_id) ?? [];

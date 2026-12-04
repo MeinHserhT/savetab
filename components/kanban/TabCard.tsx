@@ -15,10 +15,11 @@ import {
   isPlaceholderLikeTitle,
   isYouTubeLink,
   resolveYouTubeChannelFromLink,
+  toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
 import { formatFaviconUrl } from '@/lib/tab-group-drop';
-import { containsCJK } from '@/lib/cjk-translate';
+import { shouldTranslateCJKTitle } from '@/lib/cjk-translate';
 
 export type TabCardMetaPatch = Partial<
   Pick<
@@ -54,15 +55,11 @@ export interface TabCardProps {
   ) => void;
 }
 
-function isVideoUrl(url: string): boolean {
+function isVideoUrl(url: string, ytVideoId: string | null): boolean {
+  if (ytVideoId) return true;
+  if (isYouTubeLink(url)) return false;
   const lower = url.toLowerCase();
   return (
-    lower.includes('youtube.com/watch') ||
-    lower.includes('youtube.com/shorts/') ||
-    lower.includes('youtube.com/live/') ||
-    lower.includes('youtube.com/embed/') ||
-    lower.includes('youtube.com/v/') ||
-    lower.includes('youtu.be/') ||
     lower.includes('vimeo.com/') ||
     lower.includes('dailymotion.com/video') ||
     lower.includes('loom.com/share/') ||
@@ -70,7 +67,26 @@ function isVideoUrl(url: string): boolean {
   );
 }
 
-const attemptedImageScrapeIds = new Set<string>();
+const MAX_ATTEMPTED_CACHE_SIZE = 500;
+const attemptedScrapeKeys = new Set<string>();
+const attemptedTranslateKeys = new Set<string>();
+
+function hasAttemptedKey(cache: Set<string>, key: string): boolean {
+  if (!cache.has(key)) return false;
+  cache.delete(key);
+  cache.add(key);
+  return true;
+}
+
+function markAttemptedKey(cache: Set<string>, key: string): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_ATTEMPTED_CACHE_SIZE) {
+    const oldest = cache.values().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.add(key);
+}
 
 const PREVIEW_OPEN_DELAY_MS = 180;
 // Shared across cards: a preview closed less than this long ago makes the next
@@ -79,17 +95,77 @@ const PREVIEW_SKIP_DELAY_WINDOW_MS = 300;
 let lastPreviewClosedAt = Number.NEGATIVE_INFINITY;
 
 const MAX_CONCURRENT_BACKGROUND_TASKS = 2;
+const DEFAULT_RATE_LIMIT_BACKOFF_MS = 2500;
+const MAX_RATE_LIMIT_BACKOFF_MS = 15000;
 let activeBackgroundTaskCount = 0;
+let queueBackoffUntil = 0;
+let backoffPumpTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingBackgroundQueue: Array<{
   run: () => Promise<void>;
   isCancelled: () => boolean;
 }> = [];
 
+function parseRetryAfterMs(headerValue: string | null): number {
+  if (!headerValue) return DEFAULT_RATE_LIMIT_BACKOFF_MS;
+  const seconds = Number(headerValue);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(
+      MAX_RATE_LIMIT_BACKOFF_MS,
+      Math.max(1000, Math.round(seconds * 1000))
+    );
+  }
+  const dateMs = Date.parse(headerValue);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - Date.now();
+    if (delta > 0) {
+      return Math.min(MAX_RATE_LIMIT_BACKOFF_MS, Math.max(1000, delta));
+    }
+  }
+  return DEFAULT_RATE_LIMIT_BACKOFF_MS;
+}
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(!signal.aborted);
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function scheduleQueuePumpAfterBackoff(): void {
+  const waitMs = queueBackoffUntil - Date.now();
+  if (waitMs <= 0) {
+    pumpBackgroundQueue();
+    return;
+  }
+  if (backoffPumpTimer !== null) return;
+  backoffPumpTimer = setTimeout(() => {
+    backoffPumpTimer = null;
+    pumpBackgroundQueue();
+  }, waitMs);
+}
+
 function pumpBackgroundQueue(): void {
+  if (Date.now() < queueBackoffUntil) {
+    scheduleQueuePumpAfterBackoff();
+    return;
+  }
   while (
     activeBackgroundTaskCount < MAX_CONCURRENT_BACKGROUND_TASKS &&
     pendingBackgroundQueue.length > 0
   ) {
+    if (Date.now() < queueBackoffUntil) {
+      scheduleQueuePumpAfterBackoff();
+      return;
+    }
     const nextItem = pendingBackgroundQueue.shift();
     if (!nextItem || nextItem.isCancelled()) continue;
     activeBackgroundTaskCount++;
@@ -120,6 +196,49 @@ function enqueueBackgroundTask(task: () => Promise<void>): () => void {
   };
 }
 
+async function postJsonWithBackoff(
+  endpoint: string,
+  payload: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<Response | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const backoffRemaining = queueBackoffUntil - Date.now();
+    if (backoffRemaining > 0) {
+      const ok = await abortableSleep(backoffRemaining, signal);
+      if (!ok) return null;
+    }
+    if (signal.aborted) return null;
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (res.status !== 429) {
+      return res;
+    }
+
+    const delayMs = parseRetryAfterMs(res.headers.get('Retry-After'));
+    queueBackoffUntil = Math.max(queueBackoffUntil, Date.now() + delayMs);
+    if (attempt === 0) {
+      const ok = await abortableSleep(delayMs, signal);
+      if (!ok) return null;
+    }
+  }
+  return null;
+}
+
+interface HoverPreviewRect {
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  maxHeight: number;
+  placeAbove: boolean;
+  instant: boolean;
+}
+
 export const TabCard = React.memo(function TabCard({
   link,
   groupId,
@@ -133,20 +252,24 @@ export const TabCard = React.memo(function TabCard({
   onDragOverLink,
   onDropOnLink,
 }: TabCardProps) {
-  const [faviconFailed, setFaviconFailed] = useState(false);
+  // 0 = site favicon, 1 = google.com/s2/favicons fallback, 2 = Globe icon
+  const [faviconStage, setFaviconStage] = useState<0 | 1 | 2>(0);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
+  const [coverScrapeRequested, setCoverScrapeRequested] = useState(false);
   const [resolvedDuration, setResolvedDuration] = useState<string | null>(
     link.video_duration ?? null
   );
   const [resolvedChannel, setResolvedChannel] = useState<string | null>(() =>
     resolveYouTubeChannelFromLink(link)
   );
-  const { t } = useLanguageStore();
+  const lang = useLanguageStore((s) => s.lang);
+  const t = useLanguageStore((s) => s.t);
 
   const {
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     isDragging: isDndDragging,
   } = useSortable({
     id: link.id,
@@ -168,14 +291,7 @@ export const TabCard = React.memo(function TabCard({
     [setNodeRef]
   );
   const hoverTimerRef = useRef<number | null>(null);
-  const [hoverRect, setHoverRect] = useState<{
-    top: number;
-    bottom: number;
-    left: number;
-    width: number;
-    placeAbove: boolean;
-    instant: boolean;
-  } | null>(null);
+  const [hoverRect, setHoverRect] = useState<HoverPreviewRect | null>(null);
 
   const clearHoverTimer = useCallback(() => {
     if (hoverTimerRef.current !== null && typeof window !== 'undefined') {
@@ -183,6 +299,11 @@ export const TabCard = React.memo(function TabCard({
       hoverTimerRef.current = null;
     }
   }, []);
+
+  const dismissHoverPreview = useCallback(() => {
+    clearHoverTimer();
+    setHoverRect(null);
+  }, [clearHoverTimer]);
 
   useEffect(() => {
     return () => {
@@ -202,113 +323,172 @@ export const TabCard = React.memo(function TabCard({
     () => extractYouTubeVideoIdFromUrl(link.url),
     [link.url]
   );
-  const needsTitle = isYt && isPlaceholderLikeTitle(link.title);
-  const needsVideoDuration = isVideoUrl(link.url) && !effectiveVideoDuration;
-  const needsYouTubeChannel = isYt && !effectiveChannelName;
+  const needsTitle = isYt && isPlaceholderLikeTitle(link.title, link.domain);
+  const needsVideoDuration =
+    isVideoUrl(link.url, ytVideoId) && !effectiveVideoDuration;
+  const needsYouTubeChannel = Boolean(ytVideoId) && !effectiveChannelName;
   const isPreviewOpen = hoverRect !== null;
-  const needsCoverImage =
-    isPreviewOpen &&
-    !link.image_url &&
-    !ytVideoId &&
-    !attemptedImageScrapeIds.has(link.id);
-  const needsCJKTranslation = !needsTitle && containsCJK(link.title);
+  const wantsCoverScrape =
+    coverScrapeRequested && !link.image_url && !ytVideoId;
+  const wantsScrape =
+    needsTitle ||
+    needsVideoDuration ||
+    needsYouTubeChannel ||
+    wantsCoverScrape;
+  const wantsTranslate = !needsTitle && shouldTranslateCJKTitle(link.title);
 
-  React.useEffect(() => {
+  useEffect(() => {
+    setFaviconStage(0);
+  }, [link.favicon, link.url, link.domain]);
+
+  useEffect(() => {
     setCoverImageFailed(false);
-  }, [link.image_url, link.url]);
+    setCoverScrapeRequested(false);
+  }, [link.id, link.image_url, link.url]);
 
-  React.useEffect(() => {
-    if (!needsCJKTranslation) return;
-    let cancelled = false;
-    const cancelQueue = enqueueBackgroundTask(async () => {
-      const res = await fetch('/api/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: link.title }),
-      });
-      if (!res.ok || cancelled) return;
-      const data = await res.json();
-      if (cancelled || !data?.translatedTitle) return;
-      const translated = String(data.translatedTitle).trim();
-      if (translated && translated !== link.title) {
-        onUpdateLinkMeta(link.id, { title: translated });
-      }
-    });
-    return () => {
-      cancelled = true;
-      cancelQueue();
-    };
-  }, [link.id, link.title, needsCJKTranslation, onUpdateLinkMeta]);
+  useEffect(() => {
+    if (isPreviewOpen && !link.image_url && !ytVideoId) {
+      setCoverScrapeRequested(true);
+    }
+  }, [isPreviewOpen, link.image_url, ytVideoId]);
 
-  React.useEffect(() => {
-    if (
-      !needsTitle &&
-      !needsVideoDuration &&
-      !needsYouTubeChannel &&
-      !needsCoverImage
-    ) {
+  useEffect(() => {
+    const scrapeKey = `${link.id}:${link.url}`;
+    const translateKey = `${link.id}:${lang}:${link.title}`;
+    const shouldRunScrape =
+      wantsScrape && !hasAttemptedKey(attemptedScrapeKeys, scrapeKey);
+    const shouldRunTranslate =
+      wantsTranslate && !hasAttemptedKey(attemptedTranslateKeys, translateKey);
+
+    if (!shouldRunScrape && !shouldRunTranslate) {
       return;
     }
-    if (needsCoverImage) {
-      attemptedImageScrapeIds.add(link.id);
-    }
-    let cancelled = false;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    // Sequence metadata scrape before CJK translation to avoid concurrent title overwrites.
     const cancelQueue = enqueueBackgroundTask(async () => {
-      const res = await fetch('/api/scrape', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: link.url }),
-      });
-      if (!res.ok || cancelled) return;
-      const data = await res.json();
-      if (cancelled || !data?.metadata) return;
-      const patch: TabCardMetaPatch = {};
-      if ((needsTitle || containsCJK(link.title)) && data.metadata.title) {
-        const resolvedTitle = String(data.metadata.title).trim();
-        if (resolvedTitle && resolvedTitle !== link.title) {
-          patch.title = resolvedTitle;
+      let currentTitle = link.title;
+
+      if (shouldRunScrape && !hasAttemptedKey(attemptedScrapeKeys, scrapeKey)) {
+        markAttemptedKey(attemptedScrapeKeys, scrapeKey);
+        try {
+          const res = await postJsonWithBackoff(
+            '/api/scrape',
+            { url: link.url, targetLang: lang },
+            signal
+          );
+          if (signal.aborted) {
+            attemptedScrapeKeys.delete(scrapeKey);
+            return;
+          }
+          if (res?.ok) {
+            const data = await res.json();
+            if (signal.aborted) return;
+            if (data?.metadata) {
+              const patch: TabCardMetaPatch = {};
+              if (
+                (needsTitle || shouldTranslateCJKTitle(currentTitle)) &&
+                data.metadata.title
+              ) {
+                const resolvedTitle = String(data.metadata.title).trim();
+                if (resolvedTitle && resolvedTitle !== currentTitle) {
+                  patch.title = resolvedTitle;
+                  currentTitle = resolvedTitle;
+                }
+              }
+              if (!link.image_url && data.metadata.image_url) {
+                patch.image_url = String(data.metadata.image_url);
+              }
+              if (data.metadata.video_duration) {
+                const dur = String(data.metadata.video_duration);
+                setResolvedDuration(dur);
+                patch.video_duration = dur;
+                if (typeof data.metadata.reading_minutes === 'number') {
+                  patch.reading_minutes = data.metadata.reading_minutes;
+                }
+              }
+              if (ytVideoId) {
+                const scrapedChannel =
+                  typeof data.metadata.channel_name === 'string' &&
+                  data.metadata.channel_name.trim()
+                    ? data.metadata.channel_name.trim()
+                    : resolveYouTubeChannelFromLink({
+                        url: link.url,
+                        domain: link.domain,
+                        channel_name: data.metadata.channel_name,
+                        description: data.metadata.description,
+                      });
+                if (scrapedChannel) {
+                  setResolvedChannel(scrapedChannel);
+                  if (scrapedChannel !== link.channel_name) {
+                    patch.channel_name = scrapedChannel;
+                  }
+                  if (
+                    typeof data.metadata.description === 'string' &&
+                    data.metadata.description.trim() &&
+                    data.metadata.description !== link.description
+                  ) {
+                    patch.description = data.metadata.description;
+                  }
+                }
+              }
+              if (Object.keys(patch).length > 0) {
+                onUpdateLinkMeta(link.id, patch);
+              }
+            }
+          }
+        } catch (err) {
+          if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            attemptedScrapeKeys.delete(scrapeKey);
+            return;
+          }
         }
       }
-      if (!link.image_url && data.metadata.image_url) {
-        patch.image_url = String(data.metadata.image_url);
-      }
-      if (data.metadata.video_duration) {
-        const dur = String(data.metadata.video_duration);
-        setResolvedDuration(dur);
-        patch.video_duration = dur;
-        if (typeof data.metadata.reading_minutes === 'number') {
-          patch.reading_minutes = data.metadata.reading_minutes;
+
+      if (signal.aborted) return;
+
+      const nextTranslateKey = `${link.id}:${lang}:${currentTitle}`;
+      if (
+        !isPlaceholderLikeTitle(currentTitle, link.domain) &&
+        shouldTranslateCJKTitle(currentTitle) &&
+        !hasAttemptedKey(attemptedTranslateKeys, nextTranslateKey)
+      ) {
+        markAttemptedKey(attemptedTranslateKeys, nextTranslateKey);
+        try {
+          const res = await postJsonWithBackoff(
+            '/api/translate',
+            { title: currentTitle, targetLang: lang },
+            signal
+          );
+          if (signal.aborted) {
+            attemptedTranslateKeys.delete(nextTranslateKey);
+            return;
+          }
+          if (!res?.ok) return;
+          const data = await res.json();
+          if (signal.aborted || !data?.translatedTitle) return;
+          const translated = String(data.translatedTitle).trim();
+          if (translated) {
+            markAttemptedKey(
+              attemptedTranslateKeys,
+              `${link.id}:${lang}:${translated}`
+            );
+          }
+          if (translated && translated !== currentTitle) {
+            onUpdateLinkMeta(link.id, { title: translated });
+          }
+        } catch (err) {
+          if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            attemptedTranslateKeys.delete(nextTranslateKey);
+          }
         }
-      }
-      const scrapedChannel =
-        typeof data.metadata.channel_name === 'string' &&
-        data.metadata.channel_name.trim()
-          ? data.metadata.channel_name.trim()
-          : resolveYouTubeChannelFromLink({
-              url: link.url,
-              domain: link.domain,
-              channel_name: data.metadata.channel_name,
-              description: data.metadata.description,
-            });
-      if (scrapedChannel) {
-        setResolvedChannel(scrapedChannel);
-        if (scrapedChannel !== link.channel_name) {
-          patch.channel_name = scrapedChannel;
-        }
-        if (
-          typeof data.metadata.description === 'string' &&
-          data.metadata.description.trim() &&
-          data.metadata.description !== link.description
-        ) {
-          patch.description = data.metadata.description;
-        }
-      }
-      if (Object.keys(patch).length > 0) {
-        onUpdateLinkMeta(link.id, patch);
       }
     });
+
     return () => {
-      cancelled = true;
+      controller.abort();
       cancelQueue();
     };
   }, [
@@ -319,38 +499,115 @@ export const TabCard = React.memo(function TabCard({
     link.image_url,
     link.channel_name,
     link.description,
+    lang,
+    ytVideoId,
     needsTitle,
-    needsVideoDuration,
-    needsYouTubeChannel,
-    needsCoverImage,
+    wantsScrape,
+    wantsTranslate,
     onUpdateLinkMeta,
   ]);
 
-  const faviconUrl = formatFaviconUrl(link.favicon, link.domain);
+  const primaryFaviconUrl = formatFaviconUrl(link.favicon, link.domain);
+  const googleFallbackFaviconUrl = useMemo(() => {
+    let host = (link.domain || '').trim();
+    if (!host) {
+      try {
+        host = new URL(link.url).hostname;
+      } catch {
+        host = '';
+      }
+    }
+    if (!host) return '';
+    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
+      host
+    )}&sz=64`;
+  }, [link.domain, link.url]);
+  const isPrimaryAlreadyGoogle = primaryFaviconUrl.includes(
+    'google.com/s2/favicons'
+  );
+  const activeFaviconUrl =
+    faviconStage === 0
+      ? primaryFaviconUrl || googleFallbackFaviconUrl
+      : faviconStage === 1 && !isPrimaryAlreadyGoogle
+      ? googleFallbackFaviconUrl
+      : '';
 
-  const updateHoverPosition = useCallback((instant: boolean) => {
-    if (effectiveIsDragging) return;
-    const el = rowRef.current;
-    if (!el || typeof window === 'undefined') return;
-    const rect = el.getBoundingClientRect();
-    const cardWidth = Math.min(Math.max(rect.width, 250), 300);
-    const maxLeft = Math.max(8, window.innerWidth - cardWidth - 8);
-    const clampedLeft = Math.min(Math.max(8, rect.left), maxLeft);
-    // Prefer showing the hover card below the tab unless near the bottom of the viewport
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const placeAbove = spaceBelow < 300 && rect.top > spaceBelow;
-    setHoverRect({
-      top: rect.top,
-      bottom: rect.bottom,
-      left: clampedLeft,
-      width: cardWidth,
-      placeAbove,
-      instant,
-    });
-  }, [effectiveIsDragging]);
+  const safeHref = useMemo(() => toHttpUrlOrEmpty(link.url), [link.url]);
+
+  const updateHoverPosition = useCallback(
+    (instant: boolean) => {
+      if (effectiveIsDragging) return;
+      if (typeof window === 'undefined' || typeof document === 'undefined') {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) {
+        setHoverRect(null);
+        return;
+      }
+      const el = rowRef.current;
+      if (!el) return;
+
+      const margin = 8;
+      const gap = 6;
+      const viewportW = window.innerWidth;
+      const viewportH = window.innerHeight;
+      const rect = el.getBoundingClientRect();
+      const cardWidth = Math.min(
+        Math.max(rect.width, 250),
+        300,
+        Math.max(200, viewportW - margin * 2)
+      );
+      const maxLeft = Math.max(margin, viewportW - cardWidth - margin);
+      const clampedLeft = Math.min(Math.max(margin, rect.left), maxLeft);
+
+      const spaceBelow = Math.max(0, viewportH - rect.bottom - gap - margin);
+      const spaceAbove = Math.max(0, rect.top - gap - margin);
+      const placeAbove = spaceBelow < 280 && spaceAbove > spaceBelow;
+
+      if (placeAbove) {
+        const clampedBottom = Math.min(
+          Math.max(margin, viewportH - rect.top + gap),
+          Math.max(margin, viewportH - margin - 120)
+        );
+        const maxHeight = Math.max(
+          120,
+          Math.min(360, Math.floor(viewportH - clampedBottom - margin))
+        );
+        setHoverRect({
+          left: clampedLeft,
+          bottom: clampedBottom,
+          width: cardWidth,
+          maxHeight,
+          placeAbove: true,
+          instant,
+        });
+      } else {
+        const clampedTop = Math.min(
+          Math.max(margin, rect.bottom + gap),
+          Math.max(margin, viewportH - margin - 120)
+        );
+        const maxHeight = Math.max(
+          120,
+          Math.min(360, Math.floor(viewportH - clampedTop - margin))
+        );
+        setHoverRect({
+          left: clampedLeft,
+          top: clampedTop,
+          width: cardWidth,
+          maxHeight,
+          placeAbove: false,
+          instant,
+        });
+      }
+    },
+    [effectiveIsDragging]
+  );
 
   const scheduleHoverOpen = useCallback(() => {
     if (effectiveIsDragging) return;
+    if (typeof document !== 'undefined' && document.querySelector('[role="dialog"]')) {
+      return;
+    }
     clearHoverTimer();
     if (typeof window === 'undefined') return;
     if (performance.now() - lastPreviewClosedAt < PREVIEW_SKIP_DELAY_WINDOW_MS) {
@@ -373,16 +630,33 @@ export const TabCard = React.memo(function TabCard({
 
   useEffect(() => {
     if (!hoverRect) return;
-    const handleScrollOrResize = () => {
-      setHoverRect(null);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === 'Escape' ||
+        ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')
+      ) {
+        dismissHoverPreview();
+      }
     };
-    window.addEventListener('scroll', handleScrollOrResize, true);
-    window.addEventListener('resize', handleScrollOrResize);
+    const handleExternalModal = (e: Event) => {
+      const delta = (e as CustomEvent<{ delta?: number }>).detail?.delta;
+      if (typeof delta === 'number' && delta > 0) {
+        dismissHoverPreview();
+      }
+    };
+    window.addEventListener('scroll', dismissHoverPreview, true);
+    window.addEventListener('resize', dismissHoverPreview);
+    window.addEventListener('blur', dismissHoverPreview);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('tabflow:external-modal', handleExternalModal);
     return () => {
-      window.removeEventListener('scroll', handleScrollOrResize, true);
-      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', dismissHoverPreview, true);
+      window.removeEventListener('resize', dismissHoverPreview);
+      window.removeEventListener('blur', dismissHoverPreview);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('tabflow:external-modal', handleExternalModal);
     };
-  }, [hoverRect]);
+  }, [hoverRect, dismissHoverPreview]);
 
   const cleanDomain = (link.domain || '').replace(/^www\./i, '');
   const domainLabel =
@@ -413,8 +687,8 @@ export const TabCard = React.memo(function TabCard({
           data-testid={`link-drop-indicator-before-${link.id}`}
           className="pointer-events-none absolute -top-1 inset-x-0 z-30 flex items-center"
         >
-          <span className="w-2 h-2 rounded-full bg-[var(--tf-accent)] shrink-0 -ml-0.5 shadow-xs" />
-          <span className="h-0.5 flex-1 bg-[var(--tf-accent)] rounded-full shadow-xs" />
+          <span className="w-2 h-2 rounded-full bg-[var(--tf-accent)] shrink-0 -ml-0.5" />
+          <span className="h-0.5 flex-1 bg-[var(--tf-accent)] rounded-full" />
         </div>
       )}
 
@@ -422,95 +696,125 @@ export const TabCard = React.memo(function TabCard({
         id={`tab-link-card-${link.id}`}
         ref={setLinkWrapperRef}
         tabIndex={-1}
-        {...listeners}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          clearHoverTimer();
-          setHoverRect(null);
-          listeners?.onPointerDown?.(e);
+        onPointerDown={() => {
+          dismissHoverPreview();
+        }}
+        onMouseDown={(e) => {
+          dismissHoverPreview();
+          if (e.button !== 0) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button')) return;
+          listeners?.onMouseDown?.(e);
         }}
         data-testid={`tab-link-card-${link.id}`}
         data-dnd-link-wrapper={link.id}
         onDragStart={(e) => {
           e.preventDefault();
-          clearHoverTimer();
-          setHoverRect(null);
+          dismissHoverPreview();
         }}
         onDragEnd={onDragEnd}
         onDragOver={(e) => onDragOverLink(e, link, groupId)}
         onDrop={(e) => onDropOnLink(e, link, groupId)}
         onMouseEnter={scheduleHoverOpen}
         onMouseLeave={handleMouseLeaveCard}
-        className={`group relative select-none rounded border transition-colors duration-150 cursor-grab active:cursor-grabbing overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--tf-canvas)] ${
+        className={`group relative select-none rounded-[var(--tf-radius-md)] border transition-[background-color,border-color,opacity,box-shadow] duration-[180ms] ease-out md:cursor-grab md:active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
           effectiveIsDragging
             ? 'opacity-40 scale-[0.98] border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
             : isHighlighted
             ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] z-10'
             : dropPosition
             ? 'border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
-            : 'border-[var(--tf-border)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)]'
+            : 'border-transparent bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-control)]'
         }`}
       >
         <div
           className={
             density === 'compact'
               ? 'px-2 py-1.5'
-              : 'px-2.5 py-2 flex flex-col gap-1.5'
+              : 'px-2.5 py-2 flex flex-col gap-1'
           }
         >
           <div
             className={
               density === 'compact'
-                ? 'flex items-center justify-between gap-1.5'
-                : 'flex items-start justify-between gap-1.5'
+                ? 'flex items-center justify-between gap-1 md:gap-1.5'
+                : 'flex items-start justify-between gap-1 md:gap-1.5'
             }
           >
             <button
+              ref={setActivatorNodeRef}
               type="button"
               {...attributes}
+              {...listeners}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                dismissHoverPreview();
+                listeners?.onMouseDown?.(e);
+              }}
+              onTouchStart={(e) => {
+                dismissHoverPreview();
+                listeners?.onTouchStart?.(e);
+              }}
               onKeyDown={(e) => {
                 e.stopPropagation();
                 listeners?.onKeyDown?.(e);
               }}
               aria-label={t.board.dragLinkAria(link.title)}
-              className={`${
-                density === 'compact' ? '-ml-0.5' : 'mt-0.5 -ml-1'
-              } p-0.5 rounded-xs touch-none text-[var(--tf-text-muted)] opacity-55 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-opacity shrink-0 cursor-grab active:cursor-grabbing`}
+              className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-6 md:-ml-1 md:my-0 ${
+                density === 'compact' ? '' : 'md:mt-0.5'
+              } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] touch-none text-[var(--tf-text-muted)] opacity-60 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 transition-opacity duration-150 ease-out shrink-0 cursor-grab active:cursor-grabbing`}
             >
-              <GripVertical className="w-3 h-3" />
+              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
 
-            {/* Favicon Placeholder + Title */}
             <a
-              href={link.url}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={safeHref || undefined}
+              target={safeHref ? '_blank' : undefined}
+              rel={safeHref ? 'noopener noreferrer' : undefined}
               draggable={false}
               className={`flex ${
-                density === 'compact' ? 'items-center gap-1.5' : 'items-start gap-2'
-              } min-w-0 flex-1 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] focus-visible:underline`}
+                density === 'compact'
+                  ? 'items-center gap-2 min-h-[44px] -my-1.5 md:min-h-0 md:my-0'
+                  : 'items-start gap-2 py-0.5 md:py-0'
+              } min-w-0 flex-1 rounded-[var(--tf-radius-sm)] focus-visible:underline`}
             >
               <span
                 data-testid="link-favicon-slot"
                 className={`w-4 h-4 ${
-                  density === 'compact' ? '' : 'mt-[2px]'
-                } rounded-xs bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden`}
+                  density === 'compact' ? '' : 'mt-[3px]'
+                } flex items-center justify-center shrink-0`}
               >
-                {!faviconFailed && faviconUrl ? (
+                {activeFaviconUrl ? (
                   <img
-                    src={faviconUrl}
+                    src={activeFaviconUrl}
                     alt=""
-                    width={12}
-                    height={12}
+                    width={14}
+                    height={14}
                     loading="lazy"
                     decoding="async"
                     draggable={false}
                     referrerPolicy="no-referrer"
-                    onError={() => setFaviconFailed(true)}
-                    className="w-3 h-3 object-contain"
+                    onError={() => {
+                      setFaviconStage((prev) => {
+                        if (
+                          prev === 0 &&
+                          primaryFaviconUrl &&
+                          !isPrimaryAlreadyGoogle &&
+                          googleFallbackFaviconUrl &&
+                          googleFallbackFaviconUrl !== primaryFaviconUrl
+                        ) {
+                          return 1;
+                        }
+                        return 2;
+                      });
+                    }}
+                    className="w-3.5 h-3.5 rounded-[2px] object-contain"
                   />
                 ) : (
-                  <Globe className="w-2.5 h-2.5 text-[var(--tf-text-muted)]" />
+                  <Globe
+                    className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+                    aria-hidden="true"
+                  />
                 )}
               </span>
 
@@ -518,8 +822,8 @@ export const TabCard = React.memo(function TabCard({
                 <h3
                   className={
                     density === 'compact'
-                      ? 'text-[12.5px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.45] truncate'
-                      : 'text-[13px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors leading-[1.35] tracking-[-0.005em] line-clamp-2 text-pretty'
+                      ? 'tf-text-sm font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
+                      : 'tf-text-body font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out leading-[1.35] tracking-[-0.005em] line-clamp-2 text-pretty'
                   }
                 >
                   {link.title}
@@ -527,8 +831,7 @@ export const TabCard = React.memo(function TabCard({
               </div>
             </a>
 
-            {/* Close/Delete Tab Button (24px target) */}
-            <div className="flex items-center gap-0.5 shrink-0">
+            <div className="flex items-center shrink-0">
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -536,30 +839,31 @@ export const TabCard = React.memo(function TabCard({
                 onTouchStart={(e) => e.stopPropagation()}
                 onMouseEnter={(e) => {
                   e.stopPropagation();
-                  clearHoverTimer();
-                  setHoverRect(null);
+                  dismissHoverPreview();
                 }}
-                onMouseLeave={() => {
-                  scheduleHoverOpen();
+                onMouseLeave={(e) => {
+                  if (
+                    e.relatedTarget instanceof Node &&
+                    rowRef.current?.contains(e.relatedTarget)
+                  ) {
+                    scheduleHoverOpen();
+                  }
                 }}
                 onClick={() => onDelete(link.id)}
                 aria-label={t.board.deleteLinkAria(link.title)}
-                className={`w-6 h-6 ${
-                  density === 'compact' ? '-mr-1' : '-mt-1 -mr-1'
-                } inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-rose-500 rounded hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] shrink-0 transition-colors`}
+                className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-7 md:h-7 md:-mr-1 md:my-0 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          {/* Swiss Minimalist Metadata Footer: Domain + Reading Estimate */}
           {density !== 'compact' && (
-            <div className="pl-5 flex items-center justify-between gap-2">
+            <div className="pl-10 md:pl-6 flex items-center justify-between gap-2">
               <span
                 data-testid="link-domain-pill"
                 title={domainLabel}
-                className="text-[11px] text-[var(--tf-text-muted)] truncate max-w-[155px]"
+                className="tf-text-sm text-[var(--tf-text-muted)] truncate min-w-0"
               >
                 {domainLabel}
               </span>
@@ -567,9 +871,9 @@ export const TabCard = React.memo(function TabCard({
               {readingEstimateText && (
                 <span
                   data-testid="link-reading-estimate"
-                  className="inline-flex items-center gap-1 text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0"
+                  className="inline-flex items-center gap-1 tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
                 >
-                  <Clock className="w-2.5 h-2.5 opacity-70" />
+                  <Clock className="w-3 h-3 opacity-80 shrink-0" aria-hidden="true" />
                   <span>{readingEstimateText}</span>
                 </span>
               )}
@@ -584,8 +888,8 @@ export const TabCard = React.memo(function TabCard({
           data-testid={`link-drop-indicator-after-${link.id}`}
           className="pointer-events-none absolute -bottom-1 inset-x-0 z-30 flex items-center"
         >
-          <span className="w-2 h-2 rounded-full bg-[var(--tf-accent)] shrink-0 -ml-0.5 shadow-xs" />
-          <span className="h-0.5 flex-1 bg-[var(--tf-accent)] rounded-full shadow-xs" />
+          <span className="w-2 h-2 rounded-full bg-[var(--tf-accent)] shrink-0 -ml-0.5" />
+          <span className="h-0.5 flex-1 bg-[var(--tf-accent)] rounded-full" />
         </div>
       )}
 
@@ -599,39 +903,42 @@ export const TabCard = React.memo(function TabCard({
             style={{
               position: 'fixed',
               left: `${hoverRect.left}px`,
-              top: hoverRect.placeAbove
-                ? `${hoverRect.top - 6}px`
-                : `${hoverRect.bottom + 6}px`,
+              ...(hoverRect.placeAbove
+                ? { bottom: `${hoverRect.bottom}px` }
+                : { top: `${hoverRect.top}px` }),
               width: `${hoverRect.width}px`,
-              transform: hoverRect.placeAbove ? 'translateY(-100%)' : undefined,
+              maxHeight: `${hoverRect.maxHeight}px`,
             }}
-            className={`z-[120] pointer-events-none rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl overflow-hidden ${
-              hoverRect.instant ? '' : 'tf-pop-in origin-top'
+            className={`z-[120] pointer-events-none flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover overflow-hidden ${
+              hoverRect.instant
+                ? ''
+                : hoverRect.placeAbove
+                ? 'tf-pop-in origin-bottom'
+                : 'tf-pop-in origin-top'
             }`}
           >
-            <div className="px-3.5 py-2.5">
-              <p className="text-[13px] font-semibold text-[var(--tf-text)] leading-[1.35] whitespace-normal break-words line-clamp-4">
+            <div className="px-3.5 py-2.5 shrink-0">
+              <p className="tf-text-body font-semibold text-[var(--tf-text)] leading-[1.35] whitespace-normal break-words line-clamp-4">
                 {link.title}
               </p>
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--tf-text-muted)]">
+              <div className="mt-1.5 flex items-center justify-between gap-2 tf-text-sm text-[var(--tf-text-muted)]">
                 <span className="truncate">
                   {isYt && effectiveChannelName
-                    ? `${cleanDomain || 'youtube.com'} • ${effectiveChannelName}`
+                    ? `${cleanDomain || 'youtube.com'} · ${effectiveChannelName}`
                     : cleanDomain || link.domain}
                 </span>
                 {readingEstimateText && (
-                  <span className="tabular-nums shrink-0">
+                  <span className="tf-tabular shrink-0">
                     {readingEstimateText}
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Website Preview Image shown inside the bottom hover card */}
             {activePreviewImageUrl && (
               <div
                 data-testid="link-og-cover"
-                className="relative w-full h-32 sm:h-36 bg-[var(--tf-surface)] border-t border-[var(--tf-border)] overflow-hidden"
+                className="relative w-full min-h-0 flex-1 max-h-32 sm:max-h-36 bg-[var(--tf-surface)] border-t border-[var(--tf-border)] overflow-hidden"
               >
                 <img
                   src={activePreviewImageUrl}

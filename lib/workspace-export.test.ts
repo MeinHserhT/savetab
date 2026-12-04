@@ -363,3 +363,24 @@ test('workspace export handles out-of-range exportedAt and control-only names wi
   const parsed = JSON.parse(json) as { exported_at: string };
   assert.ok(Number.isFinite(Date.parse(parsed.exported_at)));
 });
+
+test('buildExportFilename uses local calendar date and HTML export preserves >2048-char http(s) guest links', () => {
+  const localMidnight = new Date(2026, 11, 1, 0, 30, 0);
+  assert.equal(
+    buildExportFilename('bookmarks', localMidnight),
+    'tabflow-bookmarks-2026-12-01.html'
+  );
+  assert.equal(
+    buildExportFilename('json', localMidnight),
+    'tabflow-backup-2026-12-01.json'
+  );
+
+  const longGuestUrl = `https://example.com/doc?q=${'x'.repeat(2100)}`;
+  const html = serializeWorkspaceToBookmarksHtml(
+    [makeFolder({ id: 'f-long', name: 'Long URLs' })],
+    [makeLink({ id: 'l-long', folder_id: 'f-long', url: longGuestUrl, title: 'Long Guest Link' })],
+    { exportedAt: localMidnight }
+  );
+  assert.ok(html.includes(longGuestUrl));
+});
+

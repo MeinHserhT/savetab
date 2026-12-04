@@ -1,11 +1,17 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Link2, Loader2, Upload, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, Link2, Loader2, Upload, X } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { LinkStatus } from '@/lib/types';
-import { parseTabGroupFromDataTransfer } from '@/lib/tab-group-drop';
+import {
+  parseTabGroupFromDataTransferAsync,
+  parseTabGroupFromTextOrHtml,
+} from '@/lib/tab-group-drop';
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 interface AddLinkModalProps {
   isOpen: boolean;
@@ -20,7 +26,12 @@ export function AddLinkModal({
   defaultFolderId = null,
   onClose,
 }: AddLinkModalProps) {
-  const { folders, activeFolderId, addLink, isScraping, errorMessage, clearError } = useLinkStore();
+  const folders = useLinkStore((s) => s.folders);
+  const activeFolderId = useLinkStore((s) => s.activeFolderId);
+  const addLink = useLinkStore((s) => s.addLink);
+  const isScraping = useLinkStore((s) => s.isScraping);
+  const errorMessage = useLinkStore((s) => s.errorMessage);
+  const clearError = useLinkStore((s) => s.clearError);
   const { t } = useLanguageStore();
 
   const [url, setUrl] = useState('');
@@ -28,24 +39,81 @@ export function AddLinkModal({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+
   const targetFolderId =
     defaultFolderId ?? activeFolderId ?? folders[0]?.id ?? null;
 
+  const handleClose = useCallback(() => {
+    clearError();
+    setValidationError(null);
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    onClose();
+    if (target) {
+      requestAnimationFrame(() => {
+        if (target.isConnected) {
+          target.focus();
+        }
+      });
+    }
+  }, [clearError, onClose]);
+
   useEffect(() => {
     if (!isOpen) return;
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      !dialogRef.current?.contains(document.activeElement)
+    ) {
+      returnFocusRef.current = document.activeElement;
+    }
     clearError();
+    const frame = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen, clearError]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape' && !isScraping) {
-        onClose();
+        e.preventDefault();
+        handleClose();
+        return;
+      }
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const focusables = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const activeEl = document.activeElement;
+      const isInsideFocusable =
+        activeEl instanceof HTMLElement && focusables.includes(activeEl);
+      if (!isInsideFocusable) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && activeEl === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && activeEl === last) {
+        e.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isScraping, onClose, clearError]);
+  }, [isOpen, isScraping, handleClose]);
 
   if (!isOpen) return null;
 
-  const saveUrl = async (rawUrl: string) => {
+  const saveUrl = async (rawUrl: string, providedTitle?: string) => {
     const trimmed = rawUrl.trim();
     if (!trimmed) {
       setValidationError(t.addModal.errEmptyUrl);
@@ -53,9 +121,22 @@ export function AddLinkModal({
       return;
     }
 
+    let urlToSave = trimmed;
+    let titleToSave = providedTitle;
+    if (/\s/.test(trimmed)) {
+      const parsed = parseTabGroupFromTextOrHtml(trimmed).tabs[0];
+      if (parsed?.url) {
+        urlToSave = parsed.url;
+        if (!titleToSave && parsed.title) {
+          titleToSave = parsed.title;
+        }
+      }
+    }
+
     setValidationError(null);
     const created = await addLink({
-      url: trimmed,
+      url: urlToSave,
+      ...(titleToSave ? { title: titleToSave } : {}),
       folder_id: targetFolderId,
       tags: ['saved-tab'],
       status: defaultStatus,
@@ -63,7 +144,7 @@ export function AddLinkModal({
 
     if (created) {
       setUrl('');
-      onClose();
+      handleClose();
     } else {
       setShake(true);
     }
@@ -79,15 +160,15 @@ export function AddLinkModal({
     e.stopPropagation();
     setIsDragOver(false);
 
-    const droppedUrl =
-      parseTabGroupFromDataTransfer(e.dataTransfer).tabs[0]?.url ?? '';
-    if (!droppedUrl) {
+    const dropped = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
+    const droppedTab = dropped.tabs[0];
+    if (!droppedTab?.url) {
       setValidationError(t.addModal.errInvalidDrop);
       setShake(true);
       return;
     }
-    setUrl(droppedUrl);
-    await saveUrl(droppedUrl);
+    setUrl(droppedTab.url);
+    await saveUrl(droppedTab.url, droppedTab.title);
   };
 
   return (
@@ -96,26 +177,33 @@ export function AddLinkModal({
       aria-modal="true"
       aria-labelledby="add-link-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isScraping) onClose();
+        if (e.target === e.currentTarget && !isScraping) handleClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs tf-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] tf-fade-in"
     >
-      <div className="w-full max-w-md rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden tf-pop-in">
-        <div className="px-4 py-3 border-b border-[var(--tf-border)] flex items-center justify-between">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-md rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden tf-pop-in"
+      >
+        <div className="px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
           <h2
             id="add-link-modal-title"
-            className="text-sm font-semibold text-[var(--tf-text)] flex items-center gap-2"
+            className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
           >
-            <Link2 className="w-4 h-4 text-[var(--tf-accent)]" />
-            <span>{t.addModal.title}</span>
+            <Link2
+              className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+              aria-hidden="true"
+            />
+            <span className="truncate">{t.addModal.title}</span>
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
+            disabled={isScraping}
             aria-label={t.addModal.closeAria}
-            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-md hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] tf-press"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0 disabled:opacity-50"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -131,26 +219,25 @@ export function AddLinkModal({
             }
           }}
           onDrop={handleDrop}
-          className="p-4 space-y-3"
+          className="p-5 space-y-3.5"
         >
           <div
             onAnimationEnd={(e) => {
               if (e.animationName === 'tf-shake') setShake(false);
             }}
-            className={`rounded-md border border-dashed p-3 transition-colors ${
-              isDragOver
-                ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
-                : 'border-[var(--tf-border)] bg-[var(--tf-surface)]'
-            } ${shake ? 'tf-shake' : ''}`}
+            className={`space-y-2 ${shake ? 'tf-shake' : ''}`}
           >
-            <div className="flex items-center gap-2">
-              <label htmlFor="save-link-url" className="sr-only">
-                {t.addModal.urlInputLabel}
-              </label>
+            <label
+              htmlFor="save-link-url"
+              className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+            >
+              {t.addModal.urlInputLabel}
+            </label>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <input
+                ref={inputRef}
                 id="save-link-url"
                 type="text"
-                autoFocus
                 maxLength={2048}
                 value={url}
                 onChange={(e) => {
@@ -159,29 +246,50 @@ export function AddLinkModal({
                   if (errorMessage) clearError();
                 }}
                 placeholder={t.addModal.urlPlaceholder}
-                className="flex-1 px-3 py-2 text-xs bg-[var(--tf-canvas)] border border-[var(--tf-border)] rounded-md text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:outline-none focus:border-[var(--tf-accent)]"
+                className="flex-1 min-w-0 min-h-[44px] md:min-h-[40px] px-3 py-2 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
               />
               <button
                 type="submit"
                 disabled={isScraping}
-                className="px-3.5 py-2 text-xs font-medium text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-md transition-opacity tf-press inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="min-h-[44px] md:min-h-[40px] px-4 py-2 tf-text-sm font-semibold text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
-                {isScraping && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {isScraping && (
+                  <Loader2
+                    className="w-4 h-4 animate-spin shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
                 <span>{t.addModal.save}</span>
               </button>
             </div>
-
-            <p className="mt-2 text-[11px] text-[var(--tf-text-secondary)] flex items-center justify-center gap-1.5 select-none">
-              <Upload className="w-3 h-3 text-[var(--tf-accent)] shrink-0" />
-              <span>
-                {isDragOver ? t.addModal.dropActiveHint : t.addModal.dropIdleHint}
-              </span>
-            </p>
           </div>
 
+          <p
+            className={`px-3 py-2 rounded-[var(--tf-radius-md)] border tf-text-sm flex items-center gap-2 select-none transition-colors duration-150 ${
+              isDragOver
+                ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] font-medium'
+                : 'border-transparent bg-[var(--tf-surface)] text-[var(--tf-text-secondary)]'
+            }`}
+          >
+            <Upload
+              className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+              aria-hidden="true"
+            />
+            <span>
+              {isDragOver ? t.addModal.dropActiveHint : t.addModal.dropIdleHint}
+            </span>
+          </p>
+
           {(validationError || errorMessage) && (
-            <p role="alert" className="text-xs text-rose-700 dark:text-rose-400">
-              {validationError || errorMessage}
+            <p
+              role="alert"
+              className="p-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-danger-soft)] border border-[var(--tf-danger-border)] text-[var(--tf-danger)] tf-text-sm flex items-start gap-2"
+            >
+              <AlertCircle
+                className="w-4 h-4 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span>{validationError || errorMessage}</span>
             </p>
           )}
         </form>
@@ -189,3 +297,4 @@ export function AddLinkModal({
     </div>
   );
 }
+

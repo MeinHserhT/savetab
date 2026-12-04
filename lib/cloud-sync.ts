@@ -7,23 +7,24 @@ import {
   MAX_LINK_DOMAIN_LENGTH,
   MAX_LINK_TAGS,
   MAX_LINK_TITLE_LENGTH,
-  MAX_LINK_URL_LENGTH,
   MAX_TAG_LENGTH,
   MAX_VIDEO_DURATION_LENGTH,
+  TAB_GROUP_COLORS,
+  TabGroupColor,
 } from './types';
 import {
+  MAX_FOLDER_NAME_BYTES,
   isLegacyMockLink,
   isLegacySeedFolder,
   isLinkStatus,
   normalizeLinkUrlKey,
+  sanitizeFolderHierarchy,
+  sanitizeFolderNameInput,
   toHttpUrlOrEmpty,
 } from './kanban-rules';
 
-/**
- * Pure decisions for the signed-in Firestore sync. No Firebase imports here:
- * `lib/firebase.ts` initialises the SDK at import time, so this module stays
- * unit-testable with node:test.
- */
+// Pure signed-in Firestore sync decisions without Firebase imports,
+// since `lib/firebase.ts` initializes the SDK at import time and breaks unit tests.
 
 export interface PendingLinkOverride {
   folder_id?: string | null;
@@ -52,11 +53,8 @@ export interface CloudSnapshotMergeResult {
 }
 
 /**
- * The only links this device may write to Firestore while the cloud does not (or not
- * yet) know them: links it created itself that no snapshot has confirmed yet. A link
- * any snapshot contained and that is now missing was deleted (here or on another
- * device), and a link only known from the cached snapshot may have been deleted while
- * this device was away, so neither is ever (re)created by a restore, drag or update.
+ * True only for links this device created that no snapshot has confirmed yet.
+ * Previously seen or cached-only links missing from the cloud may be deleted and must never be re-created.
  */
 export function canCreateUnconfirmedLink(
   id: string,
@@ -71,11 +69,8 @@ export function canCreateUnconfirmedLink(
 }
 
 /**
- * Decides which local links stay visible (and get written to Firestore) when a
- * links snapshot does not contain them. Only links this device created and that no
- * snapshot has confirmed yet qualify: a link missing from the snapshot that was seen
- * before (deleted on another device) or that only came from the cached snapshot is
- * dropped, never re-created.
+ * Retains and queues unconfirmed local creates missing from a cloud snapshot.
+ * Previously seen or cached-only links are dropped so cross-device deletions are not resurrected.
  */
 export function mergeCloudSnapshotLinks(
   input: CloudSnapshotMergeInput
@@ -138,8 +133,64 @@ interface SeedWorkspace {
   links: LinkItem[];
 }
 
-const clampOrderIndex = (value: unknown, fallback: number) =>
-  Math.max(0, Math.min(10000, Math.round(Number(value) || fallback)));
+/** Clamps a numeric order_index into `[0, 10000]`, preserving `0` instead of falling back. */
+export function clampOrderIndex(value: unknown, fallback: number): number {
+  const numeric =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+      ? Number(value)
+      : Number.NaN;
+  const resolved = Number.isFinite(numeric) ? numeric : fallback;
+  return Math.max(0, Math.min(10000, Math.round(resolved)));
+}
+
+/** Every folder document field `buildCloudFolderFields` writes (firestore.rules `folderKeys()` minus timestamps). */
+export const CLOUD_FOLDER_KEYS = [
+  'id',
+  'user_id',
+  'name',
+  'parent_id',
+  'color',
+  'collapsed',
+  'order_index',
+] as const;
+
+const ALLOWED_FOLDER_COLORS = new Set<string>(TAB_GROUP_COLORS);
+
+/** Builds a Firestore folder payload (without timestamps) conforming to `firestore.rules`. */
+export function buildCloudFolderFields(
+  folder: Pick<Folder, 'name' | 'parent_id' | 'color' | 'collapsed' | 'order_index'>,
+  ids: { id: string; userId: string; parentId?: string | null }
+): Record<(typeof CLOUD_FOLDER_KEYS)[number], unknown> {
+  const rawParent =
+    ids.parentId !== undefined ? ids.parentId : (folder.parent_id ?? null);
+  const trimmedParent =
+    typeof rawParent === 'string' && rawParent.trim() ? rawParent.trim() : null;
+  const safeParentId =
+    trimmedParent &&
+    trimmedParent !== ids.id &&
+    trimmedParent.length <= 128 &&
+    /^[a-zA-Z0-9_-]+$/.test(trimmedParent)
+      ? trimmedParent
+      : null;
+  const color: TabGroupColor =
+    typeof folder.color === 'string' && ALLOWED_FOLDER_COLORS.has(folder.color)
+      ? (folder.color as TabGroupColor)
+      : 'blue';
+
+  return {
+    id: ids.id,
+    user_id: ids.userId,
+    name:
+      sanitizeFolderNameInput(folder.name || '', MAX_FOLDER_NAME_BYTES) ||
+      'Untitled Group',
+    parent_id: safeParentId,
+    color,
+    collapsed: Boolean(folder.collapsed),
+    order_index: clampOrderIndex(folder.order_index, 0),
+  };
+}
 
 /** Every link document field `buildCloudLinkFields` writes (firestore.rules `linkKeys()` minus timestamps). */
 export const CLOUD_LINK_KEYS = [
@@ -165,11 +216,8 @@ const optionalText = (value: unknown, maxLength: number): string | null =>
   typeof value === 'string' && value.trim() ? value.trim().slice(0, maxLength) : null;
 
 /**
- * The one Firestore link payload (without `createdAt`/`updatedAt`, which each writer adds
- * as `serverTimestamp()`), shaped to pass firestore.rules: http(s)-only `url`/`image_url`
- * (`url` is '' when the link has no http(s) URL, which the rules reject), `favicon` http(s)
- * or a site path, enum status, clamped numbers, capped strings. Never contains `undefined`
- * (setDoc rejects it).
+ * Builds a Firestore link payload (without timestamps) conforming to `firestore.rules`.
+ * Omits `undefined` values because `setDoc` rejects them; non-http(s) `url` becomes '' for rule rejection.
  */
 export function buildCloudLinkFields(
   link: LinkItem,
@@ -178,7 +226,7 @@ export function buildCloudLinkFields(
   const domain = (link.domain || '').trim().slice(0, MAX_LINK_DOMAIN_LENGTH) || 'example.com';
   const rawFavicon = typeof link.favicon === 'string' ? link.favicon.trim() : '';
   const favicon =
-    /^\/\S*$/.test(rawFavicon) && rawFavicon.length <= MAX_LINK_URL_LENGTH
+    /^\/\S*$/.test(rawFavicon) && rawFavicon.length <= 2048
       ? rawFavicon
       : toHttpUrlOrEmpty(rawFavicon) || '/favicon.ico';
   return {
@@ -213,11 +261,11 @@ export function defaultSeedFolderId(uid: string): string {
   return `fld-${uid.slice(0, 8)}-default`;
 }
 
-function defaultSeedFolder(uid: string): Folder {
+function defaultSeedFolder(uid: string, name = 'Tab đã lưu'): Folder {
   return {
     id: defaultSeedFolderId(uid),
     user_id: uid,
-    name: 'Tab đã lưu',
+    name: sanitizeFolderNameInput(name) || 'Tab đã lưu',
     parent_id: null,
     order_index: 0,
     color: 'blue',
@@ -226,24 +274,15 @@ function defaultSeedFolder(uid: string): Folder {
 }
 
 /**
- * Plans which guest folders/links are uploaded to the signed-in workspace. Merges
- * into a non-empty cloud workspace instead of skipping it:
- * - a guest link is skipped when its id is already in the cloud (reruns are idempotent),
- *   when its URL key is already saved in the cloud (no visible duplicate), or when it was
- *   uploaded by an earlier sign-in (`alreadySeededIds`, so a tab deleted in the cloud is
- *   not re-uploaded from the guest copy), or when its URL is not http(s) (the rules reject
- *   it). Skipping never touches the guest storage.
- * - hidden guest twins whose URL key is new are all uploaded; the snapshot path hides them.
- * - a guest folder is planned when it is not in the cloud and a planned link uses it, or it
- *   is an empty non-legacy folder never seeded before.
- * - a link without a usable folder goes to the first planned folder, else the first
- *   cloud folder, else a default 'Tab đã lưu' folder.
+ * Plans an idempotent guest-to-cloud merge, skipping cloud/previously-seeded ids, duplicate URLs, and non-http(s) links.
+ * Preserves folder `parent_id` (including ancestors of planned child folders) and appends merged orders after existing cloud items.
  */
 export function planWorkspaceSeed(
   guest: SeedWorkspace,
   cloud: SeedWorkspace,
   uid: string,
-  alreadySeededIds: ReadonlySet<string> = new Set()
+  alreadySeededIds: ReadonlySet<string> = new Set(),
+  defaultFolderName = 'Tab đã lưu'
 ): WorkspaceSeedPlan {
   const cloudLinkIds = new Set(cloud.links.map((l) => l.id));
   const cloudUrlKeys = new Set(
@@ -269,39 +308,170 @@ export function planWorkspaceSeed(
   const usedByGuestLinks = new Set(
     realLinks.map((l) => l.folder_id).filter(Boolean)
   );
-  const seenFolderIds = new Set<string>();
-  const folders = guest.folders
-    .filter((f) => {
-      if (seenFolderIds.has(f.id) || cloudFolderIds.has(f.id)) return false;
-      seenFolderIds.add(f.id);
-      if (usedByPlannedLinks.has(f.id)) return true;
-      return (
-        !usedByGuestLinks.has(f.id) &&
+
+  // Deduplicate guest folders while preserving first appearance order.
+  const uniqueGuestFolders: Folder[] = [];
+  const guestFolderById = new Map<string, Folder>();
+  for (const folder of guest.folders) {
+    if (guestFolderById.has(folder.id)) continue;
+    guestFolderById.set(folder.id, folder);
+    uniqueGuestFolders.push(folder);
+  }
+
+  const selectedFolderIds = new Set<string>();
+  for (const f of uniqueGuestFolders) {
+    if (cloudFolderIds.has(f.id)) continue;
+    if (
+      usedByPlannedLinks.has(f.id) ||
+      (!usedByGuestLinks.has(f.id) &&
         !isLegacySeedFolder(f) &&
-        !alreadySeededIds.has(f.id)
-      );
-    })
-    .map((f, i) => ({ ...f, order_index: clampOrderIndex(f.order_index, i) }));
+        !alreadySeededIds.has(f.id))
+    ) {
+      selectedFolderIds.add(f.id);
+    }
+  }
+
+  // Include ancestor guest folders of any planned child folder so `parent_id` is never orphaned.
+  for (const folderId of [...selectedFolderIds]) {
+    const visited = new Set<string>([folderId]);
+    let cursor = guestFolderById.get(folderId)?.parent_id ?? null;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      if (cloudFolderIds.has(cursor)) break;
+      const ancestor = guestFolderById.get(cursor);
+      if (!ancestor) break;
+      selectedFolderIds.add(ancestor.id);
+      cursor = ancestor.parent_id ?? null;
+    }
+  }
+
+  const rawPlannedFolders = uniqueGuestFolders.filter((f) =>
+    selectedFolderIds.has(f.id)
+  );
+
+  // Validate hierarchy across existing cloud + planned guest folders together.
+  const sanitizedCombined = sanitizeFolderHierarchy([
+    ...cloud.folders,
+    ...rawPlannedFolders,
+  ]);
+  const sanitizedById = new Map(sanitizedCombined.map((f) => [f.id, f]));
+
+  const hasExistingCloudFolders = cloud.folders.length > 0;
+  const cloudMaxFolderOrder = hasExistingCloudFolders
+    ? cloud.folders.reduce(
+        (max, f) => Math.max(max, clampOrderIndex(f.order_index, 0)),
+        -1
+      )
+    : -1;
+
+  // Preserve guest relative order while offsetting merged folders after existing cloud folders.
+  const orderedPlanned = rawPlannedFolders
+    .map((f, idx) => ({
+      folder: sanitizedById.get(f.id) ?? f,
+      guestOrder: clampOrderIndex(f.order_index, idx),
+      idx,
+    }))
+    .sort((a, b) =>
+      a.guestOrder !== b.guestOrder ? a.guestOrder - b.guestOrder : a.idx - b.idx
+    );
+
+  // Keep parents ahead of children when both are newly seeded so batch order is hierarchical.
+  const plannedSet = new Set(orderedPlanned.map((entry) => entry.folder.id));
+  const sortedHierarchical: typeof orderedPlanned = [];
+  const emitted = new Set<string>();
+  const emitEntry = (entry: (typeof orderedPlanned)[number]) => {
+    if (emitted.has(entry.folder.id)) return;
+    const parentId = entry.folder.parent_id;
+    if (parentId && plannedSet.has(parentId) && !emitted.has(parentId)) {
+      const parentEntry = orderedPlanned.find((e) => e.folder.id === parentId);
+      if (parentEntry) emitEntry(parentEntry);
+    }
+    emitted.add(entry.folder.id);
+    sortedHierarchical.push(entry);
+  };
+  for (const entry of orderedPlanned) {
+    emitEntry(entry);
+  }
+
+  const folders: Folder[] = sortedHierarchical.map((entry, idx) => ({
+    ...entry.folder,
+    order_index: hasExistingCloudFolders
+      ? clampOrderIndex(cloudMaxFolderOrder + 1 + idx, idx)
+      : entry.guestOrder,
+  }));
 
   if (candidateLinks.length === 0) return { folders, links: [] };
 
   const plannedFolderIds = new Set(folders.map((f) => f.id));
   let fallbackFolderId = folders[0]?.id ?? cloud.folders[0]?.id;
   if (!fallbackFolderId) {
-    const fallback = defaultSeedFolder(uid);
+    const fallback = defaultSeedFolder(uid, defaultFolderName);
     folders.push(fallback);
+    plannedFolderIds.add(fallback.id);
     fallbackFolderId = fallback.id;
   }
 
-  const links = candidateLinks.map((l, i) => ({
-    ...l,
-    folder_id:
+  // Track next available order_index for existing cloud folders so merged links append cleanly.
+  const nextCloudLinkOrderByFolder = new Map<string, number>();
+  for (const cloudLink of cloud.links) {
+    if (!cloudLink.folder_id) continue;
+    const prevMax = nextCloudLinkOrderByFolder.get(cloudLink.folder_id) ?? -1;
+    nextCloudLinkOrderByFolder.set(
+      cloudLink.folder_id,
+      Math.max(prevMax, clampOrderIndex(cloudLink.order_index, 0))
+    );
+  }
+
+  // Group candidate links by resolved target folder so per-folder ordering stays deterministic.
+  const linksByTargetFolder = new Map<string, Array<{ link: LinkItem; idx: number }>>();
+  candidateLinks.forEach((l, idx) => {
+    const resolvedFolderId =
       l.folder_id &&
       (plannedFolderIds.has(l.folder_id) || cloudFolderIds.has(l.folder_id))
         ? l.folder_id
-        : fallbackFolderId,
-    order_index: clampOrderIndex(l.order_index, i),
-  }));
+        : fallbackFolderId;
+    const bucket = linksByTargetFolder.get(resolvedFolderId) ?? [];
+    bucket.push({ link: l, idx });
+    linksByTargetFolder.set(resolvedFolderId, bucket);
+  });
+
+  const resolvedOrderByLinkId = new Map<string, { folderId: string; orderIndex: number }>();
+  for (const [targetFolderId, entries] of linksByTargetFolder.entries()) {
+    const isExistingCloudFolder = cloudFolderIds.has(targetFolderId);
+    if (isExistingCloudFolder) {
+      const sortedEntries = entries
+        .slice()
+        .sort((a, b) => {
+          const ao = clampOrderIndex(a.link.order_index, a.idx);
+          const bo = clampOrderIndex(b.link.order_index, b.idx);
+          return ao !== bo ? ao - bo : a.idx - b.idx;
+        });
+      let nextOrder = (nextCloudLinkOrderByFolder.get(targetFolderId) ?? -1) + 1;
+      for (const entry of sortedEntries) {
+        resolvedOrderByLinkId.set(entry.link.id, {
+          folderId: targetFolderId,
+          orderIndex: clampOrderIndex(nextOrder, nextOrder),
+        });
+        nextOrder += 1;
+      }
+    } else {
+      entries.forEach((entry, localIdx) => {
+        resolvedOrderByLinkId.set(entry.link.id, {
+          folderId: targetFolderId,
+          orderIndex: clampOrderIndex(entry.link.order_index, localIdx),
+        });
+      });
+    }
+  }
+
+  const links = candidateLinks.map((l, i) => {
+    const resolved = resolvedOrderByLinkId.get(l.id);
+    return {
+      ...l,
+      folder_id: resolved?.folderId ?? fallbackFolderId,
+      order_index: resolved?.orderIndex ?? clampOrderIndex(l.order_index, i),
+    };
+  });
   return { folders, links };
 }
 
@@ -326,10 +496,8 @@ export interface CloudSyncSetupSteps {
 }
 
 /**
- * Runs profile upsert → guest seeding → snapshot subscription for a signed-in
- * session. A failed profile or seed step is reported and the subscription is still
- * made, so the board always follows the cloud. Returns null only when the session
- * went stale before subscribing.
+ * Runs profile upsert, seeding, and subscription, reporting setup errors without blocking subscription.
+ * Returns null only if the session becomes stale before subscribing.
  */
 export async function runCloudSyncSetup(
   steps: CloudSyncSetupSteps

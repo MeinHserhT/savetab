@@ -1,6 +1,13 @@
 'use client';
 
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   CollisionDetection,
   DndContext,
@@ -38,7 +45,7 @@ import {
 } from '@/lib/tab-group-drop';
 import { rubberBandToWindow } from '@/lib/rubber-band';
 
-// Module scope keeps the array referentially stable across renders.
+// Module scope keeps the modifier array referentially stable across renders.
 const OVERLAY_MODIFIERS = [rubberBandToWindow];
 
 interface WorkspaceDndContextValue {
@@ -63,6 +70,46 @@ export function useWorkspaceDnd() {
   return useContext(WorkspaceDndContext);
 }
 
+function getPointerClientY(
+  activatorEvent: Event | null,
+  deltaY: number
+): number | null {
+  if (!activatorEvent) return null;
+  if (
+    'clientY' in activatorEvent &&
+    typeof (activatorEvent as MouseEvent).clientY === 'number'
+  ) {
+    return (activatorEvent as MouseEvent).clientY + deltaY;
+  }
+  if ('touches' in activatorEvent) {
+    const touchEvent = activatorEvent as TouchEvent;
+    const touch = touchEvent.touches[0] ?? touchEvent.changedTouches[0];
+    if (touch && typeof touch.clientY === 'number') {
+      return touch.clientY + deltaY;
+    }
+  }
+  return null;
+}
+
+function computeOverPosition(
+  active: DragMoveEvent['active'],
+  over: NonNullable<DragMoveEvent['over']>,
+  activatorEvent: Event | null,
+  deltaY: number
+): 'before' | 'after' | null {
+  const overRect = over.rect;
+  if (!overRect) return null;
+  const overCenterY = overRect.top + overRect.height / 2;
+  const pointerY = getPointerClientY(activatorEvent, deltaY);
+  if (pointerY !== null) {
+    return pointerY < overCenterY ? 'before' : 'after';
+  }
+  const activeRect = active.rect.current.translated;
+  if (!activeRect) return null;
+  const activeCenterY = activeRect.top + activeRect.height / 2;
+  return activeCenterY < overCenterY ? 'before' : 'after';
+}
+
 const customCollisionDetection: CollisionDetection = (args) => {
   const activeType = args.active.data.current?.type;
   const activeIdStr = String(args.active.id);
@@ -73,9 +120,23 @@ const customCollisionDetection: CollisionDetection = (args) => {
     ])
   );
 
-  const filterCollisionsForLink = (
+  const prioritizeCollisions = (
     collisions: ReturnType<CollisionDetection>
   ) => {
+    if (collisions.length === 0) return [];
+
+    // Floating z-20 bottom lane pills sit visually above board cards and columns.
+    const bottomFolderCollisions = collisions.filter((collision) =>
+      String(collision.id).startsWith('bottom-folder:')
+    );
+    if (bottomFolderCollisions.length > 0) {
+      return bottomFolderCollisions;
+    }
+
+    if (activeType !== 'link') {
+      return collisions;
+    }
+
     const hoveredFolderIds = new Set<string>();
     for (const collision of collisions) {
       const container = containerById.get(String(collision.id));
@@ -109,37 +170,27 @@ const customCollisionDetection: CollisionDetection = (args) => {
       return linkCollisions;
     }
 
-    const nonSelfCollisions = collisions.filter(
-      (collision) => String(collision.id) !== activeIdStr
+    // Releasing on the dragged card's own slot should be a no-op instead of moving it to lane end.
+    const selfCollision = collisions.find(
+      (collision) => String(collision.id) === activeIdStr
     );
-    if (nonSelfCollisions.length > 0) {
-      return nonSelfCollisions;
+    if (selfCollision) {
+      return [selfCollision];
     }
-    return [];
+
+    return collisions;
   };
 
-  const pointerCollisions = pointerWithin(args);
-  if (pointerCollisions.length > 0) {
-    if (activeType === 'link') {
-      const filtered = filterCollisionsForLink(pointerCollisions);
-      if (filtered.length > 0) {
-        return filtered;
-      }
-    } else {
-      return pointerCollisions;
-    }
+  // Pointer drags (mouse/touch) require the pointer to be inside a real drop zone so
+  // releasing over the header or empty margins cancels cleanly without falling back to closestCorners.
+  if (args.pointerCoordinates) {
+    return prioritizeCollisions(pointerWithin(args));
   }
 
-  const rectCollisions = rectIntersection(args);
+  // Keyboard drags have no pointer coordinates; use rect intersection, then closest corners.
+  const rectCollisions = prioritizeCollisions(rectIntersection(args));
   if (rectCollisions.length > 0) {
-    if (activeType === 'link') {
-      const filtered = filterCollisionsForLink(rectCollisions);
-      if (filtered.length > 0) {
-        return filtered;
-      }
-    } else {
-      return rectCollisions;
-    }
+    return rectCollisions;
   }
 
   const cornerCollisions = closestCorners(args);
@@ -159,12 +210,10 @@ export function WorkspaceDndProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const links = useLinkStore((s) => s.links);
-  const folders = useLinkStore((s) => s.folders);
   const reorderLink = useLinkStore((s) => s.reorderLink);
   const createFolder = useLinkStore((s) => s.createFolder);
   const reorderFolders = useLinkStore((s) => s.reorderFolders);
-  const { t } = useLanguageStore();
+  const t = useLanguageStore((s) => s.t);
 
   const [activeLink, setActiveLink] = useState<LinkItem | null>(null);
   const [activeFolder, setActiveFolder] = useState<Folder | null>(null);
@@ -173,8 +222,16 @@ export function WorkspaceDndProvider({
   const [overPosition, setOverPosition] = useState<'before' | 'after'>('after');
   const [isOverNewGroupZone, setIsOverNewGroupZone] = useState(false);
 
-  // The dragged card leans with horizontal drag velocity (±6°) and springs back
-  // upright when the pointer slows. Motion values update without re-rendering.
+  const overPositionRef = useRef<'before' | 'after'>('after');
+
+  const activeLinkFolderName = useLinkStore((s) => {
+    if (!activeLink) return '';
+    return (
+      s.folders.find((f) => f.id === activeLink.folder_id)?.name ?? ''
+    );
+  });
+
+  // Lean the dragged card with horizontal velocity (±6 deg) without React re-renders.
   const reduceMotion = useReducedMotion();
   const dragX = useMotionValue(0);
   const dragXVelocity = useVelocity(dragX);
@@ -195,38 +252,63 @@ export function WorkspaceDndProvider({
     })
   );
 
-  const resetDragState = () => {
+  const resetDragState = useCallback(() => {
+    overPositionRef.current = 'after';
     setActiveLink(null);
     setActiveFolder(null);
     setOverFolderId(null);
     setOverLinkId(null);
     setOverPosition('after');
     setIsOverNewGroupZone(false);
-  };
+  }, []);
 
-  const handleDragStart = (event: DragStartEvent) => {
-    dragX.jump(0);
-    overlayTilt.jump(0);
-    const data = event.active.data.current;
-    if (data?.type === 'link' && data.link) {
-      setActiveLink(data.link as LinkItem);
-      setActiveFolder(null);
-    } else if (
-      (data?.type === 'folder-column' || data?.type === 'sidebar-folder') &&
-      data.folder
-    ) {
-      setActiveFolder(data.folder as Folder);
-      setActiveLink(null);
-    }
-  };
+  const handleDragStart = useCallback(
+    (event: DragStartEvent) => {
+      dragX.jump(0);
+      overlayTilt.jump(0);
+      overPositionRef.current = 'after';
+      const data = event.active.data.current;
+      if (data?.type === 'link' && data.link) {
+        setActiveLink(data.link as LinkItem);
+        setActiveFolder(null);
+      } else if (
+        (data?.type === 'folder-column' || data?.type === 'sidebar-folder') &&
+        data.folder
+      ) {
+        setActiveFolder(data.folder as Folder);
+        setActiveLink(null);
+      }
+    },
+    [dragX, overlayTilt]
+  );
 
-  const handleDragMove = (event: DragMoveEvent) => {
-    // Keyboard drags move in 25px jumps, which would read as velocity spikes.
-    if (reduceMotion || event.activatorEvent instanceof KeyboardEvent) return;
-    dragX.set(event.delta.x);
-  };
+  const handleDragMove = useCallback(
+    (event: DragMoveEvent) => {
+      // Keyboard drags move in 25px jumps, which would read as velocity spikes.
+      if (!reduceMotion && !(event.activatorEvent instanceof KeyboardEvent)) {
+        dragX.set(event.delta.x);
+      }
 
-  const handleDragOver = (event: DragOverEvent) => {
+      const { active, over } = event;
+      if (!over) return;
+      const overData = over.data.current;
+      if (overData?.type === 'link' && overData.link) {
+        const nextPos = computeOverPosition(
+          active,
+          over,
+          event.activatorEvent,
+          event.delta.y
+        );
+        if (nextPos && nextPos !== overPositionRef.current) {
+          overPositionRef.current = nextPos;
+          setOverPosition(nextPos);
+        }
+      }
+    },
+    [reduceMotion, dragX]
+  );
+
+  const handleDragOver = useCallback((event: DragOverEvent) => {
     const { active, over } = event;
     if (!over) {
       setOverFolderId((prev) => (prev === null ? prev : null));
@@ -270,204 +352,192 @@ export function WorkspaceDndProvider({
         prev === nextFolderId ? prev : nextFolderId
       );
 
-      const activeRect = active.rect.current.translated;
-      const overRect = over.rect;
-      if (activeRect && overRect) {
-        const activeCenterY = activeRect.top + activeRect.height / 2;
-        const overCenterY = overRect.top + overRect.height / 2;
-        const nextPos: 'before' | 'after' =
-          activeCenterY < overCenterY ? 'before' : 'after';
-        setOverPosition((prev) => (prev === nextPos ? prev : nextPos));
+      const nextPos = computeOverPosition(
+        active,
+        over,
+        event.activatorEvent,
+        event.delta.y
+      );
+      if (nextPos && nextPos !== overPositionRef.current) {
+        overPositionRef.current = nextPos;
+        setOverPosition(nextPos);
       }
     }
-  };
+  }, []);
 
-  const handleDragEnd = async (event: DragEndEvent) => {
-    const { active, over } = event;
-    const lastOverFolderId = overFolderId;
-    const lastOverLinkId = overLinkId;
-    const currentOverPosition = overPosition;
-    const lastIsOverNewGroupZone = isOverNewGroupZone;
-    resetDragState();
+  const handleDragEnd = useCallback(
+    async (event: DragEndEvent) => {
+      const { active, over } = event;
+      const currentOverPosition = overPositionRef.current;
+      resetDragState();
 
-    const activeData = active.data.current;
-    const overData = over?.data.current;
+      if (!over) {
+        return;
+      }
 
-    // 1. Folder reordering
-    if (
-      activeData?.type === 'folder-column' ||
-      activeData?.type === 'sidebar-folder'
-    ) {
-      const sourceFolderId = String(activeData.folderId || '');
-      const targetFolderId = String(
-        overData?.folderId ||
-          (overData?.type === 'link' ? overData?.groupId : '') ||
-          lastOverFolderId ||
-          ''
-      );
+      const activeData = active.data.current;
+      const overData = over.data.current;
+      const storeState = useLinkStore.getState();
+
       if (
-        sourceFolderId &&
-        targetFolderId &&
-        sourceFolderId !== targetFolderId &&
-        sourceFolderId !== '__ungrouped__' &&
-        targetFolderId !== '__ungrouped__'
+        activeData?.type === 'folder-column' ||
+        activeData?.type === 'sidebar-folder'
       ) {
-        const sourceIdx = folders.findIndex((f) => f.id === sourceFolderId);
-        const targetIdx = folders.findIndex((f) => f.id === targetFolderId);
-        const pos: 'before' | 'after' =
-          sourceIdx !== -1 && targetIdx !== -1 && sourceIdx < targetIdx
-            ? 'after'
-            : 'before';
-        await reorderFolders(sourceFolderId, targetFolderId, pos);
-      }
-      return;
-    }
-
-    // 2. Link Card Drag & Drop
-    if (activeData?.type !== 'link') return;
-    const activeLinkId = String(active.id);
-    const currentLinksSnapshot = useLinkStore.getState().links;
-    const draggedLink =
-      currentLinksSnapshot.find((item) => item.id === activeLinkId) ??
-      links.find((item) => item.id === activeLinkId) ??
-      (activeData.link as LinkItem | undefined);
-    if (!draggedLink) return;
-
-    const sourceFolderId =
-      activeData.groupId && activeData.groupId !== '__ungrouped__'
-        ? String(activeData.groupId)
-        : (draggedLink.folder_id ?? null);
-
-    // Explicitly partition the source group's remaining tabs (excluding the single moved item)
-    const remainingSourceLinkIds = new Set(
-      currentLinksSnapshot
-        .filter(
-          (item) =>
-            item.id !== draggedLink.id &&
-            (item.folder_id ?? null) === sourceFolderId
-        )
-        .map((item) => item.id)
-    );
-
-    const executeIsolatedLinkMove = async (
-      targetFolderId: string | null,
-      targetLinkId: string | null,
-      position: 'before' | 'after'
-    ) => {
-      await reorderLink(draggedLink.id, targetFolderId, targetLinkId, position);
-
-      // Post-move invariant guard: ensure remaining source items keep their original sourceFolderId
-      if (remainingSourceLinkIds.size > 0) {
-        const latestLinks = useLinkStore.getState().links;
-        const accidentallyShifted = latestLinks.some(
-          (item) =>
-            remainingSourceLinkIds.has(item.id) &&
-            (item.folder_id ?? null) !== sourceFolderId
+        const sourceFolderId = String(activeData.folderId || '');
+        const targetFolderId = String(
+          overData?.folderId ||
+            (overData?.type === 'link' ? overData?.groupId : '') ||
+            ''
         );
-        if (accidentallyShifted) {
-          useLinkStore.setState({
-            links: latestLinks.map((item) =>
-              remainingSourceLinkIds.has(item.id)
-                ? { ...item, folder_id: sourceFolderId }
-                : item
-            ),
-          });
-        }
-      }
-    };
-
-    // 2a. Dropped onto "Create New Tab Group" zone
-    if (overData?.type === 'new-group' || (!over && lastIsOverNewGroupZone)) {
-      await moveLinkToNewDefaultGroup({
-        linkId: draggedLink.id,
-        defaultGroupName: t.board.defaultNewGroupName,
-        folderCount: folders.length,
-        createFolder,
-        reorderLink: (id, targetFolderId, targetLinkId, pos) =>
-          executeIsolatedLinkMove(
-            targetFolderId,
-            targetLinkId ?? null,
-            pos ?? 'after'
-          ),
-        onCreatedGroup: (groupId) =>
-          useLinkStore.setState({
-            activeFolderId: null,
-            newlyCreatedGroupId: groupId,
-          }),
-      });
-      return;
-    }
-
-    // 2b. Dropped onto a Folder column, Sidebar folder, or Bottom Nav folder pill
-    if (
-      (overData?.type === 'folder' ||
-        overData?.type === 'folder-column' ||
-        overData?.type === 'sidebar-folder') &&
-      overData.folderId
-    ) {
-      const rawFolderId = String(overData.folderId);
-      const resolvedFolderId =
-        rawFolderId === '__ungrouped__' ? null : rawFolderId;
-      await executeIsolatedLinkMove(resolvedFolderId, null, 'after');
-      return;
-    }
-
-    // 2c. Dropped onto another Link Card
-    if (overData?.type === 'link' && overData.link) {
-      const targetLink = overData.link as LinkItem;
-      const rawGroupId = String(
-        overData.groupId ?? targetLink.folder_id ?? '__ungrouped__'
-      );
-      const resolvedFolderId =
-        rawGroupId === '__ungrouped__' ? null : rawGroupId;
-
-      if (draggedLink.id === targetLink.id) {
         if (
-          lastOverFolderId &&
-          (lastOverFolderId === '__ungrouped__' ? null : lastOverFolderId) !==
-            sourceFolderId
+          sourceFolderId &&
+          targetFolderId &&
+          sourceFolderId !== targetFolderId &&
+          sourceFolderId !== '__ungrouped__' &&
+          targetFolderId !== '__ungrouped__'
         ) {
-          const fallbackFolderId =
-            lastOverFolderId === '__ungrouped__' ? null : lastOverFolderId;
-          await executeIsolatedLinkMove(
-            fallbackFolderId,
-            lastOverLinkId && lastOverLinkId !== draggedLink.id
-              ? lastOverLinkId
-              : null,
-            currentOverPosition
+          const currentFolders = storeState.folders;
+          const sourceIdx = currentFolders.findIndex(
+            (f) => f.id === sourceFolderId
           );
+          const targetIdx = currentFolders.findIndex(
+            (f) => f.id === targetFolderId
+          );
+          if (sourceIdx === -1 || targetIdx === -1) return;
+          if (
+            activeData.type === 'sidebar-folder' &&
+            (currentFolders[sourceIdx].parent_id ?? null) !==
+              (currentFolders[targetIdx].parent_id ?? null)
+          ) {
+            return;
+          }
+          const pos: 'before' | 'after' =
+            sourceIdx < targetIdx ? 'after' : 'before';
+          await reorderFolders(sourceFolderId, targetFolderId, pos);
         }
         return;
       }
 
-      await executeIsolatedLinkMove(
-        resolvedFolderId,
-        targetLink.id,
-        currentOverPosition
-      );
-      return;
-    }
+      if (activeData?.type !== 'link') return;
+      const activeLinkId = String(active.id);
+      const currentLinksSnapshot = storeState.links;
+      const draggedLink =
+        currentLinksSnapshot.find((item) => item.id === activeLinkId) ??
+        (activeData.link as LinkItem | undefined);
+      if (!draggedLink) return;
 
-    // 2d. Fallback if over was lost on pointer release right after hovering a target folder/card
-    if (lastOverFolderId) {
-      const resolvedFolderId =
-        lastOverFolderId === '__ungrouped__' ? null : lastOverFolderId;
-      const resolvedTargetLinkId =
-        lastOverLinkId && lastOverLinkId !== draggedLink.id
-          ? lastOverLinkId
-          : null;
-      await executeIsolatedLinkMove(
-        resolvedFolderId,
-        resolvedTargetLinkId,
-        currentOverPosition
-      );
-    }
-  };
+      const sourceFolderId =
+        activeData.groupId && activeData.groupId !== '__ungrouped__'
+          ? String(activeData.groupId)
+          : (draggedLink.folder_id ?? null);
 
-  const activeLinkFolderName = activeLink
-    ? folders.find((f) => f.id === activeLink.folder_id)?.name ||
-      t.sidebar.allSavedTabs
-    : '';
+      const remainingSourceLinkIds = new Set(
+        currentLinksSnapshot
+          .filter(
+            (item) =>
+              item.id !== draggedLink.id &&
+              (item.folder_id ?? null) === sourceFolderId
+          )
+          .map((item) => item.id)
+      );
+
+      const executeIsolatedLinkMove = async (
+        targetFolderId: string | null,
+        targetLinkId: string | null,
+        position: 'before' | 'after'
+      ) => {
+        await reorderLink(draggedLink.id, targetFolderId, targetLinkId, position);
+
+        // Post-move invariant: remaining source items must keep their original sourceFolderId.
+        if (remainingSourceLinkIds.size > 0) {
+          const latestLinks = useLinkStore.getState().links;
+          const accidentallyShifted = latestLinks.some(
+            (item) =>
+              remainingSourceLinkIds.has(item.id) &&
+              (item.folder_id ?? null) !== sourceFolderId
+          );
+          if (accidentallyShifted) {
+            useLinkStore.setState({
+              links: latestLinks.map((item) =>
+                remainingSourceLinkIds.has(item.id)
+                  ? { ...item, folder_id: sourceFolderId }
+                  : item
+              ),
+            });
+          }
+        }
+      };
+
+      if (overData?.type === 'new-group') {
+        await moveLinkToNewDefaultGroup({
+          linkId: draggedLink.id,
+          defaultGroupName: t.board.defaultNewGroupName,
+          folderCount: storeState.folders.length,
+          createFolder,
+          reorderLink: (id, targetFolderId, targetLinkId, pos) =>
+            executeIsolatedLinkMove(
+              targetFolderId,
+              targetLinkId ?? null,
+              pos ?? 'after'
+            ),
+          onCreatedGroup: (groupId) =>
+            useLinkStore.setState({
+              activeFolderId: null,
+              newlyCreatedGroupId: groupId,
+            }),
+        });
+        return;
+      }
+
+      if (
+        (overData?.type === 'folder' ||
+          overData?.type === 'folder-column' ||
+          overData?.type === 'sidebar-folder') &&
+        overData.folderId
+      ) {
+        const rawFolderId = String(overData.folderId);
+        const resolvedFolderId =
+          rawFolderId === '__ungrouped__' ? null : rawFolderId;
+        await executeIsolatedLinkMove(resolvedFolderId, null, 'after');
+        return;
+      }
+
+      if (overData?.type === 'link' && overData.link) {
+        const targetLink = overData.link as LinkItem;
+        if (draggedLink.id === targetLink.id) {
+          return;
+        }
+        const rawGroupId = String(
+          overData.groupId ?? targetLink.folder_id ?? '__ungrouped__'
+        );
+        const resolvedFolderId =
+          rawGroupId === '__ungrouped__' ? null : rawGroupId;
+        const finalPosition =
+          computeOverPosition(
+            active,
+            over,
+            event.activatorEvent,
+            event.delta.y
+          ) ?? currentOverPosition;
+
+        await executeIsolatedLinkMove(
+          resolvedFolderId,
+          targetLink.id,
+          finalPosition
+        );
+      }
+    },
+    [
+      resetDragState,
+      reorderFolders,
+      reorderLink,
+      createFolder,
+      t.board.defaultNewGroupName,
+    ]
+  );
+
+  const resolvedActiveFolderLabel =
+    activeLinkFolderName || t.board.ungroupedGroupTitle;
 
   const contextValue = useMemo<WorkspaceDndContextValue>(
     () => ({
@@ -507,45 +577,54 @@ export function WorkspaceDndProvider({
               <motion.div
                 data-testid="dnd-kit-drag-overlay-card"
                 style={{ rotate: reduceMotion ? 0 : overlayTilt }}
-                className="w-[244px] rounded-md border-2 border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-2.5 shadow-2xl ring-2 ring-[var(--tf-accent)]/30 pointer-events-none select-none rotate-[1.5deg] scale-[1.02]"
+                className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-3 tf-popover pointer-events-none select-none"
               >
-                <div className="flex items-start gap-2 text-[11px]">
-                  <GripVertical className="w-3.5 h-3.5 mt-0.5 text-[var(--tf-accent)] shrink-0" />
-                  <span className="w-4 h-4 mt-0.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden">
+                <div className="flex items-start gap-2.5">
+                  <GripVertical
+                    className="w-4 h-4 mt-0.5 text-[var(--tf-accent)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
                     {activeLink.favicon ? (
                       <img
                         src={formatFaviconUrl(activeLink.favicon)}
                         alt=""
-                        width={12}
-                        height={12}
+                        width={16}
+                        height={16}
                         loading="eager"
                         decoding="async"
                         referrerPolicy="no-referrer"
-                        className="w-3 h-3 object-contain"
+                        className="w-4 h-4 object-contain"
                       />
                     ) : (
-                      <Globe className="w-2.5 h-2.5 text-[var(--tf-text-muted)]" />
+                      <Globe
+                        className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+                        aria-hidden="true"
+                      />
                     )}
                   </span>
                   <div className="min-w-0 flex-1 space-y-1">
-                    <p className="text-[13px] font-medium text-[var(--tf-text)] truncate leading-[1.35]">
+                    <p className="tf-text-body font-medium text-[var(--tf-text)] truncate">
                       {activeLink.title}
                     </p>
-                    <div className="flex items-center gap-1.5 text-[11px] text-[var(--tf-text-muted)]">
+                    <p className="flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-muted)] truncate">
                       <span className="truncate text-[var(--tf-text-secondary)]">
                         {activeLink.domain}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span className="px-1.5 py-0.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[11px] font-medium text-[var(--tf-text-secondary)] truncate max-w-[100px]">
-                        {activeLinkFolderName}
+                      <span className="truncate">
+                        {resolvedActiveFolderLabel}
                       </span>
-                    </div>
+                    </p>
                   </div>
                 </div>
               </motion.div>
             ) : activeFolder ? (
-              <div className="px-3 py-2 rounded-lg border-2 border-[var(--tf-accent)] bg-[var(--tf-elevated)] text-xs font-semibold text-[var(--tf-text)] shadow-2xl inline-flex items-center gap-2 pointer-events-none select-none">
-                <Layers className="w-3.5 h-3.5 text-[var(--tf-accent)]" />
+              <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
+                <Layers
+                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                  aria-hidden="true"
+                />
                 <span>{activeFolder.name}</span>
               </div>
             ) : null}

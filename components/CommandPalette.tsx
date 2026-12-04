@@ -30,6 +30,9 @@ import {
   triggerBrowserDownload,
 } from '@/lib/workspace-export';
 
+const FOCUSABLE_SELECTOR =
+  'a[href]:not([tabindex="-1"]), button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: (restoreFocus?: boolean) => void;
@@ -59,6 +62,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [failedFavicons, setFailedFavicons] = useState<Set<string>>(() => new Set());
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const keyboardNavRef = useRef(false);
 
@@ -87,6 +91,27 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
       if (e.key === 'Escape') {
         e.preventDefault();
         closeAndRestoreFocus();
+        return;
+      }
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const focusables = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const activeEl = document.activeElement;
+      const isInsideFocusable =
+        activeEl instanceof HTMLElement && focusables.includes(activeEl);
+      if (!isInsideFocusable) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && activeEl === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && activeEl === last) {
+        e.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
@@ -205,13 +230,6 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         setActiveFolderId(item.folder.id);
         requestAnimationFrame(() => {
           scrollToBoardColumn(item.folder.id);
-          const titleInput = document.getElementById(
-            `tab-group-title-input-${item.folder.id}`
-          );
-          if (titleInput instanceof HTMLElement) {
-            titleInput.focus({ preventScroll: true });
-            return;
-          }
           const colEl = document.getElementById(
             `tab-group-col-${item.folder.id}`
           );
@@ -256,22 +274,6 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
       return;
     }
 
-    if (e.key === 'Home') {
-      if (flatItems.length === 0) return;
-      e.preventDefault();
-      keyboardNavRef.current = true;
-      setActiveIndex(0);
-      return;
-    }
-
-    if (e.key === 'End') {
-      if (flatItems.length === 0) return;
-      e.preventDefault();
-      keyboardNavRef.current = true;
-      setActiveIndex(flatItems.length - 1);
-      return;
-    }
-
     if (e.key === 'Enter' && activeItem) {
       e.preventDefault();
       const openExternal = e.shiftKey || e.metaKey || e.ctrlKey;
@@ -303,15 +305,17 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
           closeAndRestoreFocus();
         }
       }}
-      className="fixed inset-0 z-[60] flex items-start justify-center px-3 sm:px-4 pt-[8vh] sm:pt-[14vh] bg-black/60 tf-fade-in"
+      className="fixed inset-0 z-[60] flex items-start justify-center px-3 sm:px-4 pt-[6vh] sm:pt-[12vh] bg-[var(--tf-scrim)] tf-fade-in"
     >
-      <div className="w-full max-w-xl max-h-[78dvh] flex flex-col rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-2xl overflow-hidden tf-pop-in origin-top">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-xl max-h-[82dvh] flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden tf-pop-in origin-top"
+      >
         <h2 id="command-palette-title" className="sr-only">
           {t.commandPalette.dialogTitle}
         </h2>
 
-        {/* Search Input Bar */}
-        <div className="shrink-0 flex items-center gap-2.5 px-3.5 py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--tf-accent)]">
+        <div className="shrink-0 flex items-center gap-2 px-3.5 py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)]">
           <Search
             className="w-4 h-4 text-[var(--tf-text-muted)] shrink-0"
             aria-hidden="true"
@@ -338,7 +342,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
             }}
             onKeyDown={handleInputKeyDown}
             placeholder={t.commandPalette.inputPlaceholder}
-            className="flex-1 min-w-0 bg-transparent text-sm text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:outline-none"
+            className="flex-1 min-w-0 min-h-[44px] md:min-h-[34px] px-1.5 py-1 rounded-[var(--tf-radius-sm)] bg-transparent tf-text-body text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)]"
           />
           {query.length > 0 && (
             <button
@@ -350,22 +354,21 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                 inputRef.current?.focus();
               }}
               aria-label={t.commandPalette.clearSearchAria}
-              className="p-1 rounded-md text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press shrink-0"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
             >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
           <button
             type="button"
             onClick={closeAndRestoreFocus}
             aria-label={t.commandPalette.closeAria}
-            className="px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-elevated)] font-mono text-[11px] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 px-2.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] tf-text-sm tf-tabular font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
           >
             Esc
           </button>
         </div>
 
-        {/* Polite status announcer for screen readers */}
         <div className="sr-only" aria-live="polite" aria-atomic="true">
           {trimmedQuery
             ? flatItems.length === 0
@@ -374,35 +377,34 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
             : ''}
         </div>
 
-        {/* Results Listbox */}
         <div
           id="command-palette-listbox"
           role="listbox"
           aria-label={t.commandPalette.resultsAria}
-          className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5"
+          className="flex-1 min-h-0 overflow-y-auto p-2 space-y-3"
         >
           {!hasWorkspaceData ? (
             <div
               data-testid="command-palette-empty-workspace"
-              className="px-4 py-10 text-center space-y-1.5"
+              className="px-4 py-10 text-center space-y-2"
             >
-              <p className="text-sm font-medium text-[var(--tf-text)]">
+              <p className="tf-heading text-[var(--tf-text)]">
                 {t.commandPalette.emptyWorkspaceTitle}
               </p>
-              <p className="text-xs text-[var(--tf-text-muted)] max-w-sm mx-auto">
+              <p className="tf-text-sm text-[var(--tf-text-muted)] max-w-sm mx-auto">
                 {t.commandPalette.emptyWorkspaceDesc}
               </p>
             </div>
           ) : flatItems.length === 0 ? (
             <div
               data-testid="command-palette-no-results"
-              className="px-4 py-10 text-center space-y-2.5"
+              className="px-4 py-10 text-center space-y-3"
             >
-              <div className="space-y-1">
-                <p className="text-sm font-medium text-[var(--tf-text)]">
+              <div className="space-y-1.5">
+                <p className="tf-heading text-[var(--tf-text)]">
                   {t.commandPalette.noResultsTitle(trimmedQuery)}
                 </p>
-                <p className="text-xs text-[var(--tf-text-muted)] max-w-sm mx-auto">
+                <p className="tf-text-sm text-[var(--tf-text-muted)] max-w-sm mx-auto">
                   {t.commandPalette.noResultsDesc}
                 </p>
               </div>
@@ -414,14 +416,13 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                   setActiveIndex(0);
                   inputRef.current?.focus();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border-strong)] bg-[var(--tf-surface)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
               >
                 {t.commandPalette.resetSearchBtn}
               </button>
             </div>
           ) : (
             <>
-              {/* Matching Tab Groups */}
               {searchResult.folders.length > 0 && (
                 <div
                   role="group"
@@ -431,7 +432,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                   <div
                     id="command-palette-section-groups"
                     role="presentation"
-                    className="px-2.5 py-1 text-[11px] font-semibold text-[var(--tf-text-muted)]"
+                    className="px-2.5 py-1 tf-text-sm font-semibold text-[var(--tf-text-muted)]"
                   >
                     {t.commandPalette.sectionGroups}
                   </div>
@@ -461,10 +462,10 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                           if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
                         }}
                         onClick={() => activateItem(hit, false)}
-                        className={`flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
+                        className={`flex items-center justify-between gap-2.5 min-h-[44px] md:min-h-0 px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
                           isActive
-                            ? 'bg-[var(--tf-accent-soft)] text-[var(--tf-text)] ring-1 ring-[var(--tf-border-strong)]'
-                            : 'text-[var(--tf-text-secondary)] hover:bg-[var(--tf-surface)]'
+                            ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
+                            : 'border-l-transparent text-[var(--tf-text-secondary)] hover:bg-[var(--tf-surface)]'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -473,25 +474,38 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                             aria-hidden="true"
                           />
                           <FolderIcon
-                            className={`w-3.5 h-3.5 shrink-0 ${
+                            className={`w-4 h-4 shrink-0 ${
                               isActive
-                                ? 'text-[var(--tf-text-secondary)]'
+                                ? 'text-[var(--tf-text)]'
                                 : 'text-[var(--tf-text-muted)]'
                             }`}
                             aria-hidden="true"
                           />
-                          <span className="text-[13px] font-medium text-[var(--tf-text)] truncate">
-                            {hit.folder.name}
+                          <span className="min-w-0 truncate">
+                            {hit.parentPath && (
+                              <span
+                                className={`tf-text-sm font-normal ${
+                                  isActive
+                                    ? 'text-[var(--tf-text-secondary)]'
+                                    : 'text-[var(--tf-text-muted)]'
+                                }`}
+                              >
+                                {hit.parentPath} /{' '}
+                              </span>
+                            )}
+                            <span className="tf-text-body font-medium text-[var(--tf-text)]">
+                              {hit.folder.name}
+                            </span>
                           </span>
                         </div>
                         <span
-                          className={`text-[11px] tabular-nums shrink-0 ${
+                          className={`tf-text-sm tf-tabular shrink-0 ${
                             isActive
                               ? 'text-[var(--tf-text-secondary)]'
                               : 'text-[var(--tf-text-muted)]'
                           }`}
                         >
-                          {hit.linkCount} {t.sidebar.tabUnit}
+                          {t.sidebar.formatTabCount(hit.linkCount)}
                         </span>
                       </div>
                     );
@@ -499,24 +513,27 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                 </div>
               )}
 
-              {/* Matching / Recent Tabs */}
               {searchResult.links.length > 0 && (
                 <div
                   role="group"
                   aria-labelledby="command-palette-section-tabs"
-                  className="space-y-0.5"
+                  className={`space-y-0.5 ${
+                    searchResult.folders.length > 0
+                      ? 'pt-2 border-t border-[var(--tf-border)]'
+                      : ''
+                  }`}
                 >
                   <div
                     id="command-palette-section-tabs"
                     role="presentation"
-                    className="px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--tf-text-muted)]"
+                    className="px-2.5 py-1 flex items-center justify-between gap-2 tf-text-sm font-semibold text-[var(--tf-text-muted)]"
                   >
                     <span>
                       {trimmedQuery
                         ? t.commandPalette.sectionTabs
                         : t.commandPalette.sectionRecentTabs}
                     </span>
-                    <span className="font-normal tabular-nums">
+                    <span className="font-normal tf-tabular">
                       {t.commandPalette.resultsSummary(
                         searchResult.links.length,
                         searchResult.totalMatchedLinks
@@ -552,10 +569,10 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                         onMouseMove={() => {
                           if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
                         }}
-                        className={`group flex items-center justify-between gap-1.5 rounded-lg transition-colors ${
+                        className={`group flex items-center justify-between gap-1.5 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
                           isActive
-                            ? 'bg-[var(--tf-accent-soft)] text-[var(--tf-text)] ring-1 ring-[var(--tf-border-strong)]'
-                            : 'text-[var(--tf-text-secondary)] hover:bg-[var(--tf-surface)]'
+                            ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
+                            : 'border-l-transparent text-[var(--tf-text-secondary)] hover:bg-[var(--tf-surface)]'
                         }`}
                       >
                         <div
@@ -564,7 +581,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                           aria-selected={isActive}
                           data-testid={`command-palette-link-${hit.link.id}`}
                           onClick={() => activateItem(hit, false)}
-                          className="flex items-center gap-2.5 min-w-0 flex-1 px-2.5 py-2 cursor-pointer"
+                          className="flex items-center gap-2.5 min-w-0 min-h-[44px] md:min-h-0 flex-1 px-2.5 py-2"
                         >
                           {showFavicon ? (
                             <img
@@ -583,13 +600,13 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                                   return next;
                                 });
                               }}
-                              className="w-4 h-4 rounded-xs object-contain shrink-0"
+                              className="w-4 h-4 rounded-[2px] object-contain shrink-0"
                             />
                           ) : (
                             <Globe
                               className={`w-4 h-4 shrink-0 ${
                                 isActive
-                                  ? 'text-[var(--tf-text-secondary)]'
+                                  ? 'text-[var(--tf-text)]'
                                   : 'text-[var(--tf-text-muted)]'
                               }`}
                               aria-hidden="true"
@@ -597,11 +614,11 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                           )}
 
                           <div className="min-w-0 flex-1">
-                            <p className="text-[13px] font-medium text-[var(--tf-text)] truncate leading-snug">
+                            <p className="tf-text-body font-medium text-[var(--tf-text)] truncate">
                               {displayTitle}
                             </p>
                             <div
-                              className={`flex items-center gap-1.5 text-[11px] truncate mt-0.5 ${
+                              className={`flex items-center gap-1.5 tf-text-sm truncate ${
                                 isActive
                                   ? 'text-[var(--tf-text-secondary)]'
                                   : 'text-[var(--tf-text-muted)]'
@@ -611,21 +628,26 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                                 {hit.channelName || hit.cleanDomain}
                               </span>
                               <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
                                 {folderDot && (
                                   <span
-                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${folderDot}`}
+                                    className={`w-2 h-2 rounded-full shrink-0 ${folderDot}`}
                                     aria-hidden="true"
                                   />
                                 )}
                                 <span className="truncate">
-                                  {hit.folderName ?? t.commandPalette.ungroupedLabel}
+                                  {hit.folderPath ??
+                                    hit.folderName ??
+                                    t.commandPalette.ungroupedLabel}
                                 </span>
                               </span>
                               {hit.matchedTag && (
-                                <span className="px-1.5 py-0 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[11px] text-[var(--tf-text-secondary)] shrink-0">
-                                  #{hit.matchedTag}
-                                </span>
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-[var(--tf-accent-text)] font-medium shrink-0">
+                                    #{hit.matchedTag}
+                                  </span>
+                                </>
                               )}
                             </div>
                           </div>
@@ -643,13 +665,13 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                             }}
                             aria-label={t.commandPalette.openExternalAria(displayTitle)}
                             title={t.commandPalette.openExternalTitle}
-                            className={`mr-1.5 p-1.5 rounded-md ${
+                            className={`mr-1 inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 rounded-[var(--tf-radius-sm)] ${
                               isActive
                                 ? 'text-[var(--tf-text-secondary)]'
                                 : 'text-[var(--tf-text-muted)]'
-                            } hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors shrink-0`}
+                            } hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 shrink-0`}
                           >
-                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <ExternalLink className="w-4 h-4" aria-hidden="true" />
                           </a>
                         )}
                       </div>
@@ -658,17 +680,16 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                 </div>
               )}
 
-              {/* Built-in Export Actions */}
               {exportActions.length > 0 && (
                 <div
                   role="group"
                   aria-labelledby="command-palette-section-actions"
-                  className="space-y-0.5 pt-1 border-t border-[var(--tf-border)]"
+                  className="space-y-0.5 pt-2 border-t border-[var(--tf-border)]"
                 >
                   <div
                     id="command-palette-section-actions"
                     role="presentation"
-                    className="px-2.5 py-1 text-[11px] font-semibold text-[var(--tf-text-muted)]"
+                    className="px-2.5 py-1 tf-text-sm font-semibold text-[var(--tf-text-muted)]"
                   >
                     {t.commandPalette.sectionActions}
                   </div>
@@ -688,10 +709,10 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                           if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
                         }}
                         onClick={() => activateItem(action, false)}
-                        className={`flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
+                        className={`flex items-center justify-between gap-2.5 min-h-[44px] md:min-h-0 px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
                           isActive
-                            ? 'bg-[var(--tf-accent-soft)] text-[var(--tf-text)] ring-1 ring-[var(--tf-border-strong)]'
-                            : 'text-[var(--tf-text-secondary)] hover:bg-[var(--tf-surface)]'
+                            ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
+                            : 'border-l-transparent text-[var(--tf-text-secondary)] hover:bg-[var(--tf-surface)]'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -707,11 +728,11 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                             />
                           )}
                           <div className="min-w-0">
-                            <p className="text-[13px] font-medium text-[var(--tf-text)] truncate leading-snug">
+                            <p className="tf-text-body font-medium text-[var(--tf-text)] truncate">
                               {action.label}
                             </p>
                             <p
-                              className={`text-[11px] truncate mt-0.5 ${
+                              className={`tf-text-sm truncate ${
                                 isActive
                                   ? 'text-[var(--tf-text-secondary)]'
                                   : 'text-[var(--tf-text-muted)]'
@@ -722,9 +743,9 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                           </div>
                         </div>
                         <Download
-                          className={`w-3.5 h-3.5 shrink-0 ${
+                          className={`w-4 h-4 shrink-0 ${
                             isActive
-                              ? 'text-[var(--tf-text-secondary)]'
+                              ? 'text-[var(--tf-text)]'
                               : 'text-[var(--tf-text-muted)]'
                           }`}
                           aria-hidden="true"
@@ -738,30 +759,29 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
           )}
         </div>
 
-        {/* Keyboard Shortcut Footer */}
-        <div className="hidden sm:flex shrink-0 items-center justify-between gap-3 px-3.5 py-2 border-t border-[var(--tf-border)] bg-[var(--tf-surface)] text-[11px] text-[var(--tf-text-muted)]">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1">
-              <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)]">
+        <div className="hidden sm:flex shrink-0 items-center justify-between gap-3 px-4 py-2.5 border-t border-[var(--tf-border)] bg-[var(--tf-surface)] tf-text-sm text-[var(--tf-text-muted)]">
+          <div className="flex items-center gap-3.5">
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="tf-text-sm tf-tabular font-medium px-1.5 py-0.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)]">
                 ↑↓
               </kbd>
               <span>{t.commandPalette.hintNavigate}</span>
             </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)]">
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="tf-text-sm tf-tabular font-medium px-1.5 py-0.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)]">
                 Enter
               </kbd>
               <span>{t.commandPalette.hintJump}</span>
             </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)]">
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="tf-text-sm tf-tabular font-medium px-1.5 py-0.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)]">
                 Shift+Enter
               </kbd>
               <span>{t.commandPalette.hintOpen}</span>
             </span>
           </div>
-          <span className="inline-flex items-center gap-1">
-            <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)]">
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="tf-text-sm tf-tabular font-medium px-1.5 py-0.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)]">
               Esc
             </kbd>
             <span>{t.commandPalette.hintClose}</span>
@@ -771,3 +791,4 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     </div>
   );
 }
+

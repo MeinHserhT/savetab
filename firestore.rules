@@ -69,14 +69,20 @@ service cloud.firestore {
     }
 
     function folderKeys() {
+      return ['id', 'user_id', 'name', 'parent_id', 'color', 'collapsed', 'order_index', 'createdAt', 'updatedAt'];
+    }
+
+    function requiredFolderKeys() {
       return ['id', 'user_id', 'name', 'color', 'collapsed', 'order_index', 'createdAt', 'updatedAt'];
     }
 
     function isValidFolder(data, userId, folderId) {
-      return data.keys().hasOnly(folderKeys()) && data.keys().hasAll(folderKeys()) &&
+      return data.keys().hasOnly(folderKeys()) && data.keys().hasAll(requiredFolderKeys()) &&
         data.id == folderId &&
         data.user_id == userId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('parent_id' in data) || data.parent_id == null ||
+          (isValidId(data.parent_id) && data.parent_id != folderId)) &&
         data.color in ['crimson', 'red', 'coral', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'mint', 'teal', 'cyan', 'blue', 'ocean', 'indigo', 'violet', 'purple', 'fuchsia', 'rose', 'pink', 'gold', 'bronze', 'slate', 'zinc'] &&
         data.collapsed is bool &&
         data.order_index is int && data.order_index >= 0 && data.order_index <= 10000 &&
@@ -178,7 +184,7 @@ service cloud.firestore {
 
         allow update: if canWrite(userId) && isValidId(folderId) &&
           isValidFolder(incoming(), userId, folderId) &&
-          changedKeys().hasOnly(['name', 'color', 'collapsed', 'order_index', 'updatedAt']);
+          changedKeys().hasOnly(['name', 'parent_id', 'color', 'collapsed', 'order_index', 'updatedAt']);
 
         allow delete: if canWrite(userId) && isValidId(folderId);
       }

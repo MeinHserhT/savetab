@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
+  ExternalLink,
   FolderPlus,
   Globe,
   Info,
@@ -21,6 +23,8 @@ import { useLanguageStore } from '@/store/useLanguageStore';
 import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
 import {
   clusterGroupLinksBySource,
+  getFolderAncestors,
+  sanitizeFolderNameInput,
   sortGroupLinks,
   toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
@@ -58,6 +62,15 @@ interface KanbanBoardProps {
 const EMPTY_LINKS: LinkItem[] = [];
 const EMPTY_IDS: string[] = [];
 const EMPTY_CLUSTER_ITEMS: LaneClusterEntry['items'] = [];
+const OPEN_ALL_CONFIRM_THRESHOLD = 10;
+const DIALOG_FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function resolveEventTargetElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
 
 function createLaneClusterMemoizer() {
   let prevCache = new Map<
@@ -123,8 +136,10 @@ function createLaneClusterMemoizer() {
 
 const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
   group,
+  parentPath,
   style,
   count,
+  countTooltip,
   isSelected,
   isNativeDropTarget,
   onSelectGroup,
@@ -133,8 +148,10 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
   onDropOnGroup,
 }: {
   group: Folder;
+  parentPath?: string | null;
   style: TabGroupStyleEntry;
   count: number;
+  countTooltip: string;
   isSelected: boolean;
   isNativeDropTarget: boolean;
   onSelectGroup: (group: Folder) => void;
@@ -151,30 +168,45 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
   const isDropTarget =
     isNativeDropTarget ||
     (Boolean(activeLink) && (isOver || overFolderId === group.id));
+  const fullLabel = parentPath ? `${parentPath} / ${group.name}` : group.name;
 
   return (
     <button
       ref={setNodeRef}
       type="button"
+      aria-pressed={isSelected}
+      title={`${fullLabel} (${countTooltip})`}
       onClick={() => onSelectGroup(group)}
       onDragOver={(e) => onDragOverGroup(e, group.id)}
       onDragLeave={(e) => onDragLeaveGroup(e, group.id)}
       onDrop={(e) => onDropOnGroup(e, group.id)}
-      className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md text-[11px] font-medium tf-press whitespace-nowrap shrink-0 border ${
+      className={`inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] px-3 md:px-2.5 py-1.5 md:py-1 rounded-[var(--tf-radius-sm)] tf-text-sm font-medium tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
         isDropTarget
           ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] scale-[1.02] ring-1 ring-[var(--tf-accent)]'
           : isSelected
           ? `${style.badgeBg} ${style.badgeText}`
-          : 'border-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)]'
+          : 'border-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
       }`}
     >
-      <span className={`w-2 h-2 rounded-full shrink-0 ${style.dot}`} />
-      <span className="max-w-[110px] sm:max-w-[140px] truncate">
-        {group.name}
+      <span
+        aria-hidden="true"
+        className={`w-2.5 h-2.5 rounded-full shrink-0 ${style.dot}`}
+      />
+      <span
+        className={
+          parentPath
+            ? 'max-w-[164px] sm:max-w-[200px] truncate'
+            : 'max-w-[120px] sm:max-w-[148px] truncate'
+        }
+      >
+        {parentPath && (
+          <span className="text-[var(--tf-text-muted)] font-normal">
+            {parentPath} /{' '}
+          </span>
+        )}
+        <span>{group.name}</span>
       </span>
-      <span className="tabular-nums">
-        {count}
-      </span>
+      <span className="tf-tabular">{count}</span>
     </button>
   );
 });
@@ -207,13 +239,16 @@ export function KanbanBoard({
   const reorderLink = useLinkStore((s) => s.reorderLink);
   const deleteLink = useLinkStore((s) => s.deleteLink);
   const restoreDeletedLink = useLinkStore((s) => s.restoreDeletedLink);
+  const undoLastDelete = useLinkStore((s) => s.undoLastDelete);
   const createFolder = useLinkStore((s) => s.createFolder);
   const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
+  const importWorkspaceBackup = useLinkStore((s) => s.importWorkspaceBackup);
   const updateFolder = useLinkStore((s) => s.updateFolder);
   const reorderFolders = useLinkStore((s) => s.reorderFolders);
 
-  const { mode } = useThemeStore();
-  const { t } = useLanguageStore();
+  const mode = useThemeStore((s) => s.mode);
+  const t = useLanguageStore((s) => s.t);
+  const shouldReduceMotion = useReducedMotion();
   const {
     activeLink: dndActiveLink,
     overFolderId: dndOverFolderId,
@@ -228,7 +263,6 @@ export function KanbanBoard({
     });
   const groupStyles = getTabGroupStyles(mode);
 
-  // Drag & Drop + Bottom Nav Focus + Inline Group Rename State
   const [draggedLinkId, setDraggedLinkId] = useState<string | null>(null);
   const [linkDropTarget, setLinkDropTarget] = useState<{
     linkId: string;
@@ -253,9 +287,17 @@ export function KanbanBoard({
     folderName: string;
   } | null>(null);
   const [isExternalBoardDragOver, setIsExternalBoardDragOver] = useState(false);
+  const [pendingOpenAll, setPendingOpenAll] = useState<{
+    links: LinkItem[];
+    groupName: string;
+  } | null>(null);
 
   const boardScrollRef = useRef<HTMLDivElement | null>(null);
+  const bottomNavListRef = useRef<HTMLDivElement | null>(null);
   const boardBookmarkFileInputRef = useRef<HTMLInputElement | null>(null);
+  const openAllModalRef = useRef<HTMLDivElement | null>(null);
+  const openAllCancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openAllReturnFocusRef = useRef<HTMLElement | null>(null);
 
   // Refs keep drag/edit callbacks referentially stable so React.memo on LaneColumn,
   // TabSubGroup, TabCard, and BottomNavFolderButton holds across drag/hover/edit updates.
@@ -365,22 +407,72 @@ export function KanbanBoard({
     []
   );
 
+  const isOpenAllModalOpen = Boolean(pendingOpenAll);
+
+  const closeOpenAllModal = useCallback((restoreFocus = true) => {
+    setPendingOpenAll(null);
+    const target = openAllReturnFocusRef.current;
+    openAllReturnFocusRef.current = null;
+    if (restoreFocus && target) {
+      // Wait two frames so app/page.tsx processes delta:-1 and clears inert on <main> before focusing.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (target.isConnected) {
+            target.focus();
+          }
+        });
+      });
+    }
+  }, []);
+
   useEffect(() => {
-    if (!openColorPickerId && !openActionsMenuId) return;
-    const closePopovers = () => {
-      setOpenColorPickerId(null);
-      setOpenActionsMenuId(null);
-    };
+    if (!isOpenAllModalOpen) return;
+    window.dispatchEvent(
+      new CustomEvent('tabflow:external-modal', { detail: { delta: 1 } })
+    );
+    const frame = requestAnimationFrame(() => {
+      openAllCancelBtnRef.current?.focus();
+    });
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closePopovers();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeOpenAllModal(true);
+        return;
+      }
+      if (e.key !== 'Tab' || !openAllModalRef.current) return;
+      const focusables = Array.from(
+        openAllModalRef.current.querySelectorAll<HTMLElement>(
+          DIALOG_FOCUSABLE_SELECTOR
+        )
+      );
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (!openAllModalRef.current.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener('click', closePopovers);
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      window.removeEventListener('click', closePopovers);
-      window.removeEventListener('keydown', handleKeyDown);
+      cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.dispatchEvent(
+        new CustomEvent('tabflow:external-modal', { detail: { delta: -1 } })
+      );
     };
-  }, [openColorPickerId, openActionsMenuId]);
+  }, [isOpenAllModalOpen, closeOpenAllModal]);
 
   useEffect(() => {
     const clearExternalDrag = () => setIsExternalBoardDragOver(false);
@@ -401,6 +493,21 @@ export function KanbanBoard({
   }, [activeFolderId]);
 
   useEffect(() => {
+    setBookmarkDropAssist((prev) => {
+      if (!prev) return prev;
+      if (activeFolderId && activeFolderId !== prev.folderId) {
+        return null;
+      }
+      const folderStillExists = folders.some((f) => f.id === prev.folderId);
+      const hasLinks = links.some((l) => l.folder_id === prev.folderId);
+      if (!folderStillExists || hasLinks) {
+        return null;
+      }
+      return prev;
+    });
+  }, [activeFolderId, folders, links]);
+
+  useEffect(() => {
     if (!workspaceNotice?.id) return;
     if (
       workspaceNotice.kind === 'same-website-grouped' &&
@@ -417,7 +524,29 @@ export function KanbanBoard({
     return () => window.clearTimeout(timer);
   }, [workspaceNotice, clearNotice, setActiveFolderId]);
 
-  // Automatically scroll to, focus, and highlight newly added or jumped-to tabs at their exact board position
+  useEffect(() => {
+    const handleUndoKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.altKey || e.shiftKey) return;
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const targetEl = resolveEventTargetElement(e.target);
+      if (
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.tagName === 'SELECT' ||
+          (targetEl as HTMLElement).isContentEditable ||
+          Boolean(targetEl.closest('[contenteditable="true"]')))
+      ) {
+        return;
+      }
+      e.preventDefault();
+      void undoLastDelete();
+    };
+    window.addEventListener('keydown', handleUndoKeyDown);
+    return () => window.removeEventListener('keydown', handleUndoKeyDown);
+  }, [undoLastDelete]);
+
   useEffect(() => {
     if (!highlightedLinkId) return;
     const state = useLinkStore.getState();
@@ -448,7 +577,6 @@ export function KanbanBoard({
     };
   }, [highlightedLinkId, highlightNonce, clearHighlightedLinkId, setActiveFolderId]);
 
-  // Auto-scroll and focus + select the inline rename input whenever a new Tab Group is created via drop/import
   useEffect(() => {
     if (!newlyCreatedGroupId) return;
     const targetFolder = folders.find((f) => f.id === newlyCreatedGroupId);
@@ -482,9 +610,10 @@ export function KanbanBoard({
         defaultGroupName: t.board.defaultNewGroupName,
         getFolderCount: () => useLinkStore.getState().folders.length,
         createFolderWithLinks,
+        importWorkspaceBackup,
       });
     },
-    [createFolderWithLinks, t.board.defaultNewGroupName]
+    [createFolderWithLinks, importWorkspaceBackup, t.board.defaultNewGroupName]
   );
 
   const handleEmptyBookmarkFolderDrop = useCallback(
@@ -563,6 +692,16 @@ export function KanbanBoard({
 
   const populateOrCreateFromParsedPayload = useCallback(
     async (parsed: ParsedTabGroupDrop) => {
+      if (parsed.backup) {
+        setBookmarkDropAssist(null);
+        return createFoldersFromParsedDrop({
+          parsed,
+          defaultGroupName: t.board.defaultNewGroupName,
+          getFolderCount: () => useLinkStore.getState().folders.length,
+          createFolderWithLinks,
+          importWorkspaceBackup,
+        });
+      }
       if (parsed.tabs.length === 0) return false;
       const state = useLinkStore.getState();
 
@@ -587,6 +726,7 @@ export function KanbanBoard({
           defaultGroupName: t.board.defaultNewGroupName,
           getFolderCount: () => useLinkStore.getState().folders.length,
           createFolderWithLinks,
+          importWorkspaceBackup,
           onFirstEmptyCandidate:
             isCandidateEmpty && candidateEmptyFolder
               ? async (firstSec, resolvedName) => {
@@ -617,7 +757,7 @@ export function KanbanBoard({
           candidateEmptyFolder.name === t.board.defaultNewGroupName
         ) {
           await updateFolder(candidateEmptyFolder.id, {
-            name: parsed.groupName.trim().slice(0, 100),
+            name: sanitizeFolderNameInput(parsed.groupName),
           });
         }
         for (const tab of parsed.tabs) {
@@ -658,21 +798,24 @@ export function KanbanBoard({
       updateFolder,
       addLink,
       createFolderWithLinks,
+      importWorkspaceBackup,
       handleCreateGroupFromParsedPayload,
     ]
   );
 
-  // Listen for global Ctrl+V / Cmd+V paste on the board (when not typing in an input/textarea)
   useEffect(() => {
     const handleGlobalPaste = (event: ClipboardEvent) => {
-      const target = event.target as HTMLElement | null;
+      if (document.querySelector('[role="dialog"]')) {
+        return;
+      }
+      const targetEl = resolveEventTargetElement(event.target);
       if (
-        (target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.isContentEditable ||
-            Boolean(target.closest('[role="dialog"]')))) ||
-        Boolean(document.querySelector('[role="dialog"]'))
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          (targetEl as HTMLElement).isContentEditable ||
+          Boolean(targetEl.closest('[contenteditable="true"]')) ||
+          Boolean(targetEl.closest('[role="dialog"]')))
       ) {
         return;
       }
@@ -685,7 +828,7 @@ export function KanbanBoard({
       );
       const parsed = parseTabGroupFromTextOrHtml(rawText, rawHtml, customJson);
 
-      if (parsed.tabs.length === 0) return;
+      if (!parsed.backup && parsed.tabs.length === 0) return;
 
       event.preventDefault();
       void populateOrCreateFromParsedPayload(parsed);
@@ -700,6 +843,18 @@ export function KanbanBoard({
     [folders]
   );
 
+  const folderParentPathMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const folder of folders) {
+      if (!folder.parent_id) continue;
+      const ancestors = getFolderAncestors(folders, folder.id);
+      if (ancestors.length > 0) {
+        map.set(folder.id, ancestors.map((a) => a.name).join(' / '));
+      }
+    }
+    return map;
+  }, [folders]);
+
   const visibleGroups = useMemo(() => {
     const baseGroups = folders;
 
@@ -711,7 +866,7 @@ export function KanbanBoard({
       const virtualGroup: Folder = {
         id: '__ungrouped__',
         user_id: 'current',
-        name: t.sidebar.allSavedTabs,
+        name: t.board.ungroupedGroupTitle,
         parent_id: null,
         order_index: baseGroups.length,
         color: 'blue',
@@ -721,7 +876,7 @@ export function KanbanBoard({
     }
 
     return baseGroups;
-  }, [folders, links, folderIdSet, t.sidebar.allSavedTabs]);
+  }, [folders, links, folderIdSet, t.board.ungroupedGroupTitle]);
 
   // Preserve per-lane entry references when unrelated lanes mutate so React.memo(LaneColumn) holds.
   const [computeGroupedClusters] = useState(createLaneClusterMemoizer);
@@ -970,9 +1125,10 @@ export function KanbanBoard({
       }
 
       const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
-      if (parsed.tabs.length > 0) {
+      if (parsed.backup || parsed.tabs.length > 0) {
         setBookmarkDropAssist(null);
         if (
+          parsed.backup ||
           parsed.isFolderPayload ||
           parsed.isGroupPayload ||
           (parsed.groups && parsed.groups.length > 1)
@@ -1116,9 +1272,10 @@ export function KanbanBoard({
       }
 
       const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
-      if (parsed.tabs.length > 0) {
+      if (parsed.backup || parsed.tabs.length > 0) {
         setBookmarkDropAssist(null);
         if (
+          parsed.backup ||
           parsed.isFolderPayload ||
           parsed.isGroupPayload ||
           (parsed.groups && parsed.groups.length > 1)
@@ -1228,13 +1385,15 @@ export function KanbanBoard({
   );
 
   const handleStartEditingGroup = useCallback((groupId: string) => {
+    if (groupId === '__ungrouped__') return;
     editingGroupIdRef.current = groupId;
     setEditingGroupId(groupId);
   }, []);
 
   const handleCommitGroupName = useCallback(
     (groupId: string, nextName: string) => {
-      const trimmed = nextName.trim();
+      if (groupId === '__ungrouped__') return;
+      const trimmed = sanitizeFolderNameInput(nextName);
       const current = useLinkStore
         .getState()
         .folders.find((f) => f.id === groupId);
@@ -1256,12 +1415,14 @@ export function KanbanBoard({
   }, []);
 
   const handleToggleColorPicker = useCallback((groupId: string) => {
+    if (groupId === '__ungrouped__') return;
     setOpenActionsMenuId(null);
     setOpenColorPickerId((prev) => (prev === groupId ? null : groupId));
   }, []);
 
   const handleSelectColor = useCallback(
     (groupId: string, color: TabGroupColor) => {
+      if (groupId === '__ungrouped__') return;
       void updateFolder(groupId, { color });
       setOpenColorPickerId(null);
     },
@@ -1282,13 +1443,70 @@ export function KanbanBoard({
     async (url: string, folderId: string) => {
       const created = await addLink({
         url,
-        folder_id: folderId,
+        folder_id: folderId === '__ungrouped__' ? null : folderId,
         tags: ['saved-tab'],
         status: LinkStatus.UNREAD,
       });
       return Boolean(created);
     },
     [addLink]
+  );
+
+  const handleDeleteLink = useCallback(
+    (linkId: string) => {
+      const state = useLinkStore.getState();
+      const targetLink = state.links.find((l) => l.id === linkId);
+      const validFolderIds = new Set(state.folders.map((f) => f.id));
+      const laneGroupId =
+        targetLink?.folder_id && validFolderIds.has(targetLink.folder_id)
+          ? targetLink.folder_id
+          : '__ungrouped__';
+      const laneLinks = sortGroupLinks(
+        state.links.filter((l) => {
+          const gid =
+            l.folder_id && validFolderIds.has(l.folder_id)
+              ? l.folder_id
+              : '__ungrouped__';
+          return gid === laneGroupId;
+        })
+      );
+      const idx = laneLinks.findIndex((l) => l.id === linkId);
+      const adjacentLink =
+        idx !== -1 ? laneLinks[idx + 1] ?? laneLinks[idx - 1] ?? null : null;
+
+      const cardEl = document.getElementById(`tab-link-card-${linkId}`);
+      const shouldMoveFocus = Boolean(
+        cardEl &&
+          document.activeElement &&
+          cardEl.contains(document.activeElement)
+      );
+
+      void deleteLink(linkId);
+
+      if (shouldMoveFocus) {
+        requestAnimationFrame(() => {
+          if (adjacentLink) {
+            const nextCard = document.getElementById(
+              `tab-link-card-${adjacentLink.id}`
+            );
+            const nextFocusTarget =
+              nextCard?.querySelector<HTMLElement>('a[href], button') ??
+              nextCard;
+            if (nextFocusTarget?.isConnected) {
+              nextFocusTarget.focus({ preventScroll: true });
+              return;
+            }
+          }
+          const fallbackEl =
+            document.getElementById(`tab-group-col-${laneGroupId}`) ??
+            document.getElementById('workspace-main');
+          if (fallbackEl?.isConnected) {
+            fallbackEl.focus({ preventScroll: true });
+          }
+        });
+      }
+    },
+    [deleteLink]
   );
 
   const handleDropToCreateNewGroup = async (
@@ -1322,7 +1540,6 @@ export function KanbanBoard({
     setLinkDropTargetSync(null);
     setDragOverGroupIdSync(null);
 
-    // If user dragged an existing internal tab card onto "Drop to create new Tab Group"
     if (matchedLink) {
       await moveLinkToNewDefaultGroup({
         linkId: matchedLink.id,
@@ -1340,7 +1557,7 @@ export function KanbanBoard({
     }
 
     const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
-    if (parsed.tabs.length > 0) {
+    if (parsed.backup || parsed.tabs.length > 0) {
       await handleCreateGroupFromParsedPayload(parsed);
       return;
     }
@@ -1356,7 +1573,7 @@ export function KanbanBoard({
     setIsExternalBoardDragOver(false);
 
     const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
-    if (parsed.tabs.length > 0) {
+    if (parsed.backup || parsed.tabs.length > 0) {
       await handleCreateGroupFromParsedPayload(parsed);
       return;
     }
@@ -1373,7 +1590,7 @@ export function KanbanBoard({
           clipText,
           isHtml ? clipText : undefined
         );
-        if (parsed.tabs.length > 0) {
+        if (parsed.backup || parsed.tabs.length > 0) {
           await populateOrCreateFromParsedPayload(parsed);
           return;
         }
@@ -1398,27 +1615,49 @@ export function KanbanBoard({
       loaded.text,
       loaded.isHtml ? loaded.text : undefined
     );
-    if (parsed.tabs.length > 0) {
+    if (parsed.backup || parsed.tabs.length > 0) {
       await populateOrCreateFromParsedPayload(parsed);
     }
   };
 
-  const handleOpenAllInGroup = useCallback(
+  const executeOpenAllLinks = useCallback(
     (groupLinks: LinkItem[]) => {
       let blockedCount = 0;
-      groupLinks.forEach((l) => {
+      for (const l of groupLinks) {
         const safeUrl = toHttpUrlOrEmpty(l.url);
-        if (!safeUrl) return;
-        const opened = window.open(safeUrl, '_blank', 'noopener,noreferrer');
-        if (!opened) {
+        if (!safeUrl) continue;
+        // Avoid 'noopener,noreferrer' feature string, which forces window.open to return null per WHATWG spec.
+        const win = window.open(safeUrl, '_blank');
+        if (win) {
+          win.opener = null;
+        } else {
           blockedCount += 1;
         }
-      });
+      }
       if (blockedCount > 0) {
         notifyPopupsBlocked(blockedCount);
       }
     },
     [notifyPopupsBlocked]
+  );
+
+  const handleOpenAllInGroup = useCallback(
+    (groupLinks: LinkItem[], groupName: string) => {
+      const validLinks = groupLinks.filter((l) =>
+        Boolean(toHttpUrlOrEmpty(l.url))
+      );
+      if (validLinks.length === 0) return;
+      if (validLinks.length > OPEN_ALL_CONFIRM_THRESHOLD) {
+        openAllReturnFocusRef.current =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        setPendingOpenAll({ links: validLinks, groupName });
+        return;
+      }
+      executeOpenAllLinks(validLinks);
+    },
+    [executeOpenAllLinks]
   );
 
   const handleSelectBottomTab = useCallback(
@@ -1460,13 +1699,14 @@ export function KanbanBoard({
 
   const handleScrollBoardBy = (deltaX: number) => {
     boardScrollRef.current?.scrollBy({ left: deltaX, behavior: 'smooth' });
+    bottomNavListRef.current?.scrollBy({ left: deltaX * 0.5, behavior: 'smooth' });
   };
 
   const handleBoardWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!boardScrollRef.current) return;
+    if (e.ctrlKey || !boardScrollRef.current) return;
     if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
 
-    const target = e.target as HTMLElement | null;
+    const target = resolveEventTargetElement(e.target);
     const tabListEl = target?.closest(
       '[data-tab-list-scroll="true"]'
     ) as HTMLElement | null;
@@ -1479,6 +1719,7 @@ export function KanbanBoard({
   };
 
   const handleBottomNavWheel = (e: React.WheelEvent<HTMLElement>) => {
+    if (e.ctrlKey) return;
     e.stopPropagation();
     const delta =
       Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
@@ -1487,8 +1728,9 @@ export function KanbanBoard({
     if (boardScrollRef.current) {
       boardScrollRef.current.scrollLeft += delta;
     }
-    if (e.currentTarget.scrollWidth > e.currentTarget.clientWidth) {
-      e.currentTarget.scrollLeft += delta;
+    const navList = bottomNavListRef.current;
+    if (navList && navList.scrollWidth > navList.clientWidth) {
+      navList.scrollLeft += delta;
     }
   };
 
@@ -1500,9 +1742,35 @@ export function KanbanBoard({
         )
       : workspaceNotice?.kind === 'link-deleted'
       ? t.board.linkDeletedNotice(workspaceNotice.linkTitle)
+      : workspaceNotice?.kind === 'link-restored-fallback'
+      ? t.board.linkRestoredFallbackNotice(
+          workspaceNotice.linkTitle,
+          workspaceNotice.folderName
+        )
+      : workspaceNotice?.kind === 'bulk-import-summary'
+      ? t.board.bulkImportSummaryNotice(
+          workspaceNotice.addedCount,
+          workspaceNotice.skippedCount,
+          workspaceNotice.folderName
+        )
+      : workspaceNotice?.kind === 'backup-imported'
+      ? t.board.backupImportedNotice(
+          workspaceNotice.addedFolders,
+          workspaceNotice.addedLinks,
+          workspaceNotice.skippedCount
+        )
       : workspaceNotice?.kind === 'popups-blocked'
       ? t.board.popupsBlockedNotice(workspaceNotice.blockedCount)
       : '';
+
+  const noticeViewGroupId =
+    workspaceNotice &&
+    (workspaceNotice.kind === 'same-website-grouped' ||
+      workspaceNotice.kind === 'link-restored-fallback' ||
+      workspaceNotice.kind === 'bulk-import-summary') &&
+    workspaceNotice.folderId
+      ? workspaceNotice.folderId
+      : null;
 
   return (
     <motion.div
@@ -1537,58 +1805,58 @@ export function KanbanBoard({
       }}
       initial={false}
       animate={{
-        scale: isExternalBoardDragOver ? 0.992 : 1,
-        boxShadow: isExternalBoardDragOver
-          ? mode === 'light'
-            ? 'inset 0 0 0 2px rgba(62, 146, 204, 0.5), inset 0 0 42px rgba(62, 146, 204, 0.16), 0 20px 48px -12px rgba(10, 36, 99, 0.2)'
-            : 'inset 0 0 0 2px rgba(56, 189, 248, 0.55), inset 0 0 48px rgba(14, 165, 233, 0.2), 0 24px 56px -12px rgba(14, 165, 233, 0.28)'
-          : 'inset 0 0 0 0px rgba(0, 0, 0, 0), inset 0 0 0px rgba(0, 0, 0, 0), 0 0px 0px 0px rgba(0, 0, 0, 0)',
+        scale: !shouldReduceMotion && isExternalBoardDragOver ? 0.994 : 1,
       }}
-      transition={{
-        type: 'spring',
-        stiffness: 380,
-        damping: 30,
-        mass: 0.7,
-      }}
+      transition={
+        shouldReduceMotion
+          ? { duration: 0 }
+          : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const }
+      }
       data-testid="kanban-workspace-container"
       data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
       data-external-drag-active={isExternalBoardDragOver ? 'true' : 'false'}
-      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,border-radius] duration-200 origin-center ${
+      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,border-radius] duration-[180ms] ease-out origin-center ${
         isExternalBoardDragOver
-          ? 'drag-over bg-[var(--tf-accent-soft)]/35 rounded-xl border-2 border-dashed border-[var(--tf-accent)] ring-4 ring-[var(--tf-accent)]/20'
+          ? 'drag-over bg-[var(--tf-accent-soft)] rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)]'
           : 'border-2 border-transparent bg-[var(--tf-canvas)]'
       }`}
     >
-      {/* Visual Drop Zone Indicator framing the Kanban board background on external drag */}
       <AnimatePresence>
         {isExternalBoardDragOver && (
           <motion.div
             key="board-drop-zone-indicator"
             aria-hidden="true"
             data-testid="board-drop-zone-indicator"
-            initial={{ opacity: 0, scale: 0.985 }}
+            initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.99 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.99 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-xl border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]/25 ring-4 ring-[var(--tf-accent)]/15 flex flex-col items-center justify-start pt-3 sm:pt-4 px-3"
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.99 }}
+            transition={
+              shouldReduceMotion
+                ? { duration: 0 }
+                : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const }
+            }
+            className="pointer-events-none absolute inset-2 sm:inset-3 z-30 rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] flex flex-col items-center justify-start pt-3 sm:pt-4 px-3"
           >
             <motion.div
-              initial={{ y: -8, opacity: 0, scale: 0.96 }}
-              animate={{ y: 0, opacity: 1, scale: 1 }}
-              exit={{ y: -6, opacity: 0, scale: 0.96 }}
-              transition={{
-                type: 'spring',
-                stiffness: 420,
-                damping: 28,
-              }}
-              className="flex items-center gap-3 px-4 py-2.5 rounded-xl border border-[var(--tf-accent)] bg-[var(--tf-elevated)] shadow-xl max-w-xl"
+              initial={shouldReduceMotion ? { opacity: 1 } : { y: -6, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={shouldReduceMotion ? { opacity: 0 } : { y: -4, opacity: 0 }}
+              transition={
+                shouldReduceMotion
+                  ? { duration: 0 }
+                  : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const }
+              }
+              className="flex items-center gap-3 px-4 py-2.5 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover max-w-xl"
             >
-              <FolderPlus className="w-4 h-4 text-[var(--tf-accent)] shrink-0" />
+              <FolderPlus
+                className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                aria-hidden="true"
+              />
               <div className="min-w-0 text-left">
-                <p className="text-xs font-semibold text-[var(--tf-text)] leading-snug">
+                <p className="tf-text-body font-semibold text-[var(--tf-text)] leading-snug">
                   {t.board.boardDropZoneTitle}
                 </p>
-                <p className="text-[11px] text-[var(--tf-text-secondary)] leading-snug mt-0.5">
+                <p className="tf-text-sm text-[var(--tf-text-secondary)] leading-snug mt-0.5">
                   {t.board.boardDropZoneSubtitle}
                 </p>
               </div>
@@ -1600,67 +1868,17 @@ export function KanbanBoard({
       {errorMessage && (
         <div
           role="alert"
-          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3 py-2 rounded-md bg-rose-500/15 border border-rose-500/40 flex items-center justify-between text-xs text-rose-800 dark:text-rose-300 shrink-0"
+          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-2.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-danger-soft)] border border-[var(--tf-danger-border)] flex items-center justify-between gap-3 tf-text-sm text-[var(--tf-text)] shrink-0"
         >
-          <span>{errorMessage}</span>
+          <span className="min-w-0 font-medium">{errorMessage}</span>
           <button
             type="button"
             onClick={clearError}
             aria-label={t.board.dismissErrorAria}
-            className="hover:opacity-80 ml-4"
+            className="min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-7 md:h-7 md:my-0 md:mr-0 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] transition-colors duration-150 ease-out tf-press shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
-        </div>
-      )}
-
-      {workspaceNotice && noticeMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="workspace-notice-banner"
-          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-2.5 rounded-lg border border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] flex items-center justify-between gap-3 text-xs shrink-0 tf-pop-in"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Info className="w-4 h-4 shrink-0 text-[var(--tf-accent)]" />
-            <span className="font-semibold leading-snug truncate">{noticeMessage}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {workspaceNotice.kind === 'same-website-grouped' &&
-              workspaceNotice.folderId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (workspaceNotice.folderId) {
-                      handleSelectBottomTab(workspaceNotice.folderId);
-                    }
-                  }}
-                  className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors tf-press whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
-                >
-                  {t.board.viewGroupBtn}
-                </button>
-              )}
-            {workspaceNotice.kind === 'link-deleted' && (
-              <button
-                type="button"
-                data-testid="undo-delete-link-btn"
-                onClick={() => {
-                  void restoreDeletedLink(workspaceNotice.deletedLink);
-                }}
-                className="px-2.5 py-1 rounded-md border border-current/40 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors tf-press whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
-              >
-                {t.board.undoBtn}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={clearNotice}
-              aria-label={t.board.dismissNoticeAria}
-              className="hover:opacity-80 tf-press p-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
         </div>
       )}
 
@@ -1669,22 +1887,21 @@ export function KanbanBoard({
           role="status"
           aria-live="polite"
           data-testid="bookmark-folder-drop-assist-banner"
-          className={`mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0 shadow-sm ${
-            mode === 'light'
-              ? 'bg-amber-500/15 border-amber-500/60 text-amber-950'
-              : 'bg-amber-500/15 border-amber-400/55 text-amber-100'
-          }`}
+          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 tf-text-sm shrink-0"
         >
           <div className="flex items-start gap-2.5 min-w-0">
-            <FolderPlus className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+            <FolderPlus
+              className="w-4 h-4 shrink-0 mt-0.5 text-[var(--tf-accent)]"
+              aria-hidden="true"
+            />
             <div className="space-y-1 min-w-0">
-              <p className="font-semibold leading-snug">
+              <p className="font-semibold leading-snug text-[var(--tf-text)]">
                 {t.board.bookmarkFolderDropAssistTitle(
                   folders.find((f) => f.id === bookmarkDropAssist.folderId)
                     ?.name || bookmarkDropAssist.folderName
                 )}
               </p>
-              <p className="text-[11px] opacity-90 leading-relaxed">
+              <p className="tf-text-sm text-[var(--tf-text-secondary)] leading-relaxed">
                 {t.board.bookmarkFolderDropAssistDesc}
               </p>
             </div>
@@ -1701,32 +1918,37 @@ export function KanbanBoard({
             <button
               type="button"
               onClick={handleAssistPasteFromClipboard}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-current/35 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors tf-press whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[34px] px-3 py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
             >
-              <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+              <ClipboardPaste
+                className="w-3.5 h-3.5 shrink-0 text-[var(--tf-text-muted)]"
+                aria-hidden="true"
+              />
               <span>{t.board.bookmarkFolderDropPasteBtn}</span>
             </button>
             <button
               type="button"
               onClick={() => boardBookmarkFileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-current/35 bg-current/10 hover:bg-current/20 text-[11px] font-semibold transition-colors tf-press whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[34px] px-3 py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
             >
-              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <Upload
+                className="w-3.5 h-3.5 shrink-0 text-[var(--tf-text-muted)]"
+                aria-hidden="true"
+              />
               <span>{t.board.bookmarkFolderDropUploadBtn}</span>
             </button>
             <button
               type="button"
               onClick={() => setBookmarkDropAssist(null)}
               aria-label={t.board.dismissNoticeAria}
-              className="hover:opacity-80 tf-press p-1"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
       )}
 
-      {/* Google Chrome Tab Groups Board */}
       <div
         ref={boardScrollRef}
         data-testid="kanban-board-drop-area"
@@ -1787,26 +2009,27 @@ export function KanbanBoard({
           }
           void handleDropToCreateNewGroup(e);
         }}
-        className={`p-3 sm:p-4 lg:p-6 pb-20 sm:pb-24 flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-[background-color,box-shadow] duration-150 ${
-          isExternalBoardDragOver
-            ? 'drag-over bg-[var(--tf-accent-soft)]/25 shadow-[inset_0_0_32px_rgba(56,189,248,0.14)]'
-            : ''
+        className={`px-3 pt-3 sm:px-4 sm:pt-4 lg:px-6 lg:pt-6 pb-[calc(8.75rem+env(safe-area-inset-bottom))] md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ease-out ${
+          isExternalBoardDragOver ? 'drag-over bg-[var(--tf-accent-soft)]' : ''
         }`}
       >
         {isLoading && visibleGroups.length === 0 && (
           <div
+            role="status"
             aria-busy="true"
             aria-label={t.auth.loading}
             className="flex flex-row gap-3 sm:gap-4 lg:gap-5 w-full"
           >
+            <span className="sr-only">{t.auth.loading}</span>
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
-                className="w-[272px] sm:w-[292px] shrink-0 rounded-xl border border-[var(--tf-border)] bg-[var(--tf-surface)]/60 p-3 space-y-2.5 animate-pulse"
+                aria-hidden="true"
+                className="w-[min(calc(100vw-3.5rem),304px)] sm:w-[276px] md:w-[288px] shrink-0 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border)] bg-[var(--tf-surface)] p-3 space-y-2.5 animate-pulse"
               >
-                <div className="h-5 w-28 rounded bg-[var(--tf-border)]" />
-                <div className="h-14 rounded-md bg-[var(--tf-elevated)] border border-[var(--tf-border)]" />
-                <div className="h-14 rounded-md bg-[var(--tf-elevated)] border border-[var(--tf-border)]" />
+                <div className="h-5 w-28 rounded-[var(--tf-radius-sm)] bg-[var(--tf-border)]" />
+                <div className="h-14 rounded-[var(--tf-radius-md)] bg-[var(--tf-card)]" />
+                <div className="h-14 rounded-[var(--tf-radius-md)] bg-[var(--tf-card)]" />
               </div>
             ))}
           </div>
@@ -1815,42 +2038,46 @@ export function KanbanBoard({
         {!isLoading && visibleGroups.length === 0 && (
           <div
             data-testid="empty-board-state"
-            className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-xl border border-dashed transition-colors p-6 ${
+            className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-6 ${
               dragOverGroupId === '__empty_board__'
                 ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
-                : 'border-[var(--tf-border)] bg-[var(--tf-surface)]/40'
+                : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55'
             }`}
           >
-            <div className="max-w-md text-center space-y-3">
-              <div className="mx-auto w-10 h-10 rounded-lg border border-[var(--tf-border)] bg-[var(--tf-elevated)] flex items-center justify-center text-[var(--tf-text-muted)]">
-                <Globe className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="text-sm font-semibold text-[var(--tf-text)]">
+            <div className="max-w-md text-center space-y-3.5">
+              <Globe
+                className="w-6 h-6 mx-auto text-[var(--tf-text-muted)]"
+                aria-hidden="true"
+              />
+              <div className="space-y-1.5">
+                <h2 className="tf-heading text-[var(--tf-text)]">
                   {dragOverGroupId === '__empty_board__'
                     ? t.board.dropNewGroupActive
                     : t.board.emptyBoardTitle}
                 </h2>
-                <p className="text-xs text-[var(--tf-text-muted)] leading-relaxed">
+                <p className="tf-text-body text-[var(--tf-text-muted)] leading-relaxed max-w-[46ch] mx-auto">
                   {t.board.emptyBoardSubtext}
                 </p>
               </div>
-              <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => onOpenAddModal(LinkStatus.UNREAD)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>{t.board.emptyBoardAddBtn}</span>
                 </button>
                 {onOpenImportModal && (
                   <button
                     type="button"
                     onClick={onOpenImportModal}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] hover:border-[var(--tf-accent)] transition-colors tf-press whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
                   >
-                    <FolderPlus className="w-3.5 h-3.5 text-[var(--tf-accent)]" />
+                    <FolderPlus
+                      className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>{t.board.emptyBoardImportBtn}</span>
                   </button>
                 )}
@@ -1897,6 +2124,7 @@ export function KanbanBoard({
             <LaneColumn
               key={group.id}
               group={group}
+              parentPath={folderParentPathMap.get(group.id) ?? null}
               style={style}
               groupStyles={groupStyles}
               groupLinks={groupLinks}
@@ -1933,7 +2161,7 @@ export function KanbanBoard({
               onOpenAllInGroup={handleOpenAllInGroup}
               onQuickSaveUrl={handleQuickSaveUrl}
               onUpdateLinkMeta={updateLink}
-              onDeleteLink={deleteLink}
+              onDeleteLink={handleDeleteLink}
               onLinkDragEnd={handleLinkDragEnd}
               onDragOverLink={handleDragOverLink}
               onDropOnLink={handleDropOnLink}
@@ -1941,7 +2169,6 @@ export function KanbanBoard({
           );
         })}
 
-        {/* Dedicated "Drop to Create New Tab Group" Zone at the end of the Board */}
         {!isLoading && visibleGroups.length > 0 && (
           <section
             ref={setNewGroupDropNodeRef}
@@ -1960,18 +2187,21 @@ export function KanbanBoard({
               }
             }}
             onDrop={handleDropToCreateNewGroup}
-            className={`w-[240px] sm:w-[250px] md:w-[270px] shrink-0 rounded-xl border border-dashed p-4 min-h-[180px] flex flex-col items-center justify-center text-center gap-2.5 transition-[color,background-color,border-color,box-shadow,scale] select-none ${
+            className={`w-[min(calc(100vw-3.5rem),264px)] sm:w-[256px] md:w-[272px] shrink-0 rounded-[var(--tf-radius-lg)] border border-dashed p-4 min-h-[188px] flex flex-col items-center justify-center text-center gap-2.5 transition-[color,background-color,border-color,box-shadow,scale] duration-[180ms] ease-out select-none ${
               isNewGroupDropActive
-                ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)] scale-[1.02]'
-                : 'border-[var(--tf-border)] bg-[var(--tf-surface)]/45 hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-surface)]/80'
+                ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)] scale-[1.01]'
+                : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55 hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-surface)]'
             }`}
           >
             {isImportingGroup ? (
-              <Loader2 className="w-5 h-5 animate-spin text-[var(--tf-accent)]" aria-hidden="true" />
+              <Loader2
+                className="w-5 h-5 animate-spin text-[var(--tf-accent)]"
+                aria-hidden="true"
+              />
             ) : (
               <FolderPlus
                 aria-hidden="true"
-                className={`w-5 h-5 transition-colors ${
+                className={`w-5 h-5 transition-colors duration-150 ease-out ${
                   isNewGroupDropActive
                     ? 'text-[var(--tf-accent)]'
                     : 'text-[var(--tf-text-secondary)]'
@@ -1980,14 +2210,14 @@ export function KanbanBoard({
             )}
 
             <div className="space-y-1">
-              <h2 className="text-xs font-semibold text-[var(--tf-text)]">
+              <h2 className="tf-text-body font-semibold text-[var(--tf-text)]">
                 {isImportingGroup
                   ? t.board.creatingGroupStatus
                   : isNewGroupDropActive
                   ? t.board.dropNewGroupActive
                   : t.board.dropNewGroupTitle}
               </h2>
-              <p className="text-[11px] text-[var(--tf-text-muted)] leading-relaxed">
+              <p className="tf-text-sm text-[var(--tf-text-muted)] leading-relaxed">
                 {t.board.dropNewGroupSubtext}
               </p>
             </div>
@@ -1996,9 +2226,9 @@ export function KanbanBoard({
               <button
                 type="button"
                 onClick={onOpenImportModal}
-                className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap shrink-0"
+                className="mt-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] px-3.5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
               >
-                <Plus className="w-3 h-3" />
+                <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{t.board.emptyBoardImportBtn}</span>
               </button>
             )}
@@ -2006,58 +2236,222 @@ export function KanbanBoard({
         )}
       </div>
 
-      {/* Bottom Tab Selection Row for Quick Navigation */}
+      {workspaceNotice && noticeMessage && (
+        <div
+          className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 sm:px-4 ${
+            folders.length > 0
+              ? 'bottom-[calc(8.75rem+env(safe-area-inset-bottom))] md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
+              : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]'
+          }`}
+        >
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="workspace-notice-banner"
+            className="pointer-events-auto max-w-[min(calc(100vw-1.5rem),540px)] px-3.5 py-2 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover flex items-center justify-between gap-3 tf-text-sm tf-pop-in origin-bottom"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Info
+                className="w-4 h-4 shrink-0 text-[var(--tf-accent)]"
+                aria-hidden="true"
+              />
+              <span className="font-medium leading-snug line-clamp-2">
+                {noticeMessage}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {noticeViewGroupId && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectBottomTab(noticeViewGroupId)}
+                  className="min-h-[44px] md:min-h-[32px] px-3 md:px-2.5 py-1.5 md:py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+                >
+                  {t.board.viewGroupBtn}
+                </button>
+              )}
+              {workspaceNotice.kind === 'link-deleted' && (
+                <button
+                  type="button"
+                  data-testid="undo-delete-link-btn"
+                  title={t.board.undoShortcutHint}
+                  onClick={() => {
+                    void restoreDeletedLink(workspaceNotice.deletedLink);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] px-3 md:px-2.5 py-1.5 md:py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+                >
+                  <span>{t.board.undoBtn}</span>
+                  <span className="hidden sm:inline font-normal text-[var(--tf-text-muted)]">
+                    {t.board.undoShortcutHint}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearNotice}
+                aria-label={t.board.dismissNoticeAria}
+                className="min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-7 md:h-7 md:my-0 md:mr-0 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {folders.length > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-5 z-20 flex justify-center px-2.5 sm:px-4">
+        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] sm:bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 flex justify-center px-3 sm:px-4">
           <nav
             aria-label={t.board.bottomNavAria}
             onWheel={handleBottomNavWheel}
-            className="pointer-events-auto flex items-center gap-1 px-1 py-0.5 sm:px-1.5 sm:py-1 rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xl max-w-full overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            className="pointer-events-auto flex items-center gap-1 p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover max-w-[min(100%,calc(100vw-1.5rem))]"
           >
             <button
               type="button"
               onClick={() => handleScrollBoardBy(-320)}
               aria-label={t.board.scrollLeftAria}
               title={t.board.scrollLeftTitle}
-              className="p-1 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors tf-press shrink-0"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
             </button>
 
-            {folders.map((group) => {
-              const colorKey: TabGroupColor = group.color ?? 'blue';
-              const style = groupStyles[colorKey] ?? groupStyles.blue;
-              const count =
-                groupedClusterMap.get(group.id)?.groupLinks.length ?? 0;
+            <span
+              aria-hidden="true"
+              className="w-px h-5 bg-[var(--tf-border)] shrink-0"
+            />
 
-              return (
-                <BottomNavFolderButton
-                  key={group.id}
-                  group={group}
-                  style={style}
-                  count={count}
-                  isSelected={activeFolderId === group.id}
-                  isNativeDropTarget={dragOverGroupId === group.id}
-                  onSelectGroup={handleSelectBottomGroup}
-                  onDragOverGroup={handleBottomNavDragOver}
-                  onDragLeaveGroup={handleBottomNavDragLeave}
-                  onDropOnGroup={handleDropOnGroup}
-                />
-              );
-            })}
+            <div
+              ref={bottomNavListRef}
+              className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {folders.map((group) => {
+                const colorKey: TabGroupColor = group.color ?? 'blue';
+                const style = groupStyles[colorKey] ?? groupStyles.blue;
+                const count =
+                  groupedClusterMap.get(group.id)?.groupLinks.length ?? 0;
+
+                return (
+                  <BottomNavFolderButton
+                    key={group.id}
+                    group={group}
+                    parentPath={folderParentPathMap.get(group.id) ?? null}
+                    style={style}
+                    count={count}
+                    countTooltip={t.sidebar.formatTabCount(count)}
+                    isSelected={activeFolderId === group.id}
+                    isNativeDropTarget={dragOverGroupId === group.id}
+                    onSelectGroup={handleSelectBottomGroup}
+                    onDragOverGroup={handleBottomNavDragOver}
+                    onDragLeaveGroup={handleBottomNavDragLeave}
+                    onDropOnGroup={handleDropOnGroup}
+                  />
+                );
+              })}
+            </div>
+
+            <span
+              aria-hidden="true"
+              className="w-px h-5 bg-[var(--tf-border)] shrink-0"
+            />
 
             <button
               type="button"
               onClick={() => handleScrollBoardBy(320)}
               aria-label={t.board.scrollRightAria}
               title={t.board.scrollRightTitle}
-              className="p-1 rounded-md text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors tf-press shrink-0"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
             >
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </nav>
         </div>
       )}
+
+      {pendingOpenAll &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-open-all-title"
+            aria-describedby="confirm-open-all-desc"
+            data-testid="confirm-open-all-modal"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                closeOpenAllModal(true);
+              }
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] tf-fade-in"
+          >
+            <div
+              ref={openAllModalRef}
+              className="w-full max-w-sm rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden tf-pop-in"
+            >
+              <div className="px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
+                <h2
+                  id="confirm-open-all-title"
+                  className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
+                >
+                  <ExternalLink
+                    className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{t.board.confirmOpenAllTitle}</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => closeOpenAllModal(true)}
+                  aria-label={t.sidebar.closeConfirmAria}
+                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p
+                  id="confirm-open-all-desc"
+                  className="tf-text-body text-[var(--tf-text-secondary)] leading-relaxed"
+                >
+                  {t.board.confirmOpenAllBody(
+                    pendingOpenAll.links.length,
+                    pendingOpenAll.groupName
+                  )}
+                </p>
+
+                <div className="pt-1 flex items-center justify-end gap-2">
+                  <button
+                    ref={openAllCancelBtnRef}
+                    type="button"
+                    onClick={() => closeOpenAllModal(true)}
+                    className="min-h-[44px] md:min-h-[38px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 ease-out tf-press"
+                  >
+                    {t.sidebar.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="confirm-open-all-submit-btn"
+                    onClick={() => {
+                      const linksToOpen = pendingOpenAll.links;
+                      executeOpenAllLinks(linksToOpen);
+                      closeOpenAllModal(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-accent)] hover:opacity-90 text-[var(--tf-accent-fg)] transition-opacity duration-150 ease-out tf-press"
+                  >
+                    <ExternalLink
+                      className="w-4 h-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="tf-tabular">
+                      {t.board.confirmOpenAllBtn(pendingOpenAll.links.length)}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </motion.div>
   );
 }

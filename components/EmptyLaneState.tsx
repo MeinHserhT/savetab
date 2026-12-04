@@ -2,15 +2,14 @@
 
 import React, { useState } from 'react';
 import {
+  AlertCircle,
   Check,
   ClipboardPaste,
   Loader2,
   Plus,
   X,
 } from 'lucide-react';
-import { Folder, TabGroupColor } from '@/lib/types';
-import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
-import { useThemeStore } from '@/store/useThemeStore';
+import { Folder } from '@/lib/types';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { parseTabGroupFromTextOrHtml } from '@/lib/tab-group-drop';
 
@@ -33,32 +32,33 @@ export function EmptyLaneState({
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
 
-  const { mode } = useThemeStore();
   const { t } = useLanguageStore();
-  const groupStyles = getTabGroupStyles(mode);
-  const colorKey: TabGroupColor = group.color ?? 'blue';
-  const style = groupStyles[colorKey] ?? groupStyles.blue;
+  const quickInputId = `empty-lane-url-${group.id}`;
 
   const handleClipboardPaste = async () => {
     setFeedbackError(null);
     try {
       if (navigator.clipboard && navigator.clipboard.readText) {
         const clipText = await navigator.clipboard.readText();
-        const firstValidUrl =
-          clipText && !/\s/.test(clipText.trim())
-            ? parseTabGroupFromTextOrHtml(clipText).tabs[0]?.url
-            : undefined;
-        if (firstValidUrl) {
+        const trimmed = clipText?.trim() ?? '';
+        const parsedTabs = trimmed
+          ? parseTabGroupFromTextOrHtml(trimmed).tabs
+          : [];
+        const firstValidUrl = parsedTabs[0]?.url;
+        if (firstValidUrl && parsedTabs.length === 1) {
           setIsSaving(true);
           const ok = await onQuickSaveUrl(firstValidUrl, group.id);
           setIsSaving(false);
           if (ok) return;
-        } else if (clipText && clipText.trim()) {
-          setInlineUrl(clipText.trim());
+          setInlineUrl(firstValidUrl);
+        } else if (firstValidUrl) {
+          setInlineUrl(firstValidUrl);
+        } else if (trimmed) {
+          setInlineUrl(trimmed);
         }
       }
     } catch {
-      // Clipboard read blocked by browser permissions; fall back to inline single-line input
+      // Clipboard permission blocked; fall back to manual URL input.
     }
     setShowInlineInput(true);
   };
@@ -71,9 +71,11 @@ export function EmptyLaneState({
       setShake(true);
       return;
     }
+    const extractedUrl = parseTabGroupFromTextOrHtml(candidate).tabs[0]?.url;
+    const urlToSave = extractedUrl || candidate;
     setFeedbackError(null);
     setIsSaving(true);
-    const ok = await onQuickSaveUrl(candidate, group.id);
+    const ok = await onQuickSaveUrl(urlToSave, group.id);
     setIsSaving(false);
     if (ok) {
       setInlineUrl('');
@@ -87,34 +89,36 @@ export function EmptyLaneState({
   return (
     <div
       data-testid={`empty-lane-${group.id}`}
-      className={`rounded border border-dashed transition-colors p-3 space-y-2.5 ${
+      className={`rounded-[var(--tf-radius-md)] border transition-colors duration-150 px-2.5 py-4 space-y-3 ${
         isDragOver
-          ? `${style.badgeBg} border-current`
-          : 'border-[var(--tf-border)] bg-[var(--tf-card)] hover:border-[var(--tf-border-strong)]'
+          ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
+          : 'border-transparent bg-transparent'
       }`}
     >
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-[var(--tf-text)] truncate">
+      <div className="min-w-0 space-y-1">
+        <p className="tf-text-body font-medium text-[var(--tf-text)] truncate">
           {t.emptyLane.noLinksIn(group.name)}
         </p>
-        <p className="text-[11px] text-[var(--tf-text-muted)] truncate">
+        <p className="tf-text-sm text-[var(--tf-text-muted)]">
           {t.emptyLane.subtext}
         </p>
       </div>
 
-      {/* Dual Action Controls: Clipboard Quick-Paste + Preselected Modal Button */}
-      <div className="flex items-center gap-2 pt-0.5">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={isSaving}
           onClick={handleClipboardPaste}
           aria-label={t.emptyLane.pasteUrlAria(group.name)}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] bg-[var(--tf-surface)] hover:bg-[var(--tf-elevated)] border border-[var(--tf-border)] rounded transition-colors tf-press whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--tf-accent)]"
+          className="flex-1 min-h-[44px] md:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 tf-text-sm font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
         >
           {isSaving ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
           ) : (
-            <ClipboardPaste className="w-3 h-3 text-[var(--tf-text-muted)]" />
+            <ClipboardPaste
+              className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
+              aria-hidden="true"
+            />
           )}
           <span>{t.emptyLane.pasteUrl}</span>
         </button>
@@ -124,19 +128,24 @@ export function EmptyLaneState({
           disabled={isSaving}
           onClick={() => onAddViaModal(group.id)}
           aria-label={t.emptyLane.addLinkAria(group.name)}
-          className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold border rounded transition-opacity tf-press hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--tf-accent)] ${style.badgeBg} ${style.badgeText}`}
+          className="flex-1 min-h-[44px] md:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
         >
-          <Plus className="w-3 h-3" />
+          <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{t.emptyLane.addLink}</span>
         </button>
       </div>
 
-      {/* Compact Single-Line Fallback URL Input (when Paste URL is clicked or clipboard requires manual paste) */}
       {showInlineInput && (
         <form
           onSubmit={handleInlineSubmit}
-          className="pt-2 border-t border-[var(--tf-border)] space-y-2"
+          className="pt-3 border-t border-[var(--tf-border)] space-y-2"
         >
+          <label
+            htmlFor={quickInputId}
+            className="block tf-text-sm font-medium text-[var(--tf-text-secondary)] truncate"
+          >
+            {t.emptyLane.quickInputAria(group.name)}
+          </label>
           <div
             onAnimationEnd={(e) => {
               if (e.animationName === 'tf-shake') setShake(false);
@@ -144,24 +153,35 @@ export function EmptyLaneState({
             className={`flex items-center gap-1.5 ${shake ? 'tf-shake' : ''}`}
           >
             <input
+              id={quickInputId}
               type="text"
               value={inlineUrl}
-              onChange={(e) => setInlineUrl(e.target.value)}
-              aria-label={t.emptyLane.quickInputAria(group.name)}
+              onChange={(e) => {
+                setInlineUrl(e.target.value);
+                if (feedbackError) setFeedbackError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setShowInlineInput(false);
+                  setFeedbackError(null);
+                }
+              }}
               placeholder={t.emptyLane.quickInputPlaceholder}
               autoFocus
-              className="flex-1 min-w-0 px-2.5 py-1 text-xs bg-[var(--tf-surface)] border border-[var(--tf-border)] rounded text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:outline-none focus:border-[var(--tf-accent)]"
+              className="flex-1 min-w-0 min-h-[44px] md:min-h-[34px] px-2.5 py-1.5 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
             />
             <button
               type="submit"
               disabled={isSaving}
               aria-label={t.emptyLane.saveQuickAria(group.name)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded transition-opacity tf-press whitespace-nowrap shrink-0"
+              className="min-h-[44px] md:min-h-[34px] inline-flex items-center justify-center gap-1 px-3 py-1.5 tf-text-sm font-semibold bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               {isSaving ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
               ) : (
-                <Check className="w-3 h-3" />
+                <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               )}
               <span>{t.emptyLane.save}</span>
             </button>
@@ -172,19 +192,24 @@ export function EmptyLaneState({
                 setFeedbackError(null);
               }}
               aria-label={t.emptyLane.cancelQuickAria}
-              className="p-1 text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] rounded hover:bg-[var(--tf-surface)] tf-press"
+              className="min-w-[44px] min-h-[44px] md:min-w-[34px] md:min-h-[34px] inline-flex items-center justify-center text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-md)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </form>
       )}
 
       {feedbackError && (
-        <p role="alert" className="text-[11px] text-rose-700 dark:text-rose-400">
-          {feedbackError}
+        <p
+          role="alert"
+          className="tf-text-sm text-[var(--tf-danger)] flex items-start gap-1.5"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{feedbackError}</span>
         </p>
       )}
     </div>
   );
 }
+

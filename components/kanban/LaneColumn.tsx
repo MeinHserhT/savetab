@@ -1,11 +1,23 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { ExternalLink, MoreVertical, Plus } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
 import { useLanguageStore } from '@/store/useLanguageStore';
-import { clusterGroupLinksBySource } from '@/lib/kanban-rules';
+import {
+  MAX_FOLDER_NAME_BYTES,
+  clusterGroupLinksBySource,
+  sanitizeFolderNameInput,
+  truncateUtf8,
+} from '@/lib/kanban-rules';
 import {
   Folder,
   LinkItem,
@@ -20,6 +32,60 @@ import { TabSubGroup } from '@/components/kanban/TabSubGroup';
 
 const NOOP_SORTING_STRATEGY = () => null;
 
+interface PopoverPosition {
+  left: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+  placeAbove: boolean;
+}
+
+function computePopoverPosition(
+  triggerEl: HTMLElement,
+  estimatedWidth: number,
+  estimatedHeight: number
+): PopoverPosition {
+  const margin = 8;
+  const gap = 6;
+  const viewportW = window.innerWidth;
+  const viewportH = window.innerHeight;
+  const rect = triggerEl.getBoundingClientRect();
+
+  const effectiveWidth = Math.min(estimatedWidth, viewportW - margin * 2);
+  const left = Math.min(
+    Math.max(margin, rect.right - effectiveWidth),
+    Math.max(margin, viewportW - effectiveWidth - margin)
+  );
+
+  const spaceBelow = Math.max(0, viewportH - rect.bottom - gap - margin);
+  const spaceAbove = Math.max(0, rect.top - gap - margin);
+  const placeAbove = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+
+  if (placeAbove) {
+    const bottom = Math.min(
+      Math.max(margin, viewportH - rect.top + gap),
+      Math.max(margin, viewportH - margin - 100)
+    );
+    return {
+      left,
+      bottom,
+      maxHeight: Math.max(100, Math.floor(viewportH - bottom - margin)),
+      placeAbove: true,
+    };
+  }
+
+  const top = Math.min(
+    Math.max(margin, rect.bottom + gap),
+    Math.max(margin, viewportH - margin - 100)
+  );
+  return {
+    left,
+    top,
+    maxHeight: Math.max(100, Math.floor(viewportH - top - margin)),
+    placeAbove: false,
+  };
+}
+
 export interface LaneClusterEntry {
   groupLinks: LinkItem[];
   itemIds: string[];
@@ -29,6 +95,7 @@ export interface LaneClusterEntry {
 
 export interface LaneColumnProps {
   group: Folder;
+  parentPath?: string | null;
   style: TabGroupStyleEntry;
   groupStyles: Record<TabGroupColor, TabGroupStyleEntry>;
   groupLinks: LinkItem[];
@@ -62,7 +129,7 @@ export interface LaneColumnProps {
   onToggleActionsMenu: (groupId: string) => void;
   onClosePopovers: () => void;
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
-  onOpenAllInGroup: (groupLinks: LinkItem[]) => void;
+  onOpenAllInGroup: (groupLinks: LinkItem[], groupName: string) => void;
   onQuickSaveUrl: (url: string, folderId: string) => Promise<boolean>;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDeleteLink: (linkId: string) => void;
@@ -81,6 +148,7 @@ export interface LaneColumnProps {
 
 export const LaneColumn = React.memo(function LaneColumn({
   group,
+  parentPath,
   style,
   groupStyles,
   groupLinks,
@@ -122,16 +190,29 @@ export const LaneColumn = React.memo(function LaneColumn({
   onDragOverLink,
   onDropOnLink,
 }: LaneColumnProps) {
-  const { t } = useLanguageStore();
+  const t = useLanguageStore((s) => s.t);
   const { setNodeRef } = useDroppable({
     id: `folder-col:${group.id}`,
     data: { type: 'folder', folderId: group.id, folder: group },
   });
 
+  const isVirtualUngrouped = group.id === '__ungrouped__';
+  const showColorPicker = isColorPickerOpen && !isVirtualUngrouped;
+
   // Local rename draft keeps typing strictly inside this lane (zero board/sibling re-renders).
   const [draftName, setDraftName] = useState(group.name);
   const cancelledEditRef = useRef(false);
   const wasEditingRef = useRef(false);
+
+  const colorTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const colorPopoverRef = useRef<HTMLDivElement | null>(null);
+  const actionsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [colorPopoverPos, setColorPopoverPos] = useState<PopoverPosition | null>(
+    null
+  );
+  const [actionsPopoverPos, setActionsPopoverPos] =
+    useState<PopoverPosition | null>(null);
 
   useEffect(() => {
     if (isEditingName && !wasEditingRef.current) {
@@ -141,26 +222,207 @@ export const LaneColumn = React.memo(function LaneColumn({
     wasEditingRef.current = isEditingName;
   }, [isEditingName, group.name]);
 
+  // Measure and clamp portaled ColorPicker position against viewport edges.
+  useLayoutEffect(() => {
+    if (!showColorPicker || !colorTriggerRef.current) {
+      setColorPopoverPos(null);
+      return;
+    }
+    const isDesktop = window.innerWidth >= 768;
+    const initial = computePopoverPosition(
+      colorTriggerRef.current,
+      isDesktop ? 228 : 216,
+      isDesktop ? 164 : 300
+    );
+    setColorPopoverPos(initial);
+
+    const frame = requestAnimationFrame(() => {
+      if (colorTriggerRef.current && colorPopoverRef.current) {
+        const popRect = colorPopoverRef.current.getBoundingClientRect();
+        if (popRect.width > 0 && popRect.height > 0) {
+          setColorPopoverPos(
+            computePopoverPosition(
+              colorTriggerRef.current,
+              popRect.width,
+              popRect.height
+            )
+          );
+        }
+      }
+      const activeSwatch =
+        colorPopoverRef.current?.querySelector<HTMLButtonElement>(
+          'button[aria-pressed="true"]'
+        ) ??
+        colorPopoverRef.current?.querySelector<HTMLButtonElement>('button');
+      activeSwatch?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showColorPicker]);
+
+  // Measure and clamp portaled ActionsMenu position against viewport edges.
+  useLayoutEffect(() => {
+    if (!isActionsMenuOpen || !actionsTriggerRef.current) {
+      setActionsPopoverPos(null);
+      return;
+    }
+    const initial = computePopoverPosition(actionsTriggerRef.current, 196, 108);
+    setActionsPopoverPos(initial);
+
+    const frame = requestAnimationFrame(() => {
+      if (actionsTriggerRef.current && actionsPopoverRef.current) {
+        const popRect = actionsPopoverRef.current.getBoundingClientRect();
+        if (popRect.width > 0 && popRect.height > 0) {
+          setActionsPopoverPos(
+            computePopoverPosition(
+              actionsTriggerRef.current,
+              popRect.width,
+              popRect.height
+            )
+          );
+        }
+      }
+      const firstItem =
+        actionsPopoverRef.current?.querySelector<HTMLButtonElement>(
+          '[role="menuitem"]:not([disabled])'
+        );
+      firstItem?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isActionsMenuOpen]);
+
+  // Close open lane popover on outside click, Escape (when no modal dialog is open), Ctrl+K, scroll, resize, or modal open.
+  useEffect(() => {
+    if (!showColorPicker && !isActionsMenuOpen) return;
+
+    const activeTrigger = showColorPicker
+      ? colorTriggerRef.current
+      : actionsTriggerRef.current;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        colorPopoverRef.current?.contains(target) ||
+        actionsPopoverRef.current?.contains(target) ||
+        colorTriggerRef.current?.contains(target) ||
+        actionsTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      onClosePopovers();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        onClosePopovers();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (document.querySelector('[role="dialog"]')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onClosePopovers();
+        requestAnimationFrame(() => {
+          if (activeTrigger?.isConnected) {
+            activeTrigger.focus();
+          }
+        });
+      }
+    };
+
+    const handleScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (colorPopoverRef.current?.contains(target) ||
+          actionsPopoverRef.current?.contains(target))
+      ) {
+        return;
+      }
+      onClosePopovers();
+    };
+
+    const handleResize = () => {
+      onClosePopovers();
+    };
+
+    const handleExternalModal = (e: Event) => {
+      const delta = (e as CustomEvent<{ delta?: number }>).detail?.delta;
+      if (typeof delta === 'number' && delta > 0) {
+        onClosePopovers();
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('tabflow:external-modal', handleExternalModal);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('tabflow:external-modal', handleExternalModal);
+    };
+  }, [showColorPicker, isActionsMenuOpen, onClosePopovers]);
+
+  const handleActionsMenuKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        e.key !== 'ArrowDown' &&
+        e.key !== 'ArrowUp' &&
+        e.key !== 'Home' &&
+        e.key !== 'End'
+      ) {
+        return;
+      }
+      const items = Array.from(
+        e.currentTarget.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]:not([disabled])'
+        )
+      );
+      if (items.length === 0) return;
+      e.preventDefault();
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'Home') {
+        items[0].focus();
+      } else if (e.key === 'End') {
+        items[items.length - 1].focus();
+      } else if (e.key === 'ArrowDown') {
+        items[(idx + 1) % items.length].focus();
+      } else if (e.key === 'ArrowUp') {
+        items[(idx - 1 + items.length) % items.length].focus();
+      }
+    },
+    []
+  );
+
   const handleAddViaModal = useCallback(
     (folderId: string) => {
-      onOpenAddModal(LinkStatus.UNREAD, folderId);
+      onOpenAddModal(
+        LinkStatus.UNREAD,
+        folderId === '__ungrouped__' ? undefined : folderId
+      );
     },
     [onOpenAddModal]
   );
 
   const colorKey: TabGroupColor = group.color ?? 'blue';
   const isGroupReorderTarget = reorderPosition !== null;
+  const laneAriaName = parentPath ? `${parentPath} / ${group.name}` : group.name;
 
   return (
     <section
       ref={setNodeRef}
       id={`tab-group-col-${group.id}`}
-      aria-label={t.board.tabGroupAria(group.name)}
+      tabIndex={-1}
+      aria-label={t.board.tabGroupAria(laneAriaName)}
       onClick={() => onFocusGroup(group.id)}
       onDragOver={(e) => onDragOverLane(e, group.id)}
       onDragLeave={(e) => onDragLeaveLane(e, group.id)}
       onDrop={(e) => onDropOnLane(e, group.id)}
-      className={`relative w-[calc(100vw-3.5rem)] max-w-[288px] sm:w-[264px] md:w-[276px] lg:w-[288px] shrink-0 flex flex-col max-h-full rounded-xl border bg-[var(--tf-surface)] overflow-hidden transition-[opacity,scale,border-color,box-shadow] ${
+      className={`relative w-[min(calc(100vw-3.5rem),304px)] sm:w-[276px] md:w-[288px] lg:w-[300px] shrink-0 flex flex-col max-h-full rounded-[var(--tf-radius-lg)] border bg-[var(--tf-surface)] transition-[opacity,scale,border-color,box-shadow] duration-[180ms] ease-out focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-2 ${
         isDraggingThisGroup
           ? 'opacity-50 scale-[0.98] border-dashed border-[var(--tf-accent)]'
           : isGroupReorderTarget
@@ -168,202 +430,326 @@ export const LaneColumn = React.memo(function LaneColumn({
           : isDropTarget
           ? 'border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
           : isFocused
-          ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)]/60 shadow-lg'
+          ? 'border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
           : `border-[var(--tf-border)] ${style.borderHover}`
       }`}
     >
-      {/* Visual insertion edge indicator when reordering Tab Groups */}
       {reorderPosition === 'before' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-[var(--tf-accent)] z-30"
+          className="pointer-events-none absolute inset-y-0 left-0 w-1.5 rounded-l-[var(--tf-radius-lg)] bg-[var(--tf-accent)] z-30"
         />
       )}
       {reorderPosition === 'after' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 w-1.5 bg-[var(--tf-accent)] z-30"
+          className="pointer-events-none absolute inset-y-0 right-0 w-1.5 rounded-r-[var(--tf-radius-lg)] bg-[var(--tf-accent)] z-30"
         />
       )}
 
-      {/* Google Chrome Tab Group Colored Top Accent Line */}
-      <div className={`h-[3px] w-full shrink-0 ${style.topBar}`} />
+      <div
+        aria-hidden="true"
+        className={`h-[3px] w-full shrink-0 rounded-t-[calc(var(--tf-radius-lg)-1px)] ${style.topBar}`}
+      />
 
-      {/* Collapsible & Draggable Tab Group Header */}
       <header
-        draggable={!isEditingName && group.id !== '__ungrouped__'}
+        draggable={!isEditingName && !isVirtualUngrouped}
         onDragStart={(e) => onHeaderDragStart(e, group)}
         onDragEnd={onHeaderDragEnd}
         title={
-          !isEditingName && group.id !== '__ungrouped__'
+          !isEditingName && !isVirtualUngrouped
             ? t.board.dragGroupTitle
             : undefined
         }
-        className={`px-2.5 sm:px-3 py-2 sm:py-2.5 border-b border-[var(--tf-border)] flex items-center justify-between gap-1.5 sm:gap-2 bg-[var(--tf-elevated)] shrink-0 select-none ${
-          !isEditingName && group.id !== '__ungrouped__'
+        className={`px-2.5 sm:px-3 py-1.5 md:py-2 border-b border-[var(--tf-border)] flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 select-none ${
+          !isEditingName && !isVirtualUngrouped
             ? 'cursor-grab active:cursor-grabbing'
             : ''
         }`}
       >
-        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-          <h2 className="sr-only">{group.name}</h2>
-          <div className="inline-flex items-center gap-1.5 min-w-0 max-w-[164px] sm:max-w-[176px]">
-            <input
-              id={`tab-group-title-input-${group.id}`}
-              type="text"
-              value={isEditingName ? draftName : group.name}
-              onFocus={() => {
-                if (!isEditingName) {
-                  setDraftName(group.name);
-                  cancelledEditRef.current = false;
-                  onStartEditingGroup(group.id);
-                }
-              }}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => setDraftName(e.target.value)}
-              onBlur={() => {
-                if (cancelledEditRef.current) {
-                  cancelledEditRef.current = false;
-                  return;
-                }
-                onCommitGroupName(group.id, draftName);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  e.currentTarget.blur();
-                } else if (e.key === 'Escape') {
-                  cancelledEditRef.current = true;
-                  setDraftName(group.name);
-                  onCancelEditingGroup(group.id);
-                  e.currentTarget.blur();
-                }
-              }}
-              aria-label={t.sidebar.editGroupNameAria(group.name)}
-              title={t.board.editGroupTitle}
-              className="w-full min-w-0 bg-transparent text-sm font-semibold text-[var(--tf-text)] truncate rounded px-1 -mx-0.5 border border-transparent focus:border-[var(--tf-accent)] focus:bg-[var(--tf-canvas)] focus:text-[var(--tf-text)] focus:outline-none transition-colors cursor-text"
-            />
-          </div>
+        <div className="flex flex-col min-w-0 flex-1">
+          {parentPath && !isVirtualUngrouped && (
+            <span
+              data-testid={`lane-parent-breadcrumb-${group.id}`}
+              title={`${parentPath} / ${group.name}`}
+              className="tf-text-sm text-[var(--tf-text-muted)] leading-tight truncate px-0.5"
+            >
+              {parentPath} /
+            </span>
+          )}
+          <div className="flex items-center gap-1.5 min-w-0">
+            {isVirtualUngrouped ? (
+              <h2 className="tf-text-body font-semibold text-[var(--tf-text)] truncate min-w-0 flex-1 px-0.5 py-0.5">
+                {group.name}
+              </h2>
+            ) : (
+              <>
+                <h2 className="sr-only">{laneAriaName}</h2>
+                <div className="inline-flex items-center min-w-0 flex-1">
+                  <input
+                    id={`tab-group-title-input-${group.id}`}
+                    type="text"
+                    maxLength={MAX_FOLDER_NAME_BYTES}
+                    value={isEditingName ? draftName : group.name}
+                    onFocus={() => {
+                      if (!isEditingName) {
+                        setDraftName(group.name);
+                        cancelledEditRef.current = false;
+                        onStartEditingGroup(group.id);
+                      }
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if ((e.nativeEvent as InputEvent).isComposing) {
+                        setDraftName(raw);
+                      } else {
+                        setDraftName(truncateUtf8(raw, MAX_FOLDER_NAME_BYTES));
+                      }
+                    }}
+                    onCompositionEnd={(e) => {
+                      setDraftName(
+                        truncateUtf8(e.currentTarget.value, MAX_FOLDER_NAME_BYTES)
+                      );
+                    }}
+                    onBlur={() => {
+                      if (cancelledEditRef.current) {
+                        cancelledEditRef.current = false;
+                        return;
+                      }
+                      const sanitized = sanitizeFolderNameInput(
+                        draftName,
+                        MAX_FOLDER_NAME_BYTES
+                      );
+                      onCommitGroupName(group.id, sanitized);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                        return;
+                      }
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        cancelledEditRef.current = true;
+                        setDraftName(group.name);
+                        onCancelEditingGroup(group.id);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    aria-label={t.sidebar.editGroupNameAria(group.name)}
+                    title={t.board.editGroupTitle}
+                    className="w-full min-w-0 bg-transparent tf-text-body font-semibold text-[var(--tf-text)] truncate rounded-[var(--tf-radius-sm)] px-1.5 py-0.5 -mx-1 border border-transparent focus:border-[var(--tf-border-control)] focus:bg-[var(--tf-card)] transition-colors duration-150 ease-out cursor-text"
+                  />
+                </div>
+              </>
+            )}
 
-          <span className="text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0">
-            {groupLinks.length}
-          </span>
+            <span className="tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0">
+              {groupLinks.length}
+            </span>
+          </div>
         </div>
 
-        {/* Group Actions: Change Color & Three-dots Menu (Open All + New Tab) */}
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 relative">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleColorPicker(group.id);
-            }}
-            aria-label={t.board.changeColorAria(group.name)}
-            title={t.board.changeColorTitle}
-            className="p-1.5 rounded hover:bg-[var(--tf-surface)] flex items-center justify-center tf-press"
-          >
-            <span className={`w-2.5 h-2.5 rounded-full ${style.dot}`} />
-          </button>
-
-          {isColorPickerOpen && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-30 p-3 rounded-xl border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-2xl grid grid-cols-6 gap-2.5 w-max tf-pop-in origin-top-right"
+        <div className="flex items-center gap-0.5 shrink-0 relative">
+          {!isVirtualUngrouped && (
+            <button
+              ref={colorTriggerRef}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleColorPicker(group.id);
+              }}
+              aria-expanded={showColorPicker}
+              aria-haspopup="true"
+              aria-label={t.board.changeColorAria(group.name)}
+              title={t.board.changeColorTitle}
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] inline-flex items-center justify-center transition-colors duration-150 ease-out tf-press"
             >
-              {TAB_GROUP_COLORS.map((cKey) => (
-                <button
-                  key={cKey}
-                  type="button"
-                  title={t.board.colors[cKey]}
-                  aria-label={t.board.setColorAria(t.board.colors[cKey])}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectColor(group.id, cKey);
-                  }}
-                  className={`w-5 h-5 rounded-full ${groupStyles[cKey].dot} border border-black/20 dark:border-white/25 shadow-xs hover:scale-125 transition-transform ${
-                    colorKey === cKey
-                      ? 'ring-2 ring-[var(--tf-text)] ring-offset-2 ring-offset-[var(--tf-elevated)] scale-110'
-                      : 'opacity-95 hover:opacity-100'
-                  }`}
-                />
-              ))}
-            </div>
+              <span
+                aria-hidden="true"
+                className={`w-3 h-3 rounded-full ${style.dot}`}
+              />
+            </button>
           )}
+
+          {showColorPicker &&
+            colorPopoverPos &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                ref={colorPopoverRef}
+                role="group"
+                aria-label={t.chromeImport.colorLabel}
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'fixed',
+                  left: `${colorPopoverPos.left}px`,
+                  ...(colorPopoverPos.placeAbove
+                    ? { bottom: `${colorPopoverPos.bottom}px` }
+                    : { top: `${colorPopoverPos.top}px` }),
+                  maxHeight: `${colorPopoverPos.maxHeight}px`,
+                }}
+                className={`z-40 overflow-y-auto p-2 md:p-2.5 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover grid grid-cols-4 md:grid-cols-6 gap-1 md:gap-1.5 w-max max-w-[calc(100vw-1rem)] tf-pop-in ${
+                  colorPopoverPos.placeAbove
+                    ? 'origin-bottom-right'
+                    : 'origin-top-right'
+                }`}
+              >
+                {TAB_GROUP_COLORS.map((cKey) => (
+                  <button
+                    key={cKey}
+                    type="button"
+                    title={t.board.colors[cKey]}
+                    aria-label={t.board.setColorAria(t.board.colors[cKey])}
+                    aria-pressed={colorKey === cKey}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectColor(group.id, cKey);
+                      requestAnimationFrame(() => {
+                        if (colorTriggerRef.current?.isConnected) {
+                          colorTriggerRef.current.focus();
+                        }
+                      });
+                    }}
+                    className="w-11 h-11 md:w-7 md:h-7 rounded-[var(--tf-radius-sm)] inline-flex items-center justify-center hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-5 h-5 rounded-full ${groupStyles[cKey].dot} transition-transform duration-150 ease-out ${
+                        colorKey === cKey
+                          ? 'ring-2 ring-[var(--tf-text)] ring-offset-2 ring-offset-[var(--tf-elevated)] scale-110'
+                          : 'ring-1 ring-inset ring-black/10 dark:ring-white/15'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>,
+              document.body
+            )}
 
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onClosePopovers();
-              onOpenAddModal(LinkStatus.UNREAD, group.id);
+              onOpenAddModal(
+                LinkStatus.UNREAD,
+                isVirtualUngrouped ? undefined : group.id
+              );
             }}
             title={t.board.addLinkToGroupTitle(group.name)}
             aria-label={t.board.addLinkToGroupAria(group.name)}
-            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded transition-colors tf-press"
+            className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 inline-flex items-center justify-center text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
           </button>
 
           <button
+            ref={actionsTriggerRef}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onToggleActionsMenu(group.id);
             }}
             aria-expanded={isActionsMenuOpen}
+            aria-haspopup="menu"
             aria-label={t.board.groupActionsAria(group.name)}
-            className="p-1 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press"
+            className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 inline-flex items-center justify-center text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press"
           >
-            <MoreVertical className="w-3.5 h-3.5" />
+            <MoreVertical
+              className="w-4 h-4 md:w-3.5 md:h-3.5"
+              aria-hidden="true"
+            />
           </button>
 
-          {isActionsMenuOpen && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-30 min-w-[148px] p-1 rounded-lg border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xl flex flex-col gap-0.5 tf-pop-in origin-top-right"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  onClosePopovers();
-                  onOpenAddModal(LinkStatus.UNREAD, group.id);
+          {isActionsMenuOpen &&
+            actionsPopoverPos &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                ref={actionsPopoverRef}
+                role="menu"
+                aria-label={t.board.groupActionsAria(group.name)}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={handleActionsMenuKeyDown}
+                style={{
+                  position: 'fixed',
+                  left: `${actionsPopoverPos.left}px`,
+                  ...(actionsPopoverPos.placeAbove
+                    ? { bottom: `${actionsPopoverPos.bottom}px` }
+                    : { top: `${actionsPopoverPos.top}px` }),
+                  maxHeight: `${actionsPopoverPos.maxHeight}px`,
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] rounded transition-colors whitespace-nowrap"
+                className={`z-40 overflow-y-auto min-w-[176px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover flex flex-col gap-0.5 tf-pop-in ${
+                  actionsPopoverPos.placeAbove
+                    ? 'origin-bottom-right'
+                    : 'origin-top-right'
+                }`}
               >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>{t.emptyLane.addLink}</span>
-              </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClosePopovers();
+                    onOpenAddModal(
+                      LinkStatus.UNREAD,
+                      isVirtualUngrouped ? undefined : group.id
+                    );
+                  }}
+                  className="w-full min-h-[44px] md:min-h-[34px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t.emptyLane.addLink}</span>
+                </button>
 
-              <button
-                type="button"
-                disabled={groupLinks.length === 0}
-                onClick={() => {
-                  onClosePopovers();
-                  onOpenAllInGroup(groupLinks);
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] disabled:opacity-40 disabled:pointer-events-none rounded transition-colors whitespace-nowrap"
-              >
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                <span>{t.board.openAll}</span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={groupLinks.length === 0}
+                  onClick={() => {
+                    // Restore focus to trigger before closing so any confirmation dialog captures it.
+                    actionsTriggerRef.current?.focus();
+                    onClosePopovers();
+                    onOpenAllInGroup(groupLinks, group.name);
+                  }}
+                  className="w-full min-h-[44px] md:min-h-[34px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="tf-tabular">
+                    {t.board.openAllCount(groupLinks.length)}
+                  </span>
+                </button>
+              </div>,
+              document.body
+            )}
         </div>
       </header>
 
-      {/* Group Tabs List */}
       <div
         data-tab-list-scroll="true"
         onDragOver={(e) => onDragOverTabList(e, group.id)}
         onDrop={(e) => onDropOnLane(e, group.id)}
-        className={`p-2 ${
+        className={`p-2 rounded-b-[calc(var(--tf-radius-lg)-1px)] ${
           cardDensity === 'compact' ? 'space-y-1' : 'space-y-1.5'
-        } flex-1 min-h-0 overflow-y-auto overscroll-contain transition-colors ${
+        } flex-1 min-h-0 overflow-y-auto overscroll-contain transition-colors duration-150 ease-out ${
           isDropTarget ? 'bg-[var(--tf-accent-soft)]' : ''
         }`}
       >
         {isLoading ? (
-          <div className="h-14 rounded bg-[var(--tf-elevated)] animate-pulse" />
+          <div role="status" aria-live="polite" className="space-y-2 py-1">
+            <p className="px-1 tf-text-sm text-[var(--tf-text-muted)]">
+              {t.auth.loading}
+            </p>
+            <div
+              aria-hidden="true"
+              className="h-14 rounded-[var(--tf-radius-md)] bg-[var(--tf-card)] animate-pulse"
+            />
+            <div
+              aria-hidden="true"
+              className="h-14 rounded-[var(--tf-radius-md)] bg-[var(--tf-card)] animate-pulse"
+            />
+          </div>
         ) : groupLinks.length === 0 ? (
           <EmptyLaneState
             group={group}
@@ -435,7 +821,7 @@ export const LaneColumn = React.memo(function LaneColumn({
             })}
 
             {isDropTarget && !activeGroupDropLinkId && (
-              <div className="rounded border border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] px-3 py-2 text-center text-[11px] font-medium text-[var(--tf-accent-text)]">
+              <div className="rounded-[var(--tf-radius-md)] border border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] px-3 py-2.5 text-center tf-text-sm font-medium text-[var(--tf-accent-text)]">
                 {t.board.dropToAdd(group.name)}
               </div>
             )}

@@ -3,34 +3,31 @@
 import React, { useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { Moon, Sun } from 'lucide-react';
+import { ThemeMode } from '@/lib/types';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
-const REVEAL_MS = 560;
-const REVEAL_EASING = 'cubic-bezier(0.16, 1, 0.3, 1)';
+const REVEAL_MS = 220;
+const REVEAL_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 export function ThemeSwitcher() {
-  const { mode, toggleMode, initTheme } = useThemeStore();
+  const { mode, setMode, initTheme } = useThemeStore();
   const { t } = useLanguageStore();
-  const labelRef = useRef<HTMLLabelElement>(null);
   const activeTransition = useRef<ViewTransition | null>(null);
 
   useEffect(() => {
     initTheme();
   }, [initTheme]);
 
-  const isDark = mode === 'dark';
-
-  // The new theme grows as a circle out of the toggle. Browsers without View
-  // Transitions swap all colors in one frame instead of per-element fades.
-  const handleToggle = () => {
-    const label = labelRef.current;
+  // Grow the new theme from the clicked segment; fall back to a single-frame swap when unsupported.
+  const handleSelectMode = (nextMode: ThemeMode, triggerEl: HTMLElement) => {
+    if (nextMode === mode) return;
     const root = document.documentElement;
-    if (!label || typeof document.startViewTransition !== 'function') {
+    if (typeof document.startViewTransition !== 'function') {
       root.dataset.themeSwitching = 'instant';
       try {
-        flushSync(toggleMode);
-        // Commit the new colors while transitions are off, so unfreezing starts none.
+        flushSync(() => setMode(nextMode));
+        // Commit new styles while transitions are frozen so unfreezing triggers no staggered fades.
         void getComputedStyle(document.body).color;
       } finally {
         requestAnimationFrame(() => {
@@ -41,7 +38,7 @@ export function ThemeSwitcher() {
     }
 
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const { left, top, width, height } = label.getBoundingClientRect();
+    const { left, top, width, height } = triggerEl.getBoundingClientRect();
     const x = left + width / 2;
     const y = top + height / 2;
     const radius = Math.hypot(
@@ -49,10 +46,9 @@ export function ThemeSwitcher() {
       Math.max(y, window.innerHeight - y)
     );
 
-    // Freeze per-element color transitions so the revealed area shows final colors.
     root.dataset.themeSwitching = reduceMotion ? 'fade' : 'reveal';
     const transition = document.startViewTransition(() => {
-      flushSync(toggleMode);
+      flushSync(() => setMode(nextMode));
     });
     activeTransition.current = transition;
 
@@ -84,30 +80,45 @@ export function ThemeSwitcher() {
   };
 
   return (
-    <div className="relative flex items-center">
-      <input
-        id="checkboxInput"
-        type="checkbox"
-        suppressHydrationWarning
-        checked={isDark}
-        onChange={handleToggle}
-        aria-label={t.theme.selectorAria}
+    <div
+      role="group"
+      aria-label={t.theme.selectorAria}
+      className="tf-segmented grid-cols-2 shrink-0"
+    >
+      <span
+        aria-hidden="true"
+        className="tf-segmented-thumb theme-indicator w-[calc(50%-2px)]"
       />
-      <label
-        ref={labelRef}
-        className="toggleSwitch"
-        htmlFor="checkboxInput"
-        title={isDark ? t.theme.lightTitle : t.theme.darkTitle}
-      >
-        <div className="icon icon--moon">
-          <Moon width={18} height={18} strokeWidth={2} aria-hidden="true" />
-        </div>
 
-        <div className="icon icon--sun">
-          <Sun width={18} height={18} strokeWidth={2} aria-hidden="true" />
-        </div>
-      </label>
+      <button
+        type="button"
+        onClick={(e) => handleSelectMode('light', e.currentTarget)}
+        aria-pressed={mode === 'light'}
+        aria-label={t.theme.lightTitle}
+        title={t.theme.lightTitle}
+        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-7 px-2 tf-press ${
+          mode === 'light'
+            ? 'text-[var(--tf-text)]'
+            : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
+        }`}
+      >
+        <Sun className="w-4 h-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+      </button>
+
+      <button
+        type="button"
+        onClick={(e) => handleSelectMode('dark', e.currentTarget)}
+        aria-pressed={mode === 'dark'}
+        aria-label={t.theme.darkTitle}
+        title={t.theme.darkTitle}
+        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-7 px-2 tf-press ${
+          mode === 'dark'
+            ? 'text-[var(--tf-text)]'
+            : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
+        }`}
+      >
+        <Moon className="w-4 h-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+      </button>
     </div>
   );
 }
-

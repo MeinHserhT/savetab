@@ -7,10 +7,8 @@ export interface TokenBucketOptions {
 }
 
 /**
- * In-memory, per-process token bucket keyed by client IP. Each server instance / serverless
- * isolate has its own buckets (cold starts reset them, parallel instances multiply the limit),
- * so this throttles bursts from one client; it is not a global quota.
- * At most `maxKeys` buckets are kept; the least recently used one is evicted (Map order).
+ * Per-process token bucket keyed by client IP (throttles bursts per instance, not a global quota).
+ * Bounds memory to `maxKeys` by evicting the least recently used entry via Map insertion order.
  */
 export function createTokenBucket({ capacity, refillPerSecond, maxKeys = 5000 }: TokenBucketOptions) {
   const buckets = new Map<string, { tokens: number; at: number }>();
@@ -27,23 +25,34 @@ export function createTokenBucket({ capacity, refillPerSecond, maxKeys = 5000 }:
   };
 }
 
-/**
- * Client IP for rate limiting only (never for authentication). Uses the RIGHTMOST
- * `x-forwarded-for` entry: Vercel overwrites XFF with the client IP, Cloud Run / Render append
- * the real client IP after whatever the client sent, so earlier entries are spoofable. Behind an
- * extra load balancer the rightmost entry is the LB (all clients share one bucket); on a bare
- * `next start` without a proxy the header is client-controlled.
- */
-export function clientIpFromHeaders(headers: Headers): string {
-  const forwarded = headers
-    .get('x-forwarded-for')
-    ?.split(',')
+const TRUSTED_PLATFORM_IP_HEADERS = [
+  'x-vercel-forwarded-for',
+  'cf-connecting-ip',
+  'fly-client-ip',
+  'x-real-ip',
+] as const;
+
+function extractLastHeaderValue(raw: string | null): string | null {
+  if (!raw) return null;
+  const parts = raw
+    .split(',')
     .map((part) => part.trim())
     .filter(Boolean);
-  return forwarded?.at(-1) || headers.get('x-real-ip')?.trim() || 'unknown';
+  return parts.at(-1) ?? null;
 }
 
-/** 429 response shared by the rate-limited API routes. */
+/**
+ * Extracts client IP for rate limiting only (never auth), preferring single-value platform headers
+ * over `x-forwarded-for` so multi-hop proxies do not collapse all callers into one edge bucket.
+ */
+export function clientIpFromHeaders(headers: Headers): string {
+  for (const name of TRUSTED_PLATFORM_IP_HEADERS) {
+    const value = extractLastHeaderValue(headers.get(name));
+    if (value) return value;
+  }
+  return extractLastHeaderValue(headers.get('x-forwarded-for')) ?? 'unknown';
+}
+
 export function tooManyRequests(): NextResponse {
   return NextResponse.json(
     { error: 'Too many requests.' },

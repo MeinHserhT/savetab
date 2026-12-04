@@ -4,6 +4,9 @@ import firebaseConfig from './firebase-applet-config.json';
 
 const FIREBASE_AUTH_ORIGIN = `https://${firebaseConfig.authDomain}`;
 
+const RECAPTCHA_ORIGINS =
+  'https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://recaptcha.google.com/recaptcha/';
+
 /**
  * Static Content-Security-Policy for TabFlow.
  *
@@ -15,12 +18,12 @@ const FIREBASE_AUTH_ORIGIN = `https://${firebaseConfig.authDomain}`;
 function buildContentSecurityPolicy(isDevServer: boolean): string {
   return [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${isDevServer ? " 'unsafe-eval'" : ''} https://apis.google.com`,
+    `script-src 'self' 'unsafe-inline'${isDevServer ? " 'unsafe-eval'" : ''} https://apis.google.com ${RECAPTCHA_ORIGINS}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    `connect-src 'self' https://*.googleapis.com https://apis.google.com ${FIREBASE_AUTH_ORIGIN}${isDevServer ? ' ws: wss:' : ''}`,
-    `frame-src ${FIREBASE_AUTH_ORIGIN} https://accounts.google.com https://apis.google.com`,
+    `connect-src 'self' https://*.googleapis.com https://apis.google.com ${FIREBASE_AUTH_ORIGIN} ${RECAPTCHA_ORIGINS}${isDevServer ? ' ws: wss:' : ''}`,
+    `frame-src ${FIREBASE_AUTH_ORIGIN} https://accounts.google.com https://apis.google.com ${RECAPTCHA_ORIGINS}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -70,19 +73,10 @@ export default function nextConfig(phase: string): NextConfig {
         },
       ];
     },
-    // Allow access to remote image placeholder and generate exact compact sizes for logos/icons.
     images: {
       formats: ['image/avif', 'image/webp'],
       imageSizes: [16, 20, 24, 28, 32, 48, 64],
       deviceSizes: [320, 420, 640, 768, 1024, 1280],
-      remotePatterns: [
-        {
-          protocol: 'https',
-          hostname: 'picsum.photos',
-          port: '',
-          pathname: '/**', // This allows any path under the hostname
-        },
-      ],
     },
     output: 'standalone',
     transpilePackages: ['motion'],

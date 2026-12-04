@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Hanken_Grotesk, IBM_Plex_Mono } from 'next/font/google';
+import { Hanken_Grotesk, Newsreader } from 'next/font/google';
 import './globals.css';
 
 const hankenGrotesk = Hanken_Grotesk({
@@ -8,18 +8,16 @@ const hankenGrotesk = Hanken_Grotesk({
   display: 'swap',
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
+const newsreader = Newsreader({
   subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500'],
-  variable: '--font-ui-mono',
+  variable: '--font-ui-serif',
   display: 'swap',
-  preload: false,
 });
 
 export const metadata: Metadata = {
-  title: 'TabFlow: Swiss Minimalist Link Curation & Research Board',
+  title: 'TabFlow: Visual Tab Curation Workspace',
   description:
-    'Swiss Minimalist Save-Links-for-Later research board with defensive OpenGraph scraping, multi-lane Kanban workflow, and high-thinking synthesis.',
+    'Organize saved browser tabs into columns, import Chrome bookmark folders, and sync your reading workspace across devices.',
   icons: {
     icon: [
       { url: '/assets/aistudio/UxYOWWa01.svg', type: 'image/svg+xml' },
@@ -29,17 +27,17 @@ export const metadata: Metadata = {
     apple: '/assets/aistudio/logo-mark.png',
   },
   openGraph: {
-    title: 'TabFlow: Swiss Minimalist Link Curation & Research Board',
+    title: 'TabFlow: Visual Tab Curation Workspace',
     description:
-      'Swiss Minimalist Save-Links-for-Later research board with defensive OpenGraph scraping, multi-lane Kanban workflow, and high-thinking synthesis.',
+      'Organize saved browser tabs into columns, import Chrome bookmark folders, and sync your reading workspace across devices.',
     type: 'website',
     images: ['/assets/aistudio/logo-mark.png'],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'TabFlow: Swiss Minimalist Link Curation & Research Board',
+    title: 'TabFlow: Visual Tab Curation Workspace',
     description:
-      'Swiss Minimalist Save-Links-for-Later research board with defensive OpenGraph scraping, multi-lane Kanban workflow, and high-thinking synthesis.',
+      'Organize saved browser tabs into columns, import Chrome bookmark folders, and sync your reading workspace across devices.',
     images: ['/assets/aistudio/logo-mark.png'],
   },
   verification: {
@@ -56,24 +54,9 @@ export default function RootLayout({
     <html
       lang="vi"
       suppressHydrationWarning
-      className={`dark ${hankenGrotesk.variable} ${ibmPlexMono.variable}`}
+      className={`dark ${hankenGrotesk.variable} ${newsreader.variable}`}
     >
       <head>
-        <link
-          rel="preconnect"
-          href="https://cotuong-d864b.firebaseapp.com"
-          crossOrigin="anonymous"
-        />
-        <link
-          rel="preconnect"
-          href="https://apis.google.com"
-          crossOrigin="anonymous"
-        />
-        <link
-          rel="preconnect"
-          href="https://www.googleapis.com"
-          crossOrigin="anonymous"
-        />
         {/* Pre-paint theme & language sync (runs under static 'unsafe-inline' CSP, no hash). */}
         <script
           dangerouslySetInnerHTML={{
