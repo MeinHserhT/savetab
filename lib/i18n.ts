@@ -17,6 +17,15 @@ export interface Translations {
     densitySwitchToComfortableTitle: string;
     backgroundBtn: string;
     backgroundTitle: string;
+    backgroundCustomHint: string;
+    toolsMenuBtn: string;
+    toolsMenuAria: string;
+    toolsMenuSectionWorkspace: string;
+    toolsMenuSectionAppearance: string;
+    densityMenuLabel: string;
+    densityOnState: string;
+    densityOffState: string;
+    languageLabel: string;
   };
   theme: {
     selectorAria: string;
@@ -369,6 +378,15 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       densitySwitchToComfortableTitle: 'Chuyển sang chế độ thẻ đầy đủ',
       backgroundBtn: 'Hình nền',
       backgroundTitle: 'Tùy chỉnh hình nền bảng làm việc',
+      backgroundCustomHint: 'Tùy chỉnh',
+      toolsMenuBtn: 'Tùy chỉnh',
+      toolsMenuAria: 'Mở menu tùy chỉnh bảng làm việc',
+      toolsMenuSectionWorkspace: 'Công cụ bảng',
+      toolsMenuSectionAppearance: 'Giao diện',
+      densityMenuLabel: 'Chế độ thẻ gọn',
+      densityOnState: 'Bật',
+      densityOffState: 'Đầy đủ',
+      languageLabel: 'Ngôn ngữ',
     },
     theme: {
       selectorAria: 'Chế độ hiển thị',
@@ -797,6 +815,15 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       densitySwitchToComfortableTitle: 'Switch to two-line cards',
       backgroundBtn: 'Backdrop',
       backgroundTitle: 'Customize workspace background',
+      backgroundCustomHint: 'Custom',
+      toolsMenuBtn: 'Options',
+      toolsMenuAria: 'Open workspace options menu',
+      toolsMenuSectionWorkspace: 'Workspace',
+      toolsMenuSectionAppearance: 'Appearance',
+      densityMenuLabel: 'Compact cards',
+      densityOnState: 'On',
+      densityOffState: 'Full',
+      languageLabel: 'Language',
     },
     theme: {
       selectorAria: 'Color theme',

@@ -9,7 +9,6 @@ import {
   ExternalLink,
   FolderPlus,
   Globe,
-  Image as ImageIcon,
   Info,
   Loader2,
   Plus,
@@ -63,7 +62,6 @@ import {
 interface KanbanBoardProps {
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
   onOpenImportModal?: () => void;
-  onOpenBackgroundModal?: () => void;
 }
 
 const EMPTY_LINKS: LinkItem[] = [];
@@ -229,7 +227,6 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
 export function KanbanBoard({
   onOpenAddModal,
   onOpenImportModal,
-  onOpenBackgroundModal,
 }: KanbanBoardProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
@@ -2243,27 +2240,6 @@ export function KanbanBoard({
           </section>
         )}
       </div>
-
-      {onOpenBackgroundModal && (
-        <button
-          type="button"
-          data-testid="mobile-background-trigger"
-          onClick={onOpenBackgroundModal}
-          aria-label={t.header.backgroundBtn}
-          title={t.header.backgroundTitle}
-          className={`sm:hidden absolute right-3 z-20 ${
-            folders.length > 0
-              ? 'bottom-[calc(env(safe-area-inset-bottom)+5.25rem)]'
-              : 'bottom-[calc(env(safe-area-inset-bottom)+1rem)]'
-          } inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium tf-popover tf-press transition-colors duration-150`}
-        >
-          <ImageIcon
-            className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-            aria-hidden="true"
-          />
-          <span>{t.header.backgroundBtn}</span>
-        </button>
-      )}
 
       {workspaceNotice && noticeMessage && (
         <div
