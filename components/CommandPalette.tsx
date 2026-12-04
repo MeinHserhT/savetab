@@ -145,7 +145,7 @@ export function CommandPalette({
         label: t.background.commandLabel,
         description: t.background.commandDesc,
         keywords: normalizeSearchText(
-          `background wallpaper backdrop theme hinh nen anh nen tuy chinh nen ${t.background.commandLabel} ${t.background.commandDesc}`
+          `background wallpaper backdrop theme video mp4 webm gif hinh nen anh nen anh dong tuy chinh nen ${t.background.commandLabel} ${t.background.commandDesc}`
         ),
       });
     }

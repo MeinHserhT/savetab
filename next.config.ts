@@ -26,6 +26,7 @@ function buildContentSecurityPolicy(isDevServer: boolean): string {
     `script-src 'self' 'unsafe-inline'${isDevServer ? " 'unsafe-eval'" : ''} https://apis.google.com ${RECAPTCHA_ORIGINS}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
+    "media-src 'self' blob: https:",
     "font-src 'self' data:",
     `connect-src 'self' https://*.googleapis.com https://apis.google.com https://*.firebaseapp.com ${FIREBASE_AUTH_ORIGIN} ${RECAPTCHA_ORIGINS}${isDevServer ? ' ws: wss:' : ''}`,
     `frame-src https://*.firebaseapp.com ${FIREBASE_AUTH_ORIGIN} https://accounts.google.com https://apis.google.com ${RECAPTCHA_ORIGINS}`,

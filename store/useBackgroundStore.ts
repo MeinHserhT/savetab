@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import {
   BackgroundFit,
+  BackgroundMediaType,
   BackgroundPresetId,
   clampBlurPx,
   clampDimOpacity,
@@ -40,6 +41,16 @@ function clearPendingDocumentFlag() {
   }
 }
 
+function inferBlobMediaType(
+  blob: Blob,
+  fallback: BackgroundMediaType = 'image'
+): BackgroundMediaType {
+  if (blob.type) {
+    return blob.type.toLowerCase().startsWith('video/') ? 'video' : 'image';
+  }
+  return fallback;
+}
+
 export function resolveActiveBackgroundSrc(
   config: WorkspaceBackgroundConfig,
   uploadedObjectUrl: string | null
@@ -55,16 +66,18 @@ interface BackgroundState {
   hydrated: boolean;
   uploadedObjectUrl: string | null;
   uploadedFileName: string | null;
+  uploadedMediaType: BackgroundMediaType;
   isLoadingStoredUpload: boolean;
   imageLoadError: boolean;
   storageWarning: 'session-only' | null;
   initBackground: () => Promise<void>;
   selectPreset: (presetId: BackgroundPresetId) => void;
   setNone: () => void;
-  setCustomUrl: (url: string) => void;
+  setCustomUrl: (url: string, mediaType?: BackgroundMediaType) => void;
   setCustomUpload: (
     blob: Blob,
-    fileName: string
+    fileName: string,
+    mediaType: BackgroundMediaType
   ) => Promise<{ persisted: boolean }>;
   activateSavedUpload: () => void;
   removeCustomUpload: () => Promise<void>;
@@ -81,6 +94,7 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
   hydrated: false,
   uploadedObjectUrl: null,
   uploadedFileName: null,
+  uploadedMediaType: 'image',
   isLoadingStoredUpload: false,
   imageLoadError: false,
   storageWarning: null,
@@ -97,6 +111,7 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
         config: stored,
         hydrated: true,
         uploadedFileName: stored.customFileName,
+        uploadedMediaType: stored.mediaType,
         isLoadingStoredUpload: needsUploadBlob,
         imageLoadError: false,
       });
@@ -107,7 +122,10 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
         const existingBlob = await loadCustomBackgroundBlob();
         if (existingBlob && !get().uploadedObjectUrl) {
           const url = replaceActiveUploadUrl(existingBlob);
-          set({ uploadedObjectUrl: url });
+          set({
+            uploadedObjectUrl: url,
+            uploadedMediaType: inferBlobMediaType(existingBlob, stored.mediaType),
+          });
         }
         return;
       }
@@ -115,8 +133,15 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       const blob = await loadCustomBackgroundBlob();
       if (blob) {
         const url = replaceActiveUploadUrl(blob);
+        const resolvedMediaType = inferBlobMediaType(blob, stored.mediaType);
+        const syncedConfig: WorkspaceBackgroundConfig =
+          resolvedMediaType === stored.mediaType
+            ? stored
+            : { ...stored, mediaType: resolvedMediaType };
         set({
+          config: syncedConfig,
           uploadedObjectUrl: url,
+          uploadedMediaType: resolvedMediaType,
           isLoadingStoredUpload: false,
           imageLoadError: false,
         });
@@ -126,12 +151,14 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
           ...stored,
           kind: 'preset',
           customFileName: null,
+          mediaType: 'image',
         };
         saveStoredBackgroundConfig(fallback);
         set({
           config: fallback,
           uploadedObjectUrl: null,
           uploadedFileName: null,
+          uploadedMediaType: 'image',
           isLoadingStoredUpload: false,
           imageLoadError: false,
         });
@@ -148,6 +175,7 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       ...prev,
       kind: 'preset',
       presetId,
+      mediaType: 'image',
     };
     const saved = saveStoredBackgroundConfig(next);
     clearPendingDocumentFlag();
@@ -163,6 +191,7 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     const next: WorkspaceBackgroundConfig = {
       ...prev,
       kind: 'none',
+      mediaType: 'image',
     };
     const saved = saveStoredBackgroundConfig(next);
     clearPendingDocumentFlag();
@@ -173,12 +202,13 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     });
   },
 
-  setCustomUrl: (url) => {
+  setCustomUrl: (url, mediaType = 'image') => {
     const prev = get().config;
     const next: WorkspaceBackgroundConfig = {
       ...prev,
       kind: 'custom-url',
       customUrl: url,
+      mediaType,
     };
     const saved = saveStoredBackgroundConfig(next);
     clearPendingDocumentFlag();
@@ -189,13 +219,14 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     });
   },
 
-  setCustomUpload: async (blob, fileName) => {
+  setCustomUpload: async (blob, fileName, mediaType) => {
     const objectUrl = replaceActiveUploadUrl(blob);
     const prev = get().config;
     const next: WorkspaceBackgroundConfig = {
       ...prev,
       kind: 'custom-upload',
       customFileName: fileName,
+      mediaType,
     };
     const [savedBlob, savedMeta] = await Promise.all([
       saveCustomBackgroundBlob(blob),
@@ -207,6 +238,7 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       config: next,
       uploadedObjectUrl: objectUrl,
       uploadedFileName: fileName,
+      uploadedMediaType: mediaType,
       isLoadingStoredUpload: false,
       imageLoadError: false,
       storageWarning: persisted ? null : 'session-only',
@@ -215,12 +247,14 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
   },
 
   activateSavedUpload: () => {
-    const { uploadedObjectUrl, uploadedFileName, config } = get();
+    const { uploadedObjectUrl, uploadedFileName, uploadedMediaType, config } =
+      get();
     if (!uploadedObjectUrl) return;
     const next: WorkspaceBackgroundConfig = {
       ...config,
       kind: 'custom-upload',
       customFileName: uploadedFileName,
+      mediaType: uploadedMediaType,
     };
     const saved = saveStoredBackgroundConfig(next);
     set({
@@ -238,12 +272,14 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       ...prev,
       kind: prev.kind === 'custom-upload' ? 'preset' : prev.kind,
       customFileName: null,
+      mediaType: prev.kind === 'custom-upload' ? 'image' : prev.mediaType,
     };
     saveStoredBackgroundConfig(next);
     set({
       config: next,
       uploadedObjectUrl: null,
       uploadedFileName: null,
+      uploadedMediaType: 'image',
       imageLoadError: false,
     });
   },
@@ -300,6 +336,7 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       config: next,
       uploadedObjectUrl: null,
       uploadedFileName: null,
+      uploadedMediaType: 'image',
       isLoadingStoredUpload: false,
       imageLoadError: false,
       storageWarning: saved ? null : 'session-only',

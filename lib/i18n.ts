@@ -340,6 +340,7 @@ export interface Translations {
     commandDesc: string;
     errInvalidFileType: string;
     errFileTooLarge: string;
+    errVideoTooLarge: string;
     errDecodeFailed: string;
     errUrlEmpty: string;
     errUrlHttpsOnly: string;
@@ -736,17 +737,17 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       presetCrimsonShrine: 'Cầu đá lá đỏ',
       presetInkPeaks: 'Đỉnh mây mực',
       presetNone: 'Nền trơn',
-      customSectionLabel: 'Dùng ảnh của riêng bạn',
-      uploadBtn: 'Tải ảnh từ máy',
-      uploadDropActive: 'Thả ảnh vào đây để áp dụng',
+      customSectionLabel: 'Dùng ảnh hoặc video của riêng bạn',
+      uploadBtn: 'Tải ảnh hoặc video từ máy',
+      uploadDropActive: 'Thả ảnh hoặc video vào đây để áp dụng',
       uploadHint:
-        'JPG, PNG, WebP, AVIF hoặc GIF (tối đa 12 MB). Ảnh chỉ lưu trên trình duyệt này.',
-      uploadedLabel: 'Ảnh đã tải lên',
-      useUploadedBtn: 'Dùng lại ảnh này',
-      removeUploadedAria: 'Xoá ảnh đã tải lên',
-      processingUpload: 'Đang xử lý ảnh...',
-      urlLabel: 'Hoặc dán đường dẫn ảnh (HTTPS)',
-      urlPlaceholder: 'https://example.com/wallpaper.jpg',
+        'Ảnh JPG, PNG, WebP (tĩnh/động), AVIF, GIF (tối đa 12 MB) hoặc video MP4, WebM (tối đa 50 MB). Lưu trên trình duyệt này.',
+      uploadedLabel: 'Tệp nền đã tải lên',
+      useUploadedBtn: 'Dùng lại tệp này',
+      removeUploadedAria: 'Xoá tệp nền đã tải lên',
+      processingUpload: 'Đang xử lý tệp...',
+      urlLabel: 'Hoặc dán đường dẫn ảnh / video (HTTPS)',
+      urlPlaceholder: 'https://example.com/wallpaper.mp4',
       applyUrlBtn: 'Áp dụng',
       checkingUrlBtn: 'Đang kiểm tra...',
       adjustSectionLabel: 'Tinh chỉnh hiển thị',
@@ -758,20 +759,22 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       resetBtn: 'Khôi phục mặc định',
       doneBtn: 'Xong',
       commandLabel: 'Tùy chỉnh hình nền',
-      commandDesc: 'Chọn hình nền có sẵn, tải ảnh từ máy hoặc dán URL ảnh',
+      commandDesc: 'Chọn hình nền có sẵn, tải ảnh/video từ máy hoặc dán URL',
       errInvalidFileType:
-        'Chỉ hỗ trợ tệp ảnh JPG, PNG, WebP, AVIF hoặc GIF.',
+        'Chỉ hỗ trợ ảnh JPG, PNG, WebP, AVIF, GIF hoặc video MP4, WebM.',
       errFileTooLarge:
         'Ảnh vượt quá giới hạn 12 MB. Hãy chọn tệp nhẹ hơn.',
+      errVideoTooLarge:
+        'Video vượt quá giới hạn 50 MB. Hãy chọn tệp nhẹ hơn.',
       errDecodeFailed:
-        'Không thể đọc tệp ảnh này. Vui lòng chọn tệp khác.',
-      errUrlEmpty: 'Nhập đường dẫn ảnh bắt đầu bằng https://.',
+        'Không thể đọc tệp ảnh hoặc video này. Vui lòng chọn tệp khác.',
+      errUrlEmpty: 'Nhập đường dẫn ảnh hoặc video bắt đầu bằng https://.',
       errUrlHttpsOnly:
-        'Chỉ hỗ trợ liên kết ảnh bảo mật https:// (không hỗ trợ http://).',
-      errUrlTooLong: 'Đường dẫn ảnh quá dài (tối đa 2048 ký tự).',
+        'Chỉ hỗ trợ liên kết bảo mật https:// (không hỗ trợ http://).',
+      errUrlTooLong: 'Đường dẫn quá dài (tối đa 2048 ký tự).',
       errUrlInvalid: 'Đường dẫn không hợp lệ. Vui lòng kiểm tra lại.',
       errUrlLoadFailed:
-        'Không thể tải ảnh từ đường dẫn này. Trang nguồn có thể chặn nhúng trực tiếp hoặc liên kết không phải tệp ảnh.',
+        'Không thể tải ảnh hoặc video từ đường dẫn này. Trang nguồn có thể chặn nhúng trực tiếp hoặc liên kết không phải tệp đa phương tiện trực tiếp.',
       errRuntimeLoad:
         'Không thể hiển thị hình nền hiện tại. Hãy chọn hình nền khác hoặc thử URL mới.',
       storageSessionOnlyNotice:
@@ -1163,17 +1166,17 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       presetCrimsonShrine: 'Crimson Shrine',
       presetInkPeaks: 'Ink Peaks',
       presetNone: 'Solid canvas',
-      customSectionLabel: 'Use your own image',
-      uploadBtn: 'Upload image',
-      uploadDropActive: 'Drop image here to apply',
+      customSectionLabel: 'Use your own image or video',
+      uploadBtn: 'Upload image or video',
+      uploadDropActive: 'Drop image or video here to apply',
       uploadHint:
-        'JPG, PNG, WebP, AVIF, or GIF (up to 12 MB). Stored locally in this browser.',
-      uploadedLabel: 'Uploaded image',
+        'JPG, PNG, WebP (static/animated), AVIF, GIF (up to 12 MB) or MP4, WebM video (up to 50 MB). Stored locally in this browser.',
+      uploadedLabel: 'Uploaded backdrop',
       useUploadedBtn: 'Use uploaded',
-      removeUploadedAria: 'Remove uploaded image',
-      processingUpload: 'Processing image...',
-      urlLabel: 'Or paste an image URL (HTTPS)',
-      urlPlaceholder: 'https://example.com/wallpaper.jpg',
+      removeUploadedAria: 'Remove uploaded file',
+      processingUpload: 'Processing file...',
+      urlLabel: 'Or paste an image or video URL (HTTPS)',
+      urlPlaceholder: 'https://example.com/wallpaper.mp4',
       applyUrlBtn: 'Apply',
       checkingUrlBtn: 'Checking...',
       adjustSectionLabel: 'Display adjustments',
@@ -1185,20 +1188,22 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       resetBtn: 'Reset to default',
       doneBtn: 'Done',
       commandLabel: 'Customize background',
-      commandDesc: 'Switch presets, upload an image, or paste an image URL',
+      commandDesc: 'Switch presets, upload an image or video, or paste a URL',
       errInvalidFileType:
-        'Only JPG, PNG, WebP, AVIF, or GIF images are supported.',
+        'Only JPG, PNG, WebP, AVIF, GIF images or MP4, WebM videos are supported.',
       errFileTooLarge:
         'Image exceeds the 12 MB limit. Choose a smaller file.',
+      errVideoTooLarge:
+        'Video exceeds the 50 MB limit. Choose a smaller file.',
       errDecodeFailed:
-        'Could not read this image file. Try another file.',
-      errUrlEmpty: 'Enter an image URL starting with https://.',
+        'Could not read this image or video file. Try another file.',
+      errUrlEmpty: 'Enter an image or video URL starting with https://.',
       errUrlHttpsOnly:
-        'Only secure https:// image URLs are supported (http:// is blocked).',
-      errUrlTooLong: 'Image URL is too long (maximum 2048 characters).',
+        'Only secure https:// URLs are supported (http:// is blocked).',
+      errUrlTooLong: 'URL is too long (maximum 2048 characters).',
       errUrlInvalid: 'That URL is not valid. Check the address and try again.',
       errUrlLoadFailed:
-        'Could not load an image from this URL. The host may block direct embedding or the link is not an image.',
+        'Could not load an image or video from this URL. The host may block direct embedding or the link is not a direct media file.',
       errRuntimeLoad:
         'The current custom background could not be loaded. Pick another backdrop or try a different URL.',
       storageSessionOnlyNotice:
