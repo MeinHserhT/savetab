@@ -2,13 +2,43 @@
 
 import React, { useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
-import { Moon, Sun } from 'lucide-react';
 import { ThemeMode } from '@/lib/types';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
 const REVEAL_MS = 220;
 const REVEAL_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+function SunGlyph() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="w-5 h-5 md:w-4 md:h-4 shrink-0"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="4.2" className="tf-theme-toggle-sun-core" />
+      <path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5L17 7M7 17l-1.5 1.5" />
+    </svg>
+  );
+}
+
+function MoonGlyph() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className="w-5 h-5 md:w-4 md:h-4 shrink-0"
+      aria-hidden="true"
+    >
+      <path d="M20.354 14.354A8.5 8.5 0 0 1 9.646 3.646a.55.55 0 0 0-.695-.695A9.25 9.25 0 1 0 21.05 15.05a.55.55 0 0 0-.695-.695Z" />
+    </svg>
+  );
+}
 
 export function ThemeSwitcher() {
   const { mode, setMode, initTheme } = useThemeStore();
@@ -19,9 +49,9 @@ export function ThemeSwitcher() {
     initTheme();
   }, [initTheme]);
 
-  // Grow the new theme from the clicked segment; fall back to a single-frame swap when unsupported.
-  const handleSelectMode = (nextMode: ThemeMode, triggerEl: HTMLElement) => {
-    if (nextMode === mode) return;
+  // Grow the new theme from the clicked toggle; fall back to a single-frame swap when unsupported.
+  const handleToggle = (triggerEl: HTMLElement) => {
+    const nextMode: ThemeMode = mode === 'dark' ? 'light' : 'dark';
     const root = document.documentElement;
     if (typeof document.startViewTransition !== 'function') {
       root.dataset.themeSwitching = 'instant';
@@ -79,46 +109,26 @@ export function ThemeSwitcher() {
       .catch(() => {});
   };
 
+  const isDark = mode === 'dark';
+  const actionTitle = isDark ? t.theme.lightTitle : t.theme.darkTitle;
+
   return (
-    <div
-      role="group"
+    <button
+      type="button"
+      role="switch"
+      aria-checked={isDark}
       aria-label={t.theme.selectorAria}
-      className="tf-segmented grid-cols-2 shrink-0"
+      title={actionTitle}
+      onClick={(e) => handleToggle(e.currentTarget)}
+      className="tf-theme-toggle"
     >
-      <span
-        aria-hidden="true"
-        className="tf-segmented-thumb theme-indicator w-[calc(50%-2px)]"
-      />
-
-      <button
-        type="button"
-        onClick={(e) => handleSelectMode('light', e.currentTarget)}
-        aria-pressed={mode === 'light'}
-        aria-label={t.theme.lightTitle}
-        title={t.theme.lightTitle}
-        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-7 px-2 tf-press ${
-          mode === 'light'
-            ? 'text-[var(--tf-text)]'
-            : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
-        }`}
-      >
-        <Sun className="w-4 h-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
-      </button>
-
-      <button
-        type="button"
-        onClick={(e) => handleSelectMode('dark', e.currentTarget)}
-        aria-pressed={mode === 'dark'}
-        aria-label={t.theme.darkTitle}
-        title={t.theme.darkTitle}
-        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-7 px-2 tf-press ${
-          mode === 'dark'
-            ? 'text-[var(--tf-text)]'
-            : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
-        }`}
-      >
-        <Moon className="w-4 h-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
-      </button>
-    </div>
+      <span aria-hidden="true" className="tf-theme-toggle-thumb" />
+      <span aria-hidden="true" className="tf-theme-toggle-icon tf-theme-toggle-sun">
+        <SunGlyph />
+      </span>
+      <span aria-hidden="true" className="tf-theme-toggle-icon tf-theme-toggle-moon">
+        <MoonGlyph />
+      </span>
+    </button>
   );
 }
