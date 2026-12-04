@@ -2,12 +2,10 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown,
   FolderPlus,
   Image as ImageIcon,
   Rows2,
   Rows3,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
@@ -120,29 +118,23 @@ export function HeaderToolsMenu({
         ref={triggerRef}
         type="button"
         data-testid="header-tools-trigger"
+        data-open={isOpen ? 'true' : 'false'}
         aria-expanded={isOpen}
         aria-haspopup="true"
         aria-controls="header-tools-dropdown"
         aria-label={t.header.toolsMenuAria}
-        title={t.header.toolsMenuAria}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0 md:h-8 px-3 md:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border transition-colors tf-press whitespace-nowrap shrink-0 ${
+        className={`tf-menu-toggle w-[44px] h-[44px] md:w-8 md:h-8 rounded-[var(--tf-radius-md)] border transition-colors tf-press shrink-0 ${
           isOpen
-            ? 'border-[var(--tf-border-strong)] bg-[var(--tf-card-hover)] text-[var(--tf-text)]'
-            : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)]'
+            ? 'border-[var(--tf-border-strong)] bg-[var(--tf-card-hover)]'
+            : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)]'
         }`}
       >
-        <SlidersHorizontal
-          className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-          aria-hidden="true"
-        />
-        <span>{t.header.toolsMenuBtn}</span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0 transition-transform duration-150 ease-out ${
-            isOpen ? 'rotate-180' : ''
-          }`}
-          aria-hidden="true"
-        />
+        <span className="tf-menu-toggle-bars" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </span>
       </button>
 
       {isOpen && (
@@ -153,27 +145,7 @@ export function HeaderToolsMenu({
           data-testid="header-tools-menu"
           className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-2 z-50 space-y-2 tf-pop-in origin-top-right"
         >
-          <div className="space-y-0.5">
-            <p className="px-2.5 pt-1 pb-1 tf-text-sm font-semibold text-[var(--tf-text-muted)]">
-              {t.header.toolsMenuSectionWorkspace}
-            </p>
-
-            <button
-              type="button"
-              data-testid="header-menu-import-btn"
-              onClick={handleOpenImport}
-              title={t.header.importTabGroupTitle}
-              className="w-full min-h-[44px] md:min-h-[36px] px-2.5 py-2 md:py-1.5 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
-            >
-              <span className="inline-flex items-center gap-2.5 min-w-0">
-                <FolderPlus
-                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-                  aria-hidden="true"
-                />
-                <span className="truncate">{t.header.importTabGroupBtn}</span>
-              </span>
-            </button>
-
+          <div className="space-y-1">
             <button
               type="button"
               data-testid="background-customizer-trigger"
@@ -229,14 +201,8 @@ export function HeaderToolsMenu({
                 {isCompact ? t.header.densityOnState : t.header.densityOffState}
               </span>
             </button>
-          </div>
 
-          <div className="pt-2 border-t border-[var(--tf-border)] space-y-2">
-            <p className="px-2.5 tf-text-sm font-semibold text-[var(--tf-text-muted)]">
-              {t.header.toolsMenuSectionAppearance}
-            </p>
-
-            <div className="px-2.5 py-1 flex items-center justify-between gap-3">
+            <div className="px-2.5 py-1.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="tf-text-sm font-medium text-[var(--tf-text)]">
                   {t.theme.selectorAria}
@@ -248,12 +214,28 @@ export function HeaderToolsMenu({
               <ThemeSwitcher />
             </div>
 
-            <div className="px-2.5 py-1 flex items-center justify-between gap-3">
+            <div className="px-2.5 py-1.5 flex items-center justify-between gap-3">
               <span className="tf-text-sm font-medium text-[var(--tf-text)]">
                 {t.header.languageLabel}
               </span>
               <LanguageSwitcher />
             </div>
+          </div>
+
+          <div className="pt-2 border-t border-[var(--tf-border)]">
+            <button
+              type="button"
+              data-testid="header-menu-import-btn"
+              onClick={handleOpenImport}
+              title={t.header.importTabGroupTitle}
+              className="w-full min-h-[44px] px-3 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] hover:bg-[color-mix(in_srgb,var(--tf-accent)_22%,transparent)] flex items-center justify-center gap-2 tf-text-sm font-semibold transition-colors tf-press"
+            >
+              <FolderPlus
+                className="w-4 h-4 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="truncate">{t.header.importTabGroupBtn}</span>
+            </button>
           </div>
         </div>
       )}
