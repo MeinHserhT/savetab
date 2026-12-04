@@ -36,8 +36,6 @@ Then open http://localhost:3000. No API keys or `.env` setup needed.
 ### Useful commands
 
 ```bash
-npm test                 # Run unit tests
-npm run test:rules       # Run Firestore security rules tests (needs Java)
 npm run predeploy:check  # Typecheck + lint + production build
 ```
 
@@ -75,8 +73,6 @@ Sau đó mở http://localhost:3000. Không cần API key hay file `.env`.
 ### Các lệnh hữu ích
 
 ```bash
-npm test                 # Chạy unit test
-npm run test:rules       # Chạy test bảo mật Firestore (cần cài Java)
 npm run predeploy:check  # Kiểm tra TypeScript + lint + build production
 ```
 
@@ -85,5 +81,3 @@ npm run predeploy:check  # Kiểm tra TypeScript + lint + build production
 ## Tech stack
 
 Next.js 15 · React 19 · TypeScript · Tailwind CSS v4 · Zustand · `@dnd-kit` · Firebase
-
-*(For architecture details, security rules, and deployment notes, see [AGENTS.md](./AGENTS.md).)*

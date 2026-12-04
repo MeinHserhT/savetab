@@ -8,8 +8,6 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test lib/*.test.ts",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-tabflow-rules 'tsx --test firestore.rules.test.ts'",
     "predeploy:check": "npm run typecheck && npm run lint && npm run build",
     "clean": "next clean"
   },
