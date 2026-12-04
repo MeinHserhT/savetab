@@ -8,37 +8,7 @@ import { useLanguageStore } from '@/store/useLanguageStore';
 
 const REVEAL_MS = 220;
 const REVEAL_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
-
-function SunGlyph() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.1"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="w-5 h-5 md:w-4 md:h-4 shrink-0"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="4.2" className="tf-theme-toggle-sun-core" />
-      <path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5L17 7M7 17l-1.5 1.5" />
-    </svg>
-  );
-}
-
-function MoonGlyph() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      className="w-5 h-5 md:w-4 md:h-4 shrink-0"
-      aria-hidden="true"
-    >
-      <path d="M20.354 14.354A8.5 8.5 0 0 1 9.646 3.646a.55.55 0 0 0-.695-.695A9.25 9.25 0 1 0 21.05 15.05a.55.55 0 0 0-.695-.695Z" />
-    </svg>
-  );
-}
+const ICON_PARTS = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export function ThemeSwitcher() {
   const { mode, setMode, initTheme } = useThemeStore();
@@ -122,12 +92,10 @@ export function ThemeSwitcher() {
       onClick={(e) => handleToggle(e.currentTarget)}
       className="tf-theme-toggle"
     >
-      <span aria-hidden="true" className="tf-theme-toggle-thumb" />
-      <span aria-hidden="true" className="tf-theme-toggle-icon tf-theme-toggle-sun">
-        <SunGlyph />
-      </span>
-      <span aria-hidden="true" className="tf-theme-toggle-icon tf-theme-toggle-moon">
-        <MoonGlyph />
+      <span aria-hidden="true" className="tf-theme-toggle-icon">
+        {ICON_PARTS.map((part) => (
+          <span key={part} className="tf-theme-toggle-icon-part" />
+        ))}
       </span>
     </button>
   );
