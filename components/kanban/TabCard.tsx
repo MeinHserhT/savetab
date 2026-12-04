@@ -781,7 +781,7 @@ export const TabCard = React.memo(function TabCard({
               <span
                 data-testid="link-favicon-slot"
                 className={`w-4 h-4 ${
-                  density === 'compact' ? '' : 'mt-[3px]'
+                  density === 'compact' ? '' : 'mt-[1px]'
                 } flex items-center justify-center shrink-0`}
               >
                 {activeFaviconUrl ? (
@@ -822,8 +822,8 @@ export const TabCard = React.memo(function TabCard({
                 <h3
                   className={
                     density === 'compact'
-                      ? 'tf-text-sm font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
-                      : 'tf-text-body font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out leading-[1.35] tracking-[-0.005em] line-clamp-2 text-pretty'
+                      ? 'text-[12px] leading-[1.35] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
+                      : 'text-[13px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out leading-[1.35] tracking-[-0.005em] line-clamp-2 text-pretty'
                   }
                 >
                   {link.title}
@@ -863,7 +863,7 @@ export const TabCard = React.memo(function TabCard({
               <span
                 data-testid="link-domain-pill"
                 title={domainLabel}
-                className="tf-text-sm text-[var(--tf-text-muted)] truncate min-w-0"
+                className="text-[12px] leading-[1.35] text-[var(--tf-text-muted)] truncate min-w-0"
               >
                 {domainLabel}
               </span>
@@ -871,7 +871,7 @@ export const TabCard = React.memo(function TabCard({
               {readingEstimateText && (
                 <span
                   data-testid="link-reading-estimate"
-                  className="inline-flex items-center gap-1 tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
+                  className="inline-flex items-center gap-1 text-[12px] leading-[1.35] tf-tabular text-[var(--tf-text-muted)] shrink-0"
                 >
                   <Clock className="w-3 h-3 opacity-80 shrink-0" aria-hidden="true" />
                   <span>{readingEstimateText}</span>
