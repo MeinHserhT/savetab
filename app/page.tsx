@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import { FolderPlus, Rows2, Rows3, Search } from 'lucide-react';
+import { FolderPlus, Image as ImageIcon, Rows2, Rows3, Search } from 'lucide-react';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -30,6 +30,10 @@ const CommandPalette = dynamic(
   () => import('@/components/CommandPalette').then((m) => m.CommandPalette),
   { ssr: false }
 );
+const BackgroundModal = dynamic(
+  () => import('@/components/BackgroundModal').then((m) => m.BackgroundModal),
+  { ssr: false }
+);
 
 export default function HomePage() {
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
@@ -41,6 +45,7 @@ export default function HomePage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isImportGroupModalOpen, setIsImportGroupModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isBackgroundModalOpen, setIsBackgroundModalOpen] = useState(false);
   const [externalModalCount, setExternalModalCount] = useState(0);
   const [shortcutHint, setShortcutHint] = useState<'Ctrl+K' | '⌘K'>('Ctrl+K');
   const [modalDefaultStatus, setModalDefaultStatus] = useState<LinkStatus>(
@@ -52,6 +57,7 @@ export default function HomePage() {
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null);
   const addModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const importModalReturnFocusRef = useRef<HTMLElement | null>(null);
+  const backgroundModalReturnFocusRef = useRef<HTMLElement | null>(null);
 
   const openCommandPalette = useCallback(() => {
     // Capture before React applies inert to <header>/<main> (which blurs activeElement).
@@ -168,8 +174,37 @@ export default function HomePage() {
     }
   }, []);
 
+  const handleOpenBackgroundModal = useCallback(() => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      !active.closest('[role="dialog"]')
+    ) {
+      backgroundModalReturnFocusRef.current = active;
+    } else if (paletteReturnFocusRef.current) {
+      backgroundModalReturnFocusRef.current = paletteReturnFocusRef.current;
+    }
+    setIsBackgroundModalOpen(true);
+  }, []);
+
+  const handleCloseBackgroundModal = useCallback(() => {
+    setIsBackgroundModalOpen(false);
+    const target = backgroundModalReturnFocusRef.current;
+    backgroundModalReturnFocusRef.current = null;
+    if (target) {
+      requestAnimationFrame(() => {
+        if (target.isConnected) {
+          target.focus();
+        }
+      });
+    }
+  }, []);
+
   const isPageModalOpen =
-    isAddModalOpen || isImportGroupModalOpen || isCommandPaletteOpen;
+    isAddModalOpen ||
+    isImportGroupModalOpen ||
+    isCommandPaletteOpen ||
+    isBackgroundModalOpen;
   const isAnyModalOpen = isPageModalOpen || externalModalCount > 0;
   const isCompact = cardDensity === 'compact';
 
@@ -283,6 +318,21 @@ export default function HomePage() {
                 {t.header.densityCompactLabel}
               </span>
             </button>
+
+            <button
+              type="button"
+              data-testid="background-customizer-trigger"
+              onClick={handleOpenBackgroundModal}
+              aria-label={t.header.backgroundBtn}
+              title={t.header.backgroundTitle}
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 md:px-2 xl:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-transparent hover:border-[var(--tf-border-control)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors tf-press whitespace-nowrap shrink-0"
+            >
+              <ImageIcon
+                className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                aria-hidden="true"
+              />
+              <span className="hidden xl:inline">{t.header.backgroundBtn}</span>
+            </button>
           </div>
 
           <span
@@ -317,6 +367,7 @@ export default function HomePage() {
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
             onOpenImportModal={handleOpenImportModal}
+            onOpenBackgroundModal={handleOpenBackgroundModal}
           />
         </main>
       </WorkspaceDndProvider>
@@ -341,6 +392,14 @@ export default function HomePage() {
         <CommandPalette
           isOpen={isCommandPaletteOpen}
           onClose={handleCloseCommandPalette}
+          onOpenBackgroundModal={handleOpenBackgroundModal}
+        />
+      )}
+
+      {isBackgroundModalOpen && (
+        <BackgroundModal
+          isOpen={isBackgroundModalOpen}
+          onClose={handleCloseBackgroundModal}
         />
       )}
     </div>
