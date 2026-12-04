@@ -3,15 +3,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import { FolderPlus, Image as ImageIcon, Rows2, Rows3, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
 import { useLinkStore } from '@/store/useLinkStore';
+import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { Sidebar } from '@/components/Sidebar';
 import { KanbanBoard } from '@/components/KanbanBoard';
 import { WorkspaceDndProvider } from '@/components/WorkspaceDndProvider';
-import { ThemeSwitcher } from '@/components/ThemeSwitcher';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { HeaderToolsMenu } from '@/components/HeaderToolsMenu';
 import { AuthControl } from '@/components/AuthControl';
 import { LinkStatus } from '@/lib/types';
 
@@ -38,10 +38,9 @@ const BackgroundModal = dynamic(
 export default function HomePage() {
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
   const fetchInitialData = useLinkStore((s) => s.fetchInitialData);
-  const cardDensity = useLinkStore((s) => s.cardDensity);
-  const setCardDensity = useLinkStore((s) => s.setCardDensity);
   const initCardDensity = useLinkStore((s) => s.initCardDensity);
-  const { t } = useLanguageStore();
+  const initTheme = useThemeStore((s) => s.initTheme);
+  const { t, initLanguage } = useLanguageStore();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isImportGroupModalOpen, setIsImportGroupModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -80,9 +79,11 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    initTheme();
+    initLanguage();
     initCardDensity();
     fetchInitialData();
-  }, [initCardDensity, fetchInitialData]);
+  }, [initTheme, initLanguage, initCardDensity, fetchInitialData]);
 
   useEffect(() => {
     if (
@@ -206,7 +207,6 @@ export default function HomePage() {
     isCommandPaletteOpen ||
     isBackgroundModalOpen;
   const isAnyModalOpen = isPageModalOpen || externalModalCount > 0;
-  const isCompact = cardDensity === 'compact';
 
   return (
     <div
@@ -219,7 +219,7 @@ export default function HomePage() {
 
       <header
         inert={isAnyModalOpen}
-        className="shrink-0 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-2 gap-y-0 md:gap-2.5 xl:gap-4 px-2.5 md:px-4 xl:px-6 py-1.5 md:py-0 md:h-14 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
+        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-0 sm:gap-2 md:gap-2.5 xl:gap-3.5 px-2.5 sm:px-3 md:px-4 xl:px-6 py-1.5 sm:py-0 sm:h-14 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
       >
         <h1 className="m-0 flex items-center shrink-0 order-1">
           <a
@@ -228,7 +228,7 @@ export default function HomePage() {
               e.preventDefault();
               setActiveFolderId(null);
             }}
-            className="inline-flex items-center gap-2 min-h-[44px] md:min-h-0 py-1 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-0 py-1 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] whitespace-nowrap shrink-0"
           >
             <Image
               src={logoMark}
@@ -245,113 +245,41 @@ export default function HomePage() {
           </a>
         </h1>
 
-        <div className="order-3 md:order-2 md:ml-auto w-full md:w-auto min-w-0 flex items-center justify-between md:justify-end gap-2 md:gap-2.5 xl:gap-4 pt-1.5 mt-1 border-t border-[var(--tf-border)] md:pt-0 md:mt-0 md:border-t-0">
-          <div className="flex items-center gap-1 lg:gap-1.5 min-w-0">
-            <button
-              type="button"
-              data-testid="quick-search-trigger"
-              onClick={openCommandPalette}
-              title={t.commandPalette.triggerTitle}
-              className="inline-flex items-center justify-center lg:justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 lg:w-44 xl:w-56 lg:px-2 xl:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap shrink-0"
-            >
-              <span className="inline-flex items-center gap-1.5 xl:gap-2 min-w-0">
-                <Search
-                  className="w-4 h-4 text-[var(--tf-text-muted)] shrink-0"
-                  aria-hidden="true"
-                />
-                <span className="sr-only lg:not-sr-only truncate">
-                  {t.commandPalette.triggerLabel}
-                </span>
-              </span>
-              <span
-                aria-hidden="true"
-                className="hidden lg:inline tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
-              >
-                {shortcutHint}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenImportModal}
-              aria-label={t.header.importTabGroupBtn}
-              title={t.header.importTabGroupTitle}
-              className="inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 md:px-2 xl:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-transparent hover:border-[var(--tf-border-control)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors tf-press whitespace-nowrap shrink-0"
-            >
-              <FolderPlus
-                className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+        <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto min-w-0 flex items-center justify-between sm:justify-end gap-2 pt-1.5 mt-1 border-t border-[var(--tf-border)] sm:pt-0 sm:mt-0 sm:border-t-0">
+          <button
+            type="button"
+            data-testid="quick-search-trigger"
+            onClick={openCommandPalette}
+            title={t.commandPalette.triggerTitle}
+            className="flex-1 sm:flex-initial inline-flex items-center justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 sm:w-36 md:w-44 lg:w-56 xl:w-64 px-3 md:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Search
+                className="w-4 h-4 text-[var(--tf-text-muted)] shrink-0"
                 aria-hidden="true"
               />
-              <span className="hidden lg:inline">
-                {t.header.importTabGroupBtn}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="card-density-toggle"
-              aria-pressed={isCompact}
-              title={
-                isCompact
-                  ? t.header.densitySwitchToComfortableTitle
-                  : t.header.densitySwitchToCompactTitle
-              }
-              onClick={() => setCardDensity(isCompact ? 'rich' : 'compact')}
-              className={`inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 md:px-2 xl:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm border transition-colors tf-press whitespace-nowrap shrink-0 ${
-                isCompact
-                  ? 'border-[var(--tf-border-strong)] bg-[var(--tf-card)] text-[var(--tf-text)] font-semibold'
-                  : 'border-transparent hover:border-[var(--tf-border-control)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] font-medium'
-              }`}
+              <span className="truncate">{t.commandPalette.triggerLabel}</span>
+            </span>
+            <span
+              aria-hidden="true"
+              className="hidden md:inline tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
             >
-              {isCompact ? (
-                <Rows3
-                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-                  aria-hidden="true"
-                />
-              ) : (
-                <Rows2
-                  className="w-4 h-4 shrink-0"
-                  aria-hidden="true"
-                />
-              )}
-              <span className="sr-only xl:not-sr-only">
-                {t.header.densityCompactLabel}
-              </span>
-            </button>
+              {shortcutHint}
+            </span>
+          </button>
 
-            <button
-              type="button"
-              data-testid="background-customizer-trigger"
-              onClick={handleOpenBackgroundModal}
-              aria-label={t.header.backgroundBtn}
-              title={t.header.backgroundTitle}
-              className="hidden sm:inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 md:px-2 xl:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-transparent hover:border-[var(--tf-border-control)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors tf-press whitespace-nowrap shrink-0"
-            >
-              <ImageIcon
-                className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-                aria-hidden="true"
-              />
-              <span className="hidden xl:inline">{t.header.backgroundBtn}</span>
-            </button>
-          </div>
-
-          <span
-            aria-hidden="true"
-            className="hidden md:block w-px h-5 bg-[var(--tf-border)] shrink-0"
+          <HeaderToolsMenu
+            onOpenImportModal={handleOpenImportModal}
+            onOpenBackgroundModal={handleOpenBackgroundModal}
           />
-
-          <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
-            <LanguageSwitcher />
-            <ThemeSwitcher />
-          </div>
         </div>
 
         <span
           aria-hidden="true"
-          className="hidden md:block md:order-3 w-px h-5 bg-[var(--tf-border)] shrink-0"
+          className="hidden sm:block sm:order-3 w-px h-5 bg-[var(--tf-border)] shrink-0"
         />
 
-        <div className="order-2 md:order-4 shrink-0">
+        <div className="order-2 sm:order-4 shrink-0">
           <AuthControl />
         </div>
       </header>
@@ -367,7 +295,6 @@ export default function HomePage() {
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
             onOpenImportModal={handleOpenImportModal}
-            onOpenBackgroundModal={handleOpenBackgroundModal}
           />
         </main>
       </WorkspaceDndProvider>
