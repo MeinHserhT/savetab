@@ -267,11 +267,6 @@ export default function HomePage() {
               {shortcutHint}
             </span>
           </button>
-
-          <HeaderToolsMenu
-            onOpenImportModal={handleOpenImportModal}
-            onOpenBackgroundModal={handleOpenBackgroundModal}
-          />
         </div>
 
         <span
@@ -279,8 +274,12 @@ export default function HomePage() {
           className="hidden sm:block sm:order-3 w-px h-5 bg-[var(--tf-border)] shrink-0"
         />
 
-        <div className="order-2 sm:order-4 shrink-0">
+        <div className="order-2 sm:order-4 flex items-center gap-2 shrink-0">
           <AuthControl />
+          <HeaderToolsMenu
+            onOpenImportModal={handleOpenImportModal}
+            onOpenBackgroundModal={handleOpenBackgroundModal}
+          />
         </div>
       </header>
 

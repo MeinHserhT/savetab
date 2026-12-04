@@ -741,10 +741,67 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   mix-blend-mode: normal;
 }
 
+.tf-menu-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.tf-menu-toggle-bars {
+  position: relative;
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.tf-menu-toggle-bars span {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  margin-top: -1px;
+  width: 18px;
+  height: 2px;
+  border-radius: 9999px;
+  background-color: var(--tf-accent);
+  transition: transform 0.5s var(--ease-out), width 0.5s var(--ease-out);
+}
+
+.tf-menu-toggle-bars span:nth-child(2) {
+  transform: translateY(-6px);
+  width: 12px;
+}
+
+.tf-menu-toggle-bars span:nth-child(3) {
+  transform: translateY(6px);
+  width: 7px;
+}
+
+.tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(1) {
+  transform: translateX(36px);
+}
+
+.tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(2) {
+  width: 18px;
+  transform: translateY(0) rotate(45deg);
+  transition-delay: 0.2s;
+}
+
+.tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(3) {
+  width: 18px;
+  transform: translateY(0) rotate(-45deg);
+  transition-delay: 0.4s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tf-press:not(:disabled):active,
   .tf-theme-toggle:not(:disabled):active {
     scale: none;
+  }
+
+  .tf-menu-toggle-bars span {
+    transition-delay: 0ms !important;
   }
 
   *,
