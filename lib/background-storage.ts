@@ -4,6 +4,7 @@ import {
   BackgroundMediaType,
   clampBlurPx,
   clampDimOpacity,
+  clampGroupTransparency,
   DEFAULT_BACKGROUND_CONFIG,
   isBackgroundPresetId,
   isLikelyVideoUrl,
@@ -36,6 +37,7 @@ export function parseStoredBackgroundConfig(
       : DEFAULT_BACKGROUND_CONFIG.presetId;
     const dimOpacity = clampDimOpacity(obj.dimOpacity);
     const blurPx = clampBlurPx(obj.blurPx);
+    const groupTransparency = clampGroupTransparency(obj.groupTransparency);
     const fit = normalizeBackgroundFit(obj.fit);
     const mediaType = normalizeBackgroundMediaType(obj.mediaType);
     const customFileName =
@@ -52,6 +54,7 @@ export function parseStoredBackgroundConfig(
         mediaType: 'image',
         dimOpacity,
         blurPx,
+        groupTransparency,
         fit,
       };
     }
@@ -67,6 +70,7 @@ export function parseStoredBackgroundConfig(
           mediaType,
           dimOpacity,
           blurPx,
+          groupTransparency,
           fit,
         };
       }
@@ -81,6 +85,7 @@ export function parseStoredBackgroundConfig(
         mediaType,
         dimOpacity,
         blurPx,
+        groupTransparency,
         fit,
       };
     }
@@ -93,6 +98,7 @@ export function parseStoredBackgroundConfig(
       mediaType: 'image',
       dimOpacity,
       blurPx,
+      groupTransparency,
       fit,
     };
   } catch {

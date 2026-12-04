@@ -23,6 +23,7 @@ import {
   resolveActiveBackgroundSrc,
   useBackgroundStore,
 } from '@/store/useBackgroundStore';
+import { getLaneTransparencyCssVars } from '@/lib/background-presets';
 import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
 import { WorkspaceBackgroundLayer } from '@/components/WorkspaceBackgroundLayer';
 import {
@@ -267,6 +268,15 @@ export function KanbanBoard({
   const hasActiveWallpaper =
     !bgImageLoadError &&
     Boolean(resolveActiveBackgroundSrc(bgConfig, bgUploadedObjectUrl));
+  const laneTransparencyVars = useMemo(
+    () =>
+      getLaneTransparencyCssVars(
+        bgConfig.groupTransparency,
+        hasActiveWallpaper
+      ),
+    [bgConfig.groupTransparency, hasActiveWallpaper]
+  );
+  const isLaneTranslucent = Boolean(laneTransparencyVars);
   const {
     activeLink: dndActiveLink,
     overFolderId: dndOverFolderId,
@@ -1825,6 +1835,8 @@ export function KanbanBoard({
       data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
       data-external-drag-active={isExternalBoardDragOver ? 'true' : 'false'}
       data-has-wallpaper={hasActiveWallpaper ? 'true' : 'false'}
+      data-lane-translucent={isLaneTranslucent ? 'true' : 'false'}
+      style={laneTransparencyVars as React.CSSProperties | undefined}
       className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,border-radius,scale] duration-[180ms] ease-out origin-center ${
         isExternalBoardDragOver
           ? 'drag-over scale-[0.994] motion-reduce:scale-100 bg-[var(--tf-accent-soft)] rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)]'

@@ -110,7 +110,7 @@ export function EmptyLaneState({
           disabled={isSaving}
           onClick={handleClipboardPaste}
           aria-label={t.emptyLane.pasteUrlAria(group.name)}
-          className="flex-1 min-h-[44px] md:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 tf-text-sm font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
+          className="flex-1 min-h-[44px] md:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 tf-text-sm font-medium text-[var(--tf-text)] tf-lane-card border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
         >
           {isSaving ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />

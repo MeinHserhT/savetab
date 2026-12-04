@@ -724,7 +724,7 @@ export const TabCard = React.memo(function TabCard({
             ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] z-10'
             : dropPosition
             ? 'border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
-            : 'border-[var(--tf-lane-card-border,transparent)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-control)]'
+            : 'border-[var(--tf-lane-card-border,transparent)] tf-lane-card hover:border-[var(--tf-border-control)]'
         }`}
       >
         <div

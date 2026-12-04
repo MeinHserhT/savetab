@@ -7,6 +7,7 @@ import {
   BackgroundPresetId,
   clampBlurPx,
   clampDimOpacity,
+  clampGroupTransparency,
   DEFAULT_BACKGROUND_CONFIG,
   getBackgroundPreset,
   normalizeBackgroundFit,
@@ -83,6 +84,7 @@ interface BackgroundState {
   removeCustomUpload: () => Promise<void>;
   setDimOpacity: (value: number) => void;
   setBlurPx: (value: number) => void;
+  setGroupTransparency: (value: number) => void;
   setFit: (fit: BackgroundFit) => void;
   setImageLoadError: (hasError: boolean) => void;
   resetToDefault: () => Promise<void>;
@@ -301,6 +303,18 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     const blurPx = clampBlurPx(value);
     if (prev.blurPx === blurPx) return;
     const next: WorkspaceBackgroundConfig = { ...prev, blurPx };
+    const saved = saveStoredBackgroundConfig(next);
+    set({
+      config: next,
+      storageWarning: saved ? get().storageWarning : 'session-only',
+    });
+  },
+
+  setGroupTransparency: (value) => {
+    const prev = get().config;
+    const groupTransparency = clampGroupTransparency(value);
+    if (prev.groupTransparency === groupTransparency) return;
+    const next: WorkspaceBackgroundConfig = { ...prev, groupTransparency };
     const saved = saveStoredBackgroundConfig(next);
     set({
       config: next,

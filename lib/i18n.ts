@@ -340,6 +340,7 @@ export interface Translations {
     adjustSectionLabel: string;
     dimLabel: string;
     blurLabel: string;
+    groupTransparencyLabel: string;
     fitLabel: string;
     fitCover: string;
     fitContain: string;
@@ -771,6 +772,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       adjustSectionLabel: 'Tinh chỉnh hiển thị',
       dimLabel: 'Độ dịu nền',
       blurLabel: 'Độ mờ nền',
+      groupTransparencyLabel: 'Độ trong nhóm tab',
       fitLabel: 'Khung hình',
       fitCover: 'Phủ kín',
       fitContain: 'Vừa khung',
@@ -1209,6 +1211,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       adjustSectionLabel: 'Display adjustments',
       dimLabel: 'Overlay dim',
       blurLabel: 'Background blur',
+      groupTransparencyLabel: 'Tab group transparency',
       fitLabel: 'Image framing',
       fitCover: 'Fill',
       fitContain: 'Fit',

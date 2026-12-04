@@ -17,12 +17,15 @@ import {
   ACCEPTED_BG_INPUT_ACCEPT,
   BackgroundFit,
   BackgroundPresetId,
+  getLaneTransparencyCssVars,
   isDefaultBackgroundConfig,
   MAX_BLUR_PX,
   MAX_CUSTOM_BG_URL_LENGTH,
   MAX_DIM_OPACITY,
+  MAX_GROUP_TRANSPARENCY,
   MIN_BLUR_PX,
   MIN_DIM_OPACITY,
+  MIN_GROUP_TRANSPARENCY,
   validateCustomBackgroundUrl,
   WORKSPACE_BACKGROUND_PRESETS,
 } from '@/lib/background-presets';
@@ -31,10 +34,15 @@ import {
   probeExternalMediaUrl,
 } from '@/lib/background-storage';
 import {
+  getTabGroupCssVars,
+  getTabGroupStyles,
+} from '@/components/kanban/tab-group-styles';
+import {
   resolveActiveBackgroundSrc,
   useBackgroundStore,
 } from '@/store/useBackgroundStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
+import { useThemeStore } from '@/store/useThemeStore';
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -59,10 +67,12 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const removeCustomUpload = useBackgroundStore((s) => s.removeCustomUpload);
   const setDimOpacity = useBackgroundStore((s) => s.setDimOpacity);
   const setBlurPx = useBackgroundStore((s) => s.setBlurPx);
+  const setGroupTransparency = useBackgroundStore((s) => s.setGroupTransparency);
   const setFit = useBackgroundStore((s) => s.setFit);
   const resetToDefault = useBackgroundStore((s) => s.resetToDefault);
 
   const { t } = useLanguageStore();
+  const themeMode = useThemeStore((s) => s.mode);
 
   const [urlInput, setUrlInput] = useState(config.customUrl ?? '');
   const [isCheckingUrl, setIsCheckingUrl] = useState(false);
@@ -212,9 +222,19 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   const activeSrc = resolveActiveBackgroundSrc(config, uploadedObjectUrl);
   const hasWallpaper = config.kind !== 'none' && Boolean(activeSrc);
+  const showPreviewWallpaper = hasWallpaper && !imageLoadError;
   const isAtDefault = isDefaultBackgroundConfig(config) && !uploadedObjectUrl;
   const dimAlpha = config.dimOpacity / 100;
   const vignetteAlpha = Math.min(0.42, dimAlpha * 0.55 + 0.1);
+  const previewTransparencyVars = getLaneTransparencyCssVars(
+    config.groupTransparency,
+    showPreviewWallpaper,
+    0.6
+  );
+  const isPreviewTranslucent = Boolean(previewTransparencyVars);
+  const previewGroupStyles = getTabGroupStyles(themeMode);
+  const previewTeal = previewGroupStyles.teal;
+  const previewCrimson = previewGroupStyles.crimson;
   const activeError =
     feedbackError ?? (imageLoadError ? t.background.errRuntimeLoad : null);
 
@@ -261,9 +281,12 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             role="img"
             aria-label={t.background.previewAria}
             data-testid="background-live-preview"
+            data-has-wallpaper={showPreviewWallpaper ? 'true' : 'false'}
+            data-lane-translucent={isPreviewTranslucent ? 'true' : 'false'}
+            style={previewTransparencyVars as React.CSSProperties | undefined}
             className="relative w-full aspect-[21/9] min-h-[120px] rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-canvas)] overflow-hidden select-none"
           >
-            {hasWallpaper && activeSrc && !imageLoadError ? (
+            {showPreviewWallpaper && activeSrc ? (
               <>
                 {config.mediaType === 'video' ? (
                   <video
@@ -320,26 +343,70 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 />
               </>
             ) : (
-              <div className="w-full h-full flex items-center justify-center">
-                <span className="tf-text-sm text-[var(--tf-text-muted)]">
+              <div className="w-full h-full flex items-end sm:items-center justify-end p-3 sm:pr-6">
+                <span className="tf-text-sm text-[var(--tf-text-muted)] text-right">
                   {t.background.previewSolidLabel}
                 </span>
               </div>
             )}
 
-            {/* Miniature board lane silhouettes to judge foreground readability */}
+            {/* Miniature board lanes matching live group tint, card opacity, and frosted glass */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-3 sm:inset-x-4 top-3 bottom-3 flex items-start gap-2.5"
             >
-              <div className="w-24 sm:w-28 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-strong)] bg-[var(--tf-surface)] p-1.5 space-y-1.5 shadow-sm">
-                <div className="h-2 w-12 rounded-[2px] bg-[var(--tf-accent)]" />
-                <div className="h-5 rounded-[3px] bg-[var(--tf-card)] border border-[var(--tf-border)]" />
-                <div className="h-5 rounded-[3px] bg-[var(--tf-card)] border border-[var(--tf-border)]" />
+              <div
+                style={getTabGroupCssVars(previewTeal)}
+                className="tf-lane w-28 sm:w-32 rounded-[var(--tf-radius-md)] border overflow-hidden"
+              >
+                <div className={`h-0.5 w-full ${previewTeal.topBar}`} />
+                <div className="tf-lane-header px-2 py-1 border-b flex items-center justify-between gap-1.5">
+                  <span className="h-1.5 w-11 sm:w-14 rounded-[2px] bg-[var(--tf-group-ink)]/85" />
+                  <span className="tf-lane-count h-2.5 w-4 rounded-[2px]" />
+                </div>
+                <div className="tf-lane-body p-1.5 space-y-1">
+                  <div className="tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-[2px] shrink-0 ${previewTeal.dot}`} />
+                    <div className="flex-1 min-w-0 space-y-0.5">
+                      <div className="h-1.5 w-4/5 rounded-[1px] bg-[var(--tf-text)]/80" />
+                      <div className="h-1 w-3/5 rounded-[1px] bg-[var(--tf-text-muted)]/60" />
+                    </div>
+                  </div>
+                  <div className="tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-[2px] shrink-0 bg-[var(--tf-text-muted)]/70" />
+                    <div className="flex-1 min-w-0 space-y-0.5">
+                      <div className="h-1.5 w-3/4 rounded-[1px] bg-[var(--tf-text)]/80" />
+                      <div className="h-1 w-1/2 rounded-[1px] bg-[var(--tf-text-muted)]/60" />
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className="w-24 sm:w-28 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-strong)] bg-[var(--tf-surface)] p-1.5 space-y-1.5 shadow-sm">
-                <div className="h-2 w-14 rounded-[2px] bg-[#E05F70]" />
-                <div className="h-5 rounded-[3px] bg-[var(--tf-card)] border border-[var(--tf-border)]" />
+
+              <div
+                style={getTabGroupCssVars(previewCrimson)}
+                className="tf-lane w-28 sm:w-32 rounded-[var(--tf-radius-md)] border overflow-hidden"
+              >
+                <div className={`h-0.5 w-full ${previewCrimson.topBar}`} />
+                <div className="tf-lane-header px-2 py-1 border-b flex items-center justify-between gap-1.5">
+                  <span className="h-1.5 w-12 sm:w-14 rounded-[2px] bg-[var(--tf-group-ink)]/85" />
+                  <span className="tf-lane-count h-2.5 w-4 rounded-[2px]" />
+                </div>
+                <div className="tf-lane-body p-1.5 space-y-1">
+                  <div className="tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-[2px] shrink-0 ${previewCrimson.dot}`} />
+                    <div className="flex-1 min-w-0 space-y-0.5">
+                      <div className="h-1.5 w-5/6 rounded-[1px] bg-[var(--tf-text)]/80" />
+                      <div className="h-1 w-2/5 rounded-[1px] bg-[var(--tf-text-muted)]/60" />
+                    </div>
+                  </div>
+                  <div className="hidden sm:flex tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-[2px] shrink-0 bg-[var(--tf-text-muted)]/70" />
+                    <div className="flex-1 min-w-0 space-y-0.5">
+                      <div className="h-1.5 w-2/3 rounded-[1px] bg-[var(--tf-text)]/80" />
+                      <div className="h-1 w-1/2 rounded-[1px] bg-[var(--tf-text-muted)]/60" />
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -738,6 +805,36 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   disabled={!hasWallpaper}
                   value={config.blurPx}
                   onChange={(e) => setBlurPx(Number(e.target.value))}
+                  className="tf-range w-full disabled:opacity-45"
+                />
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="bg-group-transparency-slider"
+                    className={`tf-text-sm font-medium ${
+                      hasWallpaper
+                        ? 'text-[var(--tf-text-secondary)]'
+                        : 'text-[var(--tf-text-muted)]'
+                    }`}
+                  >
+                    {t.background.groupTransparencyLabel}
+                  </label>
+                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
+                    {config.groupTransparency}%
+                  </span>
+                </div>
+                <input
+                  id="bg-group-transparency-slider"
+                  data-testid="bg-group-transparency-slider"
+                  type="range"
+                  min={MIN_GROUP_TRANSPARENCY}
+                  max={MAX_GROUP_TRANSPARENCY}
+                  step={1}
+                  disabled={!hasWallpaper}
+                  value={config.groupTransparency}
+                  onChange={(e) => setGroupTransparency(Number(e.target.value))}
                   className="tf-range w-full disabled:opacity-45"
                 />
               </div>
