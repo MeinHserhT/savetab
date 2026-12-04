@@ -15,6 +15,8 @@ export interface Translations {
     densityCompactLabel: string;
     densitySwitchToCompactTitle: string;
     densitySwitchToComfortableTitle: string;
+    backgroundBtn: string;
+    backgroundTitle: string;
   };
   theme: {
     selectorAria: string;
@@ -304,6 +306,49 @@ export interface Translations {
     exportedSuccess: string;
     exportFailed: string;
   };
+  background: {
+    modalTitle: string;
+    closeAria: string;
+    previewAria: string;
+    previewSolidLabel: string;
+    presetsLabel: string;
+    presetCrimsonCitadel: string;
+    presetCrimsonShrine: string;
+    presetInkPeaks: string;
+    presetNone: string;
+    customSectionLabel: string;
+    uploadBtn: string;
+    uploadDropActive: string;
+    uploadHint: string;
+    uploadedLabel: string;
+    useUploadedBtn: string;
+    removeUploadedAria: string;
+    processingUpload: string;
+    urlLabel: string;
+    urlPlaceholder: string;
+    applyUrlBtn: string;
+    checkingUrlBtn: string;
+    adjustSectionLabel: string;
+    dimLabel: string;
+    blurLabel: string;
+    fitLabel: string;
+    fitCover: string;
+    fitContain: string;
+    resetBtn: string;
+    doneBtn: string;
+    commandLabel: string;
+    commandDesc: string;
+    errInvalidFileType: string;
+    errFileTooLarge: string;
+    errDecodeFailed: string;
+    errUrlEmpty: string;
+    errUrlHttpsOnly: string;
+    errUrlTooLong: string;
+    errUrlInvalid: string;
+    errUrlLoadFailed: string;
+    errRuntimeLoad: string;
+    storageSessionOnlyNotice: string;
+  };
 }
 
 export const TRANSLATIONS: Record<LanguageCode, Translations> = {
@@ -321,6 +366,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       densityCompactLabel: 'Gọn',
       densitySwitchToCompactTitle: 'Chuyển sang chế độ thẻ 1 dòng gọn',
       densitySwitchToComfortableTitle: 'Chuyển sang chế độ thẻ đầy đủ',
+      backgroundBtn: 'Hình nền',
+      backgroundTitle: 'Tùy chỉnh hình nền bảng làm việc',
     },
     theme: {
       selectorAria: 'Chế độ hiển thị',
@@ -679,6 +726,57 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       exportedSuccess: 'Đã tải xuống',
       exportFailed: 'Không thể tạo tệp xuất dữ liệu. Vui lòng thử lại.',
     },
+    background: {
+      modalTitle: 'Hình nền bảng làm việc',
+      closeAria: 'Đóng tùy chỉnh hình nền',
+      previewAria: 'Xem trước hình nền',
+      previewSolidLabel: 'Đang dùng màu nền trơn',
+      presetsLabel: 'Bộ hình nền có sẵn',
+      presetCrimsonCitadel: 'Thành cổ lá đỏ',
+      presetCrimsonShrine: 'Cầu đá lá đỏ',
+      presetInkPeaks: 'Đỉnh mây mực',
+      presetNone: 'Nền trơn',
+      customSectionLabel: 'Dùng ảnh của riêng bạn',
+      uploadBtn: 'Tải ảnh từ máy',
+      uploadDropActive: 'Thả ảnh vào đây để áp dụng',
+      uploadHint:
+        'JPG, PNG, WebP, AVIF hoặc GIF (tối đa 12 MB). Ảnh chỉ lưu trên trình duyệt này.',
+      uploadedLabel: 'Ảnh đã tải lên',
+      useUploadedBtn: 'Dùng lại ảnh này',
+      removeUploadedAria: 'Xoá ảnh đã tải lên',
+      processingUpload: 'Đang xử lý ảnh...',
+      urlLabel: 'Hoặc dán đường dẫn ảnh (HTTPS)',
+      urlPlaceholder: 'https://example.com/wallpaper.jpg',
+      applyUrlBtn: 'Áp dụng',
+      checkingUrlBtn: 'Đang kiểm tra...',
+      adjustSectionLabel: 'Tinh chỉnh hiển thị',
+      dimLabel: 'Độ dịu nền',
+      blurLabel: 'Độ mờ nền',
+      fitLabel: 'Khung hình',
+      fitCover: 'Phủ kín',
+      fitContain: 'Vừa khung',
+      resetBtn: 'Khôi phục mặc định',
+      doneBtn: 'Xong',
+      commandLabel: 'Tùy chỉnh hình nền',
+      commandDesc: 'Chọn hình nền có sẵn, tải ảnh từ máy hoặc dán URL ảnh',
+      errInvalidFileType:
+        'Chỉ hỗ trợ tệp ảnh JPG, PNG, WebP, AVIF hoặc GIF.',
+      errFileTooLarge:
+        'Ảnh vượt quá giới hạn 12 MB. Hãy chọn tệp nhẹ hơn.',
+      errDecodeFailed:
+        'Không thể đọc tệp ảnh này. Vui lòng chọn tệp khác.',
+      errUrlEmpty: 'Nhập đường dẫn ảnh bắt đầu bằng https://.',
+      errUrlHttpsOnly:
+        'Chỉ hỗ trợ liên kết ảnh bảo mật https:// (không hỗ trợ http://).',
+      errUrlTooLong: 'Đường dẫn ảnh quá dài (tối đa 2048 ký tự).',
+      errUrlInvalid: 'Đường dẫn không hợp lệ. Vui lòng kiểm tra lại.',
+      errUrlLoadFailed:
+        'Không thể tải ảnh từ đường dẫn này. Trang nguồn có thể chặn nhúng trực tiếp hoặc liên kết không phải tệp ảnh.',
+      errRuntimeLoad:
+        'Không thể hiển thị hình nền hiện tại. Hãy chọn hình nền khác hoặc thử URL mới.',
+      storageSessionOnlyNotice:
+        'Trình duyệt đang hạn chế bộ nhớ cục bộ. Hình nền tùy chỉnh sẽ giữ trong phiên này.',
+    },
   },
   en: {
     header: {
@@ -694,6 +792,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       densityCompactLabel: 'Compact',
       densitySwitchToCompactTitle: 'Switch to one-line cards',
       densitySwitchToComfortableTitle: 'Switch to two-line cards',
+      backgroundBtn: 'Backdrop',
+      backgroundTitle: 'Customize workspace background',
     },
     theme: {
       selectorAria: 'Color theme',
@@ -1052,6 +1152,57 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       emptyHint: 'Nothing to export yet.',
       exportedSuccess: 'Exported',
       exportFailed: 'Could not create the export file. Please try again.',
+    },
+    background: {
+      modalTitle: 'Workspace background',
+      closeAria: 'Close background settings',
+      previewAria: 'Background preview',
+      previewSolidLabel: 'Using solid canvas',
+      presetsLabel: 'Built-in backdrops',
+      presetCrimsonCitadel: 'Crimson Citadel',
+      presetCrimsonShrine: 'Crimson Shrine',
+      presetInkPeaks: 'Ink Peaks',
+      presetNone: 'Solid canvas',
+      customSectionLabel: 'Use your own image',
+      uploadBtn: 'Upload image',
+      uploadDropActive: 'Drop image here to apply',
+      uploadHint:
+        'JPG, PNG, WebP, AVIF, or GIF (up to 12 MB). Stored locally in this browser.',
+      uploadedLabel: 'Uploaded image',
+      useUploadedBtn: 'Use uploaded',
+      removeUploadedAria: 'Remove uploaded image',
+      processingUpload: 'Processing image...',
+      urlLabel: 'Or paste an image URL (HTTPS)',
+      urlPlaceholder: 'https://example.com/wallpaper.jpg',
+      applyUrlBtn: 'Apply',
+      checkingUrlBtn: 'Checking...',
+      adjustSectionLabel: 'Display adjustments',
+      dimLabel: 'Overlay dim',
+      blurLabel: 'Background blur',
+      fitLabel: 'Image framing',
+      fitCover: 'Fill',
+      fitContain: 'Fit',
+      resetBtn: 'Reset to default',
+      doneBtn: 'Done',
+      commandLabel: 'Customize background',
+      commandDesc: 'Switch presets, upload an image, or paste an image URL',
+      errInvalidFileType:
+        'Only JPG, PNG, WebP, AVIF, or GIF images are supported.',
+      errFileTooLarge:
+        'Image exceeds the 12 MB limit. Choose a smaller file.',
+      errDecodeFailed:
+        'Could not read this image file. Try another file.',
+      errUrlEmpty: 'Enter an image URL starting with https://.',
+      errUrlHttpsOnly:
+        'Only secure https:// image URLs are supported (http:// is blocked).',
+      errUrlTooLong: 'Image URL is too long (maximum 2048 characters).',
+      errUrlInvalid: 'That URL is not valid. Check the address and try again.',
+      errUrlLoadFailed:
+        'Could not load an image from this URL. The host may block direct embedding or the link is not an image.',
+      errRuntimeLoad:
+        'The current custom background could not be loaded. Pick another backdrop or try a different URL.',
+      storageSessionOnlyNotice:
+        'Browser storage is restricted. Your custom background applies to this session only.',
     },
   },
 };

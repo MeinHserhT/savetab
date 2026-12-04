@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FolderPlus,
   Globe,
+  Image as ImageIcon,
   Info,
   Loader2,
   Plus,
@@ -19,7 +20,12 @@ import { useDroppable } from '@dnd-kit/core';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
+import {
+  resolveActiveBackgroundSrc,
+  useBackgroundStore,
+} from '@/store/useBackgroundStore';
 import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
+import { WorkspaceBackgroundLayer } from '@/components/WorkspaceBackgroundLayer';
 import {
   clusterGroupLinksBySource,
   getFolderAncestors,
@@ -57,6 +63,7 @@ import {
 interface KanbanBoardProps {
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
   onOpenImportModal?: () => void;
+  onOpenBackgroundModal?: () => void;
 }
 
 const EMPTY_LINKS: LinkItem[] = [];
@@ -222,6 +229,7 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
 export function KanbanBoard({
   onOpenAddModal,
   onOpenImportModal,
+  onOpenBackgroundModal,
 }: KanbanBoardProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
@@ -256,6 +264,12 @@ export function KanbanBoard({
 
   const mode = useThemeStore((s) => s.mode);
   const t = useLanguageStore((s) => s.t);
+  const bgConfig = useBackgroundStore((s) => s.config);
+  const bgUploadedObjectUrl = useBackgroundStore((s) => s.uploadedObjectUrl);
+  const bgImageLoadError = useBackgroundStore((s) => s.imageLoadError);
+  const hasActiveWallpaper =
+    !bgImageLoadError &&
+    Boolean(resolveActiveBackgroundSrc(bgConfig, bgUploadedObjectUrl));
   const {
     activeLink: dndActiveLink,
     overFolderId: dndOverFolderId,
@@ -1813,12 +1827,15 @@ export function KanbanBoard({
       data-testid="kanban-workspace-container"
       data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
       data-external-drag-active={isExternalBoardDragOver ? 'true' : 'false'}
+      data-has-wallpaper={hasActiveWallpaper ? 'true' : 'false'}
       className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,border-radius,scale] duration-[180ms] ease-out origin-center ${
         isExternalBoardDragOver
           ? 'drag-over scale-[0.994] motion-reduce:scale-100 bg-[var(--tf-accent-soft)] rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)]'
           : 'border-2 border-transparent bg-[var(--tf-canvas)]'
       }`}
     >
+      <WorkspaceBackgroundLayer />
+
       {isExternalBoardDragOver && (
         <div
           aria-hidden="true"
@@ -1845,7 +1862,11 @@ export function KanbanBoard({
       {errorMessage && (
         <div
           role="alert"
-          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-2.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-danger-soft)] border border-[var(--tf-danger-border)] flex items-center justify-between gap-3 tf-text-sm text-[var(--tf-text)] shrink-0"
+          className={`relative z-10 mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-danger-border)] flex items-center justify-between gap-3 tf-text-sm text-[var(--tf-text)] shrink-0 ${
+            hasActiveWallpaper
+              ? 'bg-[var(--tf-elevated)] tf-popover'
+              : 'bg-[var(--tf-danger-soft)]'
+          }`}
         >
           <span className="min-w-0 font-medium">{errorMessage}</span>
           <button
@@ -1864,7 +1885,7 @@ export function KanbanBoard({
           role="status"
           aria-live="polite"
           data-testid="bookmark-folder-drop-assist-banner"
-          className="mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 tf-text-sm shrink-0"
+          className="relative z-10 mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 tf-text-sm shrink-0"
         >
           <div className="flex items-start gap-2.5 min-w-0">
             <FolderPlus
@@ -1986,7 +2007,7 @@ export function KanbanBoard({
           }
           void handleDropToCreateNewGroup(e);
         }}
-        className={`px-3 pt-3 sm:px-4 sm:pt-4 lg:px-6 lg:pt-6 pb-[calc(8.75rem+env(safe-area-inset-bottom))] md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ease-out ${
+        className={`relative z-10 px-3 pt-3 sm:px-4 sm:pt-4 lg:px-6 lg:pt-6 pb-[calc(8.75rem+env(safe-area-inset-bottom))] md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ease-out ${
           isExternalBoardDragOver ? 'drag-over bg-[var(--tf-accent-soft)]' : ''
         }`}
       >
@@ -2015,13 +2036,21 @@ export function KanbanBoard({
         {!isLoading && visibleGroups.length === 0 && (
           <div
             data-testid="empty-board-state"
-            className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-6 ${
+            className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-4 sm:p-6 ${
               dragOverGroupId === '__empty_board__'
                 ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
+                : hasActiveWallpaper
+                ? 'border-transparent bg-transparent'
                 : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55'
             }`}
           >
-            <div className="max-w-md text-center space-y-3.5">
+            <div
+              className={`max-w-md text-center space-y-3.5 ${
+                hasActiveWallpaper
+                  ? 'rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover px-5 py-6 sm:px-7 sm:py-7'
+                  : ''
+              }`}
+            >
               <Globe
                 className="w-6 h-6 mx-auto text-[var(--tf-text-muted)]"
                 aria-hidden="true"
@@ -2167,6 +2196,8 @@ export function KanbanBoard({
             className={`w-[min(calc(100vw-3.5rem),264px)] sm:w-[256px] md:w-[272px] shrink-0 rounded-[var(--tf-radius-lg)] border border-dashed p-4 min-h-[188px] flex flex-col items-center justify-center text-center gap-2.5 transition-[color,background-color,border-color,box-shadow,scale] duration-[180ms] ease-out select-none ${
               isNewGroupDropActive
                 ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)] scale-[1.01]'
+                : hasActiveWallpaper
+                ? 'border-[var(--tf-border-strong)] bg-[var(--tf-surface)] tf-popover hover:border-[var(--tf-accent)]'
                 : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55 hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-surface)]'
             }`}
           >
@@ -2212,6 +2243,27 @@ export function KanbanBoard({
           </section>
         )}
       </div>
+
+      {onOpenBackgroundModal && (
+        <button
+          type="button"
+          data-testid="mobile-background-trigger"
+          onClick={onOpenBackgroundModal}
+          aria-label={t.header.backgroundBtn}
+          title={t.header.backgroundTitle}
+          className={`sm:hidden absolute right-3 z-20 ${
+            folders.length > 0
+              ? 'bottom-[calc(env(safe-area-inset-bottom)+5.25rem)]'
+              : 'bottom-[calc(env(safe-area-inset-bottom)+1rem)]'
+          } inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium tf-popover tf-press transition-colors duration-150`}
+        >
+          <ImageIcon
+            className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+            aria-hidden="true"
+          />
+          <span>{t.header.backgroundBtn}</span>
+        </button>
+      )}
 
       {workspaceNotice && noticeMessage && (
         <div

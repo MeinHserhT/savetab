@@ -8,6 +8,7 @@ import {
   FileJson2,
   Folder as FolderIcon,
   Globe,
+  Image as ImageIcon,
   Search,
   X,
 } from 'lucide-react';
@@ -36,11 +37,12 @@ const FOCUSABLE_SELECTOR =
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: (restoreFocus?: boolean) => void;
+  onOpenBackgroundModal?: () => void;
 }
 
 interface PaletteActionItem {
   kind: 'action';
-  id: 'export-bookmarks' | 'export-json';
+  id: 'export-bookmarks' | 'export-json' | 'customize-background';
   label: string;
   description: string;
   keywords: string;
@@ -48,7 +50,11 @@ interface PaletteActionItem {
 
 type PaletteItem = SearchFolderHit | SearchLinkHit | PaletteActionItem;
 
-export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
+export function CommandPalette({
+  isOpen,
+  onClose,
+  onOpenBackgroundModal,
+}: CommandPaletteProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
   const highlightLink = useLinkStore((s) => s.highlightLink);
@@ -131,34 +137,47 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   );
 
   const exportActions = useMemo<PaletteActionItem[]>(() => {
-    if (!hasWorkspaceData) return [];
-    const allActions: PaletteActionItem[] = [
-      {
+    const allActions: PaletteActionItem[] = [];
+    if (onOpenBackgroundModal) {
+      allActions.push({
         kind: 'action',
-        id: 'export-bookmarks',
-        label: t.exportWorkspace.bookmarksHtmlLabel,
-        description: t.exportWorkspace.bookmarksHtmlDesc,
+        id: 'customize-background',
+        label: t.background.commandLabel,
+        description: t.background.commandDesc,
         keywords: normalizeSearchText(
-          `export bookmarks html chrome edge firefox xuat dau trang ${t.exportWorkspace.bookmarksHtmlLabel} ${t.exportWorkspace.bookmarksHtmlDesc}`
+          `background wallpaper backdrop theme hinh nen anh nen tuy chinh nen ${t.background.commandLabel} ${t.background.commandDesc}`
         ),
-      },
-      {
-        kind: 'action',
-        id: 'export-json',
-        label: t.exportWorkspace.jsonBackupLabel,
-        description: t.exportWorkspace.jsonBackupDesc,
-        keywords: normalizeSearchText(
-          `export backup json tabflow xuat sao luu ${t.exportWorkspace.jsonBackupLabel} ${t.exportWorkspace.jsonBackupDesc}`
-        ),
-      },
-    ];
+      });
+    }
+    if (hasWorkspaceData) {
+      allActions.push(
+        {
+          kind: 'action',
+          id: 'export-bookmarks',
+          label: t.exportWorkspace.bookmarksHtmlLabel,
+          description: t.exportWorkspace.bookmarksHtmlDesc,
+          keywords: normalizeSearchText(
+            `export bookmarks html chrome edge firefox xuat dau trang ${t.exportWorkspace.bookmarksHtmlLabel} ${t.exportWorkspace.bookmarksHtmlDesc}`
+          ),
+        },
+        {
+          kind: 'action',
+          id: 'export-json',
+          label: t.exportWorkspace.jsonBackupLabel,
+          description: t.exportWorkspace.jsonBackupDesc,
+          keywords: normalizeSearchText(
+            `export backup json tabflow xuat sao luu ${t.exportWorkspace.jsonBackupLabel} ${t.exportWorkspace.jsonBackupDesc}`
+          ),
+        }
+      );
+    }
     const normQuery = normalizeSearchText(query);
     if (!normQuery) return allActions;
     const tokens = normQuery.split(/\s+/).filter(Boolean);
     return allActions.filter((action) =>
       tokens.every((token) => action.keywords.includes(token))
     );
-  }, [hasWorkspaceData, query, t.exportWorkspace]);
+  }, [hasWorkspaceData, onOpenBackgroundModal, query, t.background, t.exportWorkspace]);
 
   const flatItems = useMemo<PaletteItem[]>(
     () => [...searchResult.folders, ...searchResult.links, ...exportActions],
@@ -243,6 +262,12 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         return;
       }
 
+      if (item.id === 'customize-background') {
+        closeWithoutRestore();
+        onOpenBackgroundModal?.();
+        return;
+      }
+
       runExport(item.id);
     },
     [
@@ -251,6 +276,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
       highlightLink,
       updateFolder,
       setActiveFolderId,
+      onOpenBackgroundModal,
       runExport,
     ]
   );
@@ -383,7 +409,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
           aria-label={t.commandPalette.resultsAria}
           className="flex-1 min-h-0 overflow-y-auto p-2 space-y-3"
         >
-          {!hasWorkspaceData ? (
+          {!hasWorkspaceData && flatItems.length === 0 && !trimmedQuery ? (
             <div
               data-testid="command-palette-empty-workspace"
               className="px-4 py-10 text-center space-y-2"
@@ -423,6 +449,19 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
             </div>
           ) : (
             <>
+              {!hasWorkspaceData && !trimmedQuery && (
+                <div
+                  data-testid="command-palette-empty-workspace"
+                  className="px-4 py-6 text-center space-y-1.5"
+                >
+                  <p className="tf-heading text-[var(--tf-text)]">
+                    {t.commandPalette.emptyWorkspaceTitle}
+                  </p>
+                  <p className="tf-text-sm text-[var(--tf-text-muted)] max-w-sm mx-auto">
+                    {t.commandPalette.emptyWorkspaceDesc}
+                  </p>
+                </div>
+              )}
               {searchResult.folders.length > 0 && (
                 <div
                   role="group"
@@ -716,7 +755,12 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          {action.id === 'export-bookmarks' ? (
+                          {action.id === 'customize-background' ? (
+                            <ImageIcon
+                              className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : action.id === 'export-bookmarks' ? (
                             <FileCode2
                               className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
                               aria-hidden="true"
@@ -742,14 +786,16 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                             </p>
                           </div>
                         </div>
-                        <Download
-                          className={`w-4 h-4 shrink-0 ${
-                            isActive
-                              ? 'text-[var(--tf-text)]'
-                              : 'text-[var(--tf-text-muted)]'
-                          }`}
-                          aria-hidden="true"
-                        />
+                        {action.id !== 'customize-background' && (
+                          <Download
+                            className={`w-4 h-4 shrink-0 ${
+                              isActive
+                                ? 'text-[var(--tf-text)]'
+                                : 'text-[var(--tf-text-muted)]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        )}
                       </div>
                     );
                   })}
