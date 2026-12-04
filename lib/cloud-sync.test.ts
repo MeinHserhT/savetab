@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  CLOUD_FOLDER_KEYS,
   CLOUD_LINK_KEYS,
   CloudSnapshotMergeInput,
+  buildCloudFolderFields,
   buildCloudLinkFields,
   canCreateUnconfirmedLink,
   cascadeLinkIds,
   chunkWrites,
+  clampOrderIndex,
   mergeCloudSnapshotLinks,
   planWorkspaceSeed,
   runCloudSyncSetup,
@@ -495,3 +498,116 @@ test('planWorkspaceSeed skips guest links whose URL the rules would reject (non-
   );
   assert.deepEqual(plan.links.map((l) => l.id), ['ok']);
 });
+
+test('clampOrderIndex preserves 0 and falls back on null/undefined/NaN', () => {
+  assert.equal(clampOrderIndex(0, 5), 0);
+  assert.equal(clampOrderIndex('0', 5), 0);
+  assert.equal(clampOrderIndex(undefined, 5), 5);
+  assert.equal(clampOrderIndex(null, 5), 5);
+  assert.equal(clampOrderIndex('', 5), 5);
+  assert.equal(clampOrderIndex(Number.NaN, 5), 5);
+  assert.equal(clampOrderIndex(-10, 5), 0);
+  assert.equal(clampOrderIndex(99999, 5), 10000);
+});
+
+test('buildCloudFolderFields matches firestore.rules folderKeys() and sanitizes parent_id/name/color', () => {
+  const fields = buildCloudFolderFields(
+    { name: 'Subgroup', parent_id: 'fld-root', color: 'emerald', collapsed: false, order_index: 0 },
+    { id: 'fld-child', userId: 'u-1' }
+  );
+  assert.deepEqual(Object.keys(fields).sort(), [...CLOUD_FOLDER_KEYS].sort());
+  assert.ok(Object.values(fields).every((v) => v !== undefined));
+  assert.equal(fields.parent_id, 'fld-root');
+  assert.equal(fields.order_index, 0);
+
+  // Self-parenting and invalid ids normalize to null
+  assert.equal(
+    buildCloudFolderFields(
+      { name: 'Self', parent_id: 'fld-self', color: 'blue', collapsed: false, order_index: 0 },
+      { id: 'fld-self', userId: 'u-1' }
+    ).parent_id,
+    null
+  );
+
+  // Static writer <-> rules cross-check: folderKeys() in firestore.rules
+  const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+  const match = rules.match(/function folderKeys\(\) \{\s*return \[([^\]]*)\]/);
+  assert.ok(match, 'folderKeys() not found in firestore.rules');
+  const ruleKeys = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(ruleKeys.sort(), [...CLOUD_FOLDER_KEYS, 'createdAt', 'updatedAt'].sort());
+});
+
+test('planWorkspaceSeed preserves order_index 0, parent_id + ancestor folders, and offsets merged cloud orders', () => {
+  // Multi-folder empty cloud: 2nd folder's first link keeps order_index 0 (regression for falsy-zero bug)
+  const emptyCloudPlan = planWorkspaceSeed(
+    {
+      folders: [
+        F('G1', 'First', 0),
+        { ...F('G2', 'Child of G1', 1), parent_id: 'G1' },
+      ],
+      links: [
+        L('l1', 'https://a.example/1', 'G1', 0),
+        L('l2', 'https://a.example/2', 'G1', 1),
+        L('l3', 'https://b.example/1', 'G2', 0),
+      ],
+    },
+    { folders: [], links: [] },
+    'uid-12345678'
+  );
+  assert.equal(emptyCloudPlan.links.find((l) => l.id === 'l3')?.order_index, 0);
+  assert.equal(emptyCloudPlan.folders.find((f) => f.id === 'G2')?.parent_id, 'G1');
+
+  // Ancestor inclusion: when only child folder has planned links, its parent guest folder is included ahead of it
+  const ancestorPlan = planWorkspaceSeed(
+    {
+      folders: [
+        { ...F('child', 'Child', 1), parent_id: 'parent' },
+        F('parent', 'Parent', 0),
+      ],
+      links: [
+        L('already', 'https://dup.example/', 'parent', 0),
+        L('fresh', 'https://fresh.example/', 'child', 0),
+      ],
+    },
+    {
+      folders: [F('C1', 'Cloud 1', 0), F('C2', 'Cloud 2', 4)],
+      links: [L('cloud-dup', 'https://dup.example/', 'C1', 3)],
+    },
+    'uid-12345678',
+    new Set(['parent'])
+  );
+  assert.deepEqual(
+    ancestorPlan.folders.map((f) => f.id),
+    ['parent', 'child']
+  );
+  assert.equal(ancestorPlan.folders[1].parent_id, 'parent');
+  // Offset after max cloud folder order (4) -> 5, 6
+  assert.deepEqual(
+    ancestorPlan.folders.map((f) => f.order_index),
+    [5, 6]
+  );
+
+  // Links falling back into an existing cloud folder append after its max order_index (3 -> 4, 5)
+  const fallbackMerge = planWorkspaceSeed(
+    {
+      folders: [],
+      links: [
+        L('g-first', 'https://new1.example/', 'missing', 0),
+        L('g-second', 'https://new2.example/', 'missing', 1),
+      ],
+    },
+    {
+      folders: [F('C1', 'Cloud 1', 0)],
+      links: [L('c-existing', 'https://existing.example/', 'C1', 3)],
+    },
+    'uid-12345678'
+  );
+  assert.deepEqual(
+    fallbackMerge.links.map((l) => [l.id, l.folder_id, l.order_index]),
+    [
+      ['g-first', 'C1', 4],
+      ['g-second', 'C1', 5],
+    ]
+  );
+});
+

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Globe, Play } from 'lucide-react';
 import type { TabSubGroup as TabSubGroupModel } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
@@ -44,50 +44,84 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   onDragOverLink,
   onDropOnLink,
 }: TabSubGroupProps) {
-  const [iconFailed, setIconFailed] = useState(false);
+  // 0 = site favicon, 1 = google.com/s2/favicons fallback, 2 = Globe icon
+  const [iconStage, setIconStage] = useState<0 | 1 | 2>(0);
+
+  useEffect(() => {
+    setIconStage(0);
+  }, [subGroup.favicon, subGroup.domain]);
+
+  const primaryIconUrl = subGroup.favicon
+    ? formatFaviconUrl(subGroup.favicon, subGroup.domain)
+    : '';
+  const googleFallbackUrl = subGroup.domain
+    ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
+        subGroup.domain
+      )}&sz=64`
+    : '';
+  const isPrimaryAlreadyGoogle = primaryIconUrl.includes(
+    'google.com/s2/favicons'
+  );
+  const activeIconUrl =
+    iconStage === 0
+      ? primaryIconUrl || googleFallbackUrl
+      : iconStage === 1 && !isPrimaryAlreadyGoogle
+      ? googleFallbackUrl
+      : '';
 
   return (
     <div
       data-testid={`tab-subgroup-${subGroup.key}`}
       data-dnd-group-container="true"
-      className={`rounded-lg border p-1 ${
-        density === 'compact' ? 'space-y-1' : 'space-y-1.5'
-      } transition-colors bg-[var(--tf-accent-soft)] border-[var(--tf-border)]`}
+      className="rounded-[var(--tf-radius-md)] bg-[var(--tf-canvas)]/60 p-1.5 transition-colors duration-150 ease-out"
     >
-      <div className="px-1 py-0.5 flex items-center justify-between gap-1.5">
+      <div className="px-1.5 pb-1.5 mb-1.5 border-b border-[var(--tf-border)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           {subGroup.kind === 'youtube-channel' ? (
-            <span className="w-3.5 h-3.5 rounded bg-red-500/15 border border-red-500/30 flex items-center justify-center shrink-0 text-red-500">
-              <Play className="w-2 h-2 fill-current" />
-            </span>
+            <Play
+              aria-hidden="true"
+              className="w-3.5 h-3.5 fill-current text-[var(--tf-danger)] shrink-0"
+            />
+          ) : activeIconUrl ? (
+            <img
+              src={activeIconUrl}
+              alt=""
+              width={14}
+              height={14}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onError={() => {
+                setIconStage((prev) => {
+                  if (
+                    prev === 0 &&
+                    primaryIconUrl &&
+                    !isPrimaryAlreadyGoogle &&
+                    googleFallbackUrl &&
+                    googleFallbackUrl !== primaryIconUrl
+                  ) {
+                    return 1;
+                  }
+                  return 2;
+                });
+              }}
+              className="w-3.5 h-3.5 rounded-[2px] object-contain shrink-0"
+            />
           ) : (
-            <span className="w-3.5 h-3.5 rounded bg-[var(--tf-surface)] border border-[var(--tf-border)] flex items-center justify-center shrink-0 overflow-hidden">
-              {!iconFailed && subGroup.favicon ? (
-                <img
-                  src={formatFaviconUrl(subGroup.favicon)}
-                  alt=""
-                  width={10}
-                  height={10}
-                  loading="lazy"
-                  decoding="async"
-                  draggable={false}
-                  referrerPolicy="no-referrer"
-                  onError={() => setIconFailed(true)}
-                  className="w-2.5 h-2.5 object-contain"
-                />
-              ) : (
-                <Globe className="w-2.5 h-2.5 text-[var(--tf-text-muted)]" />
-              )}
-            </span>
+            <Globe
+              aria-hidden="true"
+              className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
+            />
           )}
           <span
             title={subGroup.label}
-            className="text-xs font-semibold text-[var(--tf-text-secondary)] truncate"
+            className="tf-text-sm font-semibold text-[var(--tf-text-secondary)] truncate"
           >
             {subGroup.label}
           </span>
         </div>
-        <span className="text-[11px] tabular-nums text-[var(--tf-text-muted)] shrink-0">
+        <span className="tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0">
           {subGroup.links.length}
         </span>
       </div>

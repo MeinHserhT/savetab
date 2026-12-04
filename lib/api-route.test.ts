@@ -80,7 +80,7 @@ test('apiError returns only the generic message', async () => {
 });
 
 // Route handlers: only rejection paths (anything else would reach the network).
-test('POST /api/translate rejects a title over 300 chars, a missing title and non-JSON', async () => {
+test('POST /api/translate validates single and batch payloads and rejects non-JSON', async () => {
   const { POST } = await import('../app/api/translate/route');
   const call = (body: string, headers: Record<string, string> = JSON_HEADERS) =>
     POST(
@@ -90,9 +90,29 @@ test('POST /api/translate rejects a title over 300 chars, a missing title and no
         headers: { 'x-forwarded-for': '198.51.100.7', ...headers },
       }) as never
     );
+
   assert.equal((await call(JSON.stringify({ title: 'x'.repeat(301) }))).status, 400);
-  assert.equal((await call(JSON.stringify({ titles: ['a'] }))).status, 400);
+  assert.equal((await call(JSON.stringify({}))).status, 400);
+  assert.equal((await call(JSON.stringify({ titles: [] }))).status, 400);
+  assert.equal((await call(JSON.stringify({ titles: new Array(21).fill('a') }))).status, 400);
+  assert.equal((await call(JSON.stringify({ titles: ['ok', 42] }))).status, 400);
+  assert.equal((await call(JSON.stringify({ titles: ['x'.repeat(301)] }))).status, 400);
   assert.equal((await call('{"title":"a"}', { 'content-type': 'text/plain' })).status, 415);
+
+  const singleRes = await call(JSON.stringify({ title: 'React 19 Release', targetLang: 'vi' }));
+  assert.equal(singleRes.status, 200);
+  assert.deepEqual(await singleRes.json(), { translatedTitle: 'React 19 Release' });
+
+  const batchRes = await call(
+    JSON.stringify({
+      titles: ['React 19 Release', 'Học tiếng Nhật: ありがとう nghĩa là gì'],
+      targetLang: 'vi',
+    })
+  );
+  assert.equal(batchRes.status, 200);
+  assert.deepEqual(await batchRes.json(), {
+    translatedTitles: ['React 19 Release', 'Học tiếng Nhật: ありがとう nghĩa là gì'],
+  });
 });
 
 test('POST /api/scrape rejects a URL over 2048 chars and rate-limits one IP after 60 requests', async () => {

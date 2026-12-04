@@ -331,3 +331,57 @@ test('searchWorkspace collapses whitespace, guards NaN limits, and breaks equal-
     ['l-first', 'l-second']
   );
 });
+
+test('searchWorkspace strips leading # for tag queries and decodes percent-encoded Unicode URLs', () => {
+  const links: LinkItem[] = [
+    makeLink({
+      id: 'l-tag',
+      url: 'https://vi.wikipedia.org/wiki/H%C3%A0_N%E1%BB%99i?bad=%ZZ',
+      title: 'Capital Overview',
+      tags: ['accessibility', 'ui-kit'],
+    }),
+  ];
+
+  const hashTag = searchWorkspace('#accessibility', links, []);
+  assert.equal(hashTag.links.length, 1);
+  assert.equal(hashTag.links[0].matchedTag, 'accessibility');
+
+  const partialHashTag = searchWorkspace('#ui', links, []);
+  assert.equal(partialHashTag.links.length, 1);
+  assert.equal(partialHashTag.links[0].matchedTag, 'ui-kit');
+
+  const decodedUrlHit = searchWorkspace('ha noi', links, []);
+  assert.equal(decodedUrlHit.links.length, 1);
+  assert.equal(decodedUrlHit.links[0].link.id, 'l-tag');
+});
+
+test('searchWorkspace rolls up descendant folder counts, exposes directLinkCount/parentPath, and matches parent folders for nested tabs', () => {
+  const folders: Folder[] = [
+    makeFolder({ id: 'f-eng', name: 'Engineering', order_index: 0 }),
+    makeFolder({ id: 'f-fe', name: 'Frontend', parent_id: 'f-eng', order_index: 1 }),
+    makeFolder({ id: 'f-docs', name: 'Docs', parent_id: 'f-fe', order_index: 2 }),
+  ];
+  const links: LinkItem[] = [
+    makeLink({ id: 'l-direct', folder_id: 'f-eng', url: 'https://a.example.com', title: 'Direct Root Tab' }),
+    makeLink({ id: 'l-deep', folder_id: 'f-docs', url: 'https://b.example.com', title: 'CSS Tokens' }),
+  ];
+
+  const byParent = searchWorkspace('engineering', links, folders);
+  const engFolderHit = byParent.folders.find((f) => f.folder.id === 'f-eng');
+  assert.ok(engFolderHit);
+  assert.equal(engFolderHit.directLinkCount, 1);
+  assert.equal(engFolderHit.linkCount, 2);
+  assert.equal(engFolderHit.childFolderCount, 2);
+  assert.equal(engFolderHit.parentPath, null);
+
+  const docsFolderHit = byParent.folders.find((f) => f.folder.id === 'f-docs');
+  assert.ok(docsFolderHit);
+  assert.equal(docsFolderHit.parentPath, 'Engineering / Frontend');
+
+  // Descendant tab matches ancestor folder query and exposes full folderPath
+  const deepLinkHit = byParent.links.find((l) => l.link.id === 'l-deep');
+  assert.ok(deepLinkHit);
+  assert.equal(deepLinkHit.folderName, 'Docs');
+  assert.equal(deepLinkHit.folderPath, 'Engineering / Frontend / Docs');
+});
+

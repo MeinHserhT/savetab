@@ -48,7 +48,44 @@ test('maxKeys evicts the least recently used bucket', () => {
   assert.equal(lru('a', 1, 0), false, 'a was kept (still empty)');
 });
 
-test('clientIpFromHeaders uses the rightmost X-Forwarded-For entry, then X-Real-IP', () => {
+test('clientIpFromHeaders prefers trusted platform headers over X-Forwarded-For', () => {
+  assert.equal(
+    clientIpFromHeaders(
+      new Headers({
+        'x-vercel-forwarded-for': '198.51.100.10',
+        'cf-connecting-ip': '198.51.100.20',
+        'x-forwarded-for': '1.1.1.1, 2.2.2.2',
+      })
+    ),
+    '198.51.100.10'
+  );
+  assert.equal(
+    clientIpFromHeaders(
+      new Headers({
+        'cf-connecting-ip': ' 198.51.100.20 ',
+        'x-forwarded-for': '198.51.100.20, 172.70.0.1',
+      })
+    ),
+    '198.51.100.20'
+  );
+  assert.equal(
+    clientIpFromHeaders(
+      new Headers({
+        'fly-client-ip': '198.51.100.30',
+        'x-forwarded-for': '1.1.1.1, 10.0.0.5',
+      })
+    ),
+    '198.51.100.30'
+  );
+  assert.equal(
+    clientIpFromHeaders(
+      new Headers({
+        'x-real-ip': ' 4.4.4.4 ',
+        'x-forwarded-for': '1.1.1.1, 2.2.2.2',
+      })
+    ),
+    '4.4.4.4'
+  );
   assert.equal(
     clientIpFromHeaders(new Headers({ 'x-forwarded-for': '1.1.1.1, 2.2.2.2' })),
     '2.2.2.2'
@@ -57,6 +94,5 @@ test('clientIpFromHeaders uses the rightmost X-Forwarded-For entry, then X-Real-
     clientIpFromHeaders(new Headers({ 'x-forwarded-for': ' 1.1.1.1 , , 3.3.3.3 ,' })),
     '3.3.3.3'
   );
-  assert.equal(clientIpFromHeaders(new Headers({ 'x-real-ip': ' 4.4.4.4 ' })), '4.4.4.4');
   assert.equal(clientIpFromHeaders(new Headers()), 'unknown');
 });

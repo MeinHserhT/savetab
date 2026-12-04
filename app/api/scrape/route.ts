@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { scrapeUrlMetadata, validateAndNormalizeUrl } from '@/lib/scraper';
+import { normalizeTranslateTargetLang } from '@/lib/cjk-translate';
 import { apiError, readJsonBody } from '@/lib/api-route';
 import { clientIpFromHeaders, createTokenBucket, tooManyRequests } from '@/lib/rate-limit';
 import { MAX_LINK_URL_LENGTH } from '@/lib/types';
@@ -36,7 +37,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const metadata = await scrapeUrlMetadata(rawUrl);
+    const targetLang = normalizeTranslateTargetLang(body.targetLang);
+    const metadata = await scrapeUrlMetadata(rawUrl, { targetLang });
     return NextResponse.json({ metadata });
   } catch (error) {
     return apiError(500, 'Scraper inspection failed.', error);

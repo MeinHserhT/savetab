@@ -2,93 +2,143 @@
 
 @theme inline {
   --font-sans: var(--font-ui-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: var(--font-ui-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-serif: var(--font-ui-serif), Georgia, "Times New Roman", serif;
+  /* Reuse body sans instead of loading a 3rd monospace family; use tabular-nums for aligned values. */
+  --font-mono: var(--font-ui-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 /* Motion easing tokens (also generate the `ease-out` / `ease-in-out` utilities). */
 @theme {
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
 }
 
 /* `dark:` follows the in-app theme (html.dark), not the OS preference. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  /* Strict 3-size body scale (exempt masthead wordmark lives in --text-wordmark). */
+  --text-heading: 1.125rem;
+  --text-body: 0.9375rem;
+  --text-sm: 0.8125rem;
+  --text-wordmark: clamp(1.3125rem, 1.2rem + 0.45vw, 1.5625rem);
+
+  --tf-radius-sm: 4px;
+  --tf-radius-md: 6px;
+  --tf-radius-lg: 10px;
+}
+
 :root,
 [data-theme="dark"] {
-  /*
-   * Dark Theme: Black, Grey, and Bluish-White Palette:
-   * - Obsidian Black Canvas:      #090A0D
-   * - Charcoal & Slate Greys:     #12141A / #1B1E26 / #262A34 / #B0B9C8
-   * - Bluish-White Text:          #F0F7FF
-   * - Celestial Blue Accent:      #62AEEA (light theme's #3E92CC, lifted for dark)
-   */
-  --tf-canvas: #090a0d;
-  --tf-surface: #12141a;
-  --tf-elevated: #1b1e26;
-  --tf-card: #0d0f14;
-  --tf-card-hover: #171a22;
-  --tf-border: #262a34;
-  --tf-border-strong: #b8dcff;
-  --tf-text: #f0f7ff;
-  --tf-text-secondary: #b0b9c8;
-  --tf-text-muted: #8d96a6;
-  --tf-accent: #62aeea;
-  --tf-accent-soft: rgba(98, 174, 234, 0.16);
-  --tf-accent-text: #f0f7ff;
-  --tf-highlight: #b8dcff;
-  --tf-highlight-soft: rgba(184, 220, 255, 0.12);
-  --tf-highlight-text: #f0f7ff;
+  --tf-canvas: #13110f;
+  --tf-surface: #1b1815;
+  --tf-card: #221e1a;
+  --tf-card-hover: #2a2520;
+  --tf-elevated: #27221e;
+  --tf-border: #342e28;
+  --tf-border-control: #786f65;
+  --tf-border-strong: #8a8075;
+  --tf-text: #f3ede4;
+  --tf-text-secondary: #cec5b8;
+  --tf-text-muted: #a89e90;
+  --tf-accent: #5dbcc7;
+  --tf-accent-soft: rgba(93, 188, 199, 0.14);
+  --tf-accent-text: #79ccd6;
+  --tf-accent-fg: #13110f;
+  --tf-highlight: #5dbcc7;
+  --tf-highlight-soft: rgba(93, 188, 199, 0.14);
+  --tf-highlight-text: #79ccd6;
+  --tf-danger: #f08080;
+  --tf-danger-soft: rgba(240, 128, 128, 0.13);
+  --tf-danger-border: rgba(240, 128, 128, 0.38);
+  --tf-danger-fg: #13110f;
+  --tf-success: #63c794;
+  --tf-success-soft: rgba(99, 199, 148, 0.13);
+  --tf-success-border: rgba(99, 199, 148, 0.36);
+  --tf-scrim: rgba(10, 9, 8, 0.68);
+  --tf-shadow-popover: 0 12px 28px -8px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --tf-shadow-modal: 0 24px 48px -12px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.38);
 }
 
 [data-theme="light"] {
-  /*
-   * Light Theme: Exact 4-Color Palette:
-   * - #FFFAFF (Snow White Canvas & Cards)
-   * - #0A2463 (Royal Oxford Navy Text & Primary Structure)
-   * - #3E92CC (Celestial Blue Primary Accent)
-   * - #D8315B (Cerise Crimson Highlight Accent)
-   */
-  --tf-canvas: #fffaff;
-  --tf-surface: #f4f7fc;
-  --tf-elevated: #fffaff;
-  --tf-card: #fffaff;
-  --tf-card-hover: #eef4fb;
-  --tf-border: #d0dfef;
-  --tf-border-strong: #3e92cc;
-  --tf-text: #0a2463;
-  --tf-text-secondary: #284b8c;
-  --tf-text-muted: #456299;
-  --tf-accent: #3e92cc;
-  --tf-accent-soft: rgba(62, 146, 204, 0.14);
-  --tf-accent-text: #0a2463;
-  --tf-highlight: #d8315b;
-  --tf-highlight-soft: rgba(216, 49, 91, 0.12);
-  --tf-highlight-text: #d8315b;
+  --tf-canvas: #f7f4ee;
+  --tf-surface: #efeae0;
+  --tf-card: #fcfbf8;
+  --tf-card-hover: #f3efe6;
+  --tf-elevated: #fcfbf8;
+  --tf-border: #d9d2c5;
+  --tf-border-control: #8c8274;
+  --tf-border-strong: #7e7568;
+  --tf-text: #1c1917;
+  --tf-text-secondary: #433d36;
+  --tf-text-muted: #5e564c;
+  --tf-accent: #155961;
+  --tf-accent-soft: rgba(21, 89, 97, 0.1);
+  --tf-accent-text: #124c53;
+  --tf-accent-fg: #fcfbf8;
+  --tf-highlight: #155961;
+  --tf-highlight-soft: rgba(21, 89, 97, 0.1);
+  --tf-highlight-text: #124c53;
+  --tf-danger: #a6212c;
+  --tf-danger-soft: rgba(166, 33, 44, 0.09);
+  --tf-danger-border: rgba(166, 33, 44, 0.34);
+  --tf-danger-fg: #fcfbf8;
+  --tf-success: #1c6242;
+  --tf-success-soft: rgba(28, 98, 66, 0.09);
+  --tf-success-border: rgba(28, 98, 66, 0.34);
+  --tf-scrim: rgba(28, 25, 23, 0.46);
+  --tf-shadow-popover: 0 10px 24px -8px rgba(28, 25, 23, 0.16), 0 2px 6px rgba(28, 25, 23, 0.08);
+  --tf-shadow-modal: 0 22px 44px -12px rgba(28, 25, 23, 0.24), 0 4px 12px rgba(28, 25, 23, 0.1);
 }
 
 @layer base {
-  button:not(:disabled),
-  [role="button"]:not([aria-disabled="true"]),
-  [role="tab"]:not([aria-disabled="true"]),
-  [role="switch"]:not([aria-disabled="true"]),
   a[href],
+  button,
   summary,
-  select:not(:disabled),
-  input[type="checkbox"]:not(:disabled),
-  input[type="radio"]:not(:disabled),
-  label[for] {
+  select,
+  label[for],
+  label:has(> input[type="checkbox"], > input[type="radio"]),
+  [role="button"],
+  [role="link"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  [role="switch"],
+  [role="radio"],
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="file"],
+  input[type="submit"],
+  input[type="button"],
+  input[type="reset"],
+  input[type="range"],
+  input[type="color"] {
     cursor: pointer;
   }
 
-  button:disabled,
-  [role="button"][aria-disabled="true"],
-  [role="tab"][aria-disabled="true"],
-  [role="switch"][aria-disabled="true"],
-  select:disabled,
-  input[type="checkbox"]:disabled,
-  input[type="radio"]:disabled {
+  :disabled,
+  [aria-disabled="true"] {
     cursor: not-allowed;
+  }
+
+  :where(
+      a[href],
+      button,
+      summary,
+      select,
+      input,
+      textarea,
+      [tabindex]:not([tabindex="-1"]),
+      [role="button"],
+      [role="link"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="option"],
+      [role="switch"],
+      [role="radio"]
+    ):focus-visible {
+    outline: 2px solid var(--tf-accent);
+    outline-offset: 2px;
   }
 
   h1,
@@ -106,12 +156,15 @@ body {
   background-color: var(--tf-canvas);
   color: var(--tf-text);
   font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background-color 180ms ease, color 180ms ease;
+  transition:
+    background-color 180ms var(--ease-out),
+    color 180ms var(--ease-out);
 }
 
-/* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -130,101 +183,110 @@ body {
   background: var(--tf-border-strong);
 }
 
-/* Light/Dark Toggle Switch (Uiverse.io by zenonaiden_3341) */
-.toggleSwitch {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  border-radius: 50%;
-  position: relative;
-  place-items: center;
-  cursor: pointer;
-  transition: transform 0.2s ease;
+.tf-wordmark {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  font-size: var(--text-wordmark);
+  font-weight: 600;
+  letter-spacing: -0.025em;
   line-height: 1;
-  overflow: hidden;
-  flex-shrink: 0;
 }
 
-#checkboxInput {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+.tf-heading {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  font-size: var(--text-heading);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
 }
 
-#checkboxInput:focus-visible + .toggleSwitch {
-  outline: 2px solid var(--tf-accent);
-  outline-offset: 2px;
+.tf-text-heading {
+  font-size: var(--text-heading);
+  line-height: 1.3;
+  letter-spacing: -0.015em;
 }
 
-.icon {
-  grid-column: 1 / 1;
-  grid-row: 1 / 1;
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  z-index: 1;
-  pointer-events: none;
-  /* Outgoing disc stays visible underneath until the incoming one covers it. */
-  clip-path: circle(0% at 50% 50%);
-  transition: clip-path 0s linear 480ms;
+.tf-text-body {
+  font-size: var(--text-body);
+  line-height: 1.45;
 }
 
-.icon--moon,
-.icon--sun {
-  color: var(--tf-canvas);
+.tf-text-sm {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.tf-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-skip-link {
+  position: fixed;
+  top: -64px;
+  left: 12px;
+  z-index: 200;
+  padding: 10px 16px;
+  border-radius: var(--tf-radius-md);
   background-color: var(--tf-text);
+  color: var(--tf-canvas);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  transition: top 160ms var(--ease-out);
 }
 
-.icon svg {
-  transition: transform 480ms cubic-bezier(0.16, 1, 0.3, 1);
+.tf-skip-link:focus-visible {
+  top: 12px;
 }
 
-.icon--sun svg {
-  transform: rotate(-120deg) scale(0.5);
+.tf-segmented {
+  position: relative;
+  display: inline-grid;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--tf-radius-md);
+  border: 1px solid var(--tf-border-control);
+  background-color: var(--tf-canvas);
 }
 
-.icon--moon svg {
-  transform: rotate(50deg) scale(0.5);
+.tf-segmented-thumb {
+  pointer-events: none;
+  position: absolute;
+  inset-block: 2px;
+  left: 2px;
+  border-radius: var(--tf-radius-sm);
+  border: 1px solid var(--tf-border-strong);
+  background-color: var(--tf-elevated);
+  transition: translate 200ms var(--ease-out);
 }
 
-#checkboxInput:not(:checked) + .toggleSwitch .icon--sun,
-#checkboxInput:checked + .toggleSwitch .icon--moon {
-  z-index: 2;
-  clip-path: circle(50% at 50% 50%);
-  transition: clip-path 480ms cubic-bezier(0.16, 1, 0.3, 1);
+.tf-segmented-item {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--tf-radius-sm);
+  border: 1px solid transparent;
+  font-size: var(--text-sm);
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  transition: color 160ms var(--ease-out);
 }
 
-#checkboxInput:not(:checked) + .toggleSwitch .icon--sun svg,
-#checkboxInput:checked + .toggleSwitch .icon--moon svg {
-  transform: rotate(0deg) scale(1);
+/* Restrained editorial elevation: only floating popovers, modals, and active drag cards lift. */
+@utility tf-popover {
+  box-shadow: var(--tf-shadow-popover);
 }
 
-@media (hover: hover) {
-  #checkboxInput:not(:checked) + .toggleSwitch:hover .icon--sun svg {
-    transform: rotate(22.5deg) scale(1.06);
-  }
-
-  #checkboxInput:checked + .toggleSwitch:hover .icon--moon svg {
-    transform: rotate(-16deg) scale(1.06);
-  }
+@utility tf-modal-sheet {
+  box-shadow: var(--tf-shadow-modal);
 }
 
-.toggleSwitch:active,
-#checkboxInput:active + .toggleSwitch {
-  transform: scale(0.92);
-}
-
-/* Motion primitives. They use the individual `scale`/`translate` properties so they
-   compose with inline `transform`s (e.g. the TabCard preview's translateY(-100%)).
-   Unlayered on purpose: `.tf-press` must beat Tailwind's layered transition-* utilities. */
+/* Motion primitives use individual scale/translate so they compose with inline transforms.
+   Unlayered on purpose: .tf-press must override Tailwind's layered transition-* utilities. */
 @keyframes tf-pop-in {
   from {
     opacity: 0;
@@ -262,17 +324,17 @@ body {
 }
 
 .tf-fade-in {
-  animation: tf-fade-in 150ms var(--ease-out);
+  animation: tf-fade-in 160ms var(--ease-out);
 }
 
 .tf-shake {
-  animation: tf-shake 320ms var(--ease-in-out);
+  animation: tf-shake 280ms var(--ease-in-out);
 }
 
 .tf-press {
-  transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke,
-    opacity, box-shadow, scale;
-  transition-duration: 150ms;
+  transition-property:
+    color, background-color, border-color, outline-color, fill, stroke, opacity, box-shadow, scale;
+  transition-duration: 160ms;
   transition-timing-function: var(--ease-out);
 }
 
@@ -280,32 +342,33 @@ body {
   scale: 0.97;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .tf-press:not(:disabled):active {
-    scale: none;
-  }
-}
-
-/* LanguageSwitcher pill slides toward the chosen language. Keyed on <html lang> so the
-   pre-paint script places it before hydration and it only slides on a real switch. */
-html[lang='en'] .lang-indicator {
+/* Pre-paint positions for segmented control thumbs so they land accurately before hydration. */
+html[lang="en"] .lang-indicator {
   translate: 100%;
 }
 
-/* Theme switch: ThemeSwitcher grows ::view-transition-new(root) as a circle from the toggle. */
-html[data-theme-switching] :not(.icon, .icon > svg),
+html[data-theme="dark"] .theme-indicator {
+  translate: 100%;
+}
+
+/* Freeze per-element color transitions during View Transition theme swaps. */
+html[data-theme-switching] *,
 html[data-theme-switching] *::before,
 html[data-theme-switching] *::after {
   transition: none !important;
 }
 
-html[data-theme-switching='reveal']::view-transition-old(root),
-html[data-theme-switching='reveal']::view-transition-new(root) {
+html[data-theme-switching="reveal"]::view-transition-old(root),
+html[data-theme-switching="reveal"]::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tf-press:not(:disabled):active {
+    scale: none;
+  }
+
   *,
   *::before,
   *::after {
@@ -315,4 +378,3 @@ html[data-theme-switching='reveal']::view-transition-new(root) {
     scroll-behavior: auto !important;
   }
 }
-

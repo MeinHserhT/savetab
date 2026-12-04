@@ -6,10 +6,18 @@ import {
   Folder,
   LinkItem,
   LinkStatus,
+  MAX_LINK_DESCRIPTION_LENGTH,
+  MAX_LINK_DOMAIN_LENGTH,
+  MAX_LINK_TAGS,
+  MAX_LINK_TITLE_LENGTH,
+  MAX_TAG_LENGTH,
   ScrapedMetadata,
   TabGroupColor,
 } from '@/lib/types';
 import {
+  MAX_FOLDER_NAME_BYTES,
+  UrlTooLongError,
+  canSetFolderParent,
   changedOrderLinks,
   consolidateLinksAcrossGroups,
   ConsolidateLinksResult,
@@ -17,16 +25,21 @@ import {
   findDuplicateLinkByUrl,
   findExistingGroupForLinkSource,
   getDescendantFolderIds,
+  isLinkStatus,
   isPlaceholderLikeTitle,
   moveAndReorderGroupLinks,
-  normalizeLinkSourceDomain,
   normalizeLinkUrlKey,
   parseHttpUrl,
   placeNewLinkInLane,
-  resolveYouTubeChannelFromLink,
+  sanitizeFolderHierarchy,
+  sanitizeFolderNameInput,
+  toHttpUrlOrEmpty,
   validateLinkPatch,
 } from '@/lib/kanban-rules';
-import { pickNextTabGroupColor } from '@/lib/tab-group-drop';
+import {
+  ParsedTabFlowBackup,
+  pickNextTabGroupColor,
+} from '@/lib/tab-group-drop';
 import {
   GUEST_WORKSPACE_KEY,
   KeyValueStorage,
@@ -43,6 +56,7 @@ import {
 import { loadFirebase } from '@/lib/firebase-loader';
 import {
   canCreateUnconfirmedLink,
+  clampOrderIndex,
   defaultSeedFolderId,
   mergeCloudSnapshotLinks,
   runCloudSyncSetup,
@@ -75,9 +89,37 @@ export type WorkspaceNotice =
     }
   | {
       id: string;
+      kind: 'link-restored-fallback';
+      linkTitle: string;
+      folderName: string;
+      folderId?: string | null;
+    }
+  | {
+      id: string;
+      kind: 'bulk-import-summary';
+      addedCount: number;
+      skippedCount: number;
+      folderName: string;
+      folderId?: string | null;
+    }
+  | {
+      id: string;
+      kind: 'backup-imported';
+      addedFolders: number;
+      addedLinks: number;
+      skippedCount: number;
+    }
+  | {
+      id: string;
       kind: 'popups-blocked';
       blockedCount: number;
     };
+
+export interface ImportBackupResult {
+  addedFolders: number;
+  addedLinks: number;
+  skippedDuplicates: number;
+}
 
 interface CreateLinkPayload {
   url: string;
@@ -95,22 +137,21 @@ function stopFirestoreSubscription() {
   activeFirestoreUnsubscribe?.();
   activeFirestoreUnsubscribe = null;
 }
-// Bumped on every syncAuthUser call; async work from an older call must not touch state.
+
+// Bumped on every syncAuthUser/reconnectCloudSync call; async work from an older call must not touch state.
 let authSessionToken = 0;
 
-/**
- * True while the workspace session captured as (`uid`, `token`) is still the active one
- * (undefined uid = guest). Checked before any set() after an await, so a late Firestore
- * callback or rollback never writes one workspace's data into the other (e.g. cloud data
- * into the guest key), nor into a later session of the same uid (sign out → back in).
- */
+// True while (`uid`, `token`) is still active (`undefined` = guest).
+// Checked after awaits so late callbacks never write into another workspace or a later session.
 function isActiveWorkspace(uid: string | undefined, token: number): boolean {
   return (
     token === authSessionToken && useLinkStore.getState().authUser?.uid === uid
   );
 }
+
 const manuallyMovedLinkIds = new Set<string>();
 const explicitlyDeletedLinkIds = new Set<string>();
+const explicitlyDeletedFolderIds = new Set<string>();
 const restoredMissingCloudLinkIds = new Set<string>();
 // Links this device created that no snapshot has confirmed yet (the only ones a
 // snapshot may restore), and every id any snapshot of this session contained.
@@ -128,33 +169,48 @@ const pendingReorderOverrides = new Map<
   }
 >();
 
+// Tracks whether a confirmed server snapshot (fromCache === false) has arrived this session.
+// Prevents offline pre-sync local-write snapshots from evicting cached server tabs/folders.
+let hasConfirmedServerLinksSnapshot = false;
+let hasConfirmedServerFoldersSnapshot = false;
+let pendingFolderReorderUntil = 0;
+let activeScrapeCount = 0;
+const deletedLinkStack: LinkItem[] = [];
+const MAX_UNDO_STACK_SIZE = 20;
+
 const VIDEO_META_STORAGE_KEY = 'tabflow_video_meta_v1';
+const MAX_VIDEO_META_ENTRIES = 300;
 const CARD_DENSITY_STORAGE_KEY = 'tabflow_card_density';
 
 const storeErr = () => useLanguageStore.getState().t.storeErrors;
-
-const GUEST_STORAGE_BLOCKED_MESSAGE =
-  'Không thể đọc dữ liệu tab đã lưu trong trình duyệt; thay đổi sẽ không được lưu.';
-const GUEST_SAVE_FAILED_MESSAGE =
-  'Không thể lưu tab vào trình duyệt (bộ nhớ đầy hoặc bị chặn). Thay đổi chỉ còn trong phiên này.';
+const defaultSavedGroupName = () =>
+  useLanguageStore.getState().t.board.defaultSavedGroupName;
 
 // Pinned ids keep their lane during consolidation: manual moves and in-flight reorders.
 function activePinnedIds(): Set<string> {
-  return new Set<string>([...manuallyMovedLinkIds, ...pendingReorderOverrides.keys()]);
+  return new Set<string>([
+    ...manuallyMovedLinkIds,
+    ...pendingReorderOverrides.keys(),
+  ]);
 }
 
 // Per-workspace bookkeeping must not leak into the next uid's session.
 function resetSessionState(): void {
   manuallyMovedLinkIds.clear();
   explicitlyDeletedLinkIds.clear();
+  explicitlyDeletedFolderIds.clear();
   restoredMissingCloudLinkIds.clear();
   pendingLocalCreateIds.clear();
   everSeenCloudIds.clear();
   inFlightAddByUrlKey.clear();
   pendingReorderOverrides.clear();
+  deletedLinkStack.length = 0;
+  hasConfirmedServerLinksSnapshot = false;
+  hasConfirmedServerFoldersSnapshot = false;
+  pendingFolderReorderUntil = 0;
+  activeScrapeCount = 0;
 }
 
-// Removes a signed-in user's cached snapshot from this browser (sign-out / account switch).
 function removeSignedInCache(uid: string): void {
   if (typeof window === 'undefined') return;
   try {
@@ -168,7 +224,10 @@ function removeSignedInCache(uid: string): void {
  * Pins reordered links to their new folder/order so a stale snapshot cannot undo them
  * while the writes are in flight (the moved link also pins its folder).
  */
-function holdReorderOverrides(changedLinks: LinkItem[], movedLinkId: string | null): void {
+function holdReorderOverrides(
+  changedLinks: LinkItem[],
+  movedLinkId: string | null
+): void {
   const now = Date.now();
   const minHoldUntil = now + 4000;
   const expiresAt = now + 15000;
@@ -205,13 +264,23 @@ function holdReorderOverrides(changedLinks: LinkItem[], movedLinkId: string | nu
   }, 15100);
 }
 
-// Guest workspace persistence state (localStorage is the guest source of truth).
-// Hidden duplicate twins found at load are kept here and saved with the visible links
-// so consolidation never deletes a saved tab (AGENTS rule 6).
+// Hidden duplicate twins found at load or consolidation are saved alongside visible links
+// so in-memory consolidation never deletes a saved tab from localStorage.
 let hiddenGuestDuplicates: LinkItem[] = [];
 let guestStorageBlocked = false;
 let lastGuestRaw: string | null = null;
 let guestSaveFailed = false;
+
+function mergeHiddenGuestDuplicates(removed: LinkItem[]): void {
+  if (removed.length === 0) return;
+  const existingIds = new Set(hiddenGuestDuplicates.map((item) => item.id));
+  for (const item of removed) {
+    if (!existingIds.has(item.id)) {
+      hiddenGuestDuplicates.push(item);
+      existingIds.add(item.id);
+    }
+  }
+}
 
 function getBrowserStorage(): KeyValueStorage | null {
   if (typeof window === 'undefined') return null;
@@ -237,10 +306,7 @@ function guestPersistPayload(folders: Folder[], links: LinkItem[]) {
   };
 }
 
-/**
- * Reads the guest workspace from localStorage. Corrupt data is quarantined by
- * `loadGuestWorkspace`; unreadable data blocks all guest writes for this session.
- */
+// Corrupt data is quarantined by `loadGuestWorkspace`; unreadable data blocks guest writes for this session.
 function readGuestWorkspace(): {
   folders: Folder[];
   links: LinkItem[];
@@ -251,11 +317,12 @@ function readGuestWorkspace(): {
     ? loadGuestWorkspace(storage)
     : { status: 'blocked', data: { folders: [], links: [] } };
   guestStorageBlocked = load.status === 'blocked';
+  const sanitizedFolders = sanitizeFolderHierarchy(load.data.folders);
   let consolidated: ReturnType<typeof consolidateLinksAcrossGroups>;
   try {
     consolidated = consolidateLinksAcrossGroups(
       mergeCachedVideoDuration(load.data.links, []),
-      load.data.folders,
+      sanitizedFolders,
       manuallyMovedLinkIds
     );
   } catch (error) {
@@ -264,30 +331,37 @@ function readGuestWorkspace(): {
     console.error('Guest workspace load error:', error);
     guestStorageBlocked = true;
     hiddenGuestDuplicates = [];
-    return { folders: [], links: [], errorMessage: GUEST_STORAGE_BLOCKED_MESSAGE };
+    return {
+      folders: [],
+      links: [],
+      errorMessage: storeErr().guestStorageBlocked,
+    };
   }
   hiddenGuestDuplicates = consolidated.removedDuplicateLinks;
   lastGuestRaw = serializeWorkspaceData(
-    guestPersistPayload(load.data.folders, consolidated.links)
+    guestPersistPayload(sanitizedFolders, consolidated.links)
   );
   return {
-    folders: load.data.folders,
+    folders: sanitizedFolders,
     links: consolidated.links,
     errorMessage:
       load.status === 'blocked'
-        ? GUEST_STORAGE_BLOCKED_MESSAGE
+        ? storeErr().guestStorageBlocked
         : load.status === 'quarantined'
-        ? `Dữ liệu tab đã lưu trong trình duyệt bị hỏng; bản gốc được giữ lại ở khoá "${load.quarantineKey}".`
+        ? storeErr().guestStorageCorrupt(load.quarantineKey)
         : null,
   };
 }
 
-async function fetchScrapedMetadata(url: string): Promise<ScrapedMetadata | null> {
+async function fetchScrapedMetadata(
+  url: string
+): Promise<ScrapedMetadata | null> {
   try {
+    const targetLang = useLanguageStore.getState().lang;
     const response = await fetch('/api/scrape', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, targetLang }),
     });
     if (!response.ok) return null;
     const data = await response.json();
@@ -304,13 +378,17 @@ function buildFolder(
   folders: Folder[],
   userId: string
 ): Folder {
-  const trimmed = name.trim();
+  const trimmed = sanitizeFolderNameInput(name, MAX_FOLDER_NAME_BYTES);
   if (!trimmed) {
-    throw new Error('Group name cannot be empty.');
+    throw new Error('EMPTY_GROUP_NAME');
   }
   const maxSiblingOrder = folders
     .filter((f) => (f.parent_id ?? null) === parentId)
-    .reduce((max, f) => Math.max(max, f.order_index ?? 0), -1);
+    .reduce(
+      (max, f) =>
+        Math.max(max, Number.isFinite(f.order_index) ? f.order_index : 0),
+      -1
+    );
   return {
     id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     user_id: userId,
@@ -334,10 +412,93 @@ function readVideoMetaCache(): Record<string, CachedVideoMeta> {
     const raw = window.localStorage.getItem(VIDEO_META_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, CachedVideoMeta>)
+      : {};
   } catch {
     return {};
   }
+}
+
+function persistVideoMetaCache(cache: Record<string, CachedVideoMeta>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keys = Object.keys(cache);
+    if (keys.length > MAX_VIDEO_META_ENTRIES) {
+      const excess = keys.length - MAX_VIDEO_META_ENTRIES;
+      for (let i = 0; i < excess; i++) {
+        delete cache[keys[i]];
+      }
+    }
+    window.localStorage.setItem(VIDEO_META_STORAGE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore storage quota/security errors
+  }
+}
+
+function clearVideoMetaCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(VIDEO_META_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function sameCachedVideoMeta(
+  a: CachedVideoMeta | undefined,
+  b: CachedVideoMeta
+): boolean {
+  if (!a) return false;
+  return (
+    a.video_duration === b.video_duration &&
+    a.reading_minutes === b.reading_minutes &&
+    a.channel_name === b.channel_name
+  );
+}
+
+function setVideoMetaLruKey(
+  cache: Record<string, CachedVideoMeta>,
+  key: string,
+  value: CachedVideoMeta
+): boolean {
+  if (sameCachedVideoMeta(cache[key], value)) {
+    return false;
+  }
+  delete cache[key];
+  cache[key] = value;
+  return true;
+}
+
+function applyVideoMetaToCache(
+  cache: Record<string, CachedVideoMeta>,
+  id: string,
+  url: string | undefined,
+  meta: CachedVideoMeta
+): boolean {
+  if (!meta.video_duration && !meta.channel_name) {
+    return false;
+  }
+  const urlKey = url ? normalizeLinkUrlKey(url) || url.trim() : '';
+  const prevById = cache[`id:${id}`] ?? {};
+  const prevByUrl = urlKey ? (cache[`url:${urlKey}`] ?? {}) : {};
+  const merged: CachedVideoMeta = {
+    ...prevByUrl,
+    ...prevById,
+    ...(meta.video_duration ? { video_duration: meta.video_duration } : {}),
+    ...(meta.reading_minutes !== undefined
+      ? { reading_minutes: meta.reading_minutes }
+      : {}),
+    ...(meta.channel_name ? { channel_name: meta.channel_name } : {}),
+  };
+
+  let dirty = setVideoMetaLruKey(cache, `id:${id}`, merged);
+  if (urlKey) {
+    if (setVideoMetaLruKey(cache, `url:${urlKey}`, merged)) {
+      dirty = true;
+    }
+  }
+  return dirty;
 }
 
 function writeVideoMetaCache(
@@ -351,32 +512,37 @@ function writeVideoMetaCache(
   ) {
     return;
   }
-  try {
-    const cache = readVideoMetaCache();
-    const urlKey = url ? normalizeLinkUrlKey(url) || url.trim() : '';
-    const prevById = cache[`id:${id}`] ?? {};
-    const prevByUrl = urlKey
-      ? (cache[`url:${urlKey}`] ?? (url ? cache[`url:${url.trim()}`] : undefined) ?? {})
-      : {};
-    const merged: CachedVideoMeta = {
-      ...prevByUrl,
-      ...prevById,
-      ...(meta.video_duration ? { video_duration: meta.video_duration } : {}),
-      ...(meta.reading_minutes !== undefined
-        ? { reading_minutes: meta.reading_minutes }
-        : {}),
-      ...(meta.channel_name ? { channel_name: meta.channel_name } : {}),
-    };
-    cache[`id:${id}`] = merged;
-    if (urlKey) {
-      cache[`url:${urlKey}`] = merged;
+  const cache = readVideoMetaCache();
+  if (applyVideoMetaToCache(cache, id, url, meta)) {
+    persistVideoMetaCache(cache);
+  }
+}
+
+function pruneVideoMetaCache(
+  links: readonly Pick<LinkItem, 'id' | 'url'>[]
+): void {
+  if (typeof window === 'undefined' || links.length === 0) return;
+  const cache = readVideoMetaCache();
+  let dirty = false;
+  for (const link of links) {
+    const idKey = `id:${link.id}`;
+    if (idKey in cache) {
+      delete cache[idKey];
+      dirty = true;
     }
-    if (url) {
-      cache[`url:${url.trim()}`] = merged;
+    const urlKey = link.url ? normalizeLinkUrlKey(link.url) : '';
+    if (urlKey && `url:${urlKey}` in cache) {
+      delete cache[`url:${urlKey}`];
+      dirty = true;
     }
-    window.localStorage.setItem(VIDEO_META_STORAGE_KEY, JSON.stringify(cache));
-  } catch {
-    // Ignore storage quota errors
+    const trimmedUrl = link.url?.trim() || '';
+    if (trimmedUrl && `url:${trimmedUrl}` in cache) {
+      delete cache[`url:${trimmedUrl}`];
+      dirty = true;
+    }
+  }
+  if (dirty) {
+    persistVideoMetaCache(cache);
   }
 }
 
@@ -385,6 +551,7 @@ function mergeCachedVideoDuration(
   existingLinks: LinkItem[]
 ): LinkItem[] {
   const cache = readVideoMetaCache();
+  let cacheDirty = false;
   const byId = new Map<string, LinkItem>();
   const byUrl = new Map<string, LinkItem>();
   for (const item of existingLinks) {
@@ -398,13 +565,17 @@ function mergeCachedVideoDuration(
     }
   }
 
-  return incomingLinks.map((link) => {
+  const result = incomingLinks.map((link) => {
     if (link.video_duration || link.channel_name) {
-      writeVideoMetaCache(link.id, link.url, {
-        video_duration: link.video_duration ?? undefined,
-        reading_minutes: link.reading_minutes,
-        channel_name: link.channel_name ?? undefined,
-      });
+      if (
+        applyVideoMetaToCache(cache, link.id, link.url, {
+          video_duration: link.video_duration ?? undefined,
+          reading_minutes: link.reading_minutes,
+          channel_name: link.channel_name ?? undefined,
+        })
+      ) {
+        cacheDirty = true;
+      }
     }
     const linkUrlKey = normalizeLinkUrlKey(link.url);
     const memMatch =
@@ -445,6 +616,11 @@ function mergeCachedVideoDuration(
     }
     return link;
   });
+
+  if (cacheDirty) {
+    persistVideoMetaCache(cache);
+  }
+  return result;
 }
 
 async function persistConsolidatedState(
@@ -452,9 +628,8 @@ async function persistConsolidatedState(
   authUser: AuthUserSummary | null,
   sessionToken: number
 ): Promise<void> {
-  // Hidden duplicates (`removedDuplicateLinks`) are never hard-deleted here: a
-  // key collision must not destroy a saved tab. Only kept tabs that absorbed
-  // richer metadata are persisted.
+  // Never hard-delete `removedDuplicateLinks` (a key collision must not destroy a saved tab);
+  // only persist kept tabs that absorbed richer metadata.
   const { links: consolidatedLinks, updatedKeptLinks } = consolidated;
 
   if (!authUser || updatedKeptLinks.length === 0) {
@@ -469,7 +644,6 @@ async function persistConsolidatedState(
   }
   if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
 
-  // Update any kept links that absorbed metadata
   const byId = new Map(consolidatedLinks.map((item) => [item.id, item]));
   const idsToUpdate = new Set<string>(updatedKeptLinks.map((u) => u.id));
 
@@ -485,12 +659,63 @@ async function persistConsolidatedState(
           description: updatedItem.description,
           folder_id: updatedItem.folder_id,
           order_index: updatedItem.order_index,
+          image_url: updatedItem.image_url,
+          reading_minutes: updatedItem.reading_minutes,
+          tags: updatedItem.tags,
+          channel_name: updatedItem.channel_name,
+          video_duration: updatedItem.video_duration,
         });
       } catch {
         // Ignore transient cloud sync errors during auto-consolidation
       }
     })
   );
+}
+
+function makeUniqueId(prefix: string, index = 0): string {
+  return `${prefix}-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function buildImmediateLinkItem(
+  rawUrl: string,
+  parsedUrl: URL,
+  folderId: string,
+  userId: string,
+  orderIndex: number,
+  providedTitle?: string
+): LinkItem {
+  const linkUrl = parsedUrl.toString();
+  const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
+  const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
+  const nowIso = new Date().toISOString();
+  const trimmedTitle = (providedTitle || '').trim().slice(0, MAX_LINK_TITLE_LENGTH);
+  const resolvedTitle =
+    trimmedTitle || (ytId ? `YouTube Video (${ytId})` : fallbackDomain);
+
+  return {
+    id: makeUniqueId('lnk', orderIndex),
+    user_id: userId,
+    folder_id: folderId,
+    url: linkUrl,
+    domain: fallbackDomain.slice(0, MAX_LINK_DOMAIN_LENGTH) || 'example.com',
+    title: resolvedTitle,
+    description: ytId
+      ? `YouTube video clip (https://www.youtube.com/watch?v=${ytId}).`
+      : `Saved link from ${fallbackDomain}.`,
+    image_url: ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : null,
+    favicon: ytId
+      ? 'https://www.youtube.com/favicon.ico'
+      : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`,
+    status: LinkStatus.UNREAD,
+    tags: ['saved-tab'],
+    reading_minutes: 5,
+    video_duration: null,
+    channel_name: null,
+    order_index: orderIndex,
+    created_at: nowIso,
+    updated_at: nowIso,
+    scrape_status: 'degraded',
+  };
 }
 
 interface LinkStoreState {
@@ -512,6 +737,7 @@ interface LinkStoreState {
 
   fetchInitialData: () => Promise<void>;
   syncAuthUser: (user: AuthUserSummary | null) => Promise<void>;
+  reconnectCloudSync: () => Promise<void>;
   setActiveFolderId: (folderId: string | null) => void;
   initCardDensity: () => void;
   setCardDensity: (density: 'rich' | 'compact') => void;
@@ -549,6 +775,7 @@ interface LinkStoreState {
   ) => Promise<void>;
   deleteLink: (id: string) => Promise<void>;
   restoreDeletedLink: (link: LinkItem) => Promise<void>;
+  undoLastDelete: () => Promise<boolean>;
   createFolder: (
     name: string,
     parentId: string | null,
@@ -557,12 +784,18 @@ interface LinkStoreState {
   createFolderWithLinks: (payload: {
     name: string;
     color?: TabGroupColor;
+    parentId?: string | null;
     tabs: { url: string; title?: string }[];
     focusInlineRename?: boolean;
   }) => Promise<Folder | null>;
+  importWorkspaceBackup: (
+    backup: ParsedTabFlowBackup
+  ) => Promise<ImportBackupResult | null>;
   updateFolder: (
     id: string,
-    patch: Partial<Pick<Folder, 'name' | 'color' | 'collapsed' | 'order_index' | 'parent_id'>>
+    patch: Partial<
+      Pick<Folder, 'name' | 'color' | 'collapsed' | 'order_index' | 'parent_id'>
+    >
   ) => Promise<void>;
   reorderFolders: (
     sourceFolderId: string,
@@ -572,180 +805,146 @@ interface LinkStoreState {
   deleteFolder: (id: string) => Promise<void>;
 }
 
-export const useLinkStore = create<LinkStoreState>((set, get) => ({
-  authUser: null,
-  isAuthReady: false,
-  isCloudSynced: false,
-  links: [],
-  folders: [],
-  activeFolderId: null,
-  cardDensity: 'rich',
-  newlyCreatedGroupId: null,
-  isImportingGroup: false,
-  isLoading: true,
-  isScraping: false,
-  errorMessage: null,
-  workspaceNotice: null,
-  highlightedLinkId: null,
-  highlightNonce: 0,
+async function startCloudSyncForUser(options: {
+  user: AuthUserSummary;
+  session: number;
+  seedFolders: Folder[];
+  seedLinks: LinkItem[];
+  alreadySeededIds: ReadonlySet<string>;
+  storage: KeyValueStorage | null;
+  skipSeed?: boolean;
+}): Promise<void> {
+  const {
+    user,
+    session,
+    seedFolders,
+    seedLinks,
+    alreadySeededIds,
+    storage,
+    skipSeed = false,
+  } = options;
+  const isStale = () => session !== authSessionToken;
+  const get = useLinkStore.getState;
+  const set = useLinkStore.setState;
 
-  fetchInitialData: async () => {
-    // Signed-in workspaces come from the cached snapshot + Firestore (`syncAuthUser`).
-    if (get().authUser) return;
-    const guest = readGuestWorkspace();
-    set({
-      folders: guest.folders,
-      links: guest.links,
-      isLoading: false,
-      errorMessage: guest.errorMessage,
-    });
-  },
+  try {
+    const fb = await loadFirebase();
+    if (isStale()) return;
 
-  syncAuthUser: async (user) => {
-    const prevUser = get().authUser;
-    const transition = planAuthTransition(prevUser, user);
-
-    if (transition.kind === 'refresh' && user) {
-      // Same uid (duplicate auth callback, profile edit, anonymous → Google link):
-      // update the summary only; the running session keeps its subscription.
-      const sessionToken = authSessionToken;
-      set({ authUser: user, isAuthReady: true });
-      if (
-        prevUser &&
-        (prevUser.isAnonymous !== user.isAnonymous ||
-          prevUser.displayName !== user.displayName)
-      ) {
-        void loadFirebase()
-          .then((fb) => {
-            if (!isActiveWorkspace(user.uid, sessionToken)) return;
-            return fb.upsertUserProfileInFirestore(user);
-          })
-          .catch((error) => {
-            console.warn('Profile refresh skipped:', error);
-          });
-      }
-      return;
-    }
-    // Still signed out (duplicate null callback): keep the guest session as it is.
-    if (transition.kind === 'noop') {
-      set({ isAuthReady: true, isCloudSynced: false });
-      return;
-    }
-
-    const session = ++authSessionToken;
-    const isStale = () => session !== authSessionToken;
-    stopFirestoreSubscription();
-    // Capture an anonymous workspace before it is replaced: it is merged into the new account.
-    const carriedWorkspace =
-      transition.kind === 'switch' && transition.carryAnonymousWorkspace
-        ? { folders: get().folders, links: get().links }
-        : null;
-    resetSessionState();
-
-    if (!user) {
-      if (transition.kind !== 'sign-out') return;
-      // Restore the guest workspace in the same update that clears authUser, so the
-      // persistence subscriber never writes the signed-in board into the guest key.
-      const guest = readGuestWorkspace();
-      set({
-        authUser: null,
-        isAuthReady: true,
-        isCloudSynced: false,
-        isScraping: false,
-        activeFolderId: null,
-        folders: guest.folders,
-        links: guest.links,
-        isLoading: false,
-        errorMessage: guest.errorMessage,
-      });
-      removeSignedInCache(transition.clearCacheUid);
-      return;
-    }
-
-    const storage = getBrowserStorage();
-    // Seed the cloud from the stored guest workspace (incl. hidden twins), not from memory,
-    // plus the anonymous account being left behind (if any).
-    const guestSeed = storage
-      ? loadGuestWorkspace(storage).data
-      : { folders: [], links: [] };
-    const seedFolders = [...guestSeed.folders, ...(carriedWorkspace?.folders ?? [])];
-    const seedLinks = [...guestSeed.links, ...(carriedWorkspace?.links ?? [])];
-    const alreadySeededIds = storage
-      ? loadSeededGuestIds(storage, user.uid)
-      : new Set<string>();
-    // The signed-in cache is rebuildable: an invalid value is ignored, never quarantined.
-    const cachedUserSnapshot = storage
-      ? loadWorkspace(storage, signedInCacheKey(user.uid), Date.now(), {
-          quarantine: false,
-        })
-      : null;
-    const hasCachedUserSnapshot =
-      cachedUserSnapshot?.status === 'ok' && cachedUserSnapshot.raw !== null;
-    hiddenGuestDuplicates = [];
-    set({
-      authUser: user,
-      isAuthReady: true,
-      isScraping: false,
-      folders: hasCachedUserSnapshot ? cachedUserSnapshot.data.folders : [],
-      links: hasCachedUserSnapshot ? cachedUserSnapshot.data.links : [],
-      isLoading: !hasCachedUserSnapshot,
-      errorMessage: null,
-    });
-    if (transition.kind === 'switch' && transition.clearCacheUid) {
-      removeSignedInCache(transition.clearCacheUid);
-    }
-
-    try {
-      const fb = await loadFirebase();
-      if (isStale()) return;
-      const unsubscribe = await runCloudSyncSetup({
-        upsertProfile: () => fb.upsertUserProfileInFirestore(user),
-        seed: async () => {
-          const seeded = await fb.ensureUserWorkspaceSeededInFirestore(
-            user.uid,
-            seedFolders,
-            seedLinks,
-            alreadySeededIds
-          );
-          // Every guest id is now in the cloud (uploaded, or its URL was already saved):
-          // never upload it again, even if it is later deleted in the cloud. Not recorded
-          // when no seed ran (auth user changed) or this session is already stale.
-          if (seeded && storage && !isStale()) {
-            recordSeededGuestIds(
-              storage,
-              user.uid,
-              [...seedFolders, ...seedLinks].map((item) => item.id)
-            );
-          }
-        },
-        isStale,
-        onStepError: (step, error) => {
-          console.error(`Cloud sync setup error (${step}):`, error);
-          if (isStale() || step !== 'seed') return;
-          set({ errorMessage: storeErr().cloudSeedFailed });
-        },
-        subscribe: () => fb.subscribeToUserWorkspace(
+    const unsubscribe = await runCloudSyncSetup({
+      upsertProfile: () => fb.upsertUserProfileInFirestore(user),
+      seed: async () => {
+        if (skipSeed) return;
+        const seeded = await fb.ensureUserWorkspaceSeededInFirestore(
           user.uid,
-          (cloudFolders) => {
+          seedFolders,
+          seedLinks,
+          alreadySeededIds,
+          defaultSavedGroupName()
+        );
+        // Record uploaded guest ids so tabs later deleted in the cloud are never re-uploaded;
+        // skip when seeding did not run or the session went stale.
+        if (seeded && storage && !isStale()) {
+          recordSeededGuestIds(
+            storage,
+            user.uid,
+            [...seedFolders, ...seedLinks].map((item) => item.id)
+          );
+        }
+      },
+      isStale,
+      onStepError: (step, error) => {
+        console.error(`Cloud sync setup error (${step}):`, error);
+        if (isStale() || step !== 'seed') return;
+        set({ errorMessage: storeErr().cloudSeedFailed });
+      },
+      subscribe: () =>
+        fb.subscribeToUserWorkspace(
+          user.uid,
+          (cloudFolders, meta) => {
             if (isStale()) return;
+            if (!meta.fromCache) {
+              hasConfirmedServerFoldersSnapshot = true;
+            }
+
+            let effectiveFolders = sanitizeFolderHierarchy(cloudFolders);
+            const currentFolders = get().folders;
+
+            // Offline pre-sync cache snapshot must not wipe cached server folders.
+            if (
+              meta.fromCache &&
+              !hasConfirmedServerFoldersSnapshot &&
+              currentFolders.length > 0
+            ) {
+              const cloudById = new Map(effectiveFolders.map((f) => [f.id, f]));
+              const mergedFolders: Folder[] = [];
+              const addedIds = new Set<string>();
+              for (const localFolder of currentFolders) {
+                if (explicitlyDeletedFolderIds.has(localFolder.id)) continue;
+                const cloudMatch = cloudById.get(localFolder.id);
+                mergedFolders.push(cloudMatch ?? localFolder);
+                addedIds.add(localFolder.id);
+              }
+              for (const cf of effectiveFolders) {
+                if (
+                  !addedIds.has(cf.id) &&
+                  !explicitlyDeletedFolderIds.has(cf.id)
+                ) {
+                  mergedFolders.push(cf);
+                }
+              }
+              effectiveFolders = sanitizeFolderHierarchy(mergedFolders);
+            } else if (
+              Date.now() < pendingFolderReorderUntil &&
+              meta.hasPendingWrites &&
+              currentFolders.length > 0
+            ) {
+              const localOrderById = new Map(
+                currentFolders.map((f) => [f.id, f.order_index])
+              );
+              effectiveFolders = effectiveFolders
+                .map((f) =>
+                  localOrderById.has(f.id)
+                    ? { ...f, order_index: localOrderById.get(f.id)! }
+                    : f
+                )
+                .sort((a, b) => a.order_index - b.order_index);
+            }
+
+            const currentActiveFolderId = get().activeFolderId;
+            const nextActiveFolderId =
+              currentActiveFolderId &&
+              !effectiveFolders.some((f) => f.id === currentActiveFolderId)
+                ? null
+                : currentActiveFolderId;
+
             const consolidated = consolidateLinksAcrossGroups(
               get().links,
-              cloudFolders,
+              effectiveFolders,
               activePinnedIds()
             );
             set({
-              folders: cloudFolders,
+              folders: effectiveFolders,
               links: consolidated.links,
-              isCloudSynced: true,
+              activeFolderId: nextActiveFolderId,
+              isCloudSynced:
+                hasConfirmedServerFoldersSnapshot ||
+                hasConfirmedServerLinksSnapshot ||
+                !meta.fromCache,
             });
           },
           (cloudLinks, meta) => {
             if (isStale()) return;
             const now = Date.now();
-            const cloudIds = new Set(cloudLinks.map((item) => item.id));
+            const isPreSyncCacheSnapshot =
+              meta.fromCache && !hasConfirmedServerLinksSnapshot;
+            if (!meta.fromCache) {
+              hasConfirmedServerLinksSnapshot = true;
+            }
 
+            const cloudIds = new Set(cloudLinks.map((item) => item.id));
             const canClearConfirmedOverrides =
-              !meta?.hasPendingWrites && !meta?.fromCache;
+              !meta.hasPendingWrites && !meta.fromCache;
 
             const mappedCloudLinks =
               pendingReorderOverrides.size > 0
@@ -780,16 +979,53 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
                   })
                 : [...cloudLinks];
 
-            // 1. Retain any link currently in an active pendingReorderOverrides window even if a transient snapshot omitted it
+            // Pre-sync offline snapshot (e.g. local write before initial server sync):
+            // union with cached local tabs so cached server tabs are never evicted.
+            if (isPreSyncCacheSnapshot) {
+              const currentLinks = get().links;
+              const cloudById = new Map(
+                mappedCloudLinks.map((item) => [item.id, item])
+              );
+              const combinedLinks: LinkItem[] = [];
+              const seenIds = new Set<string>();
+              for (const localItem of currentLinks) {
+                if (explicitlyDeletedLinkIds.has(localItem.id)) continue;
+                const cloudMatch = cloudById.get(localItem.id);
+                combinedLinks.push(cloudMatch ?? localItem);
+                seenIds.add(localItem.id);
+              }
+              for (const item of mappedCloudLinks) {
+                if (
+                  !seenIds.has(item.id) &&
+                  !explicitlyDeletedLinkIds.has(item.id)
+                ) {
+                  combinedLinks.push(item);
+                  seenIds.add(item.id);
+                }
+              }
+              const merged = mergeCachedVideoDuration(
+                combinedLinks,
+                currentLinks
+              );
+              const consolidated = consolidateLinksAcrossGroups(
+                merged,
+                get().folders,
+                activePinnedIds()
+              );
+              set({
+                links: consolidated.links,
+                isLoading: false,
+              });
+              return;
+            }
+
             for (const [pendingId, pending] of pendingReorderOverrides.entries()) {
               if (now > pending.expiresAt) {
                 pendingReorderOverrides.delete(pendingId);
                 continue;
               }
-              // Only a still-pending local create of this device stays visible: an id an
-              // earlier snapshot contained was deleted (here or on another device), and an id
-              // only known from the cached snapshot may be deleted too. Keeping either would
-              // let a reorder sync re-create it.
+              // Only keep unconfirmed local creates during a transient snapshot omission;
+              // keeping previously seen or cached-only links would let reorder sync resurrect deletions.
               if (
                 !cloudIds.has(pendingId) &&
                 !explicitlyDeletedLinkIds.has(pendingId) &&
@@ -809,19 +1045,20 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
               }
             }
 
-            // 2. Keep any user link present in local workspace state visible until it is confirmed in Firestore
             const currentFolders = get().folders;
-            const { links: mergedSnapshotLinks, toRestore: linksToRestoreToCloud } =
-              mergeCloudSnapshotLinks({
-                cloudLinks: mappedCloudLinks,
-                localLinks: get().links,
-                folderIds: new Set(currentFolders.map((f) => f.id)),
-                explicitlyDeletedIds: explicitlyDeletedLinkIds,
-                restoringIds: restoredMissingCloudLinkIds,
-                pendingLocalCreateIds,
-                everSeenCloudIds,
-                pendingOverrides: pendingReorderOverrides,
-              });
+            const {
+              links: mergedSnapshotLinks,
+              toRestore: linksToRestoreToCloud,
+            } = mergeCloudSnapshotLinks({
+              cloudLinks: mappedCloudLinks,
+              localLinks: get().links,
+              folderIds: new Set(currentFolders.map((f) => f.id)),
+              explicitlyDeletedIds: explicitlyDeletedLinkIds,
+              restoringIds: restoredMissingCloudLinkIds,
+              pendingLocalCreateIds,
+              everSeenCloudIds,
+              pendingOverrides: pendingReorderOverrides,
+            });
             for (const item of linksToRestoreToCloud) {
               restoredMissingCloudLinkIds.add(item.id);
             }
@@ -839,14 +1076,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
                 const targetFolderObj = currentFolders.find(
                   (f) => f.id === itemToRestore.folder_id
                 );
-                void fb.createLinkInFirestore(
-                  user.uid,
-                  itemToRestore,
-                  itemToRestore.folder_id || fallbackFid,
-                  targetFolderObj
-                ).catch(() => {
-                  restoredMissingCloudLinkIds.delete(itemToRestore.id);
-                });
+                void fb
+                  .createLinkInFirestore(
+                    user.uid,
+                    itemToRestore,
+                    itemToRestore.folder_id || fallbackFid,
+                    targetFolderObj
+                  )
+                  .catch(() => {
+                    restoredMissingCloudLinkIds.delete(itemToRestore.id);
+                  });
               }
             }
 
@@ -866,7 +1105,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
             });
           },
           (error) => {
-            // Listener stopped (permission-denied, revoked token, …): keep the board but
+            // Listener stopped (permission-denied, revoked token, ...): keep the board but
             // tell the user it no longer follows the cloud.
             console.error('Cloud sync listener error:', error);
             if (isStale()) return;
@@ -876,1037 +1115,1942 @@ export const useLinkStore = create<LinkStoreState>((set, get) => ({
               errorMessage: storeErr().cloudSyncFailed,
             });
           }
-          ),
+        ),
+    });
+    if (!unsubscribe || isStale()) {
+      unsubscribe?.();
+      return;
+    }
+    stopFirestoreSubscription();
+    activeFirestoreUnsubscribe = unsubscribe;
+  } catch (error) {
+    console.error('Cloud sync setup error:', error);
+    if (isStale()) return;
+    set({
+      isCloudSynced: false,
+      isLoading: false,
+      errorMessage: storeErr().cloudSyncFailed,
+    });
+  }
+}
+
+export const useLinkStore = create<LinkStoreState>((set, get) => {
+  const beginScrape = () => {
+    activeScrapeCount += 1;
+    if (!get().isScraping) {
+      set({ isScraping: true });
+    }
+  };
+
+  const endScrape = (uid: string | undefined, token: number) => {
+    activeScrapeCount = Math.max(0, activeScrapeCount - 1);
+    if (isActiveWorkspace(uid, token) && activeScrapeCount === 0 && get().isScraping) {
+      set({ isScraping: false });
+    }
+  };
+
+  return {
+    authUser: null,
+    isAuthReady: false,
+    isCloudSynced: false,
+    links: [],
+    folders: [],
+    activeFolderId: null,
+    cardDensity: 'rich',
+    newlyCreatedGroupId: null,
+    isImportingGroup: false,
+    isLoading: true,
+    isScraping: false,
+    errorMessage: null,
+    workspaceNotice: null,
+    highlightedLinkId: null,
+    highlightNonce: 0,
+
+    fetchInitialData: async () => {
+      // Signed-in workspaces come from the cached snapshot + Firestore (`syncAuthUser`).
+      if (get().authUser) return;
+      const guest = readGuestWorkspace();
+      set({
+        folders: guest.folders,
+        links: guest.links,
+        isLoading: false,
+        errorMessage: guest.errorMessage,
       });
-      if (!unsubscribe || isStale()) {
-        unsubscribe?.();
+    },
+
+    syncAuthUser: async (user) => {
+      const prevUser = get().authUser;
+      const transition = planAuthTransition(prevUser, user);
+
+      if (transition.kind === 'refresh' && user) {
+        // Same uid (duplicate auth callback, profile edit, anonymous -> Google link):
+        // update the summary only; the running session keeps its subscription.
+        const sessionToken = authSessionToken;
+        set({ authUser: user, isAuthReady: true });
+        if (
+          prevUser &&
+          (prevUser.isAnonymous !== user.isAnonymous ||
+            prevUser.displayName !== user.displayName ||
+            prevUser.photoURL !== user.photoURL)
+        ) {
+          void loadFirebase()
+            .then((fb) => {
+              if (!isActiveWorkspace(user.uid, sessionToken)) return;
+              return fb.upsertUserProfileInFirestore(user);
+            })
+            .catch((error) => {
+              console.warn('Profile refresh skipped:', error);
+            });
+        }
         return;
       }
+      // Still signed out (duplicate null callback): keep the guest session as it is.
+      if (transition.kind === 'noop') {
+        set({ isAuthReady: true, isCloudSynced: false });
+        return;
+      }
+
+      const session = ++authSessionToken;
       stopFirestoreSubscription();
-      activeFirestoreUnsubscribe = unsubscribe;
-    } catch (error) {
-      console.error('Cloud sync setup error:', error);
-      if (isStale()) return;
+      // Capture an anonymous workspace before it is replaced: it is merged into the new account.
+      const carriedWorkspace =
+        transition.kind === 'switch' && transition.carryAnonymousWorkspace
+          ? { folders: get().folders, links: get().links }
+          : null;
+      resetSessionState();
+
+      if (!user) {
+        if (transition.kind !== 'sign-out') return;
+        clearVideoMetaCache();
+        // Restore the guest workspace in the same update that clears authUser, so the
+        // persistence subscriber never writes the signed-in board into the guest key.
+        const guest = readGuestWorkspace();
+        set({
+          authUser: null,
+          isAuthReady: true,
+          isCloudSynced: false,
+          isScraping: false,
+          activeFolderId: null,
+          workspaceNotice: null,
+          highlightedLinkId: null,
+          folders: guest.folders,
+          links: guest.links,
+          isLoading: false,
+          errorMessage: guest.errorMessage,
+        });
+        removeSignedInCache(transition.clearCacheUid);
+        return;
+      }
+
+      if (transition.kind === 'switch' && transition.clearCacheUid) {
+        clearVideoMetaCache();
+      }
+
+      const storage = getBrowserStorage();
+      // Seed the cloud from the stored guest workspace (incl. hidden twins), not from memory,
+      // plus the anonymous account being left behind (if any).
+      const guestSeed = storage
+        ? loadGuestWorkspace(storage).data
+        : { folders: [], links: [] };
+      const seedFolders = [
+        ...guestSeed.folders,
+        ...(carriedWorkspace?.folders ?? []),
+      ];
+      const seedLinks = [
+        ...guestSeed.links,
+        ...(carriedWorkspace?.links ?? []),
+      ];
+      const alreadySeededIds = storage
+        ? loadSeededGuestIds(storage, user.uid)
+        : new Set<string>();
+      // The signed-in cache is rebuildable: an invalid value is ignored, never quarantined.
+      const cachedUserSnapshot = storage
+        ? loadWorkspace(storage, signedInCacheKey(user.uid), Date.now(), {
+            quarantine: false,
+          })
+        : null;
+      const hasCachedUserSnapshot =
+        cachedUserSnapshot?.status === 'ok' && cachedUserSnapshot.raw !== null;
+      hiddenGuestDuplicates = [];
       set({
+        authUser: user,
+        isAuthReady: true,
         isCloudSynced: false,
-        isLoading: false,
-        errorMessage: storeErr().cloudSyncFailed,
-      });
-    }
-  },
-
-  setActiveFolderId: (folderId) => set({ activeFolderId: folderId }),
-  initCardDensity: () => {
-    if (typeof window === 'undefined') return;
-    try {
-      const saved = window.localStorage.getItem(CARD_DENSITY_STORAGE_KEY);
-      if (saved === 'compact' || saved === 'rich') {
-        set({ cardDensity: saved });
-      }
-    } catch {
-      // Ignore unreadable storage (privacy mode)
-    }
-  },
-  setCardDensity: (density) => {
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(CARD_DENSITY_STORAGE_KEY, density);
-      } catch {
-        // Ignore storage write failure
-      }
-    }
-    set({ cardDensity: density });
-  },
-  clearNewlyCreatedGroupId: () => set({ newlyCreatedGroupId: null }),
-  clearError: () => set({ errorMessage: null }),
-  clearNotice: () => set({ workspaceNotice: null, highlightedLinkId: null }),
-  notifyPopupsBlocked: (blockedCount) => {
-    if (blockedCount <= 0) return;
-    set({
-      workspaceNotice: {
-        id: `popups-${Date.now()}`,
-        kind: 'popups-blocked',
-        blockedCount,
-      },
-    });
-  },
-  clearHighlightedLinkId: () => set({ highlightedLinkId: null }),
-  highlightLink: (linkId) => {
-    const { links, folders } = get();
-    const target = links.find((l) => l.id === linkId);
-    if (!target) return;
-    const targetFolder = target.folder_id
-      ? folders.find((f) => f.id === target.folder_id) ?? null
-      : null;
-    if (targetFolder?.collapsed) {
-      void get().updateFolder(targetFolder.id, { collapsed: false });
-    }
-    set((state) => ({
-      highlightedLinkId: linkId,
-      highlightNonce: state.highlightNonce + 1,
-      activeFolderId: targetFolder ? targetFolder.id : null,
-    }));
-  },
-
-  addLink: async (payload) => {
-    let parsedUrl: URL;
-    try {
-      parsedUrl = parseHttpUrl(payload.url);
-    } catch {
-      set({
-        errorMessage: storeErr().invalidUrl,
-      });
-      return null;
-    }
-    const linkUrl = parsedUrl.toString();
-    const urlKey = normalizeLinkUrlKey(linkUrl) || linkUrl;
-    const existingInFlight = inFlightAddByUrlKey.get(urlKey);
-    if (existingInFlight) {
-      return existingInFlight;
-    }
-
-    const runAddLink = async (): Promise<LinkItem | null> => {
-      // The workspace this add belongs to: after any await, a sign-in/out means the
-      // result must not land in the other workspace (guest key or another account).
-      const sessionUser = get().authUser;
-      const sessionUid = sessionUser?.uid;
-      const sessionToken = authSessionToken;
-      set({
-        isScraping: true,
-        errorMessage: null,
+        isScraping: false,
+        activeFolderId: null,
         workspaceNotice: null,
         highlightedLinkId: null,
+        folders: hasCachedUserSnapshot
+          ? sanitizeFolderHierarchy(cachedUserSnapshot.data.folders)
+          : [],
+        links: hasCachedUserSnapshot ? cachedUserSnapshot.data.links : [],
+        isLoading: !hasCachedUserSnapshot,
+        errorMessage: null,
       });
-      const previousLinks = get().links;
-      const previousFolders = get().folders;
-      const normalizedPayloadFolderId =
-        payload.folder_id && payload.folder_id !== '__ungrouped__'
-          ? payload.folder_id
-          : null;
-      // A stale/deleted target folder must not move an existing tab into nowhere.
-      const knownPayloadFolderId =
-        normalizedPayloadFolderId &&
-        previousFolders.some((f) => f.id === normalizedPayloadFolderId)
-          ? normalizedPayloadFolderId
-          : null;
-
-      const preExistingDuplicate = findDuplicateLinkByUrl(
-        linkUrl,
-        previousLinks,
-        previousFolders
-      );
-
-      if (preExistingDuplicate) {
-        if (
-          knownPayloadFolderId &&
-          preExistingDuplicate.folder_id !== knownPayloadFolderId
-        ) {
-          await get().reorderLink(
-            preExistingDuplicate.id,
-            knownPayloadFolderId,
-            payload.target_link_id ?? null,
-            payload.position ?? 'after'
-          );
-          if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
-          const movedDuplicate =
-            get().links.find((item) => item.id === preExistingDuplicate.id) ?? {
-              ...preExistingDuplicate,
-              folder_id: knownPayloadFolderId,
-            };
-          set({
-            isScraping: false,
-            highlightedLinkId: movedDuplicate.id,
-            activeFolderId: knownPayloadFolderId,
-            workspaceNotice: null,
-          });
-          return movedDuplicate;
-        }
-
-        const immediateConsolidated = consolidateLinksAcrossGroups(
-          previousLinks,
-          previousFolders,
-          activePinnedIds()
-        );
-        const immediateKept =
-          immediateConsolidated.links.find(
-            (item) => item.id === preExistingDuplicate.id
-          ) ?? preExistingDuplicate;
-
-        set({
-          links: immediateConsolidated.links,
-          isScraping: false,
-          highlightedLinkId: immediateKept.id,
-          activeFolderId: immediateKept.folder_id ?? get().activeFolderId,
-          workspaceNotice: null,
-        });
-
-        void persistConsolidatedState(
-          immediateConsolidated,
-          sessionUser,
-          sessionToken
-        );
-
-        const needsMetadataEnrichment = isPlaceholderLikeTitle(
-          immediateKept.title
-        );
-
-        if (!needsMetadataEnrichment) {
-          return immediateKept;
-        }
+      if (transition.kind === 'switch' && transition.clearCacheUid) {
+        removeSignedInCache(transition.clearCacheUid);
       }
 
-    try {
-      // Metadata always comes from the stateless scraper (guest and signed-in alike);
-      // a failed scrape falls back to locally derived metadata so adding never fails.
-      const metadata = await fetchScrapedMetadata(linkUrl);
-      if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
-      const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
-      const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
-      const authUser = sessionUser;
-      const nowIso = new Date().toISOString();
+      await startCloudSyncForUser({
+        user,
+        session,
+        seedFolders,
+        seedLinks,
+        alreadySeededIds,
+        storage,
+      });
+    },
 
-      const createdLink: LinkItem = {
-        id: `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        user_id: authUser?.uid || 'usr-local',
-        folder_id: null,
-        url: linkUrl,
-        domain: metadata?.domain || fallbackDomain,
-        title:
-          payload.title?.trim() ||
-          metadata?.title ||
-          (ytId ? `YouTube Video (${ytId})` : fallbackDomain),
-        description:
-          payload.description?.trim() ||
-          metadata?.description ||
-          (ytId
-            ? `YouTube video clip (https://www.youtube.com/watch?v=${ytId}).`
-            : `Saved link from ${fallbackDomain}.`),
-        image_url: metadata
-          ? metadata.image_url
-          : ytId
-          ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
-          : null,
-        favicon:
-          metadata?.favicon ||
-          (ytId
-            ? 'https://www.youtube.com/favicon.ico'
-            : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
-        status: payload.status ?? LinkStatus.UNREAD,
-        tags: Array.isArray(payload.tags) ? payload.tags : [],
-        reading_minutes: metadata?.reading_minutes || 5,
-        video_duration: metadata?.video_duration ?? null,
-        channel_name: metadata?.channel_name ?? null,
-        order_index: 0,
-        created_at: nowIso,
-        updated_at: nowIso,
-        scrape_status: metadata?.scrape_status ?? 'degraded',
-      };
+    reconnectCloudSync: async () => {
+      const user = get().authUser;
+      if (!user) return;
+      const session = ++authSessionToken;
+      stopFirestoreSubscription();
+      hasConfirmedServerLinksSnapshot = false;
+      hasConfirmedServerFoldersSnapshot = false;
+      set({ errorMessage: null });
 
-      if (createdLink.video_duration || createdLink.channel_name) {
-        writeVideoMetaCache(createdLink.id, createdLink.url, {
-          video_duration: createdLink.video_duration ?? undefined,
-          reading_minutes: createdLink.reading_minutes,
-          channel_name: createdLink.channel_name ?? undefined,
+      const storage = getBrowserStorage();
+      await startCloudSyncForUser({
+        user,
+        session,
+        seedFolders: [],
+        seedLinks: [],
+        alreadySeededIds: new Set<string>(),
+        storage,
+        skipSeed: true,
+      });
+    },
+
+    setActiveFolderId: (folderId) => set({ activeFolderId: folderId }),
+    initCardDensity: () => {
+      if (typeof window === 'undefined') return;
+      try {
+        const saved = window.localStorage.getItem(CARD_DENSITY_STORAGE_KEY);
+        if (saved === 'compact' || saved === 'rich') {
+          set({ cardDensity: saved });
+        }
+      } catch {
+        // Ignore unreadable storage (privacy mode)
+      }
+    },
+    setCardDensity: (density) => {
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(CARD_DENSITY_STORAGE_KEY, density);
+        } catch {
+          // Ignore storage write failure
+        }
+      }
+      set({ cardDensity: density });
+    },
+    clearNewlyCreatedGroupId: () => set({ newlyCreatedGroupId: null }),
+    clearError: () => {
+      guestSaveFailed = false;
+      set({ errorMessage: null });
+    },
+    // Preserve `highlightedLinkId` so a timed-out toast never cancels a Ctrl+K card highlight.
+    clearNotice: () => set({ workspaceNotice: null }),
+    notifyPopupsBlocked: (blockedCount) => {
+      if (blockedCount <= 0) return;
+      set({
+        workspaceNotice: {
+          id: `popups-${Date.now()}`,
+          kind: 'popups-blocked',
+          blockedCount,
+        },
+      });
+    },
+    clearHighlightedLinkId: () => set({ highlightedLinkId: null }),
+    highlightLink: (linkId) => {
+      const { links, folders } = get();
+      const target = links.find((l) => l.id === linkId);
+      if (!target) return;
+      const targetFolder = target.folder_id
+        ? folders.find((f) => f.id === target.folder_id) ?? null
+        : null;
+      if (targetFolder?.collapsed) {
+        void get().updateFolder(targetFolder.id, { collapsed: false });
+      }
+      set((state) => ({
+        highlightedLinkId: linkId,
+        highlightNonce: state.highlightNonce + 1,
+        activeFolderId: targetFolder ? targetFolder.id : null,
+      }));
+    },
+
+    addLink: async (payload) => {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = parseHttpUrl(payload.url);
+      } catch (error) {
+        set({
+          errorMessage:
+            error instanceof UrlTooLongError
+              ? storeErr().urlTooLong
+              : storeErr().invalidUrl,
         });
+        return null;
+      }
+      const linkUrl = parsedUrl.toString();
+      const urlKey = normalizeLinkUrlKey(linkUrl) || linkUrl;
+      const existingInFlight = inFlightAddByUrlKey.get(urlKey);
+      if (existingInFlight) {
+        return existingInFlight;
       }
 
-      // Re-read state: it may have changed while the scrape was in flight.
-      const currentLinks = get().links;
-      const currentFolders = get().folders;
-
-      // Case 1: the URL is already saved. Nothing new is stored; a placeholder title
-      // on the existing tab is enriched with the scraped metadata.
-      const matchedDuplicate =
-        (preExistingDuplicate &&
-          currentLinks.find((item) => item.id === preExistingDuplicate.id)) ||
-        findDuplicateLinkByUrl(linkUrl, currentLinks, currentFolders);
-      if (matchedDuplicate) {
-        if (
-          isPlaceholderLikeTitle(matchedDuplicate.title, matchedDuplicate.domain) &&
-          !isPlaceholderLikeTitle(createdLink.title, createdLink.domain)
-        ) {
-          await get().updateLink(matchedDuplicate.id, {
-            title: createdLink.title,
-            description: matchedDuplicate.description || createdLink.description,
-            image_url: matchedDuplicate.image_url || createdLink.image_url,
-            video_duration:
-              matchedDuplicate.video_duration || createdLink.video_duration || null,
-            channel_name:
-              matchedDuplicate.channel_name || createdLink.channel_name || null,
-          });
-          if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
-        }
-        const keptLink =
-          get().links.find((item) => item.id === matchedDuplicate.id) ??
-          matchedDuplicate;
+      const runAddLink = async (): Promise<LinkItem | null> => {
+        // The workspace this add belongs to: after any await, a sign-in/out means the
+        // result must not land in the other workspace (guest key or another account).
+        const sessionUser = get().authUser;
+        const sessionUid = sessionUser?.uid;
+        const sessionToken = authSessionToken;
+        beginScrape();
         set({
-          isScraping: false,
           errorMessage: null,
-          highlightedLinkId: keptLink.id,
-          activeFolderId: keptLink.folder_id ?? get().activeFolderId,
           workspaceNotice: null,
+          highlightedLinkId: null,
         });
-        return keptLink;
-      }
 
-      // Case 2: Brand-new link in the user's workspace
-      // Only auto-route to an existing group if no explicit target folder_id was specified
-      // An unknown (stale/deleted) folder id is ignored, like the old server did.
-      const explicitFolderId =
-        normalizedPayloadFolderId &&
-        currentFolders.some((f) => f.id === normalizedPayloadFolderId)
-          ? normalizedPayloadFolderId
-          : null;
-      const matchedExistingFolderId = explicitFolderId
-        ? null
-        : findExistingGroupForLinkSource(
-            createdLink,
-            currentLinks,
-            currentFolders,
-            createdLink.id
+        try {
+          const previousLinks = get().links;
+          const previousFolders = get().folders;
+          const normalizedPayloadFolderId =
+            payload.folder_id && payload.folder_id !== '__ungrouped__'
+              ? payload.folder_id
+              : null;
+          // A stale/deleted target folder must not move an existing tab into nowhere.
+          const knownPayloadFolderId =
+            normalizedPayloadFolderId &&
+            previousFolders.some((f) => f.id === normalizedPayloadFolderId)
+              ? normalizedPayloadFolderId
+              : null;
+
+          const preExistingDuplicate = findDuplicateLinkByUrl(
+            linkUrl,
+            previousLinks,
+            previousFolders
           );
 
-      // No folder at all: a deterministic default id, so retries never create several
-      // "Tab đã lưu" groups (same id as the seeding fallback).
-      const fallbackFolderId =
-        explicitFolderId ||
-        matchedExistingFolderId ||
-        currentFolders[0]?.id ||
-        defaultSeedFolderId(authUser?.uid ?? 'usr-local');
+          if (preExistingDuplicate) {
+            if (
+              knownPayloadFolderId &&
+              preExistingDuplicate.folder_id !== knownPayloadFolderId
+            ) {
+              await get().reorderLink(
+                preExistingDuplicate.id,
+                knownPayloadFolderId,
+                payload.target_link_id ?? null,
+                payload.position ?? 'after'
+              );
+              if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
+              const movedDuplicate =
+                get().links.find(
+                  (item) => item.id === preExistingDuplicate.id
+                ) ?? {
+                  ...preExistingDuplicate,
+                  folder_id: knownPayloadFolderId,
+                };
+              set({
+                highlightedLinkId: movedDuplicate.id,
+                activeFolderId: knownPayloadFolderId,
+                workspaceNotice: null,
+              });
+              return movedDuplicate;
+            }
 
-      const finalCreatedLink: LinkItem = {
-        ...createdLink,
-        folder_id: fallbackFolderId,
+            const immediateConsolidated = consolidateLinksAcrossGroups(
+              previousLinks,
+              previousFolders,
+              activePinnedIds()
+            );
+            if (!sessionUser) {
+              mergeHiddenGuestDuplicates(
+                immediateConsolidated.removedDuplicateLinks
+              );
+            }
+            const immediateKept =
+              immediateConsolidated.links.find(
+                (item) => item.id === preExistingDuplicate.id
+              ) ?? preExistingDuplicate;
+
+            set({
+              links: immediateConsolidated.links,
+              highlightedLinkId: immediateKept.id,
+              activeFolderId: immediateKept.folder_id ?? get().activeFolderId,
+              workspaceNotice: null,
+            });
+
+            void persistConsolidatedState(
+              immediateConsolidated,
+              sessionUser,
+              sessionToken
+            );
+
+            const needsMetadataEnrichment = isPlaceholderLikeTitle(
+              immediateKept.title,
+              immediateKept.domain
+            );
+
+            if (!needsMetadataEnrichment) {
+              return immediateKept;
+            }
+          }
+
+          // Metadata always comes from the stateless scraper (guest and signed-in alike);
+          // a failed scrape falls back to locally derived metadata so adding never fails.
+          const metadata = await fetchScrapedMetadata(linkUrl);
+          if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
+          const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
+          const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
+          const authUser = sessionUser;
+          const nowIso = new Date().toISOString();
+
+          const trimmedPayloadTitle = payload.title?.trim() || '';
+          const resolvedTitle =
+            trimmedPayloadTitle &&
+            (!isPlaceholderLikeTitle(trimmedPayloadTitle, fallbackDomain) ||
+              !metadata?.title)
+              ? trimmedPayloadTitle
+              : metadata?.title ||
+                (ytId ? `YouTube Video (${ytId})` : fallbackDomain);
+
+          const createdLink: LinkItem = {
+            id: makeUniqueId('lnk'),
+            user_id: authUser?.uid || 'usr-local',
+            folder_id: null,
+            url: linkUrl,
+            domain: metadata?.domain || fallbackDomain,
+            title: resolvedTitle.slice(0, MAX_LINK_TITLE_LENGTH),
+            description:
+              payload.description?.trim() ||
+              metadata?.description ||
+              (ytId
+                ? `YouTube video clip (https://www.youtube.com/watch?v=${ytId}).`
+                : `Saved link from ${fallbackDomain}.`),
+            image_url: metadata
+              ? metadata.image_url
+              : ytId
+              ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
+              : null,
+            favicon:
+              metadata?.favicon ||
+              (ytId
+                ? 'https://www.youtube.com/favicon.ico'
+                : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
+            status: payload.status ?? LinkStatus.UNREAD,
+            tags: Array.isArray(payload.tags) ? payload.tags : [],
+            reading_minutes: metadata?.reading_minutes || 5,
+            video_duration: metadata?.video_duration ?? null,
+            channel_name: metadata?.channel_name ?? null,
+            order_index: 0,
+            created_at: nowIso,
+            updated_at: nowIso,
+            scrape_status: metadata?.scrape_status ?? 'degraded',
+          };
+
+          if (createdLink.video_duration || createdLink.channel_name) {
+            writeVideoMetaCache(createdLink.id, createdLink.url, {
+              video_duration: createdLink.video_duration ?? undefined,
+              reading_minutes: createdLink.reading_minutes,
+              channel_name: createdLink.channel_name ?? undefined,
+            });
+          }
+
+          // Re-read state: it may have changed while the scrape was in flight.
+          const currentLinks = get().links;
+          const currentFolders = get().folders;
+
+          // URL already saved: store nothing new, only enrich a placeholder title with scraped metadata.
+          const matchedDuplicate =
+            (preExistingDuplicate &&
+              currentLinks.find((item) => item.id === preExistingDuplicate.id)) ||
+            findDuplicateLinkByUrl(linkUrl, currentLinks, currentFolders);
+          if (matchedDuplicate) {
+            if (
+              isPlaceholderLikeTitle(
+                matchedDuplicate.title,
+                matchedDuplicate.domain
+              ) &&
+              !isPlaceholderLikeTitle(createdLink.title, createdLink.domain)
+            ) {
+              await get().updateLink(matchedDuplicate.id, {
+                title: createdLink.title,
+                description:
+                  matchedDuplicate.description || createdLink.description,
+                image_url: matchedDuplicate.image_url || createdLink.image_url,
+                video_duration:
+                  matchedDuplicate.video_duration ||
+                  createdLink.video_duration ||
+                  null,
+                channel_name:
+                  matchedDuplicate.channel_name ||
+                  createdLink.channel_name ||
+                  null,
+              });
+              if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
+            }
+            const keptLink =
+              get().links.find((item) => item.id === matchedDuplicate.id) ??
+              matchedDuplicate;
+            set({
+              errorMessage: null,
+              highlightedLinkId: keptLink.id,
+              activeFolderId: keptLink.folder_id ?? get().activeFolderId,
+              workspaceNotice: null,
+            });
+            return keptLink;
+          }
+
+          // Ignore stale/deleted target folder ids; auto-route by source only when no explicit folder was given.
+          const explicitFolderId =
+            normalizedPayloadFolderId &&
+            currentFolders.some((f) => f.id === normalizedPayloadFolderId)
+              ? normalizedPayloadFolderId
+              : null;
+          const matchedExistingFolderId = explicitFolderId
+            ? null
+            : findExistingGroupForLinkSource(
+                createdLink,
+                currentLinks,
+                currentFolders,
+                createdLink.id
+              );
+
+          // No folder at all: deterministic default id so retries never create duplicate default groups.
+          const fallbackFolderId =
+            explicitFolderId ||
+            matchedExistingFolderId ||
+            currentFolders[0]?.id ||
+            defaultSeedFolderId(authUser?.uid ?? 'usr-local');
+
+          const finalCreatedLink: LinkItem = {
+            ...createdLink,
+            folder_id: fallbackFolderId,
+          };
+
+          const createdDefaultFolder = !currentFolders.some(
+            (f) => f.id === fallbackFolderId
+          );
+          const targetFolderObj: Folder =
+            currentFolders.find((f) => f.id === fallbackFolderId) ?? {
+              id: fallbackFolderId,
+              user_id: authUser?.uid || 'usr-local',
+              name: defaultSavedGroupName(),
+              parent_id: null,
+              order_index: 0,
+              color: 'blue' as const,
+              collapsed: false,
+            };
+
+          const nextFolders = createdDefaultFolder
+            ? [...currentFolders, targetFolderObj]
+            : currentFolders;
+
+          if (payload.target_link_id) {
+            manuallyMovedLinkIds.add(finalCreatedLink.id);
+          }
+
+          const positionedCandidateLinks = placeNewLinkInLane(
+            currentLinks,
+            finalCreatedLink,
+            payload.target_link_id,
+            payload.position
+          );
+
+          const mergedLinks = mergeCachedVideoDuration(
+            positionedCandidateLinks,
+            currentLinks
+          );
+          const consolidated = consolidateLinksAcrossGroups(
+            mergedLinks,
+            nextFolders,
+            activePinnedIds()
+          );
+          if (!authUser) {
+            mergeHiddenGuestDuplicates(consolidated.removedDuplicateLinks);
+          }
+
+          const placedLink =
+            consolidated.links.find((item) => item.id === finalCreatedLink.id) ??
+            finalCreatedLink;
+          // Lane siblings renumbered by the insert: their order is synced too, and pinned so
+          // a snapshot arriving before those writes cannot revert it.
+          const renumberedSiblings = changedOrderLinks(
+            currentLinks,
+            consolidated.links
+          ).filter(
+            (item) =>
+              item.id !== placedLink.id &&
+              item.folder_id === placedLink.folder_id
+          );
+
+          const syncToCloud = Boolean(authUser);
+          if (syncToCloud) {
+            // Mark as an unconfirmed local create so snapshots may restore it until confirmed.
+            pendingLocalCreateIds.add(placedLink.id);
+            if (renumberedSiblings.length > 0) {
+              holdReorderOverrides(renumberedSiblings, null);
+            }
+          }
+
+          set({
+            folders: nextFolders,
+            links: consolidated.links,
+            errorMessage: null,
+            workspaceNotice: null,
+            highlightedLinkId: placedLink.id,
+            activeFolderId: placedLink.folder_id ?? fallbackFolderId,
+          });
+
+          if (authUser && syncToCloud) {
+            void (async () => {
+              let fb: Awaited<ReturnType<typeof loadFirebase>>;
+              try {
+                fb = await loadFirebase();
+                if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+                await fb.createLinkInFirestore(
+                  authUser.uid,
+                  placedLink,
+                  placedLink.folder_id ?? fallbackFolderId,
+                  targetFolderObj
+                );
+              } catch (cloudErr) {
+                console.warn('Cloud link sync failed:', cloudErr);
+                pendingLocalCreateIds.delete(placedLink.id);
+                manuallyMovedLinkIds.delete(placedLink.id);
+                pendingReorderOverrides.delete(placedLink.id);
+                if (isActiveWorkspace(authUser.uid, sessionToken)) {
+                  const latestLinks = get().links.filter(
+                    (item) => item.id !== placedLink.id
+                  );
+                  const latestFolders =
+                    createdDefaultFolder &&
+                    !latestLinks.some((l) => l.folder_id === fallbackFolderId)
+                      ? get().folders.filter((f) => f.id !== fallbackFolderId)
+                      : get().folders;
+                  set({
+                    folders: latestFolders,
+                    links: latestLinks,
+                    highlightedLinkId:
+                      get().highlightedLinkId === placedLink.id
+                        ? null
+                        : get().highlightedLinkId,
+                    errorMessage: storeErr().cloudSaveFailed,
+                  });
+                }
+                return;
+              }
+              if (
+                renumberedSiblings.length > 0 &&
+                isActiveWorkspace(authUser.uid, sessionToken)
+              ) {
+                try {
+                  await fb.syncReorderedLinksInFirestore(
+                    authUser.uid,
+                    placedLink.id,
+                    renumberedSiblings,
+                    get().folders,
+                    canCreateUnconfirmedLink(placedLink.id, {
+                      pendingLocalCreateIds,
+                      everSeenCloudIds,
+                    })
+                  );
+                } catch (cloudErr) {
+                  console.warn('Cloud reorder sync warning:', cloudErr);
+                }
+              }
+            })();
+          }
+
+          void persistConsolidatedState(consolidated, authUser, sessionToken);
+
+          return placedLink;
+        } catch (error) {
+          console.error('Add link failed:', error);
+          if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
+          set({
+            errorMessage: storeErr().addFailed,
+          });
+          return null;
+        } finally {
+          endScrape(sessionUid, sessionToken);
+        }
       };
 
-      const targetFolderObj: Folder =
-        currentFolders.find((f) => f.id === fallbackFolderId) ?? {
-          id: fallbackFolderId,
-          user_id: authUser?.uid || 'usr-local',
-          name: 'Tab đã lưu',
-          parent_id: null,
-          order_index: 0,
-          color: 'blue' as const,
-          collapsed: false,
-        };
+      const taskPromise: Promise<LinkItem | null> = runAddLink().finally(() => {
+        // A sign-in/out may have replaced the map entry with a new session's add.
+        if (inFlightAddByUrlKey.get(urlKey) === taskPromise) {
+          inFlightAddByUrlKey.delete(urlKey);
+        }
+      });
 
-      const nextFolders = currentFolders.some((f) => f.id === fallbackFolderId)
-        ? currentFolders
-        : [...currentFolders, targetFolderObj];
+      inFlightAddByUrlKey.set(urlKey, taskPromise);
+      return taskPromise;
+    },
 
-      if (payload.target_link_id) {
-        manuallyMovedLinkIds.add(finalCreatedLink.id);
+    updateLink: async (id, patch) => {
+      const previousLinks = get().links;
+      const currentFolders = get().folders;
+      const targetLink = previousLinks.find((item) => item.id === id);
+      if (!targetLink) return;
+      // Rules are the real enforcement; this keeps a bad patch from vanishing a card locally
+      // or auto-creating a cloud folder for an id the user does not have.
+      if (validateLinkPatch(patch, currentFolders)) {
+        set({ errorMessage: storeErr().invalidTabUpdate });
+        return;
       }
 
-      const positionedCandidateLinks = placeNewLinkInLane(
-        currentLinks,
-        finalCreatedLink,
-        payload.target_link_id,
-        payload.position
+      if (patch.video_duration || patch.channel_name) {
+        writeVideoMetaCache(id, targetLink.url, {
+          video_duration:
+            patch.video_duration ?? targetLink.video_duration ?? undefined,
+          reading_minutes: patch.reading_minutes ?? targetLink.reading_minutes,
+          channel_name:
+            patch.channel_name ?? targetLink.channel_name ?? undefined,
+        });
+      }
+
+      const pendingOverride = pendingReorderOverrides.get(id);
+      const effectivePatch = {
+        ...patch,
+        ...(patch.folder_id === undefined &&
+        pendingOverride?.folder_id !== undefined
+          ? { folder_id: pendingOverride.folder_id }
+          : {}),
+        ...(patch.order_index === undefined &&
+        pendingOverride?.order_index !== undefined
+          ? { order_index: pendingOverride.order_index }
+          : {}),
+      };
+
+      let nextLinks = previousLinks.map((item) =>
+        item.id === id ? { ...item, ...effectivePatch } : item
       );
 
-      const mergedLinks = mergeCachedVideoDuration(
-        positionedCandidateLinks,
-        currentLinks
-      );
+      if (
+        patch.folder_id !== undefined &&
+        patch.folder_id !== targetLink.folder_id
+      ) {
+        nextLinks = moveAndReorderGroupLinks(nextLinks, {
+          linkId: id,
+          targetFolderId: patch.folder_id,
+          position: 'after',
+        });
+      }
+
       const consolidated = consolidateLinksAcrossGroups(
-        mergedLinks,
-        nextFolders,
+        nextLinks,
+        currentFolders,
         activePinnedIds()
       );
+      nextLinks = consolidated.links;
 
-      const placedLink =
-        consolidated.links.find((item) => item.id === finalCreatedLink.id) ??
-        finalCreatedLink;
-      // Lane siblings renumbered by the insert: their order is synced too, and pinned so
-      // a snapshot arriving before those writes cannot revert it.
-      const renumberedSiblings = changedOrderLinks(
-        currentLinks,
-        consolidated.links
-      ).filter(
-        (item) => item.id !== placedLink.id && item.folder_id === placedLink.folder_id
+      const updatedItemAfterConsolidation = nextLinks.find(
+        (item) => item.id === id
       );
-
-      let nextNotice: WorkspaceNotice | null = null;
       if (
-        matchedExistingFolderId &&
-        normalizedPayloadFolderId &&
-        matchedExistingFolderId !== normalizedPayloadFolderId
+        updatedItemAfterConsolidation &&
+        updatedItemAfterConsolidation.folder_id !== targetLink.folder_id
       ) {
-        const targetGroupName =
-          nextFolders.find((f) => f.id === matchedExistingFolderId)
-            ?.name || 'Tab đã lưu';
-        const sourceLabel =
-          resolveYouTubeChannelFromLink(finalCreatedLink) ||
-          normalizeLinkSourceDomain(finalCreatedLink);
-        nextNotice = {
-          id: `notice-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          kind: 'same-website-grouped',
-          sourceLabel,
-          groupName: targetGroupName,
-          folderId: matchedExistingFolderId,
-        };
+        effectivePatch.folder_id = updatedItemAfterConsolidation.folder_id;
+        effectivePatch.order_index = updatedItemAfterConsolidation.order_index;
       }
 
-      const syncToCloud = Boolean(authUser);
-      if (syncToCloud) {
-        // Only this device's unconfirmed creates may be restored by a snapshot (BUG-4).
-        pendingLocalCreateIds.add(placedLink.id);
-        if (renumberedSiblings.length > 0) {
-          holdReorderOverrides(renumberedSiblings, null);
-        }
+      const authUser = get().authUser;
+      const sessionToken = authSessionToken;
+      if (!authUser) {
+        mergeHiddenGuestDuplicates(consolidated.removedDuplicateLinks);
       }
 
-      set({
-        folders: nextFolders,
-        links: consolidated.links,
-        isScraping: false,
-        errorMessage: null,
-        workspaceNotice: nextNotice,
-        highlightedLinkId: placedLink.id,
-        activeFolderId: placedLink.folder_id ?? fallbackFolderId,
-      });
-
-      if (authUser && syncToCloud) {
-        void (async () => {
-          let fb: Awaited<ReturnType<typeof loadFirebase>>;
-          try {
-            fb = await loadFirebase();
-            if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-            await fb.createLinkInFirestore(
-              authUser.uid,
-              placedLink,
-              placedLink.folder_id ?? fallbackFolderId,
-              targetFolderObj
-            );
-          } catch (cloudErr) {
-            console.warn('Cloud link sync skipped:', cloudErr);
-            // The next snapshot cannot show a link (or default group) that never reached
-            // Firestore: tell the user instead of letting the card silently vanish.
-            if (isActiveWorkspace(authUser.uid, sessionToken)) {
-              set({ errorMessage: storeErr().cloudSaveFailed });
-            }
-            return;
-          }
-          if (
-            renumberedSiblings.length > 0 &&
-            isActiveWorkspace(authUser.uid, sessionToken)
-          ) {
-            try {
-              await fb.syncReorderedLinksInFirestore(
-                authUser.uid,
-                placedLink.id,
-                renumberedSiblings,
-                nextFolders,
-                canCreateUnconfirmedLink(placedLink.id, {
-                  pendingLocalCreateIds,
-                  everSeenCloudIds,
-                })
-              );
-            } catch (cloudErr) {
-              console.warn('Cloud reorder sync warning:', cloudErr);
-            }
-          }
-        })();
-      }
+      set({ links: nextLinks });
 
       void persistConsolidatedState(consolidated, authUser, sessionToken);
 
-      return placedLink;
-    } catch (error) {
-      if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
-      set({
-        isScraping: false,
-        errorMessage:
-          error instanceof Error ? error.message : 'Failed to save link.',
-      });
-      return null;
-    }
-    };
-
-    const taskPromise: Promise<LinkItem | null> = runAddLink().finally(() => {
-      // A sign-in/out may have replaced the map entry with a new session's add.
-      if (inFlightAddByUrlKey.get(urlKey) === taskPromise) {
-        inFlightAddByUrlKey.delete(urlKey);
-      }
-    });
-
-    inFlightAddByUrlKey.set(urlKey, taskPromise);
-    return taskPromise;
-  },
-
-  updateLink: async (id, patch) => {
-    const previousLinks = get().links;
-    const currentFolders = get().folders;
-    const targetLink = previousLinks.find((item) => item.id === id);
-    if (!targetLink) return;
-    // Rules are the real enforcement; this keeps a bad patch from vanishing a card locally
-    // or auto-creating a cloud folder for an id the user does not have.
-    if (validateLinkPatch(patch, currentFolders)) {
-      set({ errorMessage: storeErr().invalidTabUpdate });
-      return;
-    }
-
-    if (patch.video_duration || patch.channel_name) {
-      writeVideoMetaCache(id, targetLink.url, {
-        video_duration:
-          patch.video_duration ?? targetLink.video_duration ?? undefined,
-        reading_minutes: patch.reading_minutes ?? targetLink.reading_minutes,
-        channel_name:
-          patch.channel_name ?? targetLink.channel_name ?? undefined,
-      });
-    }
-
-    const pendingOverride = pendingReorderOverrides.get(id);
-    const effectivePatch = {
-      ...patch,
-      ...(patch.folder_id === undefined &&
-      pendingOverride?.folder_id !== undefined
-        ? { folder_id: pendingOverride.folder_id }
-        : {}),
-      ...(patch.order_index === undefined &&
-      pendingOverride?.order_index !== undefined
-        ? { order_index: pendingOverride.order_index }
-        : {}),
-    };
-
-    let nextLinks = previousLinks.map((item) =>
-      item.id === id ? { ...item, ...effectivePatch } : item
-    );
-
-    if (
-      patch.folder_id !== undefined &&
-      patch.folder_id !== targetLink.folder_id
-    ) {
-      nextLinks = moveAndReorderGroupLinks(nextLinks, {
-        linkId: id,
-        targetFolderId: patch.folder_id,
-        position: 'after',
-      });
-    }
-
-    const activePinnedIds = new Set<string>([
-      ...manuallyMovedLinkIds,
-      ...pendingReorderOverrides.keys(),
-    ]);
-    const consolidated = consolidateLinksAcrossGroups(
-      nextLinks,
-      currentFolders,
-      activePinnedIds
-    );
-    nextLinks = consolidated.links;
-
-    const updatedItemAfterConsolidation = nextLinks.find(
-      (item) => item.id === id
-    );
-    if (
-      updatedItemAfterConsolidation &&
-      updatedItemAfterConsolidation.folder_id !== targetLink.folder_id
-    ) {
-      effectivePatch.folder_id = updatedItemAfterConsolidation.folder_id;
-      effectivePatch.order_index = updatedItemAfterConsolidation.order_index;
-    }
-
-    set({ links: nextLinks });
-
-    const authUser = get().authUser;
-    const sessionToken = authSessionToken;
-    void persistConsolidatedState(consolidated, authUser, sessionToken);
-
-    // If this link itself was removed as a duplicate during consolidation, do not send a PUT for it
-    if (consolidated.removedDuplicateLinks.some((d) => d.id === id)) {
-      return;
-    }
-
-    const hasFirestoreFields =
-      patch.title !== undefined ||
-      patch.description !== undefined ||
-      (patch.folder_id !== undefined && patch.folder_id !== null) ||
-      patch.status !== undefined ||
-      patch.order_index !== undefined ||
-      patch.channel_name !== undefined ||
-      patch.video_duration !== undefined;
-
-    try {
-      if (authUser && hasFirestoreFields) {
-        const fb = await loadFirebase();
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-        await fb.updateLinkInFirestore(id, effectivePatch);
+      if (consolidated.removedDuplicateLinks.some((d) => d.id === id)) {
+        return;
       }
 
-    } catch (error) {
-      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
-      if (patch.folder_id !== undefined || patch.status !== undefined) {
-        set({
-          links: previousLinks,
-          errorMessage:
-            error instanceof Error ? error.message : 'Update failed.',
-        });
+      const hasFirestoreFields =
+        patch.title !== undefined ||
+        patch.description !== undefined ||
+        (patch.folder_id !== undefined && patch.folder_id !== null) ||
+        patch.status !== undefined ||
+        patch.order_index !== undefined ||
+        patch.channel_name !== undefined ||
+        patch.video_duration !== undefined ||
+        patch.image_url !== undefined ||
+        patch.reading_minutes !== undefined ||
+        patch.tags !== undefined;
+
+      try {
+        if (authUser && hasFirestoreFields) {
+          const fb = await loadFirebase();
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          const targetFolder =
+            typeof effectivePatch.folder_id === 'string'
+              ? get().folders.find((f) => f.id === effectivePatch.folder_id)
+              : undefined;
+          await fb.updateLinkInFirestore(id, effectivePatch, targetFolder);
+        }
+      } catch (error) {
+        console.warn('Cloud link update failed:', error);
+        if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
+        if (patch.folder_id !== undefined || patch.status !== undefined) {
+          // Targeted entity rollback: restore only the patched fields of `id` without clobbering other edits.
+          const revertedFields: Partial<LinkItem> = {};
+          if (patch.title !== undefined) revertedFields.title = targetLink.title;
+          if (patch.description !== undefined)
+            revertedFields.description = targetLink.description;
+          if (patch.folder_id !== undefined)
+            revertedFields.folder_id = targetLink.folder_id;
+          if (patch.status !== undefined)
+            revertedFields.status = targetLink.status;
+          if (patch.order_index !== undefined)
+            revertedFields.order_index = targetLink.order_index;
+          if (patch.image_url !== undefined)
+            revertedFields.image_url = targetLink.image_url;
+          if (patch.reading_minutes !== undefined)
+            revertedFields.reading_minutes = targetLink.reading_minutes;
+          if (patch.tags !== undefined) revertedFields.tags = targetLink.tags;
+
+          set({
+            links: get().links.map((item) =>
+              item.id === id ? { ...item, ...revertedFields } : item
+            ),
+            errorMessage: storeErr().cloudSaveFailed,
+          });
+        }
       }
-    }
-  },
+    },
 
-  reorderLink: async (
-    linkId,
-    targetFolderId,
-    targetLinkId = null,
-    position = 'after'
-  ) => {
-    if (!linkId) return;
-    if (targetLinkId && linkId === targetLinkId) return;
-
-    manuallyMovedLinkIds.add(linkId);
-
-    const previousLinks = get().links;
-    const movingLink = previousLinks.find((item) => item.id === linkId);
-    if (!movingLink) return;
-
-    const prevById = new Map(previousLinks.map((item) => [item.id, item]));
-    const rawReorderedLinks = moveAndReorderGroupLinks(previousLinks, {
+    reorderLink: async (
       linkId,
       targetFolderId,
-      targetLinkId,
-      position,
-    });
+      targetLinkId = null,
+      position = 'after'
+    ) => {
+      if (!linkId) return;
+      if (targetLinkId && linkId === targetLinkId) return;
 
-    // Explicitly ensure remaining items (item.id !== linkId) never have their source folder_id mutated
-    const nextLinks = rawReorderedLinks.map((item) => {
-      if (item.id === linkId) {
-        return item;
-      }
-      const prevItem = prevById.get(item.id);
-      if (prevItem && prevItem.folder_id !== item.folder_id) {
-        return {
-          ...item,
-          folder_id: prevItem.folder_id,
-        };
-      }
-      return item;
-    });
+      const currentFolders = get().folders;
+      const authUser = get().authUser;
+      let resolvedTargetFolderId =
+        targetFolderId && targetFolderId !== '__ungrouped__'
+          ? targetFolderId
+          : null;
 
-    // Other items keep their folder (restored above), so only the moved link can differ in folder_id.
-    const changedLinks = changedOrderLinks(previousLinks, nextLinks);
-
-    const isSameOrderAndFolder =
-      changedLinks.length === 0 &&
-      nextLinks.every(
-        (item, index) => item.id === previousLinks[index]?.id
-      );
-
-    if (isSameOrderAndFolder) {
-      return;
-    }
-
-    holdReorderOverrides(changedLinks, linkId);
-
-    set({
-      links: nextLinks,
-      errorMessage: null,
-    });
-
-    const authUser = get().authUser;
-    const sessionToken = authSessionToken;
-    if (authUser) {
-      try {
-        const fb = await loadFirebase();
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-        const stillInCloud = await fb.syncReorderedLinksInFirestore(
-          authUser.uid,
-          linkId,
-          changedLinks,
-          get().folders,
-          canCreateUnconfirmedLink(linkId, {
-            pendingLocalCreateIds,
-            everSeenCloudIds,
-          })
-        );
-        // Deleted on another device (or only in the cached snapshot): drop it, never re-create.
-        if (!stillInCloud && isActiveWorkspace(authUser.uid, sessionToken)) {
-          manuallyMovedLinkIds.delete(linkId);
-          pendingReorderOverrides.delete(linkId);
-          set({ links: get().links.filter((item) => item.id !== linkId) });
+      if (resolvedTargetFolderId) {
+        if (!currentFolders.some((f) => f.id === resolvedTargetFolderId)) {
+          return;
         }
-      } catch (cloudError) {
-        console.warn('Cloud reorder sync warning:', cloudError);
+      } else if (authUser) {
+        // Signed-in Firestore rules require a non-null folder_id; route ungrouped drops to the first folder if any.
+        if (currentFolders.length === 0) return;
+        resolvedTargetFolderId = currentFolders[0].id;
       }
-    }
-  },
 
-  deleteLink: async (id) => {
-    explicitlyDeletedLinkIds.add(id);
-    pendingLocalCreateIds.delete(id);
-    manuallyMovedLinkIds.delete(id);
-    pendingReorderOverrides.delete(id);
-    const previousLinks = get().links;
-    const deletedLink = previousLinks.find((item) => item.id === id) ?? null;
-    set({
-      links: previousLinks.filter((item) => item.id !== id),
-      ...(deletedLink
-        ? {
-            workspaceNotice: {
-              id: `del-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-              kind: 'link-deleted' as const,
-              linkTitle: deletedLink.title || deletedLink.domain || deletedLink.url,
-              deletedLink,
-              folderId: deletedLink.folder_id,
-            },
-          }
-        : {}),
-    });
+      const previousLinks = get().links;
+      const movingLink = previousLinks.find((item) => item.id === linkId);
+      if (!movingLink) return;
 
-    const authUser = get().authUser;
-    const sessionToken = authSessionToken;
-    try {
-      if (authUser) {
-        const fb = await loadFirebase();
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-        await fb.deleteLinkInFirestore(id);
-      }
-    } catch (error) {
-      explicitlyDeletedLinkIds.delete(id);
-      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
-      set({
-        links: previousLinks,
-        workspaceNotice: null,
-        errorMessage:
-          error instanceof Error ? error.message : 'Delete failed.',
+      const prevById = new Map(previousLinks.map((item) => [item.id, item]));
+      const rawReorderedLinks = moveAndReorderGroupLinks(previousLinks, {
+        linkId,
+        targetFolderId: resolvedTargetFolderId,
+        targetLinkId,
+        position,
       });
-    }
-  },
 
-  restoreDeletedLink: async (deletedLink) => {
-    const state = get();
-    const authUser = state.authUser;
-    const sessionToken = authSessionToken;
-    const targetFolderId =
-      deletedLink.folder_id &&
-      state.folders.some((f) => f.id === deletedLink.folder_id)
-        ? deletedLink.folder_id
-        : (state.folders[0]?.id ?? null);
+      // Explicitly ensure remaining items (item.id !== linkId) never have their source folder_id mutated
+      const nextLinks = rawReorderedLinks.map((item) => {
+        if (item.id === linkId) {
+          return item;
+        }
+        const prevItem = prevById.get(item.id);
+        if (prevItem && prevItem.folder_id !== item.folder_id) {
+          return {
+            ...item,
+            folder_id: prevItem.folder_id,
+          };
+        }
+        return item;
+      });
 
-    // Re-create with a fresh id so Undo never collides with Firestore delete snapshots.
-    const now = new Date().toISOString();
-    const restoredId = `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const restoredLink: LinkItem = {
-      ...deletedLink,
-      id: restoredId,
-      user_id: authUser?.uid || deletedLink.user_id || 'usr-local',
-      folder_id: targetFolderId,
-      updated_at: now,
-    };
+      // Other items keep their folder (restored above), so only the moved link can differ in folder_id.
+      const changedLinks = changedOrderLinks(previousLinks, nextLinks);
 
-    const reordered = moveAndReorderGroupLinks([...state.links, restoredLink], {
-      linkId: restoredId,
-      targetFolderId,
-      targetIndex: deletedLink.order_index,
-    });
-    const placedLink =
-      reordered.find((item) => item.id === restoredId) ?? restoredLink;
-    const siblingUpdates = changedOrderLinks(state.links, reordered).filter(
-      (item) => item.id !== restoredId
-    );
-
-    if (authUser) {
-      pendingLocalCreateIds.add(restoredId);
-    }
-
-    set({
-      links: reordered,
-      workspaceNotice: null,
-      highlightedLinkId: restoredId,
-    });
-
-    if (authUser) {
-      const resolvedFolderId = targetFolderId ?? defaultSeedFolderId(authUser.uid);
-      const targetFolder = state.folders.find((f) => f.id === resolvedFolderId);
-      try {
-        const fb = await loadFirebase();
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-        await fb.createLinkInFirestore(
-          authUser.uid,
-          placedLink,
-          resolvedFolderId,
-          targetFolder
+      const isSameOrderAndFolder =
+        changedLinks.length === 0 &&
+        nextLinks.every(
+          (item, index) => item.id === previousLinks[index]?.id
         );
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-        if (siblingUpdates.length > 0) {
-          await fb.syncReorderedLinksInFirestore(
+
+      if (isSameOrderAndFolder) {
+        return;
+      }
+
+      manuallyMovedLinkIds.add(linkId);
+      holdReorderOverrides(changedLinks, linkId);
+
+      set({
+        links: nextLinks,
+        errorMessage: null,
+      });
+
+      const sessionToken = authSessionToken;
+      if (authUser) {
+        try {
+          const fb = await loadFirebase();
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          const stillInCloud = await fb.syncReorderedLinksInFirestore(
             authUser.uid,
-            placedLink.id,
-            siblingUpdates,
-            state.folders,
-            canCreateUnconfirmedLink(placedLink.id, {
+            linkId,
+            changedLinks,
+            get().folders,
+            canCreateUnconfirmedLink(linkId, {
               pendingLocalCreateIds,
               everSeenCloudIds,
             })
           );
+          // Deleted on another device (or only in the cached snapshot): drop it, never re-create.
+          if (!stillInCloud && isActiveWorkspace(authUser.uid, sessionToken)) {
+            manuallyMovedLinkIds.delete(linkId);
+            pendingReorderOverrides.delete(linkId);
+            set({ links: get().links.filter((item) => item.id !== linkId) });
+          }
+        } catch (cloudError) {
+          console.warn('Cloud reorder sync failed:', cloudError);
+          if (isActiveWorkspace(authUser.uid, sessionToken)) {
+            set({ errorMessage: storeErr().reorderFailed });
+          }
+        }
+      }
+    },
+
+    deleteLink: async (id) => {
+      explicitlyDeletedLinkIds.add(id);
+      pendingLocalCreateIds.delete(id);
+      manuallyMovedLinkIds.delete(id);
+      pendingReorderOverrides.delete(id);
+      const previousLinks = get().links;
+      const deletedLink = previousLinks.find((item) => item.id === id) ?? null;
+      const noticeId = deletedLink
+        ? `del-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
+        : null;
+
+      if (deletedLink) {
+        deletedLinkStack.push(deletedLink);
+        if (deletedLinkStack.length > MAX_UNDO_STACK_SIZE) {
+          deletedLinkStack.shift();
+        }
+        pruneVideoMetaCache([deletedLink]);
+      }
+
+      set({
+        links: previousLinks.filter((item) => item.id !== id),
+        ...(deletedLink && noticeId
+          ? {
+              workspaceNotice: {
+                id: noticeId,
+                kind: 'link-deleted' as const,
+                linkTitle:
+                  deletedLink.title || deletedLink.domain || deletedLink.url,
+                deletedLink,
+                folderId: deletedLink.folder_id,
+              },
+            }
+          : {}),
+      });
+
+      const authUser = get().authUser;
+      const sessionToken = authSessionToken;
+      try {
+        if (authUser) {
+          const fb = await loadFirebase();
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          await fb.deleteLinkInFirestore(id);
         }
       } catch (error) {
-        pendingLocalCreateIds.delete(restoredId);
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+        console.warn('Cloud link delete failed:', error);
+        explicitlyDeletedLinkIds.delete(id);
+        if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
+        if (deletedLink) {
+          const stackIdx = deletedLinkStack.findIndex(
+            (item) => item.id === deletedLink.id
+          );
+          if (stackIdx !== -1) {
+            deletedLinkStack.splice(stackIdx, 1);
+          }
+          if (deletedLink.video_duration || deletedLink.channel_name) {
+            writeVideoMetaCache(deletedLink.id, deletedLink.url, {
+              video_duration: deletedLink.video_duration ?? undefined,
+              reading_minutes: deletedLink.reading_minutes,
+              channel_name: deletedLink.channel_name ?? undefined,
+            });
+          }
+        }
+        // Targeted entity rollback: re-insert only the failed link without overwriting concurrent changes.
+        const currentLinks = get().links;
+        const alreadyPresent =
+          !deletedLink || currentLinks.some((item) => item.id === deletedLink.id);
+        const restoredLinks =
+          deletedLink && !alreadyPresent
+            ? moveAndReorderGroupLinks([...currentLinks, deletedLink], {
+                linkId: deletedLink.id,
+                targetFolderId: deletedLink.folder_id,
+                targetIndex: deletedLink.order_index,
+              })
+            : currentLinks;
+        const currentNotice = get().workspaceNotice;
         set({
-          links: get().links.filter((item) => item.id !== restoredId),
-          errorMessage:
-            error instanceof Error ? error.message : 'Failed to restore link.',
+          links: restoredLinks,
+          workspaceNotice:
+            noticeId && currentNotice?.id === noticeId ? null : currentNotice,
+          errorMessage: storeErr().deleteFailed,
         });
       }
-    }
-  },
+    },
 
-  createFolder: async (name, parentId, color) => {
-    const sessionUid = get().authUser?.uid;
-    const sessionToken = authSessionToken;
-    try {
-      const authUser = get().authUser;
-      const currentFolders = get().folders;
-      const createdFolder = buildFolder(
-        name,
-        parentId,
-        color,
-        currentFolders,
-        authUser?.uid || 'usr-local'
+    restoreDeletedLink: async (deletedLink) => {
+      const state = get();
+      const authUser = state.authUser;
+      const sessionToken = authSessionToken;
+
+      const stackIdx = deletedLinkStack.findIndex(
+        (item) => item.id === deletedLink.id
+      );
+      if (stackIdx !== -1) {
+        deletedLinkStack.splice(stackIdx, 1);
+      }
+
+      // Duplicate-URL guard: if the user already re-saved this URL, highlight it instead of duplicating.
+      const existingDuplicate = findDuplicateLinkByUrl(
+        deletedLink.url,
+        state.links,
+        state.folders
+      );
+      if (existingDuplicate) {
+        set((curr) => ({
+          workspaceNotice: null,
+          highlightedLinkId: existingDuplicate.id,
+          highlightNonce: curr.highlightNonce + 1,
+          activeFolderId: existingDuplicate.folder_id ?? curr.activeFolderId,
+        }));
+        return;
+      }
+
+      const originalFolderExists = Boolean(
+        deletedLink.folder_id &&
+          state.folders.some((f) => f.id === deletedLink.folder_id)
+      );
+      let nextFolders = state.folders;
+      let createdDefaultFolder = false;
+      let targetFolderId: string | null = originalFolderExists
+        ? deletedLink.folder_id
+        : (state.folders[0]?.id ?? null);
+      let fallbackFolderName: string | null = null;
+
+      if (!originalFolderExists) {
+        if (targetFolderId) {
+          fallbackFolderName =
+            state.folders.find((f) => f.id === targetFolderId)?.name ??
+            defaultSavedGroupName();
+        } else {
+          const defaultId = defaultSeedFolderId(authUser?.uid ?? 'usr-local');
+          const defaultName = defaultSavedGroupName();
+          const defaultFolder: Folder = {
+            id: defaultId,
+            user_id: authUser?.uid || 'usr-local',
+            name: defaultName,
+            parent_id: null,
+            order_index: 0,
+            color: 'blue',
+            collapsed: false,
+          };
+          nextFolders = [defaultFolder];
+          targetFolderId = defaultId;
+          fallbackFolderName = defaultName;
+          createdDefaultFolder = true;
+        }
+      }
+
+      // Re-create with a fresh id so Undo never collides with Firestore delete snapshots.
+      const now = new Date().toISOString();
+      const restoredId = makeUniqueId('lnk');
+      const restoredLink: LinkItem = {
+        ...deletedLink,
+        id: restoredId,
+        user_id: authUser?.uid || deletedLink.user_id || 'usr-local',
+        folder_id: targetFolderId,
+        updated_at: now,
+      };
+
+      const reordered = moveAndReorderGroupLinks(
+        [...state.links, restoredLink],
+        {
+          linkId: restoredId,
+          targetFolderId,
+          targetIndex: deletedLink.order_index,
+        }
+      );
+      const placedLink =
+        reordered.find((item) => item.id === restoredId) ?? restoredLink;
+      const siblingUpdates = changedOrderLinks(state.links, reordered).filter(
+        (item) => item.id !== restoredId
       );
 
-      // Immediately update local state and focus the newly created tab group
+      if (placedLink.video_duration || placedLink.channel_name) {
+        writeVideoMetaCache(placedLink.id, placedLink.url, {
+          video_duration: placedLink.video_duration ?? undefined,
+          reading_minutes: placedLink.reading_minutes,
+          channel_name: placedLink.channel_name ?? undefined,
+        });
+      }
+
+      if (authUser) {
+        pendingLocalCreateIds.add(restoredId);
+        if (siblingUpdates.length > 0) {
+          holdReorderOverrides(siblingUpdates, null);
+        }
+      }
+
+      const nextNotice: WorkspaceNotice | null =
+        !originalFolderExists && fallbackFolderName
+          ? {
+              id: `restored-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'link-restored-fallback',
+              linkTitle:
+                placedLink.title || placedLink.domain || placedLink.url,
+              folderName: fallbackFolderName,
+              folderId: targetFolderId,
+            }
+          : null;
+
+      set((curr) => ({
+        folders: nextFolders,
+        links: reordered,
+        workspaceNotice: nextNotice,
+        highlightedLinkId: restoredId,
+        highlightNonce: curr.highlightNonce + 1,
+        activeFolderId: targetFolderId ?? curr.activeFolderId,
+        errorMessage: null,
+      }));
+
+      if (authUser && targetFolderId) {
+        const targetFolder = nextFolders.find((f) => f.id === targetFolderId);
+        let fb: Awaited<ReturnType<typeof loadFirebase>>;
+        try {
+          fb = await loadFirebase();
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          await fb.createLinkInFirestore(
+            authUser.uid,
+            placedLink,
+            targetFolderId,
+            targetFolder
+          );
+        } catch (error) {
+          console.warn('Cloud link restore failed:', error);
+          pendingLocalCreateIds.delete(restoredId);
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          const remainingLinks = get().links.filter(
+            (item) => item.id !== restoredId
+          );
+          const remainingFolders =
+            createdDefaultFolder &&
+            !remainingLinks.some((l) => l.folder_id === targetFolderId)
+              ? get().folders.filter((f) => f.id !== targetFolderId)
+              : get().folders;
+          set({
+            folders: remainingFolders,
+            links: remainingLinks,
+            workspaceNotice: null,
+            errorMessage: storeErr().restoreFailed,
+          });
+          return;
+        }
+
+        if (
+          siblingUpdates.length > 0 &&
+          isActiveWorkspace(authUser.uid, sessionToken)
+        ) {
+          try {
+            await fb.syncReorderedLinksInFirestore(
+              authUser.uid,
+              placedLink.id,
+              siblingUpdates,
+              get().folders,
+              canCreateUnconfirmedLink(placedLink.id, {
+                pendingLocalCreateIds,
+                everSeenCloudIds,
+              })
+            );
+          } catch (error) {
+            // Link itself is already created in Firestore; keep it locally and only report reorder sync issue.
+            console.warn('Cloud restore sibling reorder failed:', error);
+            if (isActiveWorkspace(authUser.uid, sessionToken)) {
+              set({ errorMessage: storeErr().reorderFailed });
+            }
+          }
+        }
+      }
+    },
+
+    undoLastDelete: async () => {
+      const notice = get().workspaceNotice;
+      const candidate =
+        notice?.kind === 'link-deleted'
+          ? notice.deletedLink
+          : deletedLinkStack[deletedLinkStack.length - 1] ?? null;
+      if (!candidate) return false;
+      await get().restoreDeletedLink(candidate);
+      return true;
+    },
+
+    createFolder: async (name, parentId, color) => {
+      const sessionUid = get().authUser?.uid;
+      const sessionToken = authSessionToken;
+      const authUser = get().authUser;
+      const currentFolders = get().folders;
+
+      const normalizedParentId =
+        typeof parentId === 'string' && parentId.trim()
+          ? parentId.trim()
+          : null;
+      if (!canSetFolderParent(currentFolders, null, normalizedParentId)) {
+        set({ errorMessage: storeErr().invalidFolderMove });
+        return null;
+      }
+
+      let createdFolder: Folder;
+      try {
+        createdFolder = buildFolder(
+          name,
+          normalizedParentId,
+          color,
+          currentFolders,
+          authUser?.uid || 'usr-local'
+        );
+      } catch {
+        set({ errorMessage: storeErr().emptyGroupName });
+        return null;
+      }
+
       set({
         folders: [...currentFolders, createdFolder],
         activeFolderId: createdFolder.id,
+        errorMessage: null,
       });
 
-      if (authUser) {
-        const fb = await loadFirebase();
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return null;
-        await fb.createFolderInFirestore(authUser.uid, createdFolder);
-      }
-
-      return createdFolder;
-    } catch (error) {
-      if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
-      set({
-        errorMessage:
-          error instanceof Error ? error.message : 'Could not create group.',
-      });
-      return null;
-    }
-  },
-
-  createFolderWithLinks: async ({
-    name,
-    color,
-    tabs,
-    focusInlineRename = true,
-  }) => {
-    set({ isImportingGroup: true, errorMessage: null });
-    const sessionUid = get().authUser?.uid;
-    const sessionToken = authSessionToken;
-    try {
-      const authUser = get().authUser;
-      const currentFolders = get().folders;
-      const folderWithOrder = buildFolder(
-        name,
-        null,
-        color,
-        currentFolders,
-        authUser?.uid || 'usr-local'
-      );
-
-      // Keep activeFolderId: null so all groups stay visible on the board,
-      // and set newlyCreatedGroupId so the new column scrolls into view and auto-focuses inline rename.
-      set({
-        folders: [...currentFolders, folderWithOrder],
-        activeFolderId: null,
-        newlyCreatedGroupId: focusInlineRename ? folderWithOrder.id : null,
-      });
-
-      const abortIfSessionChanged = () => {
-        if (isActiveWorkspace(authUser?.uid, sessionToken)) return false;
-        set({ isImportingGroup: false });
-        return true;
-      };
-      if (authUser) {
-        const fb = await loadFirebase();
-        if (abortIfSessionChanged()) return null;
-        await fb.createFolderInFirestore(authUser.uid, folderWithOrder);
-      }
-      // Signed in/out meanwhile: stop, and never run the cleanup delete below in the
-      // other workspace.
-      if (abortIfSessionChanged()) return null;
-
-      const validTabs = tabs.filter((t) => Boolean(t.url && t.url.trim()));
-      let lastRoutedFolderId: string | null = null;
-
-      for (const tab of validTabs) {
-        const added = await get().addLink({
-          url: tab.url,
-          title: tab.title,
-          folder_id: folderWithOrder.id,
-          tags: ['saved-tab'],
-          status: LinkStatus.UNREAD,
-        });
-        if (abortIfSessionChanged()) return null;
-        if (added?.folder_id) {
-          lastRoutedFolderId = added.folder_id;
+      try {
+        if (authUser) {
+          const fb = await loadFirebase();
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return null;
+          await fb.createFolderInFirestore(authUser.uid, createdFolder);
         }
-      }
-
-      // If valid tabs were imported and ALL of them were automatically consolidated into existing groups,
-      // remove the redundant empty group and focus the group that received the tabs.
-      if (validTabs.length > 0) {
-        const remainingInCreatedGroup = get().links.filter(
-          (l) => l.folder_id === folderWithOrder.id
-        );
-        if (remainingInCreatedGroup.length === 0) {
-          set({ newlyCreatedGroupId: null });
-          await get().deleteFolder(folderWithOrder.id);
-          if (abortIfSessionChanged()) return null;
-          const matchedExistingFolder = get().folders.find(
-            (f) => f.id === lastRoutedFolderId
-          );
-          set({
-            isImportingGroup: false,
-            activeFolderId: matchedExistingFolder?.id ?? null,
-          });
-          return matchedExistingFolder ?? null;
-        }
-      }
-
-      set({ isImportingGroup: false });
-      return folderWithOrder;
-    } catch (error) {
-      if (!isActiveWorkspace(sessionUid, sessionToken)) {
-        set({ isImportingGroup: false });
+        return createdFolder;
+      } catch (error) {
+        console.warn('Cloud folder create failed:', error);
+        if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
+        set((curr) => ({
+          folders: curr.folders.filter((f) => f.id !== createdFolder.id),
+          activeFolderId:
+            curr.activeFolderId === createdFolder.id
+              ? null
+              : curr.activeFolderId,
+          errorMessage: storeErr().createGroupFailed,
+        }));
         return null;
       }
-      set({
-        isImportingGroup: false,
-        errorMessage:
-          error instanceof Error ? error.message : 'Could not create group.',
-      });
-      return null;
-    }
-  },
+    },
 
-  updateFolder: async (id, patch) => {
-    const prevFolders = get().folders;
-    set({
-      folders: prevFolders.map((f) =>
-        f.id === id ? { ...f, ...patch } : f
-      ),
-    });
-    const authUser = get().authUser;
-    const sessionToken = authSessionToken;
-    try {
-      if (authUser) {
-        const fb = await loadFirebase();
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-        await fb.updateFolderInFirestore(id, patch);
-      }
-    } catch {
-      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
-      set({ folders: prevFolders });
-    }
-  },
+    createFolderWithLinks: async ({
+      name,
+      color,
+      parentId = null,
+      tabs,
+      focusInlineRename = true,
+    }) => {
+      const sessionUid = get().authUser?.uid;
+      const sessionToken = authSessionToken;
+      const authUser = get().authUser;
+      const currentFolders = get().folders;
+      const currentLinks = get().links;
 
-  reorderFolders: async (
-    sourceFolderId,
-    targetFolderId,
-    position = 'before'
-  ) => {
-    if (
-      !sourceFolderId ||
-      !targetFolderId ||
-      sourceFolderId === targetFolderId ||
-      sourceFolderId === '__ungrouped__' ||
-      targetFolderId === '__ungrouped__'
-    ) {
-      return;
-    }
+      const normalizedParentId =
+        typeof parentId === 'string' &&
+        parentId.trim() &&
+        canSetFolderParent(currentFolders, null, parentId.trim())
+          ? parentId.trim()
+          : null;
 
-    const prevFolders = get().folders;
-    const sourceFolder = prevFolders.find((f) => f.id === sourceFolderId);
-    const targetExists = prevFolders.some((f) => f.id === targetFolderId);
-    if (!sourceFolder || !targetExists) return;
-
-    const remaining = prevFolders.filter((f) => f.id !== sourceFolderId);
-    const targetIdx = remaining.findIndex((f) => f.id === targetFolderId);
-    if (targetIdx === -1) return;
-
-    const insertIdx = position === 'after' ? targetIdx + 1 : targetIdx;
-    const reordered = [
-      ...remaining.slice(0, insertIdx),
-      sourceFolder,
-      ...remaining.slice(insertIdx),
-    ].map((f, index) => ({
-      ...f,
-      order_index: index,
-    }));
-
-    const isSameOrder = reordered.every(
-      (f, index) => f.id === prevFolders[index]?.id
-    );
-    if (isSameOrder) return;
-
-    set({ folders: reordered, errorMessage: null });
-
-    const authUser = get().authUser;
-    const sessionToken = authSessionToken;
-    try {
-      if (authUser) {
-        const fb = await loadFirebase();
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-        await Promise.all(
-          reordered.map((folder, index) =>
-            fb.updateFolderInFirestore(folder.id, { order_index: index })
-          )
+      let folderWithOrder: Folder;
+      try {
+        folderWithOrder = buildFolder(
+          name,
+          normalizedParentId,
+          color,
+          currentFolders,
+          authUser?.uid || 'usr-local'
         );
+      } catch {
+        set({ errorMessage: storeErr().emptyGroupName });
+        return null;
       }
-    } catch {
-      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
-      set({ folders: prevFolders });
-    }
-  },
 
-  deleteFolder: async (id) => {
-    const prevFolders = get().folders;
-    const prevLinks = get().links;
-    // Deleting a group removes its whole subtree (nested groups and their tabs).
-    const deletedFolderIds = getDescendantFolderIds(prevFolders, id);
-    const isInDeletedFolder = (l: LinkItem) =>
-      Boolean(l.folder_id && deletedFolderIds.has(l.folder_id));
-    for (const l of prevLinks) {
-      if (isInDeletedFolder(l)) {
+      set({ isImportingGroup: true, errorMessage: null });
+
+      try {
+        const existingByUrlKey = new Map<string, LinkItem>();
+        for (const existing of currentLinks) {
+          const key = normalizeLinkUrlKey(existing.url);
+          if (key && !existingByUrlKey.has(key)) {
+            existingByUrlKey.set(key, existing);
+          }
+        }
+
+        const seenBatchKeys = new Set<string>();
+        const newLinks: LinkItem[] = [];
+        let skippedDuplicateCount = 0;
+        let firstExistingDuplicate: LinkItem | null = null;
+        let validInputCount = 0;
+
+        for (const tab of tabs) {
+          if (!tab.url || !tab.url.trim()) continue;
+          let parsedUrl: URL;
+          try {
+            parsedUrl = parseHttpUrl(tab.url);
+          } catch {
+            continue;
+          }
+          validInputCount += 1;
+          const urlKey =
+            normalizeLinkUrlKey(parsedUrl.toString()) || parsedUrl.toString();
+
+          const existingMatch = existingByUrlKey.get(urlKey);
+          if (existingMatch) {
+            skippedDuplicateCount += 1;
+            if (!firstExistingDuplicate) {
+              firstExistingDuplicate = existingMatch;
+            }
+            continue;
+          }
+          if (seenBatchKeys.has(urlKey)) {
+            skippedDuplicateCount += 1;
+            continue;
+          }
+          seenBatchKeys.add(urlKey);
+
+          newLinks.push(
+            buildImmediateLinkItem(
+              tab.url,
+              parsedUrl,
+              folderWithOrder.id,
+              authUser?.uid || 'usr-local',
+              newLinks.length,
+              tab.title
+            )
+          );
+        }
+
+        // If every valid imported tab already exists elsewhere, keep originals untouched and skip creating an empty group.
+        if (validInputCount > 0 && newLinks.length === 0) {
+          const matchedFolder = firstExistingDuplicate?.folder_id
+            ? currentFolders.find(
+                (f) => f.id === firstExistingDuplicate!.folder_id
+              ) ?? null
+            : null;
+          set((curr) => ({
+            isImportingGroup: false,
+            newlyCreatedGroupId: null,
+            activeFolderId: matchedFolder?.id ?? curr.activeFolderId,
+            highlightedLinkId:
+              firstExistingDuplicate?.id ?? curr.highlightedLinkId,
+            highlightNonce: firstExistingDuplicate
+              ? curr.highlightNonce + 1
+              : curr.highlightNonce,
+            workspaceNotice: {
+              id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'bulk-import-summary',
+              addedCount: 0,
+              skippedCount: skippedDuplicateCount,
+              folderName: matchedFolder?.name || defaultSavedGroupName(),
+              folderId: matchedFolder?.id ?? null,
+            },
+          }));
+          return matchedFolder;
+        }
+
+        if (authUser) {
+          for (const item of newLinks) {
+            pendingLocalCreateIds.add(item.id);
+          }
+        }
+
+        const nextNotice: WorkspaceNotice | null =
+          skippedDuplicateCount > 0
+            ? {
+                id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                kind: 'bulk-import-summary',
+                addedCount: newLinks.length,
+                skippedCount: skippedDuplicateCount,
+                folderName: folderWithOrder.name,
+                folderId: folderWithOrder.id,
+              }
+            : null;
+
+        // Keep activeFolderId: null so all groups stay visible on the board,
+        // and set newlyCreatedGroupId so the new column scrolls into view and auto-focuses inline rename.
+        set({
+          folders: [...currentFolders, folderWithOrder],
+          links: [...currentLinks, ...newLinks],
+          activeFolderId: null,
+          newlyCreatedGroupId: focusInlineRename ? folderWithOrder.id : null,
+          workspaceNotice: nextNotice,
+          isImportingGroup: false,
+          errorMessage: null,
+        });
+
+        if (authUser) {
+          try {
+            const fb = await loadFirebase();
+            if (!isActiveWorkspace(authUser.uid, sessionToken)) return null;
+            await fb.batchCreateWorkspaceItemsInFirestore(
+              authUser.uid,
+              [folderWithOrder],
+              newLinks
+            );
+          } catch (cloudErr) {
+            console.warn('Cloud bulk import failed:', cloudErr);
+            const createdLinkIds = new Set(newLinks.map((l) => l.id));
+            for (const linkId of createdLinkIds) {
+              pendingLocalCreateIds.delete(linkId);
+            }
+            if (isActiveWorkspace(authUser.uid, sessionToken)) {
+              set((curr) => ({
+                folders: curr.folders.filter(
+                  (f) => f.id !== folderWithOrder.id
+                ),
+                links: curr.links.filter((l) => !createdLinkIds.has(l.id)),
+                newlyCreatedGroupId:
+                  curr.newlyCreatedGroupId === folderWithOrder.id
+                    ? null
+                    : curr.newlyCreatedGroupId,
+                errorMessage: storeErr().importGroupFailed,
+              }));
+            }
+            return null;
+          }
+        }
+
+        return folderWithOrder;
+      } catch (error) {
+        console.error('Create folder with links failed:', error);
+        if (!isActiveWorkspace(sessionUid, sessionToken)) {
+          set({ isImportingGroup: false });
+          return null;
+        }
+        set({
+          isImportingGroup: false,
+          errorMessage: storeErr().importGroupFailed,
+        });
+        return null;
+      }
+    },
+
+    importWorkspaceBackup: async (backup) => {
+      const sessionUid = get().authUser?.uid;
+      const sessionToken = authSessionToken;
+      const authUser = get().authUser;
+
+      if (
+        !backup ||
+        (backup.folders.length === 0 && backup.links.length === 0)
+      ) {
+        set({ errorMessage: storeErr().backupImportFailed });
+        return null;
+      }
+
+      set({ isImportingGroup: true, errorMessage: null });
+
+      try {
+        const currentFolders = get().folders;
+        const currentLinks = get().links;
+        const userId = authUser?.uid || 'usr-local';
+        const nowIso = new Date().toISOString();
+
+        const maxFolderOrder = currentFolders.reduce(
+          (max, f) =>
+            Math.max(max, Number.isFinite(f.order_index) ? f.order_index : 0),
+          -1
+        );
+
+        // Remap every backup folder id to a fresh id while preserving parent_id links and empty folders.
+        const folderIdMap = new Map<string, string>();
+        backup.folders.forEach((bf, idx) => {
+          folderIdMap.set(bf.id, makeUniqueId('fld', idx));
+        });
+
+        const rawNewFolders: Folder[] = backup.folders
+          .slice()
+          .sort((a, b) => a.order_index - b.order_index)
+          .map((bf, idx) => {
+            const newId = folderIdMap.get(bf.id)!;
+            const mappedParent =
+              bf.parent_id && folderIdMap.has(bf.parent_id)
+                ? folderIdMap.get(bf.parent_id)!
+                : null;
+            return {
+              id: newId,
+              user_id: userId,
+              name:
+                sanitizeFolderNameInput(bf.name, MAX_FOLDER_NAME_BYTES) ||
+                defaultSavedGroupName(),
+              parent_id: mappedParent === newId ? null : mappedParent,
+              order_index: clampOrderIndex(maxFolderOrder + 1 + idx, idx),
+              color:
+                bf.color ??
+                pickNextTabGroupColor(currentFolders.length + idx),
+              collapsed: Boolean(bf.collapsed),
+            };
+          });
+
+        const newFolders = sanitizeFolderHierarchy(rawNewFolders);
+
+        const existingUrlKeys = new Set<string>();
+        for (const existing of currentLinks) {
+          const key = normalizeLinkUrlKey(existing.url);
+          if (key) existingUrlKeys.add(key);
+        }
+
+        const seenBackupKeys = new Set<string>();
+        const newLinks: LinkItem[] = [];
+        let skippedDuplicates = 0;
+
+        let fallbackFolderId: string | null =
+          newFolders[0]?.id ?? currentFolders[0]?.id ?? null;
+
+        const nextOrderByFolder = new Map<string, number>();
+        for (const l of currentLinks) {
+          const fk = l.folder_id ?? '__ungrouped__';
+          const prevMax = nextOrderByFolder.get(fk) ?? -1;
+          nextOrderByFolder.set(
+            fk,
+            Math.max(prevMax, Number.isFinite(l.order_index) ? l.order_index : 0)
+          );
+        }
+
+        for (let i = 0; i < backup.links.length; i++) {
+          const bl = backup.links[i];
+          let parsedUrl: URL;
+          try {
+            parsedUrl = parseHttpUrl(bl.url);
+          } catch {
+            continue;
+          }
+          const linkUrl = parsedUrl.toString();
+          const urlKey = normalizeLinkUrlKey(linkUrl) || linkUrl;
+          if (existingUrlKeys.has(urlKey) || seenBackupKeys.has(urlKey)) {
+            skippedDuplicates += 1;
+            continue;
+          }
+          seenBackupKeys.add(urlKey);
+
+          let mappedFolderId: string | null =
+            bl.folder_id && folderIdMap.has(bl.folder_id)
+              ? folderIdMap.get(bl.folder_id)!
+              : null;
+
+          // Signed-in Firestore rules require a non-null folder_id for every link.
+          if (!mappedFolderId && authUser) {
+            if (!fallbackFolderId) {
+              const createdDefault: Folder = {
+                id: defaultSeedFolderId(authUser.uid),
+                user_id: userId,
+                name: defaultSavedGroupName(),
+                parent_id: null,
+                order_index: clampOrderIndex(
+                  maxFolderOrder + 1 + newFolders.length,
+                  newFolders.length
+                ),
+                color: 'blue',
+                collapsed: false,
+              };
+              newFolders.push(createdDefault);
+              fallbackFolderId = createdDefault.id;
+            }
+            mappedFolderId = fallbackFolderId;
+          }
+
+          const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
+          const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
+          const fk = mappedFolderId ?? '__ungrouped__';
+          const nextOrder = (nextOrderByFolder.get(fk) ?? -1) + 1;
+          const resolvedOrder =
+            mappedFolderId && newFolders.some((f) => f.id === mappedFolderId)
+              ? clampOrderIndex(bl.order_index, nextOrder)
+              : nextOrder;
+          nextOrderByFolder.set(fk, Math.max(nextOrder, resolvedOrder));
+
+          const cleanTags = Array.isArray(bl.tags)
+            ? bl.tags
+                .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+                .map((t) => t.trim().slice(0, MAX_TAG_LENGTH))
+                .slice(0, MAX_LINK_TAGS)
+            : [];
+
+          newLinks.push({
+            id: makeUniqueId('lnk', i),
+            user_id: userId,
+            folder_id: mappedFolderId,
+            url: linkUrl,
+            domain:
+              (bl.domain || fallbackDomain).slice(0, MAX_LINK_DOMAIN_LENGTH) ||
+              fallbackDomain,
+            title:
+              (bl.title || '').trim().slice(0, MAX_LINK_TITLE_LENGTH) ||
+              (ytId ? `YouTube Video (${ytId})` : fallbackDomain),
+            description: (bl.description || '').slice(
+              0,
+              MAX_LINK_DESCRIPTION_LENGTH
+            ),
+            image_url: bl.image_url
+              ? toHttpUrlOrEmpty(bl.image_url) || null
+              : null,
+            favicon:
+              bl.favicon ||
+              (ytId
+                ? 'https://www.youtube.com/favicon.ico'
+                : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
+            status: isLinkStatus(bl.status) ? bl.status : LinkStatus.UNREAD,
+            order_index: resolvedOrder,
+            reading_minutes:
+              typeof bl.reading_minutes === 'number' &&
+              Number.isFinite(bl.reading_minutes)
+                ? Math.max(1, Math.min(1000, Math.round(bl.reading_minutes)))
+                : 5,
+            video_duration: bl.video_duration ?? null,
+            channel_name: bl.channel_name ?? null,
+            tags: cleanTags,
+            scrape_status: bl.scrape_status ?? 'ok',
+            created_at: bl.created_at || nowIso,
+            updated_at: bl.updated_at || nowIso,
+          });
+        }
+
+        if (authUser) {
+          for (const item of newLinks) {
+            pendingLocalCreateIds.add(item.id);
+          }
+        }
+
+        const mergedLinks = mergeCachedVideoDuration(
+          [...currentLinks, ...newLinks],
+          currentLinks
+        );
+
+        set({
+          folders: [...currentFolders, ...newFolders],
+          links: mergedLinks,
+          activeFolderId: null,
+          isImportingGroup: false,
+          errorMessage: null,
+          workspaceNotice: {
+            id: `backup-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            kind: 'backup-imported',
+            addedFolders: newFolders.length,
+            addedLinks: newLinks.length,
+            skippedCount: skippedDuplicates,
+          },
+        });
+
+        if (authUser && (newFolders.length > 0 || newLinks.length > 0)) {
+          try {
+            const fb = await loadFirebase();
+            if (!isActiveWorkspace(authUser.uid, sessionToken)) return null;
+            await fb.batchCreateWorkspaceItemsInFirestore(
+              authUser.uid,
+              newFolders,
+              newLinks
+            );
+          } catch (cloudErr) {
+            console.warn('Cloud backup import failed:', cloudErr);
+            const createdFolderIds = new Set(newFolders.map((f) => f.id));
+            const createdLinkIds = new Set(newLinks.map((l) => l.id));
+            for (const linkId of createdLinkIds) {
+              pendingLocalCreateIds.delete(linkId);
+            }
+            if (isActiveWorkspace(authUser.uid, sessionToken)) {
+              set((curr) => ({
+                folders: curr.folders.filter(
+                  (f) => !createdFolderIds.has(f.id)
+                ),
+                links: curr.links.filter((l) => !createdLinkIds.has(l.id)),
+                workspaceNotice: null,
+                errorMessage: storeErr().backupImportFailed,
+              }));
+            }
+            return null;
+          }
+        }
+
+        return {
+          addedFolders: newFolders.length,
+          addedLinks: newLinks.length,
+          skippedDuplicates,
+        };
+      } catch (error) {
+        console.error('Import workspace backup failed:', error);
+        if (!isActiveWorkspace(sessionUid, sessionToken)) {
+          set({ isImportingGroup: false });
+          return null;
+        }
+        set({
+          isImportingGroup: false,
+          errorMessage: storeErr().backupImportFailed,
+        });
+        return null;
+      }
+    },
+
+    updateFolder: async (id, patch) => {
+      if (!id || id === '__ungrouped__') return;
+      const prevFolders = get().folders;
+      const prevFolder = prevFolders.find((f) => f.id === id);
+      if (!prevFolder) return;
+
+      const sanitizedPatch: Partial<
+        Pick<Folder, 'name' | 'color' | 'collapsed' | 'order_index' | 'parent_id'>
+      > = { ...patch };
+
+      if (sanitizedPatch.name !== undefined) {
+        const cleanName = sanitizeFolderNameInput(
+          sanitizedPatch.name,
+          MAX_FOLDER_NAME_BYTES
+        );
+        if (!cleanName) {
+          set({ errorMessage: storeErr().emptyGroupName });
+          return;
+        }
+        sanitizedPatch.name = cleanName;
+      }
+
+      if (sanitizedPatch.parent_id !== undefined) {
+        const nextParent =
+          typeof sanitizedPatch.parent_id === 'string' &&
+          sanitizedPatch.parent_id.trim()
+            ? sanitizedPatch.parent_id.trim()
+            : null;
+        if (!canSetFolderParent(prevFolders, id, nextParent)) {
+          set({ errorMessage: storeErr().invalidFolderMove });
+          return;
+        }
+        sanitizedPatch.parent_id = nextParent;
+      }
+
+      set({
+        folders: prevFolders.map((f) =>
+          f.id === id ? { ...f, ...sanitizedPatch } : f
+        ),
+        errorMessage: null,
+      });
+
+      const authUser = get().authUser;
+      const sessionToken = authSessionToken;
+      try {
+        if (authUser) {
+          const fb = await loadFirebase();
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          await fb.updateFolderInFirestore(id, sanitizedPatch);
+        }
+      } catch (error) {
+        console.warn('Cloud folder update failed:', error);
+        if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
+        const revertedFields: Partial<Folder> = {};
+        if (sanitizedPatch.name !== undefined)
+          revertedFields.name = prevFolder.name;
+        if (sanitizedPatch.color !== undefined)
+          revertedFields.color = prevFolder.color;
+        if (sanitizedPatch.collapsed !== undefined)
+          revertedFields.collapsed = prevFolder.collapsed;
+        if (sanitizedPatch.order_index !== undefined)
+          revertedFields.order_index = prevFolder.order_index;
+        if (sanitizedPatch.parent_id !== undefined)
+          revertedFields.parent_id = prevFolder.parent_id;
+
+        set({
+          folders: get().folders.map((f) =>
+            f.id === id ? { ...f, ...revertedFields } : f
+          ),
+          errorMessage: storeErr().updateGroupFailed,
+        });
+      }
+    },
+
+    reorderFolders: async (
+      sourceFolderId,
+      targetFolderId,
+      position = 'before'
+    ) => {
+      if (
+        !sourceFolderId ||
+        !targetFolderId ||
+        sourceFolderId === targetFolderId ||
+        sourceFolderId === '__ungrouped__' ||
+        targetFolderId === '__ungrouped__'
+      ) {
+        return;
+      }
+
+      const prevFolders = get().folders;
+      const sourceFolder = prevFolders.find((f) => f.id === sourceFolderId);
+      const targetExists = prevFolders.some((f) => f.id === targetFolderId);
+      if (!sourceFolder || !targetExists) return;
+
+      const remaining = prevFolders.filter((f) => f.id !== sourceFolderId);
+      const targetIdx = remaining.findIndex((f) => f.id === targetFolderId);
+      if (targetIdx === -1) return;
+
+      const insertIdx = position === 'after' ? targetIdx + 1 : targetIdx;
+      const reordered = [
+        ...remaining.slice(0, insertIdx),
+        sourceFolder,
+        ...remaining.slice(insertIdx),
+      ].map((f, index) => ({
+        ...f,
+        order_index: index,
+      }));
+
+      const isSameOrder = reordered.every(
+        (f, index) => f.id === prevFolders[index]?.id
+      );
+      if (isSameOrder) return;
+
+      const prevOrderById = new Map(
+        prevFolders.map((f) => [f.id, f.order_index])
+      );
+      const changedFolders = reordered.filter(
+        (f) => prevOrderById.get(f.id) !== f.order_index
+      );
+
+      pendingFolderReorderUntil = Date.now() + 4000;
+      set({ folders: reordered, errorMessage: null });
+
+      const authUser = get().authUser;
+      const sessionToken = authSessionToken;
+      try {
+        if (authUser && changedFolders.length > 0) {
+          const fb = await loadFirebase();
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          await fb.syncReorderedFoldersInFirestore(
+            authUser.uid,
+            changedFolders
+          );
+        }
+      } catch (error) {
+        console.warn('Cloud folder reorder failed:', error);
+        pendingFolderReorderUntil = 0;
+        if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
+        // Targeted rollback: restore only previous order_index values without dropping concurrent edits.
+        set({
+          folders: get()
+            .folders.map((f) =>
+              prevOrderById.has(f.id)
+                ? { ...f, order_index: prevOrderById.get(f.id)! }
+                : f
+            )
+            .sort((a, b) => a.order_index - b.order_index),
+          errorMessage: storeErr().reorderFailed,
+        });
+      }
+    },
+
+    deleteFolder: async (id) => {
+      if (!id || id === '__ungrouped__') return;
+      const prevFolders = get().folders;
+      const prevLinks = get().links;
+      // Deleting a group removes its whole subtree (nested groups and their tabs).
+      const deletedFolderIds = getDescendantFolderIds(prevFolders, id);
+      const removedFolders = prevFolders.filter((f) =>
+        deletedFolderIds.has(f.id)
+      );
+      if (removedFolders.length === 0) return;
+
+      const isInDeletedFolder = (l: LinkItem) =>
+        Boolean(l.folder_id && deletedFolderIds.has(l.folder_id));
+      const removedLinks = prevLinks.filter(isInDeletedFolder);
+      const removedHiddenDuplicates = hiddenGuestDuplicates.filter(
+        isInDeletedFolder
+      );
+
+      for (const fid of deletedFolderIds) {
+        explicitlyDeletedFolderIds.add(fid);
+      }
+      for (const l of removedLinks) {
         explicitlyDeletedLinkIds.add(l.id);
         pendingLocalCreateIds.delete(l.id);
         pendingReorderOverrides.delete(l.id);
       }
-    }
-    hiddenGuestDuplicates = hiddenGuestDuplicates.filter(
-      (l) => !isInDeletedFolder(l)
-    );
-    const activeFolderId = get().activeFolderId;
-    set({
-      folders: prevFolders.filter((f) => !deletedFolderIds.has(f.id)),
-      links: prevLinks.filter((l) => !isInDeletedFolder(l)),
-      activeFolderId:
-        activeFolderId && deletedFolderIds.has(activeFolderId)
-          ? null
-          : activeFolderId,
-    });
-    const authUser = get().authUser;
-    const sessionToken = authSessionToken;
-    try {
-      if (authUser) {
-        const fb = await loadFirebase();
-        if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-        // One batched cascade for the whole subtree, incl. cloud twins hidden by consolidation.
-        await fb.deleteFoldersInFirestore([...deletedFolderIds], prevLinks);
+      hiddenGuestDuplicates = hiddenGuestDuplicates.filter(
+        (l) => !isInDeletedFolder(l)
+      );
+      if (removedLinks.length > 0) {
+        pruneVideoMetaCache(removedLinks);
       }
-    } catch {
-      if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
-      set({ folders: prevFolders, links: prevLinks });
-    }
-  },
-}));
+
+      const activeFolderId = get().activeFolderId;
+      set({
+        folders: prevFolders.filter((f) => !deletedFolderIds.has(f.id)),
+        links: prevLinks.filter((l) => !isInDeletedFolder(l)),
+        activeFolderId:
+          activeFolderId && deletedFolderIds.has(activeFolderId)
+            ? null
+            : activeFolderId,
+        errorMessage: null,
+      });
+
+      const authUser = get().authUser;
+      const sessionToken = authSessionToken;
+      try {
+        if (authUser) {
+          const fb = await loadFirebase();
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          // One batched cascade for the whole subtree, incl. cloud twins hidden by consolidation.
+          await fb.deleteFoldersInFirestore([...deletedFolderIds], prevLinks);
+        }
+      } catch (error) {
+        console.warn('Cloud folder delete failed:', error);
+        for (const fid of deletedFolderIds) {
+          explicitlyDeletedFolderIds.delete(fid);
+        }
+        for (const l of removedLinks) {
+          explicitlyDeletedLinkIds.delete(l.id);
+        }
+        mergeHiddenGuestDuplicates(removedHiddenDuplicates);
+        if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
+
+        // Targeted rollback: restore only the deleted subtree & its links without clobbering concurrent edits.
+        const currentFolders = get().folders;
+        const currentLinks = get().links;
+        const currentFolderIds = new Set(currentFolders.map((f) => f.id));
+        const currentLinkIds = new Set(currentLinks.map((l) => l.id));
+        const restoredFolders = [
+          ...currentFolders,
+          ...removedFolders.filter((f) => !currentFolderIds.has(f.id)),
+        ].sort((a, b) => a.order_index - b.order_index);
+        const restoredLinks = [
+          ...currentLinks,
+          ...removedLinks.filter((l) => !currentLinkIds.has(l.id)),
+        ];
+        set({
+          folders: restoredFolders,
+          links: restoredLinks,
+          errorMessage: storeErr().deleteGroupFailed,
+        });
+      }
+    },
+  };
+});
 
 if (typeof window !== 'undefined') {
   let prevFoldersRef: Folder[] = [];
@@ -1937,12 +3081,12 @@ if (typeof window !== 'undefined') {
     const payload = guestPersistPayload(state.folders, state.links);
     const raw = serializeWorkspaceData(payload);
     if (raw === lastGuestRaw) return;
-    if (saveWorkspace(storage, GUEST_WORKSPACE_KEY, payload)) {
+    if (saveWorkspace(storage, GUEST_WORKSPACE_KEY, payload, raw)) {
       lastGuestRaw = raw;
       guestSaveFailed = false;
     } else if (!guestSaveFailed) {
       guestSaveFailed = true;
-      useLinkStore.setState({ errorMessage: GUEST_SAVE_FAILED_MESSAGE });
+      useLinkStore.setState({ errorMessage: storeErr().guestSaveFailed });
     }
   });
 
@@ -1950,14 +3094,27 @@ if (typeof window !== 'undefined') {
   // `key === null` means localStorage.clear(): reload too, so stale memory is not written back.
   window.addEventListener('storage', (event) => {
     const state = useLinkStore.getState();
-    if (!isGuestWorkspaceStorageKey(event.key) || state.authUser || state.isLoading) {
+    if (
+      !isGuestWorkspaceStorageKey(event.key) ||
+      state.authUser ||
+      state.isLoading
+    ) {
       return;
     }
     const guest = readGuestWorkspace();
+    const nextActiveFolderId =
+      state.activeFolderId &&
+      !guest.folders.some((f) => f.id === state.activeFolderId)
+        ? null
+        : state.activeFolderId;
+    if (guest.errorMessage === null) {
+      guestSaveFailed = false;
+    }
     useLinkStore.setState({
       folders: guest.folders,
       links: guest.links,
-      errorMessage: guest.errorMessage ?? state.errorMessage,
+      activeFolderId: nextActiveFolderId,
+      errorMessage: guest.errorMessage,
     });
   });
 }

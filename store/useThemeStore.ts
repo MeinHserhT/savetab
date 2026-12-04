@@ -26,22 +26,46 @@ interface ThemeState {
   toggleMode: () => void;
 }
 
+function readStoredThemeMode(): ThemeMode {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_MODE_KEY);
+      if (saved === 'light' || saved === 'dark') {
+        return saved;
+      }
+    } catch {
+      // Storage blocked (privacy mode / webview): fall back to pre-paint DOM attribute.
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const domTheme = document.documentElement.getAttribute('data-theme');
+    if (domTheme === 'light' || domTheme === 'dark') {
+      return domTheme;
+    }
+  }
+  return 'dark';
+}
+
 export const useThemeStore = create<ThemeState>((set, get) => ({
+  // Keep SSR-safe initial value; initTheme() syncs from storage/pre-paint DOM after hydration.
   mode: 'dark',
 
   initTheme: () => {
     if (typeof window === 'undefined') return;
-    const savedMode =
-      (localStorage.getItem(STORAGE_MODE_KEY) as ThemeMode | null) || 'dark';
-    const validMode: ThemeMode = savedMode === 'light' ? 'light' : 'dark';
-
+    const validMode = readStoredThemeMode();
     applyThemeToDocument(validMode);
-    set({ mode: validMode });
+    if (get().mode !== validMode) {
+      set({ mode: validMode });
+    }
   },
 
   setMode: (mode) => {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_MODE_KEY, mode);
+      try {
+        window.localStorage.setItem(STORAGE_MODE_KEY, mode);
+      } catch {
+        // Storage full or blocked: still switch theme live for this session.
+      }
     }
     applyThemeToDocument(mode);
     set({ mode });

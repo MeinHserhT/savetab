@@ -4,11 +4,8 @@ import {
   WORKSPACE_CACHE_KEY_PREFIX,
 } from './workspace-storage';
 
-/**
- * Pure auth-session transition & detection rules (no Firebase imports, unit-testable).
- * Only a uid change starts a new workspace session; a repeated call for the same uid just
- * refreshes the user summary, so duplicate auth callbacks never re-seed or re-subscribe.
- */
+// Pure auth-session rules (no Firebase imports) so they stay unit-testable.
+// Only a uid change starts a new session; duplicate callbacks for the same uid only refresh the summary.
 
 export const AUTH_SESSION_HINT_KEY = 'tabflow_auth_session_hint_v1';
 
@@ -52,9 +49,8 @@ function isSignedInWorkspaceCacheKey(key: string): boolean {
 }
 
 /**
- * Synchronous localStorage check for an active/returning Firebase Auth session.
- * Intentionally ignores `SEEDED_GUEST_IDS_KEY_PREFIX` (which persists after sign-out)
- * and legacy `usr-*` guest snapshot keys.
+ * Synchronously detects a saved Firebase Auth session in localStorage.
+ * Ignores `SEEDED_GUEST_IDS_KEY_PREFIX` (persists after sign-out) and legacy `usr-*` guest keys.
  */
 export function hasSyncAuthSessionHint(
   storage: KeyValueStorage | null | undefined
@@ -98,9 +94,8 @@ export function setAuthSessionHint(
 }
 
 /**
- * Removes orphaned signed-in snapshot cache entries (`tabflow_workspace_snapshot_v1:<firebaseUid>`)
- * once Firebase confirms the browser is signed out, while preserving guest data and legacy
- * `usr-*` guest snapshots (AGENTS.md §2.6).
+ * Clears orphaned signed-in snapshot caches after sign-out is confirmed,
+ * preserving guest data and legacy `usr-*` guest snapshots.
  */
 export function clearStaleSignedInSnapshotCaches(
   storage: Pick<Storage, 'key' | 'length' | 'removeItem'> | null | undefined
@@ -124,13 +119,12 @@ export function clearStaleSignedInSnapshotCaches(
 }
 
 /**
- * Read-only probe of Firebase Auth's IndexedDB store (`firebaseLocalStorageDb`).
- * Never creates the database for fresh Guests: skips `open()` when `databases()` omits it,
- * and aborts `onupgradeneeded` as a fallback when `databases()` is unavailable.
+ * Read-only probe of Firebase Auth's `firebaseLocalStorageDb` without creating it for fresh guests:
+ * skips `open()` if absent from `databases()`, and aborts `onupgradeneeded` as a fallback.
  */
 export function hasIndexedDbAuthSession(
   idb?: IDBFactory,
-  timeoutMs = 500
+  timeoutMs = 1500
 ): Promise<boolean> {
   if (!idb || typeof idb.open !== 'function') {
     return Promise.resolve(false);

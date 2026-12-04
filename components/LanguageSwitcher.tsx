@@ -14,11 +14,11 @@ export function LanguageSwitcher() {
     <div
       role="group"
       aria-label={t.header.languageSelectorAria}
-      className="relative inline-grid grid-cols-2 items-center p-0.5 rounded-lg border border-[var(--tf-border)] bg-[var(--tf-surface)]"
+      className="tf-segmented grid-cols-2 shrink-0"
     >
       <span
         aria-hidden="true"
-        className="lang-indicator pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] shadow-xs transition-transform duration-200 ease-out"
+        className="tf-segmented-thumb lang-indicator w-[calc(50%-2px)]"
       />
 
       <button
@@ -26,10 +26,10 @@ export function LanguageSwitcher() {
         onClick={() => setLanguage('vi')}
         aria-pressed={lang === 'vi'}
         title={t.header.langViTitle}
-        className={`relative z-[1] inline-flex items-center justify-center px-2 py-1 rounded-md text-xs font-semibold border border-transparent tf-press whitespace-nowrap shrink-0 ${
+        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-7 px-2 tf-press ${
           lang === 'vi'
-            ? 'text-[var(--tf-text)]'
-            : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
+            ? 'font-semibold text-[var(--tf-text)]'
+            : 'font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
         }`}
       >
         <span>{t.header.langViLabel}</span>
@@ -40,10 +40,10 @@ export function LanguageSwitcher() {
         onClick={() => setLanguage('en')}
         aria-pressed={lang === 'en'}
         title={t.header.langEnTitle}
-        className={`relative z-[1] inline-flex items-center justify-center px-2 py-1 rounded-md text-xs font-semibold border border-transparent tf-press whitespace-nowrap shrink-0 ${
+        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-7 px-2 tf-press ${
           lang === 'en'
-            ? 'text-[var(--tf-text)]'
-            : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
+            ? 'font-semibold text-[var(--tf-text)]'
+            : 'font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
         }`}
       >
         <span>{t.header.langEnLabel}</span>

@@ -1,29 +1,136 @@
 import { Folder, LinkItem, LinkStatus, MAX_LINK_URL_LENGTH } from './types';
 
-const HTML_ENTITY_MAP: Record<string, string> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&#39;': "'",
-  '&#x27;': "'",
-  '&apos;': "'",
-  '&nbsp;': ' ',
-  '&mdash;': '—',
-  '&ndash;': '–',
+export const MAX_FOLDER_DEPTH = 3;
+export const MAX_FOLDER_NAME_BYTES = 120;
+
+const HTML_NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
+  rsquo: '\u2019',
+  lsquo: '\u2018',
+  rdquo: '\u201d',
+  ldquo: '\u201c',
+  sbquo: '\u201a',
+  bdquo: '\u201e',
+  laquo: '\u00ab',
+  raquo: '\u00bb',
+  lsaquo: '\u2039',
+  rsaquo: '\u203a',
+  ndash: '\u2013',
+  mdash: '\u2014',
+  hellip: '\u2026',
+  middot: '\u00b7',
+  bull: '\u2022',
+  copy: '\u00a9',
+  reg: '\u00ae',
+  trade: '\u2122',
+  times: '\u00d7',
+  divide: '\u00f7',
+  plusmn: '\u00b1',
+  deg: '\u00b0',
+  euro: '\u20ac',
+  pound: '\u00a3',
+  yen: '\u00a5',
+  cent: '\u00a2',
+  sect: '\u00a7',
+  para: '\u00b6',
+  rarr: '\u2192',
+  larr: '\u2190',
+  uarr: '\u2191',
+  darr: '\u2193',
+  harr: '\u2194',
 };
 
+// HTML5 Windows-1252 C1 replacements for numeric character references like &#146;.
+const WINDOWS_1252_C1_MAP: Record<number, string> = {
+  0x80: '\u20ac',
+  0x82: '\u201a',
+  0x84: '\u201e',
+  0x85: '\u2026',
+  0x8b: '\u2039',
+  0x91: '\u2018',
+  0x92: '\u2019',
+  0x93: '\u201c',
+  0x94: '\u201d',
+  0x95: '\u2022',
+  0x96: '\u2013',
+  0x97: '\u2014',
+  0x99: '\u2122',
+  0x9b: '\u203a',
+};
+
+function decodeNumericCodePoint(code: number, fallback: string): string {
+  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) {
+    return fallback;
+  }
+  if (code >= 0x80 && code <= 0x9f) {
+    return WINDOWS_1252_C1_MAP[code] ?? fallback;
+  }
+  // Reject NUL, non-whitespace C0 controls, DEL, and UTF-16 surrogates.
+  if (
+    (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+    code === 0x7f ||
+    (code >= 0xd800 && code <= 0xdfff)
+  ) {
+    return fallback;
+  }
+  return String.fromCodePoint(code);
+}
+
+/** Single-pass HTML entity decoder (never double-decodes `&amp;lt;`). */
 export function decodeHtmlEntities(text: string): string {
   return text
     .replace(
-      /&(?:amp|lt|gt|quot|#39|#x27|apos|nbsp|mdash|ndash);/gi,
-      (entity) => HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity
+      /&(?:#x([0-9a-f]{1,7})|#(\d{1,7})|([a-z][a-z0-9]{1,15}));/gi,
+      (entity, hex?: string, dec?: string, named?: string) => {
+        if (hex !== undefined) {
+          return decodeNumericCodePoint(parseInt(hex, 16), entity);
+        }
+        if (dec !== undefined) {
+          return decodeNumericCodePoint(parseInt(dec, 10), entity);
+        }
+        if (named !== undefined) {
+          const mapped = HTML_NAMED_ENTITIES[named.toLowerCase()];
+          if (mapped !== undefined) return mapped;
+        }
+        return entity;
+      }
     )
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function getDescendantFolderIds(folders: Folder[], rootFolderId: string): Set<string> {
+/** Truncates a string to at most `maxBytes` UTF-8 bytes without splitting surrogate pairs. */
+export function truncateUtf8(input: string, maxBytes: number): string {
+  if (maxBytes <= 0 || !input) return '';
+  let bytes = 0;
+  let end = 0;
+  for (const ch of input) {
+    const code = ch.codePointAt(0)!;
+    const charBytes =
+      code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+    if (bytes + charBytes > maxBytes) break;
+    bytes += charBytes;
+    end += ch.length;
+  }
+  return input.slice(0, end);
+}
+
+export function sanitizeFolderNameInput(
+  name: string,
+  maxBytes = MAX_FOLDER_NAME_BYTES
+): string {
+  return truncateUtf8(name.trim(), maxBytes).trim();
+}
+
+export function getDescendantFolderIds(folders: readonly Folder[], rootFolderId: string): Set<string> {
   const result = new Set<string>([rootFolderId]);
   let added = true;
   while (added) {
@@ -38,32 +145,163 @@ export function getDescendantFolderIds(folders: Folder[], rootFolderId: string):
   return result;
 }
 
-const LEGACY_MOCK_LINK_URLS = new Set([
-  'https://grid-systems.ch/essays/muller-brockmann-modular-proportions',
-  'https://raft.github.io/papers/raft-extended-linearizability.pdf',
-  'https://inkandswitch.com/local-first/crdt-automerge-sync',
-  'https://v8.dev/blog/liftoff-wasm-baseline-simd-pipeline',
-  'https://w3c.github.io/design-tokens/format-specification',
-  'https://arxiv.org/abs/2312.11805',
-]);
+/** Returns ancestor folders from root to direct parent (cycle-safe, excludes `folderId`). */
+export function getFolderAncestors(
+  folders: readonly Folder[],
+  folderId: string
+): Folder[] {
+  const byId = new Map<string, Folder>();
+  for (const folder of folders) {
+    byId.set(folder.id, folder);
+  }
+  const start = byId.get(folderId);
+  if (!start) return [];
 
-const LEGACY_SEED_FOLDER_NAMES = new Set([
-  'Distributed Systems',
-  'Compilers & Runtime',
-  'UI & Design Systems',
-  'Reading Later',
-  'AI Research',
-  'Alpha Private Group',
-]);
+  const ancestors: Folder[] = [];
+  const visited = new Set<string>([folderId]);
+  let cursor = start.parent_id;
+  while (cursor && !visited.has(cursor)) {
+    const parent = byId.get(cursor);
+    if (!parent) break;
+    ancestors.push(parent);
+    visited.add(cursor);
+    cursor = parent.parent_id;
+  }
+  ancestors.reverse();
+  return ancestors;
+}
 
+/** Checks whether assigning `nextParentId` to `folderId` avoids orphans, self-parenting, cycles, and depth > `maxDepth`. */
+export function canSetFolderParent(
+  folders: readonly Folder[],
+  folderId: string | null,
+  nextParentId: string | null,
+  maxDepth = MAX_FOLDER_DEPTH
+): boolean {
+  if (nextParentId === null) return true;
+  if (folderId !== null && nextParentId === folderId) return false;
+
+  const byId = new Map<string, Folder>();
+  for (const folder of folders) {
+    byId.set(folder.id, folder);
+  }
+  if (!byId.has(nextParentId)) return false;
+
+  let parentDepth = 0;
+  const visited = new Set<string>();
+  let cursor: string | null = nextParentId;
+  while (cursor) {
+    if (folderId !== null && cursor === folderId) return false;
+    if (visited.has(cursor)) return false;
+    const node = byId.get(cursor);
+    if (!node) break;
+    visited.add(cursor);
+    parentDepth += 1;
+    cursor = node.parent_id ?? null;
+  }
+
+  let subtreeHeight = 1;
+  if (folderId !== null && byId.has(folderId)) {
+    const childrenByParent = new Map<string, string[]>();
+    for (const folder of folders) {
+      if (folder.parent_id && byId.has(folder.parent_id)) {
+        const list = childrenByParent.get(folder.parent_id) ?? [];
+        list.push(folder.id);
+        childrenByParent.set(folder.parent_id, list);
+      }
+    }
+    const seenSubtree = new Set<string>([folderId]);
+    const measureHeight = (nodeId: string): number => {
+      const children = childrenByParent.get(nodeId) ?? [];
+      let maxChild = 0;
+      for (const childId of children) {
+        if (seenSubtree.has(childId)) continue;
+        seenSubtree.add(childId);
+        maxChild = Math.max(maxChild, measureHeight(childId));
+      }
+      return 1 + maxChild;
+    };
+    subtreeHeight = measureHeight(folderId);
+  }
+
+  return parentDepth + subtreeHeight <= maxDepth;
+}
+
+/**
+ * Normalizes `parent_id` across a folder list: clears orphans/self-refs, breaks cycles
+ * deterministically, and clamps nesting to `maxDepth` without dropping any folder.
+ */
+export function sanitizeFolderHierarchy(
+  folders: readonly Folder[],
+  maxDepth = MAX_FOLDER_DEPTH
+): Folder[] {
+  const limit = Math.max(1, Math.floor(maxDepth));
+  const sanitized = folders.map((f) => ({
+    ...f,
+    parent_id:
+      typeof f.parent_id === 'string' && f.parent_id.trim()
+        ? f.parent_id.trim()
+        : null,
+  }));
+  const byId = new Map<string, Folder>();
+  for (const folder of sanitized) {
+    byId.set(folder.id, folder);
+  }
+
+  for (const folder of sanitized) {
+    if (
+      folder.parent_id &&
+      (folder.parent_id === folder.id || !byId.has(folder.parent_id))
+    ) {
+      folder.parent_id = null;
+    }
+  }
+
+  // Break cycles deterministically by detaching the earliest folder in array order that closes a loop.
+  for (const folder of sanitized) {
+    const path = new Set<string>([folder.id]);
+    let cursor = folder.parent_id;
+    while (cursor) {
+      if (path.has(cursor)) {
+        folder.parent_id = null;
+        break;
+      }
+      path.add(cursor);
+      cursor = byId.get(cursor)?.parent_id ?? null;
+    }
+  }
+
+  // Enforce maxDepth by re-attaching overflowing nodes under the deepest allowed ancestor.
+  const resolveChain = (folder: Folder): Folder[] => {
+    const chain: Folder[] = [folder];
+    let cursor = folder.parent_id;
+    while (cursor) {
+      const parent = byId.get(cursor);
+      if (!parent) break;
+      chain.push(parent);
+      cursor = parent.parent_id;
+    }
+    chain.reverse();
+    return chain;
+  };
+
+  for (const folder of sanitized) {
+    const chain = resolveChain(folder);
+    if (chain.length > limit) {
+      folder.parent_id = limit >= 2 ? chain[limit - 2].id : null;
+    }
+  }
+
+  return sanitized;
+}
+
+// Match only unmistakable legacy fixture IDs and local /covers/ assets, never user folder names or public URLs.
 export function isLegacyMockLink(link: {
   id?: unknown;
   url?: unknown;
   image_url?: unknown;
   favicon?: unknown;
 }): boolean {
-  const url = typeof link.url === 'string' ? link.url.trim() : '';
-  if (LEGACY_MOCK_LINK_URLS.has(url)) return true;
   if (
     typeof link.image_url === 'string' &&
     link.image_url.startsWith('/covers/')
@@ -81,29 +319,44 @@ export function isLegacySeedFolder(folder: {
   name?: unknown;
 }): boolean {
   const id = typeof folder.id === 'string' ? folder.id.trim() : '';
-  const name = typeof folder.name === 'string' ? folder.name.trim() : '';
-  if (
+  return (
     id.startsWith('fld-dist') ||
     id.startsWith('fld-compilers') ||
     id.startsWith('fld-swiss') ||
     id.startsWith('fld-eng')
-  ) {
-    return true;
-  }
-  return LEGACY_SEED_FOLDER_NAMES.has(name);
+  );
+}
+
+function isYouTubeHost(hostname: string): boolean {
+  const normalized = hostname
+    .trim()
+    .replace(/^(www|m|mobile)\./i, '')
+    .toLowerCase();
+  return (
+    normalized === 'youtube.com' ||
+    normalized.endsWith('.youtube.com') ||
+    normalized === 'youtu.be' ||
+    normalized === 'youtube-nocookie.com' ||
+    normalized.endsWith('.youtube-nocookie.com')
+  );
 }
 
 export function isYouTubeLink(url: string, domain?: string): boolean {
-  const lowerDomain = (domain || '').toLowerCase();
-  const lowerUrl = (url || '').toLowerCase();
-  return (
-    lowerDomain === 'youtube.com' ||
-    lowerDomain.endsWith('.youtube.com') ||
-    lowerDomain === 'youtu.be' ||
-    lowerDomain === 'youtube-nocookie.com' ||
-    lowerUrl.includes('youtube.com/') ||
-    lowerUrl.includes('youtu.be/')
-  );
+  const trimmedUrl = (url || '').trim();
+  if (trimmedUrl) {
+    try {
+      const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmedUrl);
+      const isOpaque = !hasScheme && /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmedUrl);
+      if (!isOpaque) {
+        const parsed = new URL(hasScheme ? trimmedUrl : `https://${trimmedUrl}`);
+        return isYouTubeHost(parsed.hostname);
+      }
+      return false;
+    } catch {
+      // Fall through to domain check only when URL cannot be parsed.
+    }
+  }
+  return domain ? isYouTubeHost(domain) : false;
 }
 
 export function resolveYouTubeChannelFromLink(link: {
@@ -133,11 +386,11 @@ export function normalizeLinkSourceDomain(
 ): string {
   const rawDomain = (link.domain || '').trim();
   if (rawDomain) {
-    return rawDomain.replace(/^(www|m)\./i, '').toLowerCase();
+    return rawDomain.replace(/^(www|m|mobile)\./i, '').toLowerCase();
   }
   try {
     const parsed = new URL(link.url);
-    return parsed.hostname.replace(/^(www|m)\./i, '').toLowerCase();
+    return parsed.hostname.replace(/^(www|m|mobile)\./i, '').toLowerCase();
   } catch {
     return 'unknown';
   }
@@ -162,9 +415,8 @@ export interface ClusteredGroupResult {
   items: ClusteredGroupItem[];
 }
 
-// Real cross-site trackers only (plus any `utm_*`). Site-specific params such as
-// `ref`/`source` can select content, so they are kept. YouTube's si/feature/pp need
-// no entry: YouTube URLs are keyed by video id first.
+// Cross-site trackers only (plus `utm_*`); site params like `ref`/`source` can select content.
+// YouTube's si/feature/pp are omitted because YouTube URLs are keyed by video id first.
 const TRACKING_QUERY_PARAMS = new Set([
   'fbclid',
   'gclid',
@@ -186,19 +438,32 @@ function isTrackingQueryParam(key: string): boolean {
   return lowerKey.startsWith('utm_') || TRACKING_QUERY_PARAMS.has(lowerKey);
 }
 
+const YOUTUBE_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+
 function extractCanonicalYouTubeVideoId(parsed: URL, host: string): string | null {
   if (host === 'youtu.be') {
-    const id = parsed.pathname.split('/').filter(Boolean)[0];
-    return id && id.length >= 6 ? id : null;
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    const first = parts[0] ?? '';
+    if (first && YOUTUBE_VIDEO_ID_REGEX.test(first)) {
+      return first;
+    }
+    if (first === 'watch') {
+      const vParam = parsed.searchParams.get('v')?.trim() ?? '';
+      if (YOUTUBE_VIDEO_ID_REGEX.test(vParam)) {
+        return vParam;
+      }
+    }
+    return null;
   }
   if (
     host === 'youtube.com' ||
     host.endsWith('.youtube.com') ||
-    host === 'youtube-nocookie.com'
+    host === 'youtube-nocookie.com' ||
+    host.endsWith('.youtube-nocookie.com')
   ) {
-    const vParam = parsed.searchParams.get('v');
-    if (vParam && vParam.trim()) {
-      return vParam.trim();
+    const vParam = parsed.searchParams.get('v')?.trim() ?? '';
+    if (YOUTUBE_VIDEO_ID_REGEX.test(vParam)) {
+      return vParam;
     }
     const parts = parsed.pathname.split('/').filter(Boolean);
     if (
@@ -208,7 +473,14 @@ function extractCanonicalYouTubeVideoId(parsed: URL, host: string): string | nul
         parts[0] === 'live' ||
         parts[0] === 'v')
     ) {
-      return parts[1];
+      const candidate = parts[1];
+      // `embed/videoseries?list=...` is an 11-char playlist endpoint, not a video id.
+      if (parts[0] === 'embed' && candidate.toLowerCase() === 'videoseries') {
+        return null;
+      }
+      if (YOUTUBE_VIDEO_ID_REGEX.test(candidate)) {
+        return candidate;
+      }
     }
   }
   return null;
@@ -219,6 +491,8 @@ export function extractYouTubeVideoIdFromUrl(rawUrl: string): string | null {
   if (!trimmed) return null;
   try {
     const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+    const isOpaque = !hasScheme && /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed);
+    if (isOpaque) return null;
     const candidate = hasScheme ? trimmed : `https://${trimmed}`;
     const parsed = new URL(candidate);
     const host = parsed.hostname
@@ -230,11 +504,17 @@ export function extractYouTubeVideoIdFromUrl(rawUrl: string): string | null {
   }
 }
 
+export class UrlTooLongError extends Error {
+  readonly code = 'URL_TOO_LONG';
+  constructor(maxLength = MAX_LINK_URL_LENGTH) {
+    super(`URL exceeds maximum length of ${maxLength} characters.`);
+    this.name = 'UrlTooLongError';
+  }
+}
+
 /**
- * Parses user input as an http(s) URL (bare `example.com/x` gets `https://`).
- * Throws for empty input and any other scheme, including opaque ones such as
- * `javascript:` / `mailto:`. Hosts without a dot (`localhost:3000`) are accepted;
- * the server scraper adds its own dotted-host check.
+ * Parses an http(s) URL (prepending `https://` to bare hosts) and rejects empty, non-http(s)/opaque, or oversized URLs.
+ * Accepts dot-less hosts like `localhost:3000`; the server scraper enforces dotted hosts separately.
  */
 export function parseHttpUrl(rawInput: string): URL {
   const trimmed = rawInput.trim();
@@ -250,13 +530,15 @@ export function parseHttpUrl(rawInput: string): URL {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Only HTTP and HTTPS URLs are supported.');
   }
+  if (parsed.toString().length > MAX_LINK_URL_LENGTH) {
+    throw new UrlTooLongError(MAX_LINK_URL_LENGTH);
+  }
   return parsed;
 }
 
 /**
- * Normalized absolute http(s) URL (`href`) or '' (other schemes, relative paths, non-strings,
- * longer than `maxLength`). Used for stored `image_url`/`favicon`/link URLs, which the
- * Firestore rules only accept as http(s).
+ * Returns a normalized absolute http(s) URL within `maxLength`, or '' for invalid/other schemes.
+ * Used for stored URL fields that Firestore rules require to be http(s).
  */
 export function toHttpUrlOrEmpty(value: unknown, maxLength = MAX_LINK_URL_LENGTH): string {
   if (typeof value !== 'string' || !value.trim()) return '';
@@ -273,11 +555,7 @@ export function isLinkStatus(value: unknown): value is LinkStatus {
   return Object.values(LinkStatus).includes(value as LinkStatus);
 }
 
-/**
- * Rejects a link patch before it is applied locally or written to Firestore: the folder
- * must be one of the user's folders (`null` = ungrouped), the status a `LinkStatus`, the
- * title a string and `image_url` empty or http(s). Returns null when the patch is valid.
- */
+/** Validates a link patch (`folder_id` null = ungrouped); returns an error code or null if valid. */
 export function validateLinkPatch(
   patch: { folder_id?: string | null; status?: unknown; title?: unknown; image_url?: unknown },
   folders: readonly Folder[]
@@ -303,10 +581,8 @@ export function validateLinkPatch(
 }
 
 /**
- * Identity key for duplicate detection. Only the host is case-insensitive; path,
- * query keys/values and the full fragment are preserved because they select
- * content (bit.ly codes, Gmail `#inbox/<id>`, Sheets `#gid=`, SPA `#/route`).
- * Drops scheme, `www.`/`m.` prefixes, trailing slashes, tracker params and param order.
+ * Duplicate-detection key: lowercases only the host and drops scheme, `www.`/`m.`, trailing slashes, and trackers.
+ * Preserves path, query, and full fragment (e.g. bit.ly, Gmail `#inbox/<id>`, SPA `#/route`) since they select content.
  */
 export function normalizeLinkUrlKey(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim();
@@ -427,9 +703,19 @@ const GENERIC_PLACEHOLDER_TITLES = new Set([
   'watch - youtube',
   'watch — youtube.com',
   'before you continue to youtube',
+  'just a moment',
   'just a moment...',
   'attention required! | cloudflare',
   'access denied',
+  'log in / x',
+  'log in / twitter',
+  'reddit - dive into anything',
+  'verify you are human',
+  '403 forbidden',
+  'robot or human?',
+  'robot or human',
+  'are you a robot?',
+  'enable javascript and cookies to continue',
 ]);
 
 export function isPlaceholderLikeTitle(
@@ -440,12 +726,18 @@ export function isPlaceholderLikeTitle(
   if (trimmed.length <= 1) return true;
   if (
     GENERIC_PLACEHOLDER_TITLES.has(trimmed) ||
-    trimmed.startsWith('youtube clip (')
+    trimmed.startsWith('youtube clip (') ||
+    trimmed.startsWith('youtube video (')
   ) {
     return true;
   }
-  if (domain && trimmed === domain.trim().toLowerCase()) {
-    return true;
+  if (domain) {
+    const cleanDomain = domain.trim().toLowerCase();
+    const strippedDomain = cleanDomain.replace(/^(www|m|mobile)\./, '');
+    const strippedTitle = trimmed.replace(/^(www|m|mobile)\./, '');
+    if (trimmed === cleanDomain || strippedTitle === strippedDomain) {
+      return true;
+    }
   }
   return false;
 }
@@ -457,10 +749,11 @@ function mergeDuplicateLinkMetadata(kept: LinkItem, duplicate: LinkItem): {
   let changed = false;
   const next: LinkItem = { ...kept };
 
+  const duplicateTitle = typeof duplicate.title === 'string' ? duplicate.title.trim() : '';
   if (
     isPlaceholderLikeTitle(kept.title, kept.domain) &&
     !isPlaceholderLikeTitle(duplicate.title, duplicate.domain) &&
-    duplicate.title.trim()
+    duplicateTitle
   ) {
     next.title = duplicate.title;
     changed = true;
@@ -535,11 +828,8 @@ export interface DeduplicateLinksResult {
 }
 
 /**
- * Hides duplicate tabs (both old and newly added) that share the same normalized URL
- * from the returned list. Keeps the earliest tab, merges any richer metadata from
- * duplicates into the kept tab, and normalizes contiguous 0..n-1 `order_index` values
- * in each group lane. `removedLinks` is informational only: callers must never
- * hard-delete them from storage.
+ * Hides duplicate URLs, keeping the pinned/earliest tab with merged metadata and 0..n-1 lane indices.
+ * `removedLinks` is informational only; callers must never hard-delete them from storage.
  */
 export function deduplicateLinks(
   allLinks: LinkItem[],
@@ -703,10 +993,8 @@ export interface ConsolidateLinksResult {
 }
 
 /**
- * Deduplicates identical URLs (hiding old and new duplicates from the returned
- * list; callers must never hard-delete them) while keeping each distinct link in
- * its assigned Tab Group so dragging a single link out of a sub-group never pulls
- * the rest of the sub-group into the new Tab Group.
+ * Hides duplicate URLs (callers must never hard-delete `removedDuplicateLinks`) while keeping
+ * each distinct link in its assigned group so dragging one tab never pulls siblings along.
  */
 export function consolidateLinksAcrossGroups(
   allLinks: LinkItem[],
@@ -731,10 +1019,12 @@ export function consolidateLinksAcrossGroups(
 
 export function sortGroupLinks(links: LinkItem[]): LinkItem[] {
   return links.slice().sort((a, b) => {
-    if (a.order_index !== b.order_index) {
-      return a.order_index - b.order_index;
+    const orderA = Number.isFinite(a.order_index) ? a.order_index : Number.MAX_SAFE_INTEGER;
+    const orderB = Number.isFinite(b.order_index) ? b.order_index : Number.MAX_SAFE_INTEGER;
+    if (orderA !== orderB) {
+      return orderA - orderB;
     }
-    return a.created_at.localeCompare(b.created_at);
+    return (a.created_at || '').localeCompare(b.created_at || '');
   });
 }
 
@@ -761,11 +1051,7 @@ export interface MoveAndReorderGroupLinkOptions {
   targetIndex?: number;
 }
 
-/**
- * Pure deterministic transition for moving a link within the same Kanban lane (folder)
- * or across different Kanban lanes while normalizing contiguous 0..n-1 `order_index`
- * values in each affected lane.
- */
+/** Moves a link within or across lanes and normalizes contiguous 0..n-1 `order_index` values per lane. */
 export function moveAndReorderGroupLinks(
   allLinks: LinkItem[],
   options: MoveAndReorderGroupLinkOptions
@@ -782,7 +1068,6 @@ export function moveAndReorderGroupLinks(
   const resolvedTargetFolderId =
     targetLaneKey === '__ungrouped__' ? null : targetLaneKey;
 
-  // Collect all distinct lane keys in deterministic order
   const laneKeys: string[] = [];
   const laneMap = new Map<string, LinkItem[]>();
 
@@ -800,7 +1085,6 @@ export function moveAndReorderGroupLinks(
   }
   ensureLane(targetLaneKey);
 
-  // Sort every lane by current order_index and remove the moving link from its source lane
   for (const key of laneKeys) {
     const sorted = sortGroupLinks(laneMap.get(key) ?? []).filter(
       (item) => item.id !== options.linkId
@@ -872,7 +1156,6 @@ export function moveAndReorderGroupLinks(
     });
   }
 
-  // Return links ordered by lane and order_index
   const result: LinkItem[] = [];
   for (const key of laneKeys) {
     const list = laneMap.get(key) ?? [];
@@ -888,10 +1171,8 @@ export function moveAndReorderGroupLinks(
 }
 
 /**
- * Inserts a brand-new tab into its lane (`newLink.folder_id`): an explicit drop target in
- * that lane wins (`position` defaults to after); otherwise the tab goes right after the
- * last tab from the same website / YouTube channel, else at the end of the lane.
- * A target that is not in the lane is ignored.
+ * Inserts a new tab into its lane at an in-lane `targetLinkId` (default `'after'`),
+ * else after the last tab from the same source, else at the lane end.
  */
 export function placeNewLinkInLane(
   allLinks: LinkItem[],
@@ -964,10 +1245,8 @@ function describeLinkSourceBucket(link: LinkItem): {
 }
 
 /**
- * Clusters contiguous (adjacent) tabs inside a single Tab Group column into Sub-Groups
- * when there are >= 2 adjacent tabs from the same YouTube channel/video or website domain,
- * preserving the exact `order_index` sequence of items so dragging a single link never
- * pulls its non-dragged sibling links to the new position.
+ * Clusters >= 2 adjacent tabs from the same YouTube channel or domain into sub-groups.
+ * Preserves `order_index` order so dragging a single tab never pulls non-adjacent siblings.
  */
 export function clusterGroupLinksBySource(
   groupLinks: LinkItem[]

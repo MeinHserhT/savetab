@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { FolderPlus, Rows2, Rows3, Search } from 'lucide-react';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
@@ -13,25 +12,10 @@ import { WorkspaceDndProvider } from '@/components/WorkspaceDndProvider';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { AuthControl } from '@/components/AuthControl';
+import { AddLinkModal } from '@/components/AddLinkModal';
+import { ChromeTabGroupModal } from '@/components/ChromeTabGroupModal';
+import { CommandPalette } from '@/components/CommandPalette';
 import { LinkStatus } from '@/lib/types';
-
-const AddLinkModal = dynamic(
-  () => import('@/components/AddLinkModal').then((m) => m.AddLinkModal),
-  { ssr: false }
-);
-
-const ChromeTabGroupModal = dynamic(
-  () =>
-    import('@/components/ChromeTabGroupModal').then(
-      (m) => m.ChromeTabGroupModal
-    ),
-  { ssr: false }
-);
-
-const CommandPalette = dynamic(
-  () => import('@/components/CommandPalette').then((m) => m.CommandPalette),
-  { ssr: false }
-);
 
 export default function HomePage() {
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
@@ -43,6 +27,7 @@ export default function HomePage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isImportGroupModalOpen, setIsImportGroupModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [externalModalCount, setExternalModalCount] = useState(0);
   const [shortcutHint, setShortcutHint] = useState<'Ctrl+K' | '⌘K'>('Ctrl+K');
   const [modalDefaultStatus, setModalDefaultStatus] = useState<LinkStatus>(
     LinkStatus.UNREAD
@@ -51,6 +36,8 @@ export default function HomePage() {
     string | null
   >(null);
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null);
+  const addModalReturnFocusRef = useRef<HTMLElement | null>(null);
+  const importModalReturnFocusRef = useRef<HTMLElement | null>(null);
 
   const openCommandPalette = useCallback(() => {
     // Capture before React applies inert to <header>/<main> (which blurs activeElement).
@@ -87,6 +74,18 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    const handleExternalModal = (event: Event) => {
+      const delta = (event as CustomEvent<{ delta?: number }>).detail?.delta;
+      if (delta === 1 || delta === -1) {
+        setExternalModalCount((count) => Math.max(0, count + delta));
+      }
+    };
+    window.addEventListener('tabflow:external-modal', handleExternalModal);
+    return () =>
+      window.removeEventListener('tabflow:external-modal', handleExternalModal);
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.altKey || e.shiftKey) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -110,6 +109,10 @@ export default function HomePage() {
       defaultStatus: LinkStatus = LinkStatus.UNREAD,
       defaultFolderId?: string
     ) => {
+      addModalReturnFocusRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
       setModalDefaultStatus(defaultStatus);
       setModalDefaultFolderId(defaultFolderId ?? null);
       setIsAddModalOpen(true);
@@ -117,12 +120,43 @@ export default function HomePage() {
     []
   );
 
+  const handleCloseAddModal = useCallback(() => {
+    setIsAddModalOpen(false);
+    const target = addModalReturnFocusRef.current;
+    addModalReturnFocusRef.current = null;
+    if (target) {
+      requestAnimationFrame(() => {
+        if (target.isConnected) {
+          target.focus();
+        }
+      });
+    }
+  }, []);
+
   const handleOpenImportModal = useCallback(() => {
+    importModalReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     setIsImportGroupModalOpen(true);
+  }, []);
+
+  const handleCloseImportModal = useCallback(() => {
+    setIsImportGroupModalOpen(false);
+    const target = importModalReturnFocusRef.current;
+    importModalReturnFocusRef.current = null;
+    if (target) {
+      requestAnimationFrame(() => {
+        if (target.isConnected) {
+          target.focus();
+        }
+      });
+    }
   }, []);
 
   const isPageModalOpen =
     isAddModalOpen || isImportGroupModalOpen || isCommandPaletteOpen;
+  const isAnyModalOpen = isPageModalOpen || externalModalCount > 0;
   const isCompact = cardDensity === 'compact';
 
   return (
@@ -130,9 +164,13 @@ export default function HomePage() {
       suppressHydrationWarning
       className="h-dvh max-h-dvh w-full overflow-hidden flex flex-col bg-[var(--tf-canvas)] text-[var(--tf-text)] transition-colors duration-200"
     >
+      <a href="#workspace-main" className="tf-skip-link">
+        {t.header.skipToWorkspace}
+      </a>
+
       <header
-        inert={isPageModalOpen}
-        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-3 lg:gap-5 px-2.5 sm:px-3 lg:px-6 py-2 sm:py-2.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
+        inert={isAnyModalOpen}
+        className="shrink-0 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-2 gap-y-0 md:gap-2.5 xl:gap-4 px-2.5 md:px-4 xl:px-6 py-1.5 md:py-0 md:h-14 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
       >
         <h1 className="m-0 flex items-center shrink-0 order-1">
           <a
@@ -141,61 +179,66 @@ export default function HomePage() {
               e.preventDefault();
               setActiveFolderId(null);
             }}
-            className="inline-flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-bold tracking-tight text-[var(--tf-text)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] rounded-lg"
+            className="inline-flex items-center gap-2 min-h-[44px] md:min-h-0 py-1 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] whitespace-nowrap shrink-0"
           >
             <Image
               src={logoMark}
-              alt="TabFlow Logo"
-              width={32}
-              height={32}
+              alt=""
+              width={28}
+              height={28}
               priority
               loading="eager"
               fetchPriority="high"
-              sizes="(max-width: 640px) 28px, 32px"
+              sizes="28px"
               referrerPolicy="no-referrer"
-              className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 object-contain"
+              className="w-7 h-7 shrink-0 object-contain"
             />
-            <span>TabFlow</span>
+            <span className="tf-wordmark">TabFlow</span>
           </a>
         </h1>
 
-        <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto flex items-center justify-between sm:justify-end gap-3 lg:gap-5">
-          <div className="flex items-center gap-1.5">
+        <div className="order-3 md:order-2 md:ml-auto w-full md:w-auto min-w-0 flex items-center justify-between md:justify-end gap-2 md:gap-2.5 xl:gap-4 pt-1.5 mt-1 border-t border-[var(--tf-border)] md:pt-0 md:mt-0 md:border-t-0">
+          <div className="flex items-center gap-1 lg:gap-1.5 min-w-0">
             <button
               type="button"
               data-testid="quick-search-trigger"
               onClick={openCommandPalette}
               title={t.commandPalette.triggerTitle}
-              className="inline-flex items-center justify-center lg:justify-between gap-1.5 lg:gap-2 h-8 w-8 lg:w-52 xl:w-60 lg:px-2.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] lg:bg-[var(--tf-canvas)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center lg:justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 lg:w-44 xl:w-56 lg:px-2 xl:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap shrink-0"
             >
-              <span className="inline-flex items-center gap-1.5 min-w-0">
+              <span className="inline-flex items-center gap-1.5 xl:gap-2 min-w-0">
                 <Search
-                  className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
+                  className="w-4 h-4 text-[var(--tf-text-muted)] shrink-0"
                   aria-hidden="true"
                 />
                 <span className="sr-only lg:not-sr-only truncate">
                   {t.commandPalette.triggerLabel}
                 </span>
               </span>
-              <kbd
+              <span
                 aria-hidden="true"
-                className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded-xs border border-[var(--tf-border)] bg-[var(--tf-surface)] font-mono text-[11px] leading-none text-[var(--tf-text-muted)] shrink-0"
+                className="hidden lg:inline tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
               >
                 {shortcutHint}
-              </kbd>
+              </span>
             </button>
+
             <button
               type="button"
-              onClick={() => setIsImportGroupModalOpen(true)}
+              onClick={handleOpenImportModal}
               aria-label={t.header.importTabGroupBtn}
               title={t.header.importTabGroupTitle}
-              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--tf-border)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 md:px-2 xl:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-transparent hover:border-[var(--tf-border-control)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors tf-press whitespace-nowrap shrink-0"
             >
-              <FolderPlus className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">
+              <FolderPlus
+                className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                aria-hidden="true"
+              />
+              <span className="hidden lg:inline">
                 {t.header.importTabGroupBtn}
               </span>
             </button>
+
             <button
               type="button"
               data-testid="card-density-toggle"
@@ -206,37 +249,55 @@ export default function HomePage() {
                   : t.header.densitySwitchToCompactTitle
               }
               onClick={() => setCardDensity(isCompact ? 'rich' : 'compact')}
-              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium border bg-[var(--tf-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-accent)] transition-colors tf-press whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 md:px-2 xl:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm border transition-colors tf-press whitespace-nowrap shrink-0 ${
                 isCompact
-                  ? 'border-[var(--tf-border-strong)] text-[var(--tf-text)]'
-                  : 'border-[var(--tf-border)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)]'
+                  ? 'border-[var(--tf-border-strong)] bg-[var(--tf-card)] text-[var(--tf-text)] font-semibold'
+                  : 'border-transparent hover:border-[var(--tf-border-control)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] font-medium'
               }`}
             >
               {isCompact ? (
-                <Rows3 className="w-3.5 h-3.5 text-[var(--tf-accent)] shrink-0" aria-hidden="true" />
+                <Rows3
+                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                  aria-hidden="true"
+                />
               ) : (
-                <Rows2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <Rows2
+                  className="w-4 h-4 shrink-0"
+                  aria-hidden="true"
+                />
               )}
-              <span className="sr-only lg:not-sr-only">
+              <span className="sr-only xl:not-sr-only">
                 {t.header.densityCompactLabel}
               </span>
             </button>
           </div>
-          <div className="flex items-center gap-1.5">
+
+          <span
+            aria-hidden="true"
+            className="hidden md:block w-px h-5 bg-[var(--tf-border)] shrink-0"
+          />
+
+          <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
             <LanguageSwitcher />
             <ThemeSwitcher />
           </div>
         </div>
 
-        <div className="order-2 sm:order-3 shrink-0">
+        <span
+          aria-hidden="true"
+          className="hidden md:block md:order-3 w-px h-5 bg-[var(--tf-border)] shrink-0"
+        />
+
+        <div className="order-2 md:order-4 shrink-0">
           <AuthControl />
         </div>
       </header>
 
-      {/* Main Workspace Container with @dnd-kit Context */}
       <WorkspaceDndProvider>
         <main
-          inert={isPageModalOpen}
+          id="workspace-main"
+          tabIndex={-1}
+          inert={isAnyModalOpen}
           className="relative flex-1 flex flex-row min-h-0 overflow-hidden"
         >
           <Sidebar />
@@ -247,25 +308,22 @@ export default function HomePage() {
         </main>
       </WorkspaceDndProvider>
 
-      {/* Accessible Save Link Modal */}
       {isAddModalOpen && (
         <AddLinkModal
           isOpen={isAddModalOpen}
           defaultStatus={modalDefaultStatus}
           defaultFolderId={modalDefaultFolderId}
-          onClose={() => setIsAddModalOpen(false)}
+          onClose={handleCloseAddModal}
         />
       )}
 
-      {/* Chrome Tab Group Import & Extension Bridge Modal */}
       {isImportGroupModalOpen && (
         <ChromeTabGroupModal
           isOpen={isImportGroupModalOpen}
-          onClose={() => setIsImportGroupModalOpen(false)}
+          onClose={handleCloseImportModal}
         />
       )}
 
-      {/* Quick Search & Command Palette (Ctrl/⌘+K) */}
       {isCommandPaletteOpen && (
         <CommandPalette
           isOpen={isCommandPaletteOpen}

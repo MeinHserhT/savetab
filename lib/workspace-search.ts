@@ -1,5 +1,7 @@
 import { Folder, LinkItem, TabGroupColor } from './types';
 import {
+  getDescendantFolderIds,
+  getFolderAncestors,
   normalizeLinkSourceDomain,
   resolveYouTubeChannelFromLink,
 } from './kanban-rules';
@@ -8,6 +10,8 @@ export interface SearchLinkHit {
   kind: 'link';
   link: LinkItem;
   folderName: string | null;
+  /** Full ancestor/folder breadcrumb (e.g. "Engineering / Docs") when nested, or null when top-level/ungrouped. */
+  folderPath: string | null;
   folderColor: TabGroupColor | null;
   channelName: string | null;
   cleanDomain: string;
@@ -18,7 +22,14 @@ export interface SearchLinkHit {
 export interface SearchFolderHit {
   kind: 'folder';
   folder: Folder;
+  /** Total links across this folder and all nested descendant subgroups (matches Sidebar rollup). */
   linkCount: number;
+  /** Links placed directly inside this folder (excluding descendant subgroups). */
+  directLinkCount: number;
+  /** Number of descendant subgroups under this folder. */
+  childFolderCount: number;
+  /** Ancestor path (e.g. "Engineering" or "Engineering / Frontend") when nested, or null for root folders. */
+  parentPath: string | null;
   score: number;
 }
 
@@ -49,6 +60,21 @@ export function normalizeSearchText(input: string): string {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function safeDecodeUrlForSearch(rawUrl: string): string {
+  if (!rawUrl || !rawUrl.includes('%')) return rawUrl;
+  try {
+    return decodeURIComponent(rawUrl);
+  } catch {
+    return rawUrl.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
+  }
 }
 
 function hasWordBoundaryMatch(haystack: string, needle: string): boolean {
@@ -96,17 +122,47 @@ export function searchWorkspace(
   const colorLabels = options.colorLabels ?? {};
 
   const folderById = new Map<string, Folder>();
-  const linkCountByFolderId = new Map<string, number>();
+  const directLinkCountByFolderId = new Map<string, number>();
   for (const folder of folders) {
     folderById.set(folder.id, folder);
   }
   for (const link of links) {
     if (link.folder_id && folderById.has(link.folder_id)) {
-      linkCountByFolderId.set(
+      directLinkCountByFolderId.set(
         link.folder_id,
-        (linkCountByFolderId.get(link.folder_id) ?? 0) + 1
+        (directLinkCountByFolderId.get(link.folder_id) ?? 0) + 1
       );
     }
+  }
+
+  const ancestorsByFolderId = new Map<string, Folder[]>();
+  const totalLinkCountByFolderId = new Map<string, number>();
+  const childFolderCountByFolderId = new Map<string, number>();
+  const parentPathByFolderId = new Map<string, string | null>();
+  const fullPathByFolderId = new Map<string, string | null>();
+
+  for (const folder of folders) {
+    const ancestors = getFolderAncestors(folders, folder.id);
+    ancestorsByFolderId.set(folder.id, ancestors);
+    const ancestorNames = ancestors
+      .map((a) => (typeof a.name === 'string' ? a.name.trim() : ''))
+      .filter(Boolean);
+    const parentPath = ancestorNames.length > 0 ? ancestorNames.join(' / ') : null;
+    parentPathByFolderId.set(folder.id, parentPath);
+    const folderDisplayName =
+      typeof folder.name === 'string' ? folder.name.trim() : '';
+    fullPathByFolderId.set(
+      folder.id,
+      parentPath && folderDisplayName ? `${parentPath} / ${folderDisplayName}` : null
+    );
+
+    const descendants = getDescendantFolderIds(folders, folder.id);
+    let total = 0;
+    for (const descendantId of descendants) {
+      total += directLinkCountByFolderId.get(descendantId) ?? 0;
+    }
+    totalLinkCountByFolderId.set(folder.id, total);
+    childFolderCountByFolderId.set(folder.id, Math.max(0, descendants.size - 1));
   }
 
   const normalizedQuery = normalizeSearchText(query);
@@ -119,6 +175,7 @@ export function searchWorkspace(
         kind: 'link',
         link,
         folderName: folder?.name ?? null,
+        folderPath: folder ? (fullPathByFolderId.get(folder.id) ?? null) : null,
         folderColor: folder?.color ?? null,
         channelName: resolveYouTubeChannelFromLink(link),
         cleanDomain: normalizeLinkSourceDomain(link),
@@ -160,13 +217,22 @@ export function searchWorkspace(
       folder && typeof folder.name === 'string'
         ? normalizeSearchText(folder.name)
         : '';
-    const normUrl = normalizeSearchText(link.url || '');
+    const normAncestorFolders = folder
+      ? (ancestorsByFolderId.get(folder.id) ?? [])
+          .map((a) => (typeof a.name === 'string' ? normalizeSearchText(a.name) : ''))
+          .filter(Boolean)
+      : [];
+    const rawUrl = link.url || '';
+    const decodedUrl = safeDecodeUrlForSearch(rawUrl);
+    const normUrl = normalizeSearchText(rawUrl);
+    const normDecodedUrl =
+      decodedUrl !== rawUrl ? normalizeSearchText(decodedUrl) : normUrl;
     const normDescription = normalizeSearchText(link.description || '');
     const normTags = (Array.isArray(link.tags) ? link.tags : [])
       .filter((tag): tag is string => typeof tag === 'string')
       .map((tag) => ({
         raw: tag,
-        norm: normalizeSearchText(tag),
+        norm: normalizeSearchText(tag.replace(/^#+/, '')),
       }));
 
     let totalScore = 0;
@@ -201,15 +267,20 @@ export function searchWorkspace(
         bestTokenScore = Math.max(bestTokenScore, s);
       }
 
+      // Strip leading `#` so queries like `#react` match the `react` tag shown as `#react`.
+      const isExplicitTagQuery = token.startsWith('#');
+      const tagToken = isExplicitTagQuery ? token.slice(1) : token;
       let tagScore = 0;
-      for (const entry of normTags) {
-        if (!entry.norm) continue;
-        if (entry.norm === token) {
-          tagScore = Math.max(tagScore, 45);
-          if (!matchedTag) matchedTag = entry.raw;
-        } else if (entry.norm.includes(token)) {
-          tagScore = Math.max(tagScore, 25);
-          if (!matchedTag) matchedTag = entry.raw;
+      if (tagToken) {
+        for (const entry of normTags) {
+          if (!entry.norm) continue;
+          if (entry.norm === tagToken) {
+            tagScore = Math.max(tagScore, isExplicitTagQuery ? 60 : 45);
+            if (!matchedTag) matchedTag = entry.raw;
+          } else if (entry.norm.includes(tagToken)) {
+            tagScore = Math.max(tagScore, isExplicitTagQuery ? 35 : 25);
+            if (!matchedTag) matchedTag = entry.raw;
+          }
         }
       }
       if (tagScore > 0) {
@@ -220,9 +291,17 @@ export function searchWorkspace(
       if (normFolder && normFolder.includes(token)) {
         if (bestTokenScore > 0) extraMatches += 1;
         bestTokenScore = Math.max(bestTokenScore, 20);
+      } else if (
+        normAncestorFolders.some((ancestorName) => ancestorName.includes(token))
+      ) {
+        if (bestTokenScore > 0) extraMatches += 1;
+        bestTokenScore = Math.max(bestTokenScore, 16);
       }
 
-      if (normUrl && normUrl.includes(token)) {
+      if (
+        (normUrl && normUrl.includes(token)) ||
+        (normDecodedUrl && normDecodedUrl.includes(token))
+      ) {
         if (bestTokenScore > 0) extraMatches += 1;
         bestTokenScore = Math.max(bestTokenScore, 18);
       }
@@ -253,6 +332,7 @@ export function searchWorkspace(
       kind: 'link',
       link,
       folderName: folder?.name ?? null,
+      folderPath: folder ? (fullPathByFolderId.get(folder.id) ?? null) : null,
       folderColor: folder?.color ?? null,
       channelName,
       cleanDomain,
@@ -275,6 +355,9 @@ export function searchWorkspace(
   for (const folder of folders) {
     const normName =
       typeof folder.name === 'string' ? normalizeSearchText(folder.name) : '';
+    const normParentPath = parentPathByFolderId.get(folder.id)
+      ? normalizeSearchText(parentPathByFolderId.get(folder.id)!)
+      : '';
     const colorKey =
       typeof folder.color === 'string' ? normalizeSearchText(folder.color) : '';
     const rawColorLabel =
@@ -304,6 +387,10 @@ export function searchWorkspace(
         }
       }
 
+      if (normParentPath && normParentPath.includes(token)) {
+        bestTokenScore = Math.max(bestTokenScore, 24);
+      }
+
       if ((colorKey && colorKey.includes(token)) || (colorLabel && colorLabel.includes(token))) {
         bestTokenScore = Math.max(bestTokenScore, 20);
       }
@@ -326,7 +413,10 @@ export function searchWorkspace(
     matchedFolders.push({
       kind: 'folder',
       folder,
-      linkCount: linkCountByFolderId.get(folder.id) ?? 0,
+      linkCount: totalLinkCountByFolderId.get(folder.id) ?? 0,
+      directLinkCount: directLinkCountByFolderId.get(folder.id) ?? 0,
+      childFolderCount: childFolderCountByFolderId.get(folder.id) ?? 0,
+      parentPath: parentPathByFolderId.get(folder.id) ?? null,
       score: totalScore,
     });
   }

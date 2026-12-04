@@ -1,18 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_FOLDER_DEPTH,
+  UrlTooLongError,
+  canSetFolderParent,
   changedOrderLinks,
   clusterGroupLinksBySource,
   consolidateLinksAcrossGroups,
+  decodeHtmlEntities,
   deduplicateLinks,
+  extractYouTubeVideoIdFromUrl,
   findDuplicateLinkByUrl,
   findExistingGroupForLinkSource,
   getDescendantFolderIds,
+  getFolderAncestors,
+  isLegacyMockLink,
+  isLegacySeedFolder,
+  isPlaceholderLikeTitle,
+  isYouTubeLink,
   moveAndReorderGroupLinks,
+  normalizeLinkSourceDomain,
   normalizeLinkUrlKey,
   parseHttpUrl,
   placeNewLinkInLane,
+  sanitizeFolderHierarchy,
+  sanitizeFolderNameInput,
   sortGroupLinks,
+  truncateUtf8,
 } from './kanban-rules';
 import { Folder, LinkItem, LinkStatus } from './types';
 import {
@@ -600,3 +614,151 @@ test('deduplicateLinks never hides tabs that differ only by case, fragment or ke
     assert.equal(result.links.length, 2, label);
   }
 });
+
+test('decodeHtmlEntities decodes numeric, hex, and common named entities in a single pass', () => {
+  assert.equal(decodeHtmlEntities('Murphy&#8217;s Law &amp; Co&#x2019;s &#038; &hellip;'), 'Murphy’s Law & Co’s & …');
+  assert.equal(decodeHtmlEntities('&ldquo;Hello&rdquo; &ndash; &mdash; &rsquo;'), '“Hello” – — ’');
+  assert.equal(decodeHtmlEntities('Win1252 &#146; &#150; &#151;'), 'Win1252 ’ – —');
+  // Single pass: never double-decodes
+  assert.equal(decodeHtmlEntities('&amp;lt;script&amp;gt; &amp;#39;'), '&lt;script&gt; &#39;');
+  // Out-of-range, surrogate, and NUL numeric refs are ignored without throwing
+  assert.equal(decodeHtmlEntities('safe &#9999999; &#xD800; &#0; text'), 'safe &#9999999; &#xD800; &#0; text');
+});
+
+test('isLegacySeedFolder and isLegacyMockLink never auto-delete user folders by name or real public URLs', () => {
+  for (const userFolderName of [
+    'Reading Later',
+    'AI Research',
+    'Distributed Systems',
+    'Compilers & Runtime',
+    'UI & Design Systems',
+    'Alpha Private Group',
+  ]) {
+    assert.equal(
+      isLegacySeedFolder({ id: 'fld-1733200000000-abc', name: userFolderName }),
+      false,
+      userFolderName
+    );
+  }
+  assert.equal(isLegacySeedFolder({ id: 'fld-dist-1', name: 'Anything' }), true);
+  assert.equal(isLegacySeedFolder({ id: 'fld-eng-2', name: 'Anything' }), true);
+
+  for (const publicUrl of [
+    'https://arxiv.org/abs/2312.11805',
+    'https://v8.dev/blog/liftoff-wasm-baseline-simd-pipeline',
+    'https://inkandswitch.com/local-first/crdt-automerge-sync',
+  ]) {
+    assert.equal(
+      isLegacyMockLink({
+        id: 'lnk-1733200000000-xyz',
+        url: publicUrl,
+        image_url: 'https://example.com/og.png',
+        favicon: 'https://example.com/favicon.ico',
+      }),
+      false,
+      publicUrl
+    );
+  }
+  assert.equal(isLegacyMockLink({ id: 'lnk-01', url: 'https://example.com' }), true);
+  assert.equal(isLegacyMockLink({ id: 'lnk-user', image_url: '/covers/demo.png' }), true);
+});
+
+test('strict YouTube video ID and host checks reject playlists, videoseries, and third-party URLs', () => {
+  assert.equal(extractYouTubeVideoIdFromUrl('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoIdFromUrl('https://youtu.be/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoIdFromUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoIdFromUrl('https://youtu.be/playlist?list=PL12345'), null);
+  assert.equal(extractYouTubeVideoIdFromUrl('https://www.youtube.com/embed/videoseries?list=PL12345'), null);
+  assert.equal(extractYouTubeVideoIdFromUrl('https://www.youtube.com/watch?v=short'), null);
+
+  assert.equal(isYouTubeLink('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), true);
+  assert.equal(isYouTubeLink('https://m.youtube.com/watch?v=dQw4w9WgXcQ'), true);
+  assert.equal(isYouTubeLink('https://youtu.be/dQw4w9WgXcQ'), true);
+  assert.equal(
+    isYouTubeLink('https://web.archive.org/web/2023/https://youtube.com/watch?v=dQw4w9WgXcQ', 'web.archive.org'),
+    false
+  );
+  assert.equal(
+    isYouTubeLink('https://news.ycombinator.com/item?u=youtube.com/watch?v=dQw4w9WgXcQ', 'news.ycombinator.com'),
+    false
+  );
+});
+
+test('isPlaceholderLikeTitle detects YouTube fallback and bot-wall titles; normalizeLinkSourceDomain strips mobile.', () => {
+  assert.equal(isPlaceholderLikeTitle('YouTube Video (dQw4w9WgXcQ)'), true);
+  assert.equal(isPlaceholderLikeTitle('YouTube clip (dQw4w9WgXcQ)'), true);
+  assert.equal(isPlaceholderLikeTitle('Just a moment'), true);
+  assert.equal(isPlaceholderLikeTitle('Log in / X'), true);
+  assert.equal(isPlaceholderLikeTitle('Reddit - Dive into anything'), true);
+  assert.equal(isPlaceholderLikeTitle('Verify you are human'), true);
+  assert.equal(isPlaceholderLikeTitle('github.com', 'www.github.com'), true);
+  assert.equal(isPlaceholderLikeTitle('Real Article Title', 'github.com'), false);
+
+  assert.equal(
+    normalizeLinkSourceDomain({ url: 'https://mobile.twitter.com/user', domain: 'mobile.twitter.com' }),
+    'twitter.com'
+  );
+});
+
+test('parseHttpUrl rejects URLs exceeding MAX_LINK_URL_LENGTH with UrlTooLongError', () => {
+  const longUrl = `https://example.com/${'a'.repeat(2040)}`;
+  assert.throws(() => parseHttpUrl(longUrl), (err: unknown) => {
+    assert.ok(err instanceof UrlTooLongError);
+    assert.equal(err.code, 'URL_TOO_LONG');
+    return true;
+  });
+});
+
+test('canSetFolderParent, sanitizeFolderHierarchy, getFolderAncestors, and truncateUtf8 enforce depth, cycle, and byte caps', () => {
+  assert.equal(MAX_FOLDER_DEPTH, 3);
+  const folders: Folder[] = [
+    { id: 'r1', user_id: 'u', name: 'Root', parent_id: null, order_index: 0 },
+    { id: 'c1', user_id: 'u', name: 'Child', parent_id: 'r1', order_index: 0 },
+    { id: 'g1', user_id: 'u', name: 'Grandchild', parent_id: 'c1', order_index: 0 },
+    { id: 'x1', user_id: 'u', name: 'Other', parent_id: null, order_index: 1 },
+    { id: 'x2', user_id: 'u', name: 'OtherChild', parent_id: 'x1', order_index: 0 },
+  ];
+
+  assert.equal(canSetFolderParent(folders, null, 'r1'), true);
+  assert.equal(canSetFolderParent(folders, null, 'c1'), true);
+  assert.equal(canSetFolderParent(folders, null, 'g1'), false); // depth 4 rejected
+  assert.equal(canSetFolderParent(folders, 'r1', 'r1'), false); // self rejected
+  assert.equal(canSetFolderParent(folders, 'r1', 'c1'), false); // direct cycle rejected
+  assert.equal(canSetFolderParent(folders, 'r1', 'g1'), false); // indirect cycle rejected
+  assert.equal(canSetFolderParent(folders, 'x1', 'c1'), false); // subtree height 2 under depth 2 = 4 rejected
+  assert.equal(canSetFolderParent(folders, 'x1', 'r1'), true); // subtree height 2 under depth 1 = 3 allowed
+  assert.equal(canSetFolderParent(folders, 'x1', 'missing'), false); // orphan rejected
+  assert.deepEqual(
+    getFolderAncestors(folders, 'g1').map((f) => f.id),
+    ['r1', 'c1']
+  );
+
+  // Cycle + orphan + depth 4 sanitization keeps every folder without throwing
+  const corrupt: Folder[] = [
+    { id: 'a', user_id: 'u', name: 'A', parent_id: 'b', order_index: 0 },
+    { id: 'b', user_id: 'u', name: 'B', parent_id: 'a', order_index: 1 },
+    { id: 'o', user_id: 'u', name: 'Orphan', parent_id: 'gone', order_index: 2 },
+    { id: 'd1', user_id: 'u', name: 'D1', parent_id: null, order_index: 3 },
+    { id: 'd2', user_id: 'u', name: 'D2', parent_id: 'd1', order_index: 4 },
+    { id: 'd3', user_id: 'u', name: 'D3', parent_id: 'd2', order_index: 5 },
+    { id: 'd4', user_id: 'u', name: 'D4', parent_id: 'd3', order_index: 6 },
+  ];
+  const fixed = sanitizeFolderHierarchy(corrupt);
+  assert.equal(fixed.length, corrupt.length);
+  const byId = new Map(fixed.map((f) => [f.id, f]));
+  assert.equal(byId.get('a')?.parent_id, null);
+  assert.equal(byId.get('b')?.parent_id, 'a');
+  assert.equal(byId.get('o')?.parent_id, null);
+  assert.equal(byId.get('d4')?.parent_id, 'd2');
+  for (const f of fixed) {
+    assert.ok(getFolderAncestors(fixed, f.id).length + 1 <= MAX_FOLDER_DEPTH);
+  }
+
+  // UTF-8 byte truncation never exceeds maxBytes and never splits multi-byte chars/emoji
+  const longVi = 'Tài liệu nghiên cứu '.repeat(10);
+  const trimmed = sanitizeFolderNameInput(longVi, 120);
+  assert.ok(Buffer.byteLength(trimmed, 'utf8') <= 120);
+  assert.ok(trimmed.length > 0);
+  assert.equal(truncateUtf8('🚀🔥✨', 5), '🚀');
+});
+

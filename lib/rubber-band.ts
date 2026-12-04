@@ -32,9 +32,8 @@ function rubberBandAxis(
 }
 
 /**
- * DragOverlay modifier: the dragged card resists being pulled past the viewport
- * edges instead of sliding off-screen. Only the overlay's visual transform changes;
- * collision detection still uses the pointer, so drop targeting is unaffected.
+ * DragOverlay modifier resisting viewport-edge overflow; only adjusts visual transform,
+ * leaving pointer-based collision detection and drop targeting unaffected.
  */
 export const rubberBandToWindow: Modifier = ({ transform, draggingNodeRect, windowRect }) => {
   if (!draggingNodeRect || !windowRect) return transform;

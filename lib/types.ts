@@ -17,13 +17,7 @@ export enum LinkStatus {
   ARCHIVED = 'ARCHIVED',
 }
 
-/**
- * Ordered along the color spectrum (6x4 grid):
- * Row 1 (Warm: Red -> Yellow): crimson, red, coral, orange, amber, yellow
- * Row 2 (Cool Greens -> Cyan, opposing Row 1): lime, green, emerald, mint, teal, cyan
- * Row 3 (Blues -> Violet -> Fuchsia, opposing Row 1/2): blue, ocean, indigo, violet, purple, fuchsia
- * Row 4 (Rose/Pink & Contrasting Earth/Neutrals): rose, pink, gold, bronze, slate, zinc
- */
+/** Ordered along a 6x4 color-picker grid (warm, greens/cyan, blues/violet, rose/neutrals). */
 export const TAB_GROUP_COLORS = [
   'crimson',
   'red',

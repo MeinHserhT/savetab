@@ -1,5 +1,15 @@
-import { ScrapedMetadata } from './types';
-import { containsCJK } from './cjk-translate';
+import { isIP } from 'node:net';
+import {
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_LINK_DESCRIPTION_LENGTH,
+  MAX_LINK_TITLE_LENGTH,
+  ScrapedMetadata,
+} from './types';
+import {
+  normalizeTranslateTargetLang,
+  shouldTranslateCJKTitle,
+  type TranslateTargetLang,
+} from './cjk-translate';
 import { translateCJKTitleIfNeeded } from './cjk-translate-server';
 import {
   decodeHtmlEntities,
@@ -7,7 +17,12 @@ import {
   isPlaceholderLikeTitle,
   parseHttpUrl,
 } from './kanban-rules';
-import { safeFetch, SafeFetchError } from './safe-fetch';
+import {
+  MAX_SAFE_FETCH_BYTES,
+  safeFetch,
+  SafeFetchError,
+  type SafeFetchDeps,
+} from './safe-fetch';
 
 export { decodeHtmlEntities };
 
@@ -15,33 +30,66 @@ const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const HTML_CONTENT_TYPES = ['text/html', 'application/xhtml+xml'];
 const JSON_CONTENT_TYPES = ['application/json', 'text/javascript'];
+const YOUTUBE_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+
+// Disjoint branches prevent ReDoS; 4096-step bound guards against unclosed malformed tags.
+const META_TAG_REGEX = /<meta\b(?:[^>"']|"[^"]*"|'[^']*'){0,4096}>/gi;
+const LINK_TAG_REGEX = /<link\b(?:[^>"']|"[^"]*"|'[^']*'){0,4096}>/gi;
+const HTML_ATTR_REGEX =
+  /([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+
+function parseTagAttributes(tagText: string): Map<string, string> {
+  const attrs = new Map<string, string>();
+  HTML_ATTR_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HTML_ATTR_REGEX.exec(tagText)) !== null) {
+    const name = match[1].toLowerCase();
+    const value = match[2] ?? match[3] ?? match[4] ?? '';
+    if (!attrs.has(name)) {
+      attrs.set(name, value);
+    }
+  }
+  return attrs;
+}
+
+function clampText(text: string, maxLength: number): string {
+  const trimmed = text.trim();
+  return trimmed.length > maxLength ? trimmed.slice(0, maxLength).trim() : trimmed;
+}
 
 export function validateAndNormalizeUrl(rawInput: string): URL {
   const parsed = parseHttpUrl(rawInput);
-  if (!parsed.hostname || !parsed.hostname.includes('.')) {
+  const bareHost = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (!parsed.hostname || (!parsed.hostname.includes('.') && isIP(bareHost) !== 6)) {
     throw new Error('Please enter a valid domain name.');
   }
   return parsed;
 }
 
 export function extractMetaContent(html: string, keys: string[]): string | null {
-  for (const key of keys) {
-    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const patterns = [
-      new RegExp(
-        `<meta[^>]+(?:property|name|itemprop)=["']${escapedKey}["'][^>]+content=["']([^"']+)["'][^>]*>`,
-        'i'
-      ),
-      new RegExp(
-        `<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name|itemprop)=["']${escapedKey}["'][^>]*>`,
-        'i'
-      ),
-    ];
-    for (const regex of patterns) {
-      const match = html.match(regex);
-      if (match?.[1]?.trim()) {
-        return decodeHtmlEntities(match[1]);
+  if (!html || keys.length === 0) return null;
+  const targetKeys = new Set(keys.map((k) => k.toLowerCase()));
+  const found = new Map<string, string>();
+
+  META_TAG_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = META_TAG_REGEX.exec(html)) !== null) {
+    const attrs = parseTagAttributes(match[0]);
+    const rawContent = attrs.get('content');
+    if (!rawContent || !rawContent.trim()) continue;
+    for (const attrName of ['property', 'name', 'itemprop'] as const) {
+      const key = attrs.get(attrName)?.trim().toLowerCase();
+      if (key && targetKeys.has(key) && !found.has(key)) {
+        found.set(key, rawContent);
       }
+    }
+  }
+
+  for (const key of keys) {
+    const raw = found.get(key.toLowerCase());
+    if (raw) {
+      const decoded = decodeHtmlEntities(raw);
+      if (decoded) return decoded;
     }
   }
   return null;
@@ -62,20 +110,37 @@ export function resolveAbsoluteUrl(candidate: string | null | undefined, baseUrl
 }
 
 export function resolveFaviconUrl(html: string, baseUrl: URL): string {
-  const iconPatterns = [
-    /<link[^>]+rel=["'](?:shortcut\s+icon|icon|apple-touch-icon)["'][^>]+href=["']([^"']+)["'][^>]*>/i,
-    /<link[^>]+href=["']([^"']+)["'][^>]+rel=["'](?:shortcut\s+icon|icon|apple-touch-icon)["'][^>]*>/i,
-  ];
+  let primaryIcon: string | null = null;
+  let touchIcon: string | null = null;
 
-  for (const pattern of iconPatterns) {
-    const match = html.match(pattern);
-    if (match?.[1]) {
-      const resolved = resolveAbsoluteUrl(match[1], baseUrl);
-      if (resolved) return resolved;
+  LINK_TAG_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = LINK_TAG_REGEX.exec(html)) !== null) {
+    const attrs = parseTagAttributes(match[0]);
+    const rel = attrs.get('rel')?.trim().toLowerCase();
+    const rawHref = attrs.get('href');
+    if (!rel || !rawHref) continue;
+
+    const tokens = new Set(rel.split(/\s+/).filter(Boolean));
+    const isStandardIcon = tokens.has('icon');
+    const isTouchIcon =
+      tokens.has('apple-touch-icon') || tokens.has('apple-touch-icon-precomposed');
+    if (!isStandardIcon && !isTouchIcon) continue;
+
+    const decodedHref = decodeHtmlEntities(rawHref);
+    const resolved = resolveAbsoluteUrl(decodedHref, baseUrl);
+    if (!resolved) continue;
+
+    if (isStandardIcon) {
+      primaryIcon = resolved;
+      break;
+    }
+    if (!touchIcon) {
+      touchIcon = resolved;
     }
   }
 
-  return `${baseUrl.origin}/favicon.ico`;
+  return primaryIcon ?? touchIcon ?? `${baseUrl.origin}/favicon.ico`;
 }
 
 export function estimateReadingMinutes(htmlOrText: string, description: string): number {
@@ -97,9 +162,10 @@ export function estimateReadingMinutes(htmlOrText: string, description: string):
 
 export function cleanScrapedTitle(rawTitle: string | null | undefined): string | null {
   if (!rawTitle) return null;
-  const decoded = decodeHtmlEntities(rawTitle)
-    .replace(/\s+-\s+YouTube$/i, '')
-    .trim();
+  const decoded = clampText(
+    decodeHtmlEntities(rawTitle).replace(/\s+-\s+YouTube$/i, ''),
+    MAX_LINK_TITLE_LENGTH
+  );
   if (isPlaceholderLikeTitle(decoded)) {
     return null;
   }
@@ -107,7 +173,24 @@ export function cleanScrapedTitle(rawTitle: string | null | undefined): string |
 }
 
 export function extractYouTubeVideoId(url: URL): string | null {
-  return extractYouTubeVideoIdFromUrl(url.toString());
+  const candidate = extractYouTubeVideoIdFromUrl(url.toString());
+  if (!candidate || !YOUTUBE_VIDEO_ID_REGEX.test(candidate)) return null;
+  // "videoseries" is 11 ASCII chars; reject playlist embed paths explicitly.
+  if (
+    candidate.toLowerCase() === 'videoseries' &&
+    /^\/embed\/videoseries(?:\/|$)/i.test(url.pathname)
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
+function safeDecodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 export function humanizeFallbackTitle(url: URL): string {
@@ -121,24 +204,31 @@ export function humanizeFallbackTitle(url: URL): string {
     .split('/')
     .filter(Boolean)
     .map((seg) =>
-      seg
+      safeDecodePathSegment(seg)
         .replace(/\.(html?|php|aspx|md)$/i, '')
         .replace(/[-_]+/g, ' ')
+        .replace(/\s+/g, ' ')
         .trim()
     )
     .filter((seg) => Boolean(seg) && seg.toLowerCase() !== 'watch');
 
   if (segments.length > 0) {
     const lastSegment = segments[segments.length - 1];
-    const formatted = lastSegment.replace(/\b\w/g, (char) => char.toUpperCase());
-    return `${formatted} — ${host}`;
+    // Capitalize only starts of whitespace-delimited words so accented letters (e.g. Vietnamese) stay intact.
+    const formatted = lastSegment.replace(
+      /(^|\s)(\p{L})/gu,
+      (_, space: string, ch: string) => `${space}${ch.toUpperCase()}`
+    );
+    return clampText(`${formatted} — ${host}`, MAX_LINK_TITLE_LENGTH);
   }
 
-  return `${host} Reference Document`;
+  return clampText(`${host} Reference Document`, MAX_LINK_TITLE_LENGTH);
 }
 
 function extractYouTubePlayerTitle(html: string): string | null {
-  const playerTitleMatch = html.match(/"videoDetails"\s*:\s*\{[^}]*?"title"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/i);
+  const playerTitleMatch = html.match(
+    /"videoDetails"\s*:\s*\{[^}]*?"title"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/i
+  );
   if (playerTitleMatch?.[1]) {
     try {
       const unescaped = JSON.parse(`"${playerTitleMatch[1]}"`) as string;
@@ -178,7 +268,6 @@ export function parseIso8601DurationToSeconds(raw: string): number | null {
 }
 
 export function extractVideoDurationSeconds(html: string): number | null {
-  // 1. YouTube player response lengthSeconds
   const lengthSecMatches = [
     html.match(/"lengthSeconds"\s*:\s*"(\d+)"/i),
     html.match(/\\"lengthSeconds\\"\s*:\s*\\"(\d+)\\"/i),
@@ -191,7 +280,6 @@ export function extractVideoDurationSeconds(html: string): number | null {
     }
   }
 
-  // 2. YouTube approxDurationMs
   const approxMsMatch =
     html.match(/"approxDurationMs"\s*:\s*"(\d+)"/i) ||
     html.match(/\\"approxDurationMs\\"\s*:\s*\\"(\d+)\\"/i);
@@ -200,7 +288,6 @@ export function extractVideoDurationSeconds(html: string): number | null {
     if (Number.isFinite(sec) && sec > 0) return sec;
   }
 
-  // 3. OpenGraph / Schema meta duration tags
   const rawMetaDuration = extractMetaContent(html, [
     'og:video:duration',
     'video:duration',
@@ -216,7 +303,6 @@ export function extractVideoDurationSeconds(html: string): number | null {
     if (isoSec && isoSec > 0) return isoSec;
   }
 
-  // 4. JSON-LD VideoObject or inline itemprop duration (ISO 8601 PT...)
   const isoJsonMatch = html.match(/"duration"\s*:\s*"(PT[0-9HMS.]+)"/i);
   if (isoJsonMatch?.[1]) {
     const isoSec = parseIso8601DurationToSeconds(isoJsonMatch[1]);
@@ -228,117 +314,86 @@ export function extractVideoDurationSeconds(html: string): number | null {
 
 async function fetchYouTubeInnertubePlayerDetails(
   videoId: string,
-  timeoutMs: number
+  timeoutMs: number,
+  fetchDeps?: SafeFetchDeps
 ): Promise<{ durationSeconds: number | null; title: string | null; author: string | null }> {
-  const clients = [
-    {
-      clientName: 'VISIONOS',
-      clientVersion: '0.1',
-      hl: 'en',
-      gl: 'US',
-    },
-    {
-      clientName: 'ANDROID_TESTSUITE',
-      clientVersion: '1.9',
-      hl: 'en',
-      gl: 'US',
-    },
-    {
-      clientName: 'WEB',
-      clientVersion: '2.20250201.01.00',
-      hl: 'en',
-      gl: 'US',
-    },
-  ];
-
-  const perClientTimeout = Math.min(timeoutMs, 2200);
-  const results = await Promise.all(
-    clients.map(async (client) => {
-      try {
-        const response = await safeFetch(
-          'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': BROWSER_USER_AGENT,
-              Accept: 'application/json',
+  const boundedTimeout = Math.min(timeoutMs, 2200);
+  try {
+    const response = await safeFetch(
+      'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          videoId,
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20250201.01.00',
+              hl: 'en',
+              gl: 'US',
             },
-            body: JSON.stringify({
-              videoId,
-              context: { client },
-            }),
-            timeoutMs: perClientTimeout,
-            allowedContentTypes: JSON_CONTENT_TYPES,
-          }
-        );
+          },
+        }),
+        timeoutMs: boundedTimeout,
+        maxBytes: MAX_SAFE_FETCH_BYTES,
+        allowedContentTypes: JSON_CONTENT_TYPES,
+      },
+      fetchDeps
+    );
 
-        if (!response.ok) return null;
-        const data = JSON.parse(response.body) as {
-          videoDetails?: {
-            lengthSeconds?: string | number;
-            title?: string;
-            author?: string;
-          };
-          microformat?: {
-            playerMicroformatRenderer?: {
-              lengthSeconds?: string | number;
-            };
-          };
-          streamingData?: {
-            formats?: Array<{ approxDurationMs?: string }>;
-            adaptiveFormats?: Array<{ approxDurationMs?: string }>;
-          };
+    if (!response.ok) return { durationSeconds: null, title: null, author: null };
+    const data = JSON.parse(response.body) as {
+      videoDetails?: {
+        lengthSeconds?: string | number;
+        title?: string;
+        author?: string;
+      };
+      microformat?: {
+        playerMicroformatRenderer?: {
+          lengthSeconds?: string | number;
         };
+      };
+      streamingData?: {
+        formats?: Array<{ approxDurationMs?: string }>;
+        adaptiveFormats?: Array<{ approxDurationMs?: string }>;
+      };
+    };
 
-        const rawApproxMs =
-          data?.streamingData?.formats?.[0]?.approxDurationMs ??
-          data?.streamingData?.adaptiveFormats?.[0]?.approxDurationMs;
-        const approxSec =
-          rawApproxMs !== undefined
-            ? Math.floor(Number(rawApproxMs) / 1000)
-            : NaN;
+    const rawApproxMs =
+      data?.streamingData?.formats?.[0]?.approxDurationMs ??
+      data?.streamingData?.adaptiveFormats?.[0]?.approxDurationMs;
+    const approxSec =
+      rawApproxMs !== undefined ? Math.floor(Number(rawApproxMs) / 1000) : NaN;
 
-        const rawLength =
-          data?.videoDetails?.lengthSeconds ??
-          data?.microformat?.playerMicroformatRenderer?.lengthSeconds;
-        const lengthSec = rawLength !== undefined ? Number(rawLength) : NaN;
+    const rawLength =
+      data?.videoDetails?.lengthSeconds ??
+      data?.microformat?.playerMicroformatRenderer?.lengthSeconds;
+    const lengthSec = rawLength !== undefined ? Number(rawLength) : NaN;
 
-        const adjustedLengthSec =
-          Number.isFinite(lengthSec) && lengthSec > 0
-            ? lengthSec > 1
-              ? lengthSec - 1
-              : lengthSec
-            : null;
+    const validDuration =
+      Number.isFinite(approxSec) && approxSec > 0
+        ? approxSec
+        : Number.isFinite(lengthSec) && lengthSec > 0
+          ? lengthSec
+          : null;
+    const validTitle = cleanScrapedTitle(data?.videoDetails?.title);
+    const validAuthor = data?.videoDetails?.author?.trim()
+      ? clampText(data.videoDetails.author, MAX_CHANNEL_NAME_LENGTH)
+      : null;
 
-        const validDuration =
-          Number.isFinite(approxSec) && approxSec > 0
-            ? approxSec
-            : adjustedLengthSec;
-        const validTitle = cleanScrapedTitle(data?.videoDetails?.title);
-        const validAuthor = data?.videoDetails?.author?.trim() || null;
-
-        if (validDuration || validTitle) {
-          return {
-            durationSeconds: validDuration,
-            title: validTitle,
-            author: validAuthor,
-          };
-        }
-      } catch {
-        // Ignore single client error
-      }
-      return null;
-    })
-  );
-
-  const bestWithDuration = results.find(
-    (r): r is NonNullable<typeof r> => Boolean(r && r.durationSeconds)
-  );
-  if (bestWithDuration) return bestWithDuration;
-
-  const firstValid = results.find((r): r is NonNullable<typeof r> => Boolean(r));
-  return firstValid ?? { durationSeconds: null, title: null, author: null };
+    return {
+      durationSeconds: validDuration,
+      title: validTitle,
+      author: validAuthor,
+    };
+  } catch {
+    return { durationSeconds: null, title: null, author: null };
+  }
 }
 
 function parseDurationTimestampToSeconds(raw: string): number | null {
@@ -359,145 +414,170 @@ function parseDurationTimestampToSeconds(raw: string): number | null {
   return parts[0] * 60 + parts[1];
 }
 
+/** Extracts exact duration seconds from a YouTube search response payload for a specific video ID. */
+export function extractYouTubeSearchDurationSeconds(
+  payloadText: string,
+  videoId: string
+): number | null {
+  if (!YOUTUBE_VIDEO_ID_REGEX.test(videoId)) return null;
+  const escapedId = videoId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rendererMatch = payloadText.match(
+    new RegExp(`"videoRenderer"\\s*:\\s*\\{"videoId"\\s*:\\s*"${escapedId}"`)
+  );
+  if (!rendererMatch || rendererMatch.index === undefined) return null;
+
+  const slice = payloadText.slice(rendererMatch.index, rendererMatch.index + 3500);
+  const lenIdx = slice.indexOf('"lengthText":');
+  if (lenIdx === -1) return null;
+
+  const lenSlice = slice.slice(lenIdx, lenIdx + 350);
+  const simpleMatch = lenSlice.match(/"simpleText"\s*:\s*"([0-9:]+)"/);
+  if (!simpleMatch?.[1]) return null;
+
+  const exactSec = parseDurationTimestampToSeconds(simpleMatch[1]);
+  return exactSec && exactSec > 0 ? exactSec : null;
+}
+
 async function fetchYouTubeSearchDurationSeconds(
   videoId: string,
   titleHint: string | null | undefined,
-  timeoutMs: number
+  timeoutMs: number,
+  fetchDeps?: SafeFetchDeps
 ): Promise<number | null> {
   const cleanHint = titleHint?.trim() || '';
-  const queries = Array.from(
-    new Set(
-      [
-        cleanHint ? `${cleanHint} "${videoId}"` : `"${videoId}"`,
-        videoId,
-      ].filter((q): q is string => Boolean(q && q.trim()))
-    )
-  ).slice(0, 2);
+  const query = cleanHint ? `${cleanHint} "${videoId}"` : `"${videoId}"`;
+  const boundedTimeout = Math.min(timeoutMs, 1800);
 
-  const escapedId = videoId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const boundedTimeout = Math.min(timeoutMs, 2000);
-
-  const results = await Promise.all(
-    queries.map(async (query) => {
-      try {
-        const response = await safeFetch(
-          'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': BROWSER_USER_AGENT,
-              Accept: 'application/json',
+  try {
+    const response = await safeFetch(
+      'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          query,
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20250201.01.00',
+              hl: 'en',
+              gl: 'US',
             },
-            body: JSON.stringify({
-              query,
-              context: {
-                client: {
-                  clientName: 'WEB',
-                  clientVersion: '2.20250201.01.00',
-                  hl: 'en',
-                  gl: 'US',
-                },
-              },
-            }),
-            timeoutMs: boundedTimeout,
-            allowedContentTypes: JSON_CONTENT_TYPES,
-          }
-        );
-
-        if (!response.ok) return null;
-        const text = response.body;
-        const rendererMatch = text.match(
-          new RegExp(`"videoRenderer"\\s*:\\s*\\{"videoId"\\s*:\\s*"${escapedId}"`)
-        );
-        if (!rendererMatch || rendererMatch.index === undefined) return null;
-
-        const slice = text.slice(rendererMatch.index, rendererMatch.index + 3500);
-        const lenIdx = slice.indexOf('"lengthText":');
-        if (lenIdx === -1) return null;
-
-        const lenSlice = slice.slice(lenIdx, lenIdx + 350);
-        const simpleMatch = lenSlice.match(/"simpleText"\s*:\s*"([0-9:]+)"/);
-        if (simpleMatch?.[1]) {
-          const rawSec = parseDurationTimestampToSeconds(simpleMatch[1]);
-          if (rawSec && rawSec > 0) {
-            return rawSec > 1 ? rawSec - 1 : rawSec;
-          }
-        }
-      } catch {
-        // Ignore single search attempt error
-      }
-      return null;
-    })
-  );
-
-  return results.find((sec): sec is number => Boolean(sec && sec > 0)) ?? null;
+          },
+        }),
+        timeoutMs: boundedTimeout,
+        allowedContentTypes: JSON_CONTENT_TYPES,
+      },
+      fetchDeps
+    );
+    if (!response.ok) return null;
+    return extractYouTubeSearchDurationSeconds(response.body, videoId);
+  } catch {
+    return null;
+  }
 }
 
-async function fetchYouTubeWatchHtmlDurationSeconds(
+async function fetchYouTubeWatchHtmlDetails(
   videoId: string,
-  timeoutMs: number
-): Promise<number | null> {
+  timeoutMs: number,
+  fetchDeps?: SafeFetchDeps
+): Promise<{ durationSeconds: number | null; title: string | null; author: string | null }> {
   const watchUrl = `https://www.youtube.com/watch?v=${videoId}&hl=en`;
   const boundedTimeout = Math.min(timeoutMs, 2200);
 
   try {
-    const response = await safeFetch(watchUrl, {
-      method: 'GET',
-      headers: {
-        'User-Agent': BROWSER_USER_AGENT,
-        Accept:
-          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-        Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+417',
+    const response = await safeFetch(
+      watchUrl,
+      {
+        method: 'GET',
+        headers: {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+          Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+417',
+        },
+        timeoutMs: boundedTimeout,
+        maxBytes: MAX_SAFE_FETCH_BYTES,
+        allowedContentTypes: HTML_CONTENT_TYPES,
       },
-      timeoutMs: boundedTimeout,
-      allowedContentTypes: HTML_CONTENT_TYPES,
-    });
+      fetchDeps
+    );
     if (response.ok) {
       const html = response.body;
       const durationSec = extractVideoDurationSeconds(html);
-      if (durationSec && durationSec > 0) {
-        return durationSec > 1 ? durationSec - 1 : durationSec;
-      }
+      const title =
+        cleanScrapedTitle(extractMetaContent(html, ['og:title', 'twitter:title', 'title'])) ||
+        extractYouTubePlayerTitle(html);
+      const author = extractYouTubeAuthorFromHtml(html);
+      return {
+        durationSeconds: durationSec && durationSec > 0 ? durationSec : null,
+        title,
+        author,
+      };
     }
   } catch {
-    // Ignore watch HTML timeout
+    // Ignore watch HTML fetch errors and let caller degrade cleanly.
+  }
+  return { durationSeconds: null, title: null, author: null };
+}
+
+function extractItempropNameFromLinks(fragment: string): string | null {
+  LINK_TAG_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = LINK_TAG_REGEX.exec(fragment)) !== null) {
+    const attrs = parseTagAttributes(match[0]);
+    if (attrs.get('itemprop')?.trim().toLowerCase() !== 'name') continue;
+    const rawContent = attrs.get('content');
+    if (!rawContent) continue;
+    const cleaned = decodeHtmlEntities(rawContent).trim();
+    if (cleaned && cleaned.toLowerCase() !== 'youtube') {
+      return clampText(cleaned, MAX_CHANNEL_NAME_LENGTH);
+    }
   }
   return null;
 }
 
 function extractYouTubeAuthorFromHtml(html: string): string | null {
-  const patterns = [
+  const jsonPatterns = [
     /"videoDetails"\s*:\s*\{[\s\S]{0,1200}?"author"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/i,
     /"ownerChannelName"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/i,
-    /<span[^>]+itemprop=["']author["'][\s\S]{0,400}?<link[^>]+itemprop=["']name["'][^>]+content=["']([^"']+)["']/i,
-    /<link[^>]+itemprop=["']name["'][^>]+content=["']([^"']+)["']/i,
   ];
 
-  for (const regex of patterns) {
+  for (const regex of jsonPatterns) {
     const match = html.match(regex);
     if (match?.[1]) {
       try {
-        const decoded = regex.source.startsWith('"')
-          ? (JSON.parse(`"${match[1]}"`) as string)
-          : decodeHtmlEntities(match[1]);
+        const decoded = JSON.parse(`"${match[1]}"`) as string;
         const cleaned = decoded.trim();
         if (cleaned && cleaned.toLowerCase() !== 'youtube') {
-          return cleaned;
+          return clampText(cleaned, MAX_CHANNEL_NAME_LENGTH);
         }
       } catch {
         const cleaned = decodeHtmlEntities(match[1]).trim();
         if (cleaned && cleaned.toLowerCase() !== 'youtube') {
-          return cleaned;
+          return clampText(cleaned, MAX_CHANNEL_NAME_LENGTH);
         }
       }
     }
   }
 
+  const authorSpanMatch = html.match(/<span\b[^>]+itemprop\s*=\s*(?:"author"|'author'|author\b)[\s\S]{0,400}/i);
+  if (authorSpanMatch) {
+    const scopedAuthor = extractItempropNameFromLinks(authorSpanMatch[0]);
+    if (scopedAuthor) return scopedAuthor;
+  }
+
+  const linkAuthor = extractItempropNameFromLinks(html);
+  if (linkAuthor) return linkAuthor;
+
   const metaAuthor = extractMetaContent(html, ['author']);
   if (metaAuthor && metaAuthor.trim().toLowerCase() !== 'youtube') {
-    return metaAuthor.trim();
+    return clampText(metaAuthor, MAX_CHANNEL_NAME_LENGTH);
   }
 
   return null;
@@ -534,12 +614,17 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
     : resolveFaviconUrl(html, parsedUrl);
 
   const hasValidTitle = Boolean(cleanedTitle);
-  const title = hasValidTitle ? (cleanedTitle as string) : humanizeFallbackTitle(parsedUrl);
-  const description =
+  const title = clampText(
+    hasValidTitle ? (cleanedTitle as string) : humanizeFallbackTitle(parsedUrl),
+    MAX_LINK_TITLE_LENGTH
+  );
+  const description = clampText(
     ytVideoId && ytChannelName
       ? `YouTube video by ${ytChannelName} (https://www.youtube.com/watch?v=${ytVideoId}).`
       : ogDescription ||
-        `Saved technical reference from ${domain}${parsedUrl.pathname !== '/' ? ` (${parsedUrl.pathname})` : ''}. Metadata synthesized via defensive fallback.`;
+          `Saved technical reference from ${domain}${parsedUrl.pathname !== '/' ? ` (${parsedUrl.pathname})` : ''}. Metadata synthesized via defensive fallback.`,
+    MAX_LINK_DESCRIPTION_LENGTH
+  );
 
   const durationSeconds = extractVideoDurationSeconds(html);
   const video_duration =
@@ -550,7 +635,7 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
     durationSeconds && durationSeconds > 0
       ? Math.max(1, Math.round(durationSeconds / 60))
       : estimateReadingMinutes(html, description);
-  const scrape_status = hasValidTitle && Boolean(ogDescription || fallbackTagTitle || ytPlayerTitle) ? 'ok' : 'degraded';
+  const scrape_status = hasValidTitle ? 'ok' : 'degraded';
 
   return {
     url: parsedUrl.toString(),
@@ -573,7 +658,8 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
 async function fetchYouTubeOEmbedMetadata(
   parsedUrl: URL,
   videoId: string,
-  timeoutMs: number
+  deadlineMs: number,
+  fetchDeps?: SafeFetchDeps
 ): Promise<ScrapedMetadata | null> {
   const canonicalWatchUrl = `https://www.youtube.com/watch?v=${videoId}`;
   const endpoints = [
@@ -582,16 +668,22 @@ async function fetchYouTubeOEmbedMetadata(
   ];
 
   for (const endpoint of endpoints) {
+    const remaining = deadlineMs - Date.now();
+    if (remaining < 350) break;
     try {
-      const response = await safeFetch(endpoint, {
-        method: 'GET',
-        headers: {
-          'User-Agent': BROWSER_USER_AGENT,
-          Accept: 'application/json',
+      const response = await safeFetch(
+        endpoint,
+        {
+          method: 'GET',
+          headers: {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'application/json',
+          },
+          timeoutMs: Math.min(remaining, 2000),
+          allowedContentTypes: JSON_CONTENT_TYPES,
         },
-        timeoutMs,
-        allowedContentTypes: JSON_CONTENT_TYPES,
-      });
+        fetchDeps
+      );
 
       if (!response.ok) continue;
       const payload = JSON.parse(response.body) as {
@@ -604,19 +696,23 @@ async function fetchYouTubeOEmbedMetadata(
       if (!validTitle) continue;
 
       const domain = parsedUrl.hostname.replace(/^www\./i, '');
-      const author = payload.author_name?.trim() || null;
+      const author = payload.author_name?.trim()
+        ? clampText(payload.author_name, MAX_CHANNEL_NAME_LENGTH)
+        : null;
       return {
         url: parsedUrl.toString(),
         domain,
-        title: validTitle,
-        description: author
-          ? `YouTube video by ${author} (${canonicalWatchUrl}).`
-          : `YouTube video clip (${canonicalWatchUrl}).`,
+        title: clampText(validTitle, MAX_LINK_TITLE_LENGTH),
+        description: clampText(
+          author
+            ? `YouTube video by ${author} (${canonicalWatchUrl}).`
+            : `YouTube video clip (${canonicalWatchUrl}).`,
+          MAX_LINK_DESCRIPTION_LENGTH
+        ),
         image_url:
           (typeof payload.thumbnail_url === 'string'
             ? resolveAbsoluteUrl(payload.thumbnail_url, parsedUrl)
-            : null) ||
-          `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            : null) || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         favicon: 'https://www.youtube.com/favicon.ico',
         reading_minutes: 5,
         video_duration: null,
@@ -625,94 +721,145 @@ async function fetchYouTubeOEmbedMetadata(
         diagnostics: 'YouTube video title and thumbnail resolved via oEmbed API.',
       };
     } catch {
-      // Try next endpoint or fall back to HTML scrape
+      // Try next oEmbed provider.
     }
   }
 
   return null;
 }
 
+export interface ScrapeUrlOptions {
+  timeoutMs?: number;
+  targetLang?: TranslateTargetLang;
+  fetchDeps?: SafeFetchDeps;
+  translateTitle?: (title: string, targetLang: TranslateTargetLang) => Promise<string>;
+}
+
+async function resolveYouTubeMetadataSequentially(
+  targetUrl: URL,
+  ytVideoId: string,
+  deadlineMs: number,
+  targetLang: TranslateTargetLang,
+  translateFn: (title: string, targetLang: TranslateTargetLang) => Promise<string>,
+  fetchDeps?: SafeFetchDeps
+): Promise<ScrapedMetadata | null> {
+  const domain = targetUrl.hostname.replace(/^www\./i, '');
+  const canonicalWatchUrl = `https://www.youtube.com/watch?v=${ytVideoId}`;
+
+  // Sequential fallbacks avoid fanning out parallel bursts against YouTube endpoints.
+  const oembedMeta = await fetchYouTubeOEmbedMetadata(targetUrl, ytVideoId, deadlineMs, fetchDeps);
+
+  let resolvedTitle = oembedMeta?.title ?? null;
+  let resolvedChannel = oembedMeta?.channel_name ?? null;
+  let resolvedDurationSec: number | null = null;
+  let sourceDiagnostics = oembedMeta?.diagnostics ?? '';
+
+  const remainingAfterOEmbed = deadlineMs - Date.now();
+  if ((!resolvedDurationSec || !resolvedTitle || !resolvedChannel) && remainingAfterOEmbed >= 400) {
+    const innertube = await fetchYouTubeInnertubePlayerDetails(
+      ytVideoId,
+      remainingAfterOEmbed,
+      fetchDeps
+    );
+    if (!resolvedTitle && innertube.title) resolvedTitle = innertube.title;
+    if (!resolvedChannel && innertube.author) resolvedChannel = innertube.author;
+    if (innertube.durationSeconds && innertube.durationSeconds > 0) {
+      resolvedDurationSec = innertube.durationSeconds;
+    }
+    if (!sourceDiagnostics && (innertube.title || innertube.durationSeconds || innertube.author)) {
+      sourceDiagnostics = 'YouTube video metadata and duration resolved via Innertube player API.';
+    }
+  }
+
+  const remainingAfterInnertube = deadlineMs - Date.now();
+  if ((!resolvedDurationSec || !resolvedTitle) && remainingAfterInnertube >= 400) {
+    const watchDetails = await fetchYouTubeWatchHtmlDetails(
+      ytVideoId,
+      remainingAfterInnertube,
+      fetchDeps
+    );
+    if (!resolvedTitle && watchDetails.title) resolvedTitle = watchDetails.title;
+    if (!resolvedChannel && watchDetails.author) resolvedChannel = watchDetails.author;
+    if (!resolvedDurationSec && watchDetails.durationSeconds && watchDetails.durationSeconds > 0) {
+      resolvedDurationSec = watchDetails.durationSeconds;
+    }
+    if (!sourceDiagnostics && (watchDetails.title || watchDetails.durationSeconds)) {
+      sourceDiagnostics = 'YouTube video metadata resolved via watch HTML fallback.';
+    }
+  }
+
+  const remainingAfterWatch = deadlineMs - Date.now();
+  if (!resolvedDurationSec && remainingAfterWatch >= 500) {
+    const searchSec = await fetchYouTubeSearchDurationSeconds(
+      ytVideoId,
+      resolvedTitle,
+      remainingAfterWatch,
+      fetchDeps
+    );
+    if (searchSec && searchSec > 0) {
+      resolvedDurationSec = searchSec;
+    }
+  }
+
+  if (!oembedMeta && !resolvedTitle && !resolvedDurationSec && !resolvedChannel) {
+    return null;
+  }
+
+  const baseTitle = resolvedTitle || humanizeFallbackTitle(targetUrl);
+  const translatedTitle = shouldTranslateCJKTitle(baseTitle)
+    ? await translateFn(baseTitle, targetLang)
+    : baseTitle;
+
+  return {
+    url: targetUrl.toString(),
+    domain,
+    title: clampText(translatedTitle, MAX_LINK_TITLE_LENGTH),
+    description: clampText(
+      resolvedChannel
+        ? `YouTube video by ${resolvedChannel} (${canonicalWatchUrl}).`
+        : oembedMeta?.description || `YouTube video clip (${canonicalWatchUrl}).`,
+      MAX_LINK_DESCRIPTION_LENGTH
+    ),
+    image_url: oembedMeta?.image_url || `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg`,
+    favicon: 'https://www.youtube.com/favicon.ico',
+    reading_minutes: resolvedDurationSec ? Math.max(1, Math.round(resolvedDurationSec / 60)) : 5,
+    video_duration: resolvedDurationSec ? formatVideoDuration(resolvedDurationSec) : null,
+    channel_name: resolvedChannel,
+    scrape_status: resolvedTitle ? 'ok' : 'degraded',
+    diagnostics: sourceDiagnostics || 'YouTube video metadata resolved cleanly.',
+  };
+}
+
 export async function scrapeUrlMetadata(
   rawUrl: string,
-  timeoutMs = 4500
+  timeoutOrOptions: number | ScrapeUrlOptions = 4500,
+  targetLangArg?: TranslateTargetLang
 ): Promise<ScrapedMetadata> {
+  const opts: ScrapeUrlOptions =
+    typeof timeoutOrOptions === 'number'
+      ? { timeoutMs: timeoutOrOptions, targetLang: targetLangArg }
+      : { ...timeoutOrOptions, targetLang: timeoutOrOptions.targetLang ?? targetLangArg };
+  const timeoutMs = opts.timeoutMs ?? 4500;
+  const targetLang = normalizeTranslateTargetLang(opts.targetLang);
+  const fetchDeps = opts.fetchDeps;
+  const translateFn = opts.translateTitle ?? translateCJKTitleIfNeeded;
+
   const parsedUrl = validateAndNormalizeUrl(rawUrl);
   const domain = parsedUrl.hostname.replace(/^www\./i, '');
   const ytVideoId = extractYouTubeVideoId(parsedUrl);
+  const deadlineMs = Date.now() + timeoutMs;
 
   if (ytVideoId) {
-    const [oembedMeta, innertube] = await Promise.all([
-      fetchYouTubeOEmbedMetadata(parsedUrl, ytVideoId, timeoutMs),
-      fetchYouTubeInnertubePlayerDetails(ytVideoId, timeoutMs),
-    ]);
-
-    const resolvedChannelName =
-      oembedMeta?.channel_name || innertube.author || null;
-
-    let resolvedDurationSec =
-      innertube.durationSeconds && innertube.durationSeconds > 0
-        ? innertube.durationSeconds
-        : null;
-
-    if (!resolvedDurationSec) {
-      const [searchSec, watchSec] = await Promise.all([
-        fetchYouTubeSearchDurationSeconds(
-          ytVideoId,
-          oembedMeta?.title || innertube.title,
-          timeoutMs
-        ),
-        fetchYouTubeWatchHtmlDurationSeconds(ytVideoId, timeoutMs),
-      ]);
-      resolvedDurationSec = searchSec || watchSec || null;
-    }
-
-    if (oembedMeta) {
-      const canonicalWatchUrl = `https://www.youtube.com/watch?v=${ytVideoId}`;
-      oembedMeta.channel_name = resolvedChannelName;
-      if (
-        resolvedChannelName &&
-        !oembedMeta.description.toLowerCase().startsWith('youtube video by ')
-      ) {
-        oembedMeta.description = `YouTube video by ${resolvedChannelName} (${canonicalWatchUrl}).`;
-      }
-      if (resolvedDurationSec) {
-        oembedMeta.video_duration = formatVideoDuration(resolvedDurationSec);
-        oembedMeta.reading_minutes = Math.max(
-          1,
-          Math.round(resolvedDurationSec / 60)
-        );
-      }
-      if (containsCJK(oembedMeta.title)) {
-        oembedMeta.title = await translateCJKTitleIfNeeded(oembedMeta.title);
-      }
-      return oembedMeta;
-    }
-
-    if (innertube.title || resolvedDurationSec || resolvedChannelName) {
-      const canonicalWatchUrl = `https://www.youtube.com/watch?v=${ytVideoId}`;
-      const rawYtTitle = innertube.title || humanizeFallbackTitle(parsedUrl);
-      const finalYtTitle = containsCJK(rawYtTitle)
-        ? await translateCJKTitleIfNeeded(rawYtTitle)
-        : rawYtTitle;
-      return {
-        url: parsedUrl.toString(),
-        domain,
-        title: finalYtTitle,
-        description: resolvedChannelName
-          ? `YouTube video by ${resolvedChannelName} (${canonicalWatchUrl}).`
-          : `YouTube video clip (${canonicalWatchUrl}).`,
-        image_url: `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg`,
-        favicon: 'https://www.youtube.com/favicon.ico',
-        reading_minutes: resolvedDurationSec
-          ? Math.max(1, Math.round(resolvedDurationSec / 60))
-          : 5,
-        video_duration: resolvedDurationSec
-          ? formatVideoDuration(resolvedDurationSec)
-          : null,
-        channel_name: resolvedChannelName,
-        scrape_status: 'ok',
-        diagnostics: 'YouTube video metadata and duration resolved via Innertube player API.',
-      };
+    const ytMetadata = await resolveYouTubeMetadataSequentially(
+      parsedUrl,
+      ytVideoId,
+      deadlineMs,
+      targetLang,
+      translateFn,
+      fetchDeps
+    );
+    if (ytMetadata) {
+      return ytMetadata;
     }
   }
 
@@ -720,24 +867,71 @@ export async function scrapeUrlMetadata(
   // produce the same degraded result so the response is not an internal-network probe oracle.
   let failure: string;
   try {
-    const response = await safeFetch(parsedUrl, {
-      method: 'GET',
-      headers: {
-        'User-Agent': BROWSER_USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
+    const remaining = Math.max(400, deadlineMs - Date.now());
+    const response = await safeFetch(
+      parsedUrl,
+      {
+        method: 'GET',
+        headers: {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        timeoutMs: remaining,
+        allowedContentTypes: HTML_CONTENT_TYPES,
       },
-      timeoutMs,
-      allowedContentTypes: HTML_CONTENT_TYPES,
-    });
+      fetchDeps
+    );
+
+    const finalUrl = response.url;
+    const redirectedYtVideoId = !ytVideoId ? extractYouTubeVideoId(finalUrl) : null;
 
     if (response.ok) {
-      const parsedMeta = parseHtmlMetadata(response.body, parsedUrl.toString());
-      if (containsCJK(parsedMeta.title)) {
-        parsedMeta.title = await translateCJKTitleIfNeeded(parsedMeta.title);
+      const parsedMeta = parseHtmlMetadata(response.body, finalUrl.toString());
+
+      // Shortlink redirected to a YouTube video whose shell HTML lacked full metadata or duration.
+      if (
+        redirectedYtVideoId &&
+        (parsedMeta.scrape_status !== 'ok' ||
+          !parsedMeta.video_duration ||
+          !parsedMeta.channel_name)
+      ) {
+        const ytMeta = await resolveYouTubeMetadataSequentially(
+          finalUrl,
+          redirectedYtVideoId,
+          deadlineMs,
+          targetLang,
+          translateFn,
+          fetchDeps
+        );
+        if (ytMeta) {
+          return ytMeta;
+        }
+      }
+
+      if (shouldTranslateCJKTitle(parsedMeta.title)) {
+        parsedMeta.title = clampText(
+          await translateFn(parsedMeta.title, targetLang),
+          MAX_LINK_TITLE_LENGTH
+        );
       }
       return parsedMeta;
     }
+
+    if (redirectedYtVideoId) {
+      const ytMeta = await resolveYouTubeMetadataSequentially(
+        finalUrl,
+        redirectedYtVideoId,
+        deadlineMs,
+        targetLang,
+        translateFn,
+        fetchDeps
+      );
+      if (ytMeta) {
+        return ytMeta;
+      }
+    }
+
     failure = `status ${response.status}`;
   } catch (error) {
     failure = error instanceof SafeFetchError ? error.code : 'error';
