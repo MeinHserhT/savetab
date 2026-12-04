@@ -2,7 +2,12 @@ import type {NextConfig} from 'next';
 import {PHASE_DEVELOPMENT_SERVER} from 'next/constants';
 import firebaseConfig from './firebase-applet-config.json';
 
-const FIREBASE_AUTH_ORIGIN = `https://${firebaseConfig.authDomain}`;
+const rawAuthDomain =
+  process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim() || firebaseConfig.authDomain;
+const safeAuthDomain = /^[a-zA-Z0-9.-]+$/.test(rawAuthDomain)
+  ? rawAuthDomain
+  : firebaseConfig.authDomain;
+const FIREBASE_AUTH_ORIGIN = `https://${safeAuthDomain}`;
 
 const RECAPTCHA_ORIGINS =
   'https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://recaptcha.google.com/recaptcha/';
@@ -22,8 +27,8 @@ function buildContentSecurityPolicy(isDevServer: boolean): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    `connect-src 'self' https://*.googleapis.com https://apis.google.com ${FIREBASE_AUTH_ORIGIN} ${RECAPTCHA_ORIGINS}${isDevServer ? ' ws: wss:' : ''}`,
-    `frame-src ${FIREBASE_AUTH_ORIGIN} https://accounts.google.com https://apis.google.com ${RECAPTCHA_ORIGINS}`,
+    `connect-src 'self' https://*.googleapis.com https://apis.google.com https://*.firebaseapp.com ${FIREBASE_AUTH_ORIGIN} ${RECAPTCHA_ORIGINS}${isDevServer ? ' ws: wss:' : ''}`,
+    `frame-src https://*.firebaseapp.com ${FIREBASE_AUTH_ORIGIN} https://accounts.google.com https://apis.google.com ${RECAPTCHA_ORIGINS}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

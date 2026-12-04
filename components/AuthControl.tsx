@@ -42,8 +42,10 @@ import { useLanguageStore } from '@/store/useLanguageStore';
 
 type AuthMode = 'login' | 'register';
 
+const FIREBASE_PROJECT_ID =
+  process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() || 'cotuong-d864b';
 const FIREBASE_AUTHORIZED_DOMAINS_URL =
-  'https://console.firebase.google.com/project/cotuong-d864b/authentication/settings';
+  `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`;
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';

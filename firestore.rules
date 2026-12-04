@@ -3,6 +3,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // 1. Global Safety Net (Default-Deny Catch-All)
+    // Shared-project server-only collections (e.g. Fridge-Keeper's fridge_users,
+    // fridge_scan_quotas, fridge_scan_cache accessed via Firebase Admin SDK) remain
+    // strictly denied to all browser clients here.
     match /{document=**} {
       allow read, write: if false;
     }
