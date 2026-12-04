@@ -326,6 +326,10 @@ body {
     border-bottom-color: var(--tf-lane-header-border);
   }
 
+  .tf-lane-body {
+    background-color: var(--tf-lane-bg);
+  }
+
   .tf-lane-title {
     color: var(--tf-group-ink);
   }
@@ -419,6 +423,18 @@ body {
     background-color: color-mix(in srgb, var(--tf-group-color) 18%, var(--tf-elevated));
   }
 
+  .tf-lane-card {
+    background-color: var(--tf-card);
+  }
+
+  .tf-lane-card:hover {
+    background-color: var(--tf-card-hover);
+  }
+
+  .tf-lane-subgroup {
+    background-color: color-mix(in srgb, var(--tf-canvas) 60%, transparent);
+  }
+
   /* Elevate interactive lanes slightly when a wallpaper sits behind the workspace canvas. */
   [data-has-wallpaper="true"] .tf-lane {
     box-shadow: var(--tf-shadow-lane-over-bg);
@@ -426,6 +442,69 @@ body {
 
   [data-has-wallpaper="true"] .tf-lane[data-focused="true"] {
     box-shadow: 0 0 0 1px var(--tf-group-color), var(--tf-shadow-lane-over-bg);
+  }
+
+  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane {
+    background-color: transparent;
+    -webkit-backdrop-filter: blur(var(--tf-lane-blur, 0px));
+    backdrop-filter: blur(var(--tf-lane-blur, 0px));
+  }
+
+  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-body {
+    background-color: color-mix(
+      in srgb,
+      var(--tf-lane-bg) var(--tf-lane-bg-alpha, 100%),
+      transparent
+    );
+  }
+
+  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-header {
+    background-color: color-mix(
+      in srgb,
+      var(--tf-lane-header-bg) var(--tf-lane-header-alpha, 100%),
+      transparent
+    );
+  }
+
+  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-count {
+    background-color: color-mix(
+      in srgb,
+      var(--tf-lane-count-bg) var(--tf-lane-card-hover-alpha, 100%),
+      transparent
+    );
+  }
+
+  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-swatch {
+    box-shadow: 0 0 0 2px
+      color-mix(
+        in srgb,
+        var(--tf-lane-swatch-ring) var(--tf-lane-header-alpha, 100%),
+        transparent
+      );
+  }
+
+  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-subgroup {
+    background-color: color-mix(
+      in srgb,
+      var(--tf-canvas) var(--tf-lane-subgroup-alpha, 60%),
+      transparent
+    );
+  }
+
+  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-card {
+    background-color: color-mix(
+      in srgb,
+      var(--tf-card) var(--tf-lane-card-alpha, 100%),
+      transparent
+    );
+  }
+
+  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-card:hover {
+    background-color: color-mix(
+      in srgb,
+      var(--tf-card-hover) var(--tf-lane-card-hover-alpha, 100%),
+      transparent
+    );
   }
 
   html[data-bg-pending="true"] .tf-workspace-bg-img {

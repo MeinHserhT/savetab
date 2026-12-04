@@ -742,7 +742,7 @@ export const LaneColumn = React.memo(function LaneColumn({
         data-tab-list-scroll="true"
         onDragOver={(e) => onDragOverTabList(e, group.id)}
         onDrop={(e) => onDropOnLane(e, group.id)}
-        className={`p-2 rounded-b-[calc(var(--tf-radius-lg)-1px)] ${
+        className={`tf-lane-body p-2 rounded-b-[calc(var(--tf-radius-lg)-1px)] ${
           cardDensity === 'compact' ? 'space-y-1' : 'space-y-1.5'
         } flex-1 min-h-0 overflow-y-auto overscroll-contain transition-colors duration-150 ease-out ${
           isDropTarget ? 'bg-[var(--tf-accent-soft)]' : ''

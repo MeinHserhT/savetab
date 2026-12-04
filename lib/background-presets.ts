@@ -17,6 +17,7 @@ export interface WorkspaceBackgroundConfig {
   mediaType: BackgroundMediaType;
   dimOpacity: number;
   blurPx: number;
+  groupTransparency: number;
   fit: BackgroundFit;
 }
 
@@ -39,6 +40,11 @@ export const DEFAULT_DIM_OPACITY = 42;
 export const MIN_BLUR_PX = 0;
 export const MAX_BLUR_PX = 16;
 export const DEFAULT_BLUR_PX = 0;
+
+export const MIN_GROUP_TRANSPARENCY = 0;
+export const MAX_GROUP_TRANSPARENCY = 85;
+export const DEFAULT_GROUP_TRANSPARENCY = 0;
+export const MAX_LANE_GLASS_BLUR_PX = 10;
 
 export const MAX_CUSTOM_BG_FILE_BYTES = 12 * 1024 * 1024; // 12 MB for images / GIF / animated WebP
 export const MAX_CUSTOM_BG_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB for MP4 / WebM videos
@@ -102,6 +108,7 @@ export const DEFAULT_BACKGROUND_CONFIG: WorkspaceBackgroundConfig = {
   mediaType: 'image',
   dimOpacity: DEFAULT_DIM_OPACITY,
   blurPx: DEFAULT_BLUR_PX,
+  groupTransparency: DEFAULT_GROUP_TRANSPARENCY,
   fit: 'cover',
 };
 
@@ -133,6 +140,96 @@ export function clampBlurPx(value: unknown): number {
     return DEFAULT_BLUR_PX;
   }
   return Math.min(MAX_BLUR_PX, Math.max(MIN_BLUR_PX, Math.round(value)));
+}
+
+export function clampGroupTransparency(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_GROUP_TRANSPARENCY;
+  }
+  return Math.min(
+    MAX_GROUP_TRANSPARENCY,
+    Math.max(MIN_GROUP_TRANSPARENCY, Math.round(value))
+  );
+}
+
+export interface LaneTransparencyStyleValues {
+  isTranslucent: boolean;
+  laneAlphaPct: number;
+  headerAlphaPct: number;
+  cardAlphaPct: number;
+  cardHoverAlphaPct: number;
+  subgroupAlphaPct: number;
+  blurPx: number;
+}
+
+/**
+ * Computes harmonious foreground opacity and frosted-glass blur tokens for tab groups
+ * over an active wallpaper so lane shells reveal the backdrop while cards stay legible.
+ */
+export function computeLaneTransparencyStyles(
+  groupTransparency: number,
+  hasWallpaper: boolean,
+  blurScale = 1
+): LaneTransparencyStyleValues {
+  const clamped = clampGroupTransparency(groupTransparency);
+  if (!hasWallpaper || clamped <= 0) {
+    return {
+      isTranslucent: false,
+      laneAlphaPct: 100,
+      headerAlphaPct: 100,
+      cardAlphaPct: 100,
+      cardHoverAlphaPct: 100,
+      subgroupAlphaPct: 60,
+      blurPx: 0,
+    };
+  }
+
+  const ratio = clamped / MAX_GROUP_TRANSPARENCY;
+  const laneAlphaPct = 100 - clamped;
+  const headerAlphaPct = Math.round(100 - clamped * 0.85);
+  // Cards sit on top of the translucent lane body, so decay their CSS alpha faster
+  // to keep combined visual opacity smooth (~70% at 50%, ~30% at 85%) without jumping at 0%.
+  const cardAlphaPct = Math.max(
+    18,
+    Math.round(Math.pow(1 - clamped / 100, 1.35) * 100)
+  );
+  const cardHoverAlphaPct = Math.min(
+    100,
+    cardAlphaPct + Math.round(24 * ratio)
+  );
+  const subgroupAlphaPct = Math.max(8, Math.round(60 * (laneAlphaPct / 100)));
+  const blurPx = Number((ratio * MAX_LANE_GLASS_BLUR_PX * blurScale).toFixed(1));
+
+  return {
+    isTranslucent: true,
+    laneAlphaPct,
+    headerAlphaPct,
+    cardAlphaPct,
+    cardHoverAlphaPct,
+    subgroupAlphaPct,
+    blurPx,
+  };
+}
+
+export function getLaneTransparencyCssVars(
+  groupTransparency: number,
+  hasWallpaper: boolean,
+  blurScale = 1
+): Record<string, string> | undefined {
+  const values = computeLaneTransparencyStyles(
+    groupTransparency,
+    hasWallpaper,
+    blurScale
+  );
+  if (!values.isTranslucent) return undefined;
+  return {
+    '--tf-lane-bg-alpha': `${values.laneAlphaPct}%`,
+    '--tf-lane-header-alpha': `${values.headerAlphaPct}%`,
+    '--tf-lane-card-alpha': `${values.cardAlphaPct}%`,
+    '--tf-lane-card-hover-alpha': `${values.cardHoverAlphaPct}%`,
+    '--tf-lane-subgroup-alpha': `${values.subgroupAlphaPct}%`,
+    '--tf-lane-blur': `${values.blurPx}px`,
+  };
 }
 
 export function normalizeBackgroundFit(value: unknown): BackgroundFit {
@@ -193,6 +290,7 @@ export function isDefaultBackgroundConfig(
     config.presetId === DEFAULT_BACKGROUND_CONFIG.presetId &&
     config.dimOpacity === DEFAULT_BACKGROUND_CONFIG.dimOpacity &&
     config.blurPx === DEFAULT_BACKGROUND_CONFIG.blurPx &&
+    config.groupTransparency === DEFAULT_BACKGROUND_CONFIG.groupTransparency &&
     config.fit === DEFAULT_BACKGROUND_CONFIG.fit
   );
 }
