@@ -1,7 +1,10 @@
+import type { CSSProperties } from 'react';
 import { TabGroupColor, ThemeMode } from '@/lib/types';
 
 export interface TabGroupStyleEntry {
   label: string;
+  hex: string;
+  textHex: string;
   dot: string;
   badgeBg: string;
   badgeText: string;
@@ -13,6 +16,8 @@ export interface TabGroupStyleEntry {
 export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   crimson: {
     label: 'Crimson',
+    hex: '#E05F70',
+    textHex: '#FCD2D7',
     dot: 'bg-[#E05F70]',
     badgeBg: 'bg-[#E05F70]/16 border-[#E05F70]',
     badgeText: 'text-[#FCD2D7]',
@@ -21,6 +26,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   red: {
     label: 'Red',
+    hex: '#F07265',
+    textHex: '#FDD6D1',
     dot: 'bg-[#F07265]',
     badgeBg: 'bg-[#F07265]/16 border-[#F07265]',
     badgeText: 'text-[#FDD6D1]',
@@ -29,6 +36,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   coral: {
     label: 'Coral',
+    hex: '#F28D68',
+    textHex: '#FDDDCE',
     dot: 'bg-[#F28D68]',
     badgeBg: 'bg-[#F28D68]/16 border-[#F28D68]',
     badgeText: 'text-[#FDDDCE]',
@@ -37,6 +46,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   orange: {
     label: 'Orange',
+    hex: '#F09E4C',
+    textHex: '#FCE3C5',
     dot: 'bg-[#F09E4C]',
     badgeBg: 'bg-[#F09E4C]/16 border-[#F09E4C]',
     badgeText: 'text-[#FCE3C5]',
@@ -45,6 +56,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   amber: {
     label: 'Amber',
+    hex: '#EBB644',
+    textHex: '#FBEAC0',
     dot: 'bg-[#EBB644]',
     badgeBg: 'bg-[#EBB644]/16 border-[#EBB644]',
     badgeText: 'text-[#FBEAC0]',
@@ -53,6 +66,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   yellow: {
     label: 'Yellow',
+    hex: '#E2CC54',
+    textHex: '#F8F1C5',
     dot: 'bg-[#E2CC54]',
     badgeBg: 'bg-[#E2CC54]/16 border-[#E2CC54]',
     badgeText: 'text-[#F8F1C5]',
@@ -62,6 +77,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
 
   lime: {
     label: 'Lime',
+    hex: '#A8CE58',
+    textHex: '#E4F3C3',
     dot: 'bg-[#A8CE58]',
     badgeBg: 'bg-[#A8CE58]/16 border-[#A8CE58]',
     badgeText: 'text-[#E4F3C3]',
@@ -70,6 +87,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   green: {
     label: 'Forest Green',
+    hex: '#6ACA84',
+    textHex: '#CFF3D8',
     dot: 'bg-[#6ACA84]',
     badgeBg: 'bg-[#6ACA84]/16 border-[#6ACA84]',
     badgeText: 'text-[#CFF3D8]',
@@ -78,6 +97,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   emerald: {
     label: 'Emerald',
+    hex: '#58C99D',
+    textHex: '#C9F3E1',
     dot: 'bg-[#58C99D]',
     badgeBg: 'bg-[#58C99D]/16 border-[#58C99D]',
     badgeText: 'text-[#C9F3E1]',
@@ -86,6 +107,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   mint: {
     label: 'Mint',
+    hex: '#5AC9BA',
+    textHex: '#C8F3ED',
     dot: 'bg-[#5AC9BA]',
     badgeBg: 'bg-[#5AC9BA]/16 border-[#5AC9BA]',
     badgeText: 'text-[#C8F3ED]',
@@ -94,6 +117,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   teal: {
     label: 'Teal',
+    hex: '#5DBCC7',
+    textHex: '#CBEFF3',
     dot: 'bg-[#5DBCC7]',
     badgeBg: 'bg-[#5DBCC7]/16 border-[#5DBCC7]',
     badgeText: 'text-[#CBEFF3]',
@@ -102,6 +127,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   cyan: {
     label: 'Cyan',
+    hex: '#62BEE3',
+    textHex: '#CDECF8',
     dot: 'bg-[#62BEE3]',
     badgeBg: 'bg-[#62BEE3]/16 border-[#62BEE3]',
     badgeText: 'text-[#CDECF8]',
@@ -111,6 +138,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
 
   blue: {
     label: 'Sky Blue',
+    hex: '#70B2ED',
+    textHex: '#D0E7FB',
     dot: 'bg-[#70B2ED]',
     badgeBg: 'bg-[#70B2ED]/16 border-[#70B2ED]',
     badgeText: 'text-[#D0E7FB]',
@@ -119,6 +148,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   ocean: {
     label: 'Ocean Blue',
+    hex: '#7FA4F2',
+    textHex: '#D6E3FD',
     dot: 'bg-[#7FA4F2]',
     badgeBg: 'bg-[#7FA4F2]/16 border-[#7FA4F2]',
     badgeText: 'text-[#D6E3FD]',
@@ -127,6 +158,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   indigo: {
     label: 'Indigo',
+    hex: '#9996F5',
+    textHex: '#E0DFFD',
     dot: 'bg-[#9996F5]',
     badgeBg: 'bg-[#9996F5]/16 border-[#9996F5]',
     badgeText: 'text-[#E0DFFD]',
@@ -135,6 +168,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   violet: {
     label: 'Violet',
+    hex: '#B591F5',
+    textHex: '#EADDFD',
     dot: 'bg-[#B591F5]',
     badgeBg: 'bg-[#B591F5]/16 border-[#B591F5]',
     badgeText: 'text-[#EADDFD]',
@@ -143,6 +178,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   purple: {
     label: 'Purple',
+    hex: '#CA8AED',
+    textHex: '#F1DBFB',
     dot: 'bg-[#CA8AED]',
     badgeBg: 'bg-[#CA8AED]/16 border-[#CA8AED]',
     badgeText: 'text-[#F1DBFB]',
@@ -151,6 +188,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   fuchsia: {
     label: 'Fuchsia',
+    hex: '#E380C5',
+    textHex: '#FAD7EF',
     dot: 'bg-[#E380C5]',
     badgeBg: 'bg-[#E380C5]/16 border-[#E380C5]',
     badgeText: 'text-[#FAD7EF]',
@@ -160,6 +199,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
 
   rose: {
     label: 'Rose',
+    hex: '#EF7594',
+    textHex: '#FDD5DF',
     dot: 'bg-[#EF7594]',
     badgeBg: 'bg-[#EF7594]/16 border-[#EF7594]',
     badgeText: 'text-[#FDD5DF]',
@@ -168,6 +209,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   pink: {
     label: 'Soft Pink',
+    hex: '#F08CBA',
+    textHex: '#FDDDEC',
     dot: 'bg-[#F08CBA]',
     badgeBg: 'bg-[#F08CBA]/16 border-[#F08CBA]',
     badgeText: 'text-[#FDDDEC]',
@@ -176,6 +219,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   gold: {
     label: 'Gold',
+    hex: '#DCB85C',
+    textHex: '#F7EAC7',
     dot: 'bg-[#DCB85C]',
     badgeBg: 'bg-[#DCB85C]/16 border-[#DCB85C]',
     badgeText: 'text-[#F7EAC7]',
@@ -184,6 +229,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   bronze: {
     label: 'Bronze',
+    hex: '#D1946B',
+    textHex: '#F5DED0',
     dot: 'bg-[#D1946B]',
     badgeBg: 'bg-[#D1946B]/16 border-[#D1946B]',
     badgeText: 'text-[#F5DED0]',
@@ -192,6 +239,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   slate: {
     label: 'Slate',
+    hex: '#91A5BA',
+    textHex: '#DDE7F1',
     dot: 'bg-[#91A5BA]',
     badgeBg: 'bg-[#91A5BA]/16 border-[#91A5BA]',
     badgeText: 'text-[#DDE7F1]',
@@ -200,6 +249,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   },
   zinc: {
     label: 'Warm Grey',
+    hex: '#AFA69A',
+    textHex: '#EAE4DD',
     dot: 'bg-[#AFA69A]',
     badgeBg: 'bg-[#AFA69A]/16 border-[#AFA69A]',
     badgeText: 'text-[#EAE4DD]',
@@ -212,6 +263,8 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
 export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   crimson: {
     label: 'Crimson',
+    hex: '#8F1D2C',
+    textHex: '#61101C',
     dot: 'bg-[#8F1D2C]',
     badgeBg: 'bg-[#8F1D2C]/12 border-[#8F1D2C]',
     badgeText: 'text-[#61101C]',
@@ -220,6 +273,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   red: {
     label: 'Red',
+    hex: '#C22F28',
+    textHex: '#7D1B16',
     dot: 'bg-[#C22F28]',
     badgeBg: 'bg-[#C22F28]/12 border-[#C22F28]',
     badgeText: 'text-[#7D1B16]',
@@ -228,6 +283,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   coral: {
     label: 'Coral',
+    hex: '#CC4E31',
+    textHex: '#7F2B17',
     dot: 'bg-[#CC4E31]',
     badgeBg: 'bg-[#CC4E31]/12 border-[#CC4E31]',
     badgeText: 'text-[#7F2B17]',
@@ -236,6 +293,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   orange: {
     label: 'Orange',
+    hex: '#BF5B14',
+    textHex: '#753408',
     dot: 'bg-[#BF5B14]',
     badgeBg: 'bg-[#BF5B14]/12 border-[#BF5B14]',
     badgeText: 'text-[#753408]',
@@ -244,6 +303,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   amber: {
     label: 'Amber',
+    hex: '#A66A08',
+    textHex: '#663E04',
     dot: 'bg-[#A66A08]',
     badgeBg: 'bg-[#A66A08]/12 border-[#A66A08]',
     badgeText: 'text-[#663E04]',
@@ -252,6 +313,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   yellow: {
     label: 'Yellow',
+    hex: '#8E7406',
+    textHex: '#564503',
     dot: 'bg-[#8E7406]',
     badgeBg: 'bg-[#8E7406]/12 border-[#8E7406]',
     badgeText: 'text-[#564503]',
@@ -261,6 +324,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
 
   lime: {
     label: 'Lime',
+    hex: '#5E7F12',
+    textHex: '#3A5009',
     dot: 'bg-[#5E7F12]',
     badgeBg: 'bg-[#5E7F12]/12 border-[#5E7F12]',
     badgeText: 'text-[#3A5009]',
@@ -269,6 +334,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   green: {
     label: 'Forest Green',
+    hex: '#267D41',
+    textHex: '#164E28',
     dot: 'bg-[#267D41]',
     badgeBg: 'bg-[#267D41]/12 border-[#267D41]',
     badgeText: 'text-[#164E28]',
@@ -277,6 +344,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   emerald: {
     label: 'Emerald',
+    hex: '#147D5B',
+    textHex: '#0B4F39',
     dot: 'bg-[#147D5B]',
     badgeBg: 'bg-[#147D5B]/12 border-[#147D5B]',
     badgeText: 'text-[#0B4F39]',
@@ -285,6 +354,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   mint: {
     label: 'Mint',
+    hex: '#157D73',
+    textHex: '#0B4F49',
     dot: 'bg-[#157D73]',
     badgeBg: 'bg-[#157D73]/12 border-[#157D73]',
     badgeText: 'text-[#0B4F49]',
@@ -293,6 +364,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   teal: {
     label: 'Teal',
+    hex: '#155961',
+    textHex: '#0E3E44',
     dot: 'bg-[#155961]',
     badgeBg: 'bg-[#155961]/12 border-[#155961]',
     badgeText: 'text-[#0E3E44]',
@@ -301,6 +374,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   cyan: {
     label: 'Cyan',
+    hex: '#12718C',
+    textHex: '#0B495C',
     dot: 'bg-[#12718C]',
     badgeBg: 'bg-[#12718C]/12 border-[#12718C]',
     badgeText: 'text-[#0B495C]',
@@ -310,6 +385,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
 
   blue: {
     label: 'Sky Blue',
+    hex: '#1E69A6',
+    textHex: '#12426B',
     dot: 'bg-[#1E69A6]',
     badgeBg: 'bg-[#1E69A6]/12 border-[#1E69A6]',
     badgeText: 'text-[#12426B]',
@@ -318,6 +395,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   ocean: {
     label: 'Ocean Blue',
+    hex: '#2652B3',
+    textHex: '#183475',
     dot: 'bg-[#2652B3]',
     badgeBg: 'bg-[#2652B3]/12 border-[#2652B3]',
     badgeText: 'text-[#183475]',
@@ -326,6 +405,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   indigo: {
     label: 'Indigo',
+    hex: '#4B46B0',
+    textHex: '#2E2B75',
     dot: 'bg-[#4B46B0]',
     badgeBg: 'bg-[#4B46B0]/12 border-[#4B46B0]',
     badgeText: 'text-[#2E2B75]',
@@ -334,6 +415,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   violet: {
     label: 'Violet',
+    hex: '#6E3FB3',
+    textHex: '#462578',
     dot: 'bg-[#6E3FB3]',
     badgeBg: 'bg-[#6E3FB3]/12 border-[#6E3FB3]',
     badgeText: 'text-[#462578]',
@@ -342,6 +425,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   purple: {
     label: 'Purple',
+    hex: '#873AA3',
+    textHex: '#57226B',
     dot: 'bg-[#873AA3]',
     badgeBg: 'bg-[#873AA3]/12 border-[#873AA3]',
     badgeText: 'text-[#57226B]',
@@ -350,6 +435,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   fuchsia: {
     label: 'Fuchsia',
+    hex: '#A82E86',
+    textHex: '#6D1A56',
     dot: 'bg-[#A82E86]',
     badgeBg: 'bg-[#A82E86]/12 border-[#A82E86]',
     badgeText: 'text-[#6D1A56]',
@@ -359,6 +446,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
 
   rose: {
     label: 'Rose',
+    hex: '#B8284E',
+    textHex: '#781630',
     dot: 'bg-[#B8284E]',
     badgeBg: 'bg-[#B8284E]/12 border-[#B8284E]',
     badgeText: 'text-[#781630]',
@@ -367,6 +456,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   pink: {
     label: 'Soft Pink',
+    hex: '#B53A74',
+    textHex: '#732148',
     dot: 'bg-[#B53A74]',
     badgeBg: 'bg-[#B53A74]/12 border-[#B53A74]',
     badgeText: 'text-[#732148]',
@@ -375,6 +466,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   gold: {
     label: 'Gold',
+    hex: '#8F6A16',
+    textHex: '#59400B',
     dot: 'bg-[#8F6A16]',
     badgeBg: 'bg-[#8F6A16]/12 border-[#8F6A16]',
     badgeText: 'text-[#59400B]',
@@ -383,6 +476,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   bronze: {
     label: 'Bronze',
+    hex: '#8C4F2B',
+    textHex: '#593018',
     dot: 'bg-[#8C4F2B]',
     badgeBg: 'bg-[#8C4F2B]/12 border-[#8C4F2B]',
     badgeText: 'text-[#593018]',
@@ -391,6 +486,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   slate: {
     label: 'Slate',
+    hex: '#48586B',
+    textHex: '#2C3745',
     dot: 'bg-[#48586B]',
     badgeBg: 'bg-[#48586B]/12 border-[#48586B]',
     badgeText: 'text-[#2C3745]',
@@ -399,6 +496,8 @@ export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> =
   },
   zinc: {
     label: 'Warm Grey',
+    hex: '#615B53',
+    textHex: '#3D3832',
     dot: 'bg-[#615B53]',
     badgeBg: 'bg-[#615B53]/12 border-[#615B53]',
     badgeText: 'text-[#3D3832]',
@@ -411,4 +510,11 @@ export function getTabGroupStyles(
   mode: ThemeMode
 ): Record<TabGroupColor, TabGroupStyleEntry> {
   return mode === 'light' ? LIGHT_TAB_GROUP_STYLES : TAB_GROUP_STYLES;
+}
+
+export function getTabGroupCssVars(style: TabGroupStyleEntry): CSSProperties {
+  return {
+    '--tf-group-color': style.hex,
+    '--tf-group-ink': style.textHex,
+  } as CSSProperties;
 }
