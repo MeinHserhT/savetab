@@ -32,6 +32,7 @@ import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
 import {
+  getTabGroupCssVars,
   getTabGroupStyles,
   TabGroupStyleEntry,
 } from '@/components/kanban/tab-group-styles';
@@ -167,6 +168,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
   });
 
   const sortableStyle: React.CSSProperties = {
+    ...getTabGroupCssVars(style),
     transform: CSS.Transform.toString(transform),
     transition,
   };
@@ -182,6 +184,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
         style={sortableStyle}
         id={`sidebar-folder-${folder.id}`}
         type="button"
+        data-selected={isSelected && !isDropTarget ? 'true' : undefined}
         onClick={() => onFocusGroupOnBoard(folder.id)}
         onDragOver={(e) => onNativeDragOver(e, folder.id)}
         onDragLeave={onNativeDragLeave}
@@ -189,14 +192,14 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
         title={collapsedTitle}
         aria-label={collapsedTitle}
         aria-current={isSelected ? 'page' : undefined}
-        className={`w-full ${
+        className={`tf-sidebar-folder-collapsed w-full ${
           depth > 0 ? 'h-7' : 'h-9'
         } flex items-center justify-center rounded-[var(--tf-radius-md)] transition-colors duration-150 border ${
           isDropTarget
             ? 'bg-[var(--tf-accent-soft)] border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
             : isSelected
-            ? 'bg-[var(--tf-elevated)] text-[var(--tf-text)] border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]/60'
-            : 'border-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
+            ? 'text-[var(--tf-text)]'
+            : 'border-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
         }`}
       >
         <span
@@ -213,7 +216,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
           <span
             aria-hidden="true"
             className={`${
-              depth > 0 ? 'w-2 h-2' : 'w-2.5 h-2.5'
+              depth > 0 ? 'w-2.5 h-2.5' : 'w-3 h-3'
             } rounded-full shrink-0 ${style.dot}`}
           />
         </span>
@@ -226,17 +229,20 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
       ref={setNodeRef}
       style={sortableStyle}
       id={`sidebar-folder-${folder.id}`}
+      data-selected={
+        isSelected && !isDragging && !isDropTarget ? 'true' : undefined
+      }
       onDragOver={(e) => onNativeDragOver(e, folder.id)}
       onDragLeave={onNativeDragLeave}
       onDrop={(e) => onNativeDrop(e, folder.id)}
-      className={`group flex items-center justify-between rounded-[var(--tf-radius-md)] transition-colors duration-150 border-l-2 ${
+      className={`tf-sidebar-folder group flex items-center justify-between rounded-[var(--tf-radius-md)] transition-colors duration-150 border-l-[3px] ${
         isDragging
           ? 'opacity-50 border-l-[var(--tf-accent)] bg-[var(--tf-card)]'
           : isDropTarget
           ? 'bg-[var(--tf-accent-soft)] border-l-[var(--tf-accent)] text-[var(--tf-text)] ring-1 ring-inset ring-[var(--tf-accent)]'
           : isSelected
-          ? 'bg-[var(--tf-elevated)] border-l-[var(--tf-accent)] text-[var(--tf-text)] font-semibold'
-          : 'border-l-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] font-medium'
+          ? 'font-semibold'
+          : 'border-l-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] font-medium'
       }`}
     >
       <div className="flex-1 flex items-center justify-between pl-1 pr-0.5 py-0.5 md:py-1 tf-text-sm min-w-0">
@@ -278,7 +284,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
 
           <span
             aria-hidden="true"
-            className={`w-2.5 h-2.5 md:w-2 md:h-2 rounded-full shrink-0 ml-1 md:ml-0 ${style.dot}`}
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ml-1 md:ml-0 ${style.dot}`}
           />
           {isEditing ? (
             <input
@@ -326,7 +332,13 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
             </button>
           )}
         </span>
-        <span className="tf-text-sm tf-tabular font-normal text-[var(--tf-text-muted)] ml-1 shrink-0">
+        <span
+          className={`tf-text-sm tf-tabular font-normal ml-1 shrink-0 ${
+            isSelected && !isDragging && !isDropTarget
+              ? 'text-current'
+              : 'text-[var(--tf-text-muted)]'
+          }`}
+        >
           {count}
         </span>
       </div>

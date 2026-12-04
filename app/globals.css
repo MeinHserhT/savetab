@@ -276,6 +276,146 @@ body {
   transition: color 160ms var(--ease-out);
 }
 
+@layer components {
+  /* Tactile editorial colored folder jackets for tab groups (calibrated per theme). */
+  .tf-lane {
+    --tf-lane-bg: color-mix(in srgb, var(--tf-group-color) 11%, var(--tf-surface));
+    --tf-lane-border: color-mix(in srgb, var(--tf-group-color) 58%, var(--tf-border));
+    --tf-lane-border-hover: color-mix(in srgb, var(--tf-group-color) 88%, var(--tf-border));
+    --tf-lane-header-bg: color-mix(in srgb, var(--tf-group-color) 30%, var(--tf-surface));
+    --tf-lane-header-border: color-mix(in srgb, var(--tf-group-color) 48%, var(--tf-border));
+    --tf-lane-action-hover: color-mix(in srgb, var(--tf-group-color) 28%, transparent);
+    --tf-lane-count-bg: color-mix(in srgb, var(--tf-group-color) 24%, var(--tf-canvas));
+    --tf-lane-count-border: color-mix(in srgb, var(--tf-group-color) 64%, transparent);
+    --tf-lane-card-border: color-mix(in srgb, var(--tf-group-color) 24%, var(--tf-border));
+    --tf-lane-subgroup-border: color-mix(in srgb, var(--tf-group-color) 28%, var(--tf-border));
+    --tf-lane-swatch-ring: var(--tf-surface);
+    background-color: var(--tf-lane-bg);
+    border-color: var(--tf-lane-border);
+  }
+
+  [data-theme="light"] .tf-lane {
+    --tf-lane-bg: color-mix(in srgb, var(--tf-group-color) 11%, var(--tf-card));
+    --tf-lane-border: color-mix(in srgb, var(--tf-group-color) 52%, var(--tf-border));
+    --tf-lane-border-hover: color-mix(in srgb, var(--tf-group-color) 86%, var(--tf-border));
+    --tf-lane-header-bg: color-mix(in srgb, var(--tf-group-color) 22%, var(--tf-card));
+    --tf-lane-header-border: color-mix(in srgb, var(--tf-group-color) 40%, var(--tf-border));
+    --tf-lane-action-hover: color-mix(in srgb, var(--tf-group-color) 18%, transparent);
+    --tf-lane-count-bg: color-mix(in srgb, var(--tf-group-color) 14%, var(--tf-card));
+    --tf-lane-count-border: color-mix(in srgb, var(--tf-group-color) 55%, transparent);
+    --tf-lane-card-border: color-mix(in srgb, var(--tf-group-color) 20%, var(--tf-border));
+    --tf-lane-subgroup-border: color-mix(in srgb, var(--tf-group-color) 26%, var(--tf-border));
+    --tf-lane-swatch-ring: var(--tf-card);
+  }
+
+  .tf-lane:hover {
+    border-color: var(--tf-lane-border-hover);
+  }
+
+  .tf-lane[data-focused="true"] {
+    border-color: var(--tf-group-color);
+    box-shadow: 0 0 0 1px var(--tf-group-color);
+  }
+
+  .tf-lane-header {
+    background-color: var(--tf-lane-header-bg);
+    border-bottom-color: var(--tf-lane-header-border);
+  }
+
+  .tf-lane-title {
+    color: var(--tf-group-ink);
+  }
+
+  .tf-lane-breadcrumb {
+    color: color-mix(in srgb, var(--tf-group-ink) 80%, var(--tf-text-secondary));
+  }
+
+  .tf-lane-count {
+    background-color: var(--tf-lane-count-bg);
+    border: 1px solid var(--tf-lane-count-border);
+    color: var(--tf-group-ink);
+  }
+
+  .tf-lane-action {
+    color: var(--tf-group-ink);
+  }
+
+  .tf-lane-action:hover {
+    background-color: var(--tf-lane-action-hover);
+    color: var(--tf-text);
+  }
+
+  .tf-lane-swatch {
+    background-color: var(--tf-group-color);
+    box-shadow: 0 0 0 2px var(--tf-lane-swatch-ring);
+  }
+
+  .tf-sidebar-folder:hover {
+    background-color: color-mix(in srgb, var(--tf-group-color) 12%, var(--tf-card-hover));
+  }
+
+  [data-theme="light"] .tf-sidebar-folder:hover {
+    background-color: color-mix(in srgb, var(--tf-group-color) 10%, var(--tf-card-hover));
+  }
+
+  .tf-sidebar-folder[data-selected="true"] {
+    background-color: color-mix(in srgb, var(--tf-group-color) 20%, var(--tf-elevated));
+    border-left-color: var(--tf-group-color);
+    color: var(--tf-group-ink);
+  }
+
+  [data-theme="light"] .tf-sidebar-folder[data-selected="true"] {
+    background-color: color-mix(in srgb, var(--tf-group-color) 16%, var(--tf-elevated));
+  }
+
+  .tf-sidebar-folder-collapsed:hover {
+    background-color: color-mix(in srgb, var(--tf-group-color) 14%, var(--tf-card-hover));
+    border-color: color-mix(in srgb, var(--tf-group-color) 45%, transparent);
+  }
+
+  .tf-sidebar-folder-collapsed[data-selected="true"] {
+    background-color: color-mix(in srgb, var(--tf-group-color) 22%, var(--tf-elevated));
+    border-color: var(--tf-group-color);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--tf-group-color) 65%, transparent);
+  }
+
+  [data-theme="light"] .tf-sidebar-folder-collapsed[data-selected="true"] {
+    background-color: color-mix(in srgb, var(--tf-group-color) 18%, var(--tf-elevated));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--tf-group-color) 60%, transparent);
+  }
+
+  .tf-bottom-nav-group {
+    background-color: color-mix(in srgb, var(--tf-group-color) 10%, transparent);
+    border-color: color-mix(in srgb, var(--tf-group-color) 32%, transparent);
+  }
+
+  [data-theme="light"] .tf-bottom-nav-group {
+    background-color: color-mix(in srgb, var(--tf-group-color) 8%, transparent);
+    border-color: color-mix(in srgb, var(--tf-group-color) 28%, transparent);
+  }
+
+  .tf-bottom-nav-group:hover {
+    background-color: color-mix(in srgb, var(--tf-group-color) 18%, var(--tf-card-hover));
+    border-color: color-mix(in srgb, var(--tf-group-color) 62%, transparent);
+    color: var(--tf-text);
+  }
+
+  [data-theme="light"] .tf-bottom-nav-group:hover {
+    background-color: color-mix(in srgb, var(--tf-group-color) 14%, var(--tf-card-hover));
+    border-color: color-mix(in srgb, var(--tf-group-color) 55%, transparent);
+  }
+
+  .tf-bottom-nav-group[data-selected="true"] {
+    background-color: color-mix(in srgb, var(--tf-group-color) 24%, var(--tf-elevated));
+    border-color: var(--tf-group-color);
+    color: var(--tf-group-ink);
+  }
+
+  [data-theme="light"] .tf-bottom-nav-group[data-selected="true"] {
+    background-color: color-mix(in srgb, var(--tf-group-color) 18%, var(--tf-elevated));
+  }
+}
+
 /* Restrained editorial elevation: only floating popovers, modals, and active drag cards lift. */
 @utility tf-popover {
   box-shadow: var(--tf-shadow-popover);

@@ -46,6 +46,7 @@ import {
   scrollToBoardColumn,
 } from '@/lib/tab-group-drop';
 import {
+  getTabGroupCssVars,
   getTabGroupStyles,
   TabGroupStyleEntry,
 } from '@/components/kanban/tab-group-styles';
@@ -174,18 +175,20 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
     <button
       ref={setNodeRef}
       type="button"
+      style={getTabGroupCssVars(style)}
+      data-selected={isSelected && !isDropTarget ? 'true' : undefined}
       aria-pressed={isSelected}
       title={`${fullLabel} (${countTooltip})`}
       onClick={() => onSelectGroup(group)}
       onDragOver={(e) => onDragOverGroup(e, group.id)}
       onDragLeave={(e) => onDragLeaveGroup(e, group.id)}
       onDrop={(e) => onDropOnGroup(e, group.id)}
-      className={`inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] px-3 md:px-2.5 py-1.5 md:py-1 rounded-[var(--tf-radius-sm)] tf-text-sm font-medium tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
+      className={`tf-bottom-nav-group inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] px-3 md:px-2.5 py-1.5 md:py-1 rounded-[var(--tf-radius-sm)] tf-text-sm tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
         isDropTarget
-          ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] scale-[1.02] ring-1 ring-[var(--tf-accent)]'
+          ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] font-medium scale-[1.02] ring-1 ring-[var(--tf-accent)]'
           : isSelected
-          ? `${style.badgeBg} ${style.badgeText}`
-          : 'border-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
+          ? 'font-semibold'
+          : 'font-medium text-[var(--tf-text-secondary)]'
       }`}
     >
       <span
@@ -200,7 +203,13 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
         }
       >
         {parentPath && (
-          <span className="text-[var(--tf-text-muted)] font-normal">
+          <span
+            className={
+              isSelected && !isDropTarget
+                ? 'text-current font-normal'
+                : 'text-[var(--tf-text-muted)] font-normal'
+            }
+          >
             {parentPath} /{' '}
           </span>
         )}
