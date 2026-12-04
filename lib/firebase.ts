@@ -393,12 +393,14 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
 
   const runMigration = (async () => {
     try {
-      const legacyFoldersSnap = await getDocs(
-        query(collection(db, 'folders'), where('user_id', '==', safeUid))
-      );
-      const legacyLinksSnap = await getDocs(
-        query(collection(db, 'links'), where('user_id', '==', safeUid))
-      );
+      const [legacyFoldersSnap, legacyLinksSnap] = await Promise.all([
+        getDocs(
+          query(collection(db, 'folders'), where('user_id', '==', safeUid))
+        ),
+        getDocs(
+          query(collection(db, 'links'), where('user_id', '==', safeUid))
+        ),
+      ]);
 
       if (legacyFoldersSnap.empty && legacyLinksSnap.empty) {
         migratedUserIds.add(safeUid);
@@ -641,6 +643,22 @@ export async function ensureUserWorkspaceSeededInFirestore(
     return false;
   }
   const safeUid = sanitizeId(uid, 'usr');
+
+  // Skip Firestore reads/migration wait when no guest items are eligible to upload
+  // (subscribeToUserWorkspace still runs legacy root migration in the background).
+  if (seedFolders.length === 0 && seedLinks.length === 0) {
+    return true;
+  }
+  const dryPlan = planWorkspaceSeed(
+    { folders: seedFolders, links: seedLinks },
+    { folders: [], links: [] },
+    safeUid,
+    alreadySeededIds,
+    defaultFolderName
+  );
+  if (dryPlan.folders.length === 0 && dryPlan.links.length === 0) {
+    return true;
+  }
 
   await migrateLegacyRootWorkspaceIfNeeded(safeUid);
 

@@ -76,6 +76,24 @@ export default function nextConfig(phase: string): NextConfig {
             },
           ],
         },
+        {
+          source: '/assets/:path*',
+          headers: [
+            {
+              key: 'Cache-Control',
+              value: 'public, max-age=31536000, immutable',
+            },
+          ],
+        },
+        {
+          source: '/favicon.ico',
+          headers: [
+            {
+              key: 'Cache-Control',
+              value: 'public, max-age=86400, stale-while-revalidate=604800',
+            },
+          ],
+        },
       ];
     },
     images: {
@@ -84,7 +102,6 @@ export default function nextConfig(phase: string): NextConfig {
       deviceSizes: [320, 420, 640, 768, 1024, 1280],
     },
     output: 'standalone',
-    transpilePackages: ['motion'],
     webpack: (config, {dev}) => {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

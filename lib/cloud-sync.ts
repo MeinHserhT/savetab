@@ -496,17 +496,20 @@ export interface CloudSyncSetupSteps {
 }
 
 /**
- * Runs profile upsert, seeding, and subscription, reporting setup errors without blocking subscription.
+ * Runs profile upsert in the background while awaiting workspace seeding before subscribing.
  * Returns null only if the session becomes stale before subscribing.
  */
 export async function runCloudSyncSetup(
   steps: CloudSyncSetupSteps
 ): Promise<(() => void) | null> {
-  try {
-    await steps.upsertProfile();
-  } catch (error) {
-    steps.onStepError('profile', error);
-  }
+  // Profile document is independent of folder/link subcollections; never block initial snapshot load on it.
+  void Promise.resolve()
+    .then(() => steps.upsertProfile())
+    .catch((error) => {
+      if (!steps.isStale()) {
+        steps.onStepError('profile', error);
+      }
+    });
   if (steps.isStale()) return null;
   try {
     await steps.seed();

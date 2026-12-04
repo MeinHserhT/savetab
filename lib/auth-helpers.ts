@@ -1,0 +1,94 @@
+import type { User } from 'firebase/auth';
+import type { Translations } from '@/lib/i18n';
+import type { AuthUserSummary } from '@/store/useLinkStore';
+
+export type AuthMode = 'login' | 'register';
+
+export function getSizedAvatarUrl(rawUrl: string, displayPx: number): string {
+  const targetPx = displayPx * 2;
+  if (rawUrl.includes('googleusercontent.com')) {
+    if (/=s\d+-c/.test(rawUrl)) {
+      return rawUrl.replace(/=s\d+-c/, `=s${targetPx}-c`);
+    }
+  }
+  return rawUrl;
+}
+
+export function toAuthUserSummary(firebaseUser: User): AuthUserSummary {
+  const providerPhoto =
+    firebaseUser.providerData?.find((p) => p.photoURL)?.photoURL ?? null;
+  const providerName =
+    firebaseUser.providerData?.find((p) => p.displayName)?.displayName ?? null;
+  return {
+    uid: firebaseUser.uid,
+    email: firebaseUser.email,
+    displayName:
+      firebaseUser.displayName ||
+      providerName ||
+      (firebaseUser.isAnonymous ? 'Guest User' : null),
+    photoURL: firebaseUser.photoURL || providerPhoto,
+    emailVerified: firebaseUser.emailVerified,
+    isAnonymous: firebaseUser.isAnonymous,
+  };
+}
+
+export function authErrorCode(err: unknown): string {
+  return typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code?: string }).code)
+    : '';
+}
+
+export function isChunkLoadError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    err.name === 'ChunkLoadError' ||
+    /Loading chunk [\w-]+ failed/i.test(err.message)
+  );
+}
+
+export function mapAuthError(
+  err: unknown,
+  authText: Translations['auth'],
+  fallback: string,
+  options?: { isGuest?: boolean }
+): string {
+  const code = authErrorCode(err);
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return authText.errPopupClosed;
+    case 'auth/popup-blocked':
+      return authText.errPopupBlocked;
+    case 'auth/operation-not-allowed':
+    case 'auth/admin-restricted-operation':
+      return options?.isGuest
+        ? authText.errGuestNotAllowed
+        : authText.errOperationNotAllowed;
+    case 'auth/invalid-credential':
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-login-credentials':
+      return authText.errInvalidCredential;
+    case 'auth/email-already-in-use':
+      return authText.errEmailInUse;
+    case 'auth/invalid-email':
+      return authText.errInvalidEmail;
+    case 'auth/weak-password':
+      return authText.errShortPassword;
+    case 'auth/requires-recent-login':
+      return authText.errRequiresRecentLogin;
+    case 'auth/network-request-failed':
+      return authText.errNetworkFailed;
+    case 'auth/too-many-requests':
+      return authText.errTooManyRequests;
+    case 'auth/user-disabled':
+      return authText.errUserDisabled;
+    case 'auth/account-exists-with-different-credential':
+      return authText.errAccountExistsDifferentCredential;
+    default:
+      if (!isChunkLoadError(err)) {
+        console.error('Firebase auth error:', err);
+      }
+      return fallback;
+  }
+}
