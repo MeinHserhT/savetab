@@ -809,8 +809,9 @@ export const TabCard = React.memo(function TabCard({
           data-testid={`link-drop-indicator-before-${link.id}`}
           className="pointer-events-none absolute -top-1 inset-x-0 z-30 flex items-center"
         >
-          <span className="w-2 h-2 rounded-full bg-[var(--tf-accent)] shrink-0 -ml-0.5" />
-          <span className="h-0.5 flex-1 bg-[var(--tf-accent)] rounded-full" />
+          <span className="w-2 h-2 rotate-45 bg-[var(--tf-accent)] ring-2 ring-[var(--tf-surface)] shrink-0 -ml-0.5" />
+          <span className="h-0.5 flex-1 bg-[var(--tf-accent)] ring-1 ring-[var(--tf-surface)] rounded-full" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--tf-accent)] ring-2 ring-[var(--tf-surface)] shrink-0 -mr-0.5" />
         </div>
       )}
 
@@ -864,7 +865,7 @@ export const TabCard = React.memo(function TabCard({
             : isHighlighted
             ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] z-10'
             : dropPosition
-            ? 'border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
+            ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
             : 'border-[var(--tf-lane-card-border,transparent)] tf-lane-card'
         }`}
       >
@@ -962,7 +963,7 @@ export const TabCard = React.memo(function TabCard({
                         return 2;
                       });
                     }}
-                    className="w-3.5 h-3.5 rounded-[2px] object-contain"
+                    className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain"
                   />
                 ) : (
                   <Globe
@@ -976,8 +977,8 @@ export const TabCard = React.memo(function TabCard({
                 <h3
                   className={
                     density === 'compact'
-                      ? 'tf-text-sm leading-[1.35] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
-                      : 'text-[13px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out leading-[1.35] tracking-[-0.005em] line-clamp-2 text-pretty'
+                      ? 'tf-text-sm font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
+                      : 'tf-text-sm font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out line-clamp-2 text-pretty [overflow-wrap:anywhere]'
                   }
                 >
                   {link.title}
@@ -1017,7 +1018,7 @@ export const TabCard = React.memo(function TabCard({
               <span
                 data-testid="link-domain-pill"
                 title={domainLabel}
-                className="tf-text-sm leading-[1.35] text-[var(--tf-text-muted)] truncate min-w-0"
+                className="tf-text-sm text-[var(--tf-text-muted)] truncate min-w-0"
               >
                 {domainLabel}
               </span>
@@ -1025,7 +1026,7 @@ export const TabCard = React.memo(function TabCard({
               {readingEstimateText && (
                 <span
                   data-testid="link-reading-estimate"
-                  className="inline-flex items-center gap-1 tf-text-sm leading-[1.35] tf-tabular text-[var(--tf-text-muted)] shrink-0"
+                  className="inline-flex items-center gap-1 tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
                 >
                   <Clock className="w-3 h-3 opacity-80 shrink-0" aria-hidden="true" />
                   <span>{readingEstimateText}</span>
@@ -1042,8 +1043,9 @@ export const TabCard = React.memo(function TabCard({
           data-testid={`link-drop-indicator-after-${link.id}`}
           className="pointer-events-none absolute -bottom-1 inset-x-0 z-30 flex items-center"
         >
-          <span className="w-2 h-2 rounded-full bg-[var(--tf-accent)] shrink-0 -ml-0.5" />
-          <span className="h-0.5 flex-1 bg-[var(--tf-accent)] rounded-full" />
+          <span className="w-2 h-2 rotate-45 bg-[var(--tf-accent)] ring-2 ring-[var(--tf-surface)] shrink-0 -ml-0.5" />
+          <span className="h-0.5 flex-1 bg-[var(--tf-accent)] ring-1 ring-[var(--tf-surface)] rounded-full" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--tf-accent)] ring-2 ring-[var(--tf-surface)] shrink-0 -mr-0.5" />
         </div>
       )}
 
@@ -1067,7 +1069,7 @@ export const TabCard = React.memo(function TabCard({
               width: `${hoverState.rect.width}px`,
               maxHeight: `${hoverState.rect.maxHeight}px`,
             }}
-            className={`z-[120] pointer-events-none flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover overflow-hidden ${
+            className={`z-[120] pointer-events-none flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop overflow-hidden ${
               previewPresence.isClosing
                 ? hoverState.rect.placeAbove
                   ? 'tf-pop-out origin-bottom'
@@ -1080,7 +1082,7 @@ export const TabCard = React.memo(function TabCard({
             }`}
           >
             <div className="px-3.5 py-2.5 shrink-0">
-              <p className="tf-text-body font-semibold text-[var(--tf-text)] leading-[1.35] whitespace-normal break-words line-clamp-4">
+              <p className="tf-text-body font-semibold text-[var(--tf-text)] whitespace-normal break-words line-clamp-4">
                 {link.title}
               </p>
               <div className="mt-1.5 flex items-center justify-between gap-2 tf-text-sm text-[var(--tf-text-muted)]">

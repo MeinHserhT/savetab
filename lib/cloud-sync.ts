@@ -261,15 +261,20 @@ export function buildCloudLinkFields(
   };
 }
 
+export const FALLBACK_SAVED_GROUP_NAME = 'Saved tabs';
+
 export function defaultSeedFolderId(uid: string): string {
   return `fld-${uid.slice(0, 8)}-default`;
 }
 
-function defaultSeedFolder(uid: string, name = 'Tab đã lưu'): Folder {
+function defaultSeedFolder(
+  uid: string,
+  name: string = FALLBACK_SAVED_GROUP_NAME
+): Folder {
   return {
     id: defaultSeedFolderId(uid),
     user_id: uid,
-    name: sanitizeFolderNameInput(name) || 'Tab đã lưu',
+    name: sanitizeFolderNameInput(name) || FALLBACK_SAVED_GROUP_NAME,
     parent_id: null,
     order_index: 0,
     color: 'blue',
@@ -286,7 +291,7 @@ export function planWorkspaceSeed(
   cloud: SeedWorkspace,
   uid: string,
   alreadySeededIds: ReadonlySet<string> = new Set(),
-  defaultFolderName = 'Tab đã lưu'
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): WorkspaceSeedPlan {
   const cloudLinkIds = new Set(cloud.links.map((l) => l.id));
   const cloudUrlKeys = new Set(

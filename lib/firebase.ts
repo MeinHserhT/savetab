@@ -62,6 +62,7 @@ import {
   toHttpUrlOrEmpty,
 } from './kanban-rules';
 import {
+  FALLBACK_SAVED_GROUP_NAME,
   buildCloudFolderFields,
   buildCloudLinkFields,
   cascadeLinkIds,
@@ -381,10 +382,14 @@ function resolveCurrentSafeUid(explicitUid?: string): string | null {
  * and deletes the migrated root documents. Retries on transient failures.
  */
 export async function migrateLegacyRootWorkspaceIfNeeded(
-  uid: string
+  uid: string,
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<void> {
   if (!canSyncWithFirestore(auth.currentUser)) return;
   const safeUid = sanitizeId(uid, 'usr');
+  const resolvedDefaultFolderName =
+    sanitizeFolderNameInput(defaultFolderName, MAX_FOLDER_NAME_LENGTH) ||
+    FALLBACK_SAVED_GROUP_NAME;
   if (migratedUserIds.has(safeUid)) return;
   const existingMigration = inFlightMigrations.get(safeUid);
   if (existingMigration) {
@@ -416,7 +421,7 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
         const folderObj: Folder = {
           id: folderId,
           user_id: safeUid,
-          name: String(d.name || 'Tab đã lưu'),
+          name: String(d.name || resolvedDefaultFolderName),
           parent_id: sanitizeOptionalParentId(d.parent_id, folderId),
           order_index: clampOrderIndex(d.order_index, i),
           color: sanitizeColor(d.color as TabGroupColor),
@@ -455,7 +460,7 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
           await setDoc(fallbackRef, {
             ...buildCloudFolderFields(
               {
-                name: 'Tab đã lưu',
+                name: resolvedDefaultFolderName,
                 parent_id: null,
                 color: 'blue',
                 collapsed: false,
@@ -516,7 +521,7 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
                 await setDoc(ensureRef, {
                   ...buildCloudFolderFields(
                     {
-                      name: 'Tab đã lưu',
+                      name: resolvedDefaultFolderName,
                       parent_id: null,
                       color: 'blue',
                       collapsed: false,
@@ -634,7 +639,7 @@ export async function ensureUserWorkspaceSeededInFirestore(
   seedFolders: Folder[],
   seedLinks: LinkItem[],
   alreadySeededIds: ReadonlySet<string> = new Set(),
-  defaultFolderName = 'Tab đã lưu'
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<boolean> {
   if (
     !canSyncWithFirestore(auth.currentUser) ||
@@ -660,7 +665,7 @@ export async function ensureUserWorkspaceSeededInFirestore(
     return true;
   }
 
-  await migrateLegacyRootWorkspaceIfNeeded(safeUid);
+  await migrateLegacyRootWorkspaceIfNeeded(safeUid, defaultFolderName);
 
   const userFoldersCollectionPath = `users/${safeUid}/folders`;
   let cloudFolders: Folder[] = [];
@@ -780,7 +785,8 @@ export function subscribeToUserWorkspace(
   uid: string,
   onFoldersChange: (folders: Folder[], meta: FirestoreSnapshotMeta) => void,
   onLinksChange: (links: LinkItem[], meta: FirestoreSnapshotMeta) => void,
-  onError: (error: unknown) => void
+  onError: (error: unknown) => void,
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): () => void {
   const safeUid = sanitizeId(uid, 'usr');
 
@@ -791,7 +797,7 @@ export function subscribeToUserWorkspace(
   hasLoadedCloudFolders = false;
   hasLoadedCloudLinks = false;
 
-  void migrateLegacyRootWorkspaceIfNeeded(safeUid);
+  void migrateLegacyRootWorkspaceIfNeeded(safeUid, defaultFolderName);
 
   const foldersQuery = query(
     collection(db, 'users', safeUid, 'folders'),
@@ -1323,7 +1329,8 @@ async function applyLinkUpdateDoc(
   safeUid: string,
   safeId: string,
   patch: FirestoreLinkPatch,
-  fallbackFolder?: Partial<Folder>
+  fallbackFolder?: Partial<Folder>,
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<void> {
   const path = `users/${safeUid}/links/${safeId}`;
   const updatePayload: Record<string, unknown> = {
@@ -1346,7 +1353,7 @@ async function applyLinkUpdateDoc(
       await createFolderInFirestore(safeUid, {
         id: safeFolderId,
         user_id: safeUid,
-        name: fallbackFolder?.name || 'Tab đã lưu',
+        name: fallbackFolder?.name || defaultFolderName,
         parent_id: fallbackFolder?.parent_id ?? null,
         order_index: fallbackFolder?.order_index ?? 0,
         color: fallbackFolder?.color ?? 'blue',
@@ -1403,7 +1410,8 @@ export async function createLinkInFirestore(
   uid: string,
   link: LinkItem,
   fallbackFolderId: string,
-  fallbackFolder?: Partial<Folder>
+  fallbackFolder?: Partial<Folder>,
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<void> {
   if (!canSyncWithFirestore(auth.currentUser)) return;
   const safeUid = sanitizeId(uid, 'usr');
@@ -1427,7 +1435,7 @@ export async function createLinkInFirestore(
     const verifiedFolderId = await createFolderInFirestore(safeUid, {
       id: rawTargetFolderId,
       user_id: safeUid,
-      name: fallbackFolder?.name || 'Tab đã lưu',
+      name: fallbackFolder?.name || defaultFolderName,
       parent_id: fallbackFolder?.parent_id ?? null,
       order_index: fallbackFolder?.order_index ?? 0,
       color: fallbackFolder?.color ?? 'blue',
@@ -1448,7 +1456,13 @@ export async function createLinkInFirestore(
     };
 
     if (knownCloudLinkIds.has(linkId)) {
-      await applyLinkUpdateDoc(safeUid, linkId, fullUpdatePatch, fallbackFolder);
+      await applyLinkUpdateDoc(
+        safeUid,
+        linkId,
+        fullUpdatePatch,
+        fallbackFolder,
+        defaultFolderName
+      );
       return;
     }
 
@@ -1458,7 +1472,13 @@ export async function createLinkInFirestore(
       if (existingLinkSnap.exists()) {
         knownCloudLinkIds.add(linkId);
         cloudDocIdByLinkId.set(link.id, linkId);
-        await applyLinkUpdateDoc(safeUid, linkId, fullUpdatePatch, fallbackFolder);
+        await applyLinkUpdateDoc(
+          safeUid,
+          linkId,
+          fullUpdatePatch,
+          fallbackFolder,
+          defaultFolderName
+        );
         return;
       }
     } catch {
@@ -1494,7 +1514,8 @@ export async function createLinkInFirestore(
 export async function updateLinkInFirestore(
   linkId: string,
   patch: FirestoreLinkPatch,
-  fallbackFolder?: Partial<Folder>
+  fallbackFolder?: Partial<Folder>,
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<void> {
   if (!canSyncWithFirestore(auth.currentUser)) return;
   const safeUid = resolveCurrentSafeUid();
@@ -1520,7 +1541,13 @@ export async function updateLinkInFirestore(
     }
   }
 
-  await applyLinkUpdateDoc(safeUid, safeId, patch, fallbackFolder);
+  await applyLinkUpdateDoc(
+    safeUid,
+    safeId,
+    patch,
+    fallbackFolder,
+    defaultFolderName
+  );
 }
 
 // true/false when getDoc answered, null when it failed (unknown).
@@ -1544,7 +1571,8 @@ export async function syncReorderedLinksInFirestore(
   movedLinkId: string,
   changedLinks: LinkItem[],
   allFolders: Folder[],
-  mayCreateMovedLink: boolean
+  mayCreateMovedLink: boolean,
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<boolean> {
   if (!canSyncWithFirestore(auth.currentUser) || changedLinks.length === 0) {
     return true;
@@ -1599,7 +1627,7 @@ export async function syncReorderedLinksInFirestore(
     await createFolderInFirestore(safeUid, {
       id: safeFolderId,
       user_id: safeUid,
-      name: folderMeta?.name || 'Tab đã lưu',
+      name: folderMeta?.name || defaultFolderName,
       parent_id: folderMeta?.parent_id ?? null,
       order_index: folderMeta?.order_index ?? 0,
       color: folderMeta?.color ?? 'blue',

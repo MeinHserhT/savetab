@@ -200,7 +200,7 @@ export function humanizeFallbackTitle(url: URL): string {
   const host = url.hostname.replace(/^www\./i, '');
   const ytVideoId = extractYouTubeVideoId(url);
   if (ytVideoId) {
-    return `YouTube Clip (${ytVideoId})`;
+    return clampText(host || 'youtube.com', MAX_LINK_TITLE_LENGTH);
   }
 
   const segments = url.pathname
@@ -225,7 +225,7 @@ export function humanizeFallbackTitle(url: URL): string {
     return clampText(`${formatted} (${host})`, MAX_LINK_TITLE_LENGTH);
   }
 
-  return clampText(`${host} Reference Document`, MAX_LINK_TITLE_LENGTH);
+  return clampText(host, MAX_LINK_TITLE_LENGTH);
 }
 
 function extractYouTubePlayerTitle(html: string): string | null {

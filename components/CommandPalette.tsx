@@ -2,11 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Download,
   ExternalLink,
   FileCode2,
   FileJson2,
-  Folder as FolderIcon,
   Globe,
   Image as ImageIcon,
   Loader2,
@@ -423,7 +421,8 @@ export function CommandPalette({
             aria-label={t.commandPalette.closeAria}
             className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-2.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] tf-text-sm tf-tabular font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
           >
-            Esc
+            <X className="w-4 h-4 md:hidden" aria-hidden="true" />
+            <span className="hidden md:inline">Esc</span>
           </button>
         </div>
 
@@ -577,14 +576,6 @@ export function CommandPalette({
                                 className={`w-2.5 h-2.5 rounded-full shrink-0 ${style.dot}`}
                                 aria-hidden="true"
                               />
-                              <FolderIcon
-                                className={`w-4 h-4 shrink-0 ${
-                                  isActive
-                                    ? 'text-[var(--tf-text)]'
-                                    : 'text-[var(--tf-text-muted)]'
-                                }`}
-                                aria-hidden="true"
-                              />
                               <span className="min-w-0 truncate">
                                 {hit.parentPath && (
                                   <span
@@ -703,7 +694,7 @@ export function CommandPalette({
                                     return next;
                                   });
                                 }}
-                                className="w-4 h-4 rounded-[2px] object-contain shrink-0"
+                                className="w-4 h-4 rounded-[var(--tf-radius-xs)] object-contain shrink-0"
                               />
                             ) : (
                               <Globe
@@ -727,10 +718,12 @@ export function CommandPalette({
                                     : 'text-[var(--tf-text-muted)]'
                                 }`}
                               >
-                                <span className="truncate">
+                                <span className="shrink-0 max-w-[45%] truncate">
                                   {hit.channelName || hit.cleanDomain}
                                 </span>
-                                <span aria-hidden="true">·</span>
+                                <span aria-hidden="true" className="shrink-0">
+                                  ·
+                                </span>
                                 <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
                                   {folderDot && (
                                     <span
@@ -746,7 +739,9 @@ export function CommandPalette({
                                 </span>
                                 {visibleMatchedTag && (
                                   <>
-                                    <span aria-hidden="true">·</span>
+                                    <span aria-hidden="true" className="shrink-0">
+                                      ·
+                                    </span>
                                     <span className="text-[var(--tf-accent-text)] font-medium shrink-0">
                                       #{visibleMatchedTag}
                                     </span>
@@ -845,16 +840,6 @@ export function CommandPalette({
                                 </p>
                               </div>
                             </div>
-                            {action.id !== 'customize-background' && (
-                              <Download
-                                className={`w-4 h-4 shrink-0 ${
-                                  isActive
-                                    ? 'text-[var(--tf-text)]'
-                                    : 'text-[var(--tf-text-muted)]'
-                                }`}
-                                aria-hidden="true"
-                              />
-                            )}
                           </div>
                         );
                       })}

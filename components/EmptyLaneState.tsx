@@ -12,6 +12,7 @@ import {
 import { Folder } from '@/lib/types';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { parseTabGroupFromTextOrHtml } from '@/lib/tab-group-drop';
+import { IconSwap } from '@/components/IconSwap';
 
 interface EmptyLaneStateProps {
   group: Folder;
@@ -128,14 +129,22 @@ export function EmptyLaneState({
           }
           className="flex-1 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium text-[var(--tf-text)] tf-lane-card border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
         >
-          {savingSource === 'paste' ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-          ) : (
-            <ClipboardPaste
-              className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
-              aria-hidden="true"
-            />
-          )}
+          <IconSwap
+            active={savingSource === 'paste'}
+            className="w-3.5 h-3.5 shrink-0"
+            idle={
+              <ClipboardPaste className="w-3.5 h-3.5 text-[var(--tf-text-muted)]" />
+            }
+            busy={
+              <Loader2
+                className={
+                  savingSource === 'paste'
+                    ? 'w-3.5 h-3.5 animate-spin'
+                    : 'w-3.5 h-3.5'
+                }
+              />
+            }
+          />
           <span>
             {savingSource === 'paste'
               ? t.emptyLane.saving
@@ -207,11 +216,20 @@ export function EmptyLaneState({
               }
               className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] inline-flex items-center justify-center gap-1 px-3 py-1.5 tf-text-sm font-semibold bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
             >
-              {savingSource === 'inline' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-              ) : (
-                <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
+              <IconSwap
+                active={savingSource === 'inline'}
+                className="w-3.5 h-3.5 shrink-0"
+                idle={<Check className="w-3.5 h-3.5" />}
+                busy={
+                  <Loader2
+                    className={
+                      savingSource === 'inline'
+                        ? 'w-3.5 h-3.5 animate-spin'
+                        : 'w-3.5 h-3.5'
+                    }
+                  />
+                }
+              />
               <span>
                 {savingSource === 'inline'
                   ? t.emptyLane.saving

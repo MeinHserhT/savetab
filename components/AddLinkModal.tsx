@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Link2, Loader2, Upload, X } from 'lucide-react';
+import { AlertCircle, Link2, Loader2, Plus, Upload, X } from 'lucide-react';
+import { IconSwap } from '@/components/IconSwap';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { LinkStatus } from '@/lib/types';
@@ -316,12 +317,15 @@ export function AddLinkModal({
                 aria-busy={isScraping}
                 className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 tf-text-sm font-semibold text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
-                {isScraping && (
-                  <Loader2
-                    className="w-4 h-4 animate-spin shrink-0"
-                    aria-hidden="true"
-                  />
-                )}
+                <IconSwap
+                  active={isScraping}
+                  idle={<Plus className="w-4 h-4" />}
+                  busy={
+                    <Loader2
+                      className={`w-4 h-4${isScraping ? ' animate-spin' : ''}`}
+                    />
+                  }
+                />
                 <span>{isScraping ? t.addModal.saving : t.addModal.save}</span>
               </button>
             </div>

@@ -51,8 +51,10 @@ import {
   parseTabGroupFromTextOrHtml,
   pickNextTabGroupColor,
   readBookmarkFileText,
+  scrollContainerBy,
   scrollToBoardColumn,
 } from '@/lib/tab-group-drop';
+import { IconSwap } from '@/components/IconSwap';
 import {
   formatShortcutCopy,
   useIsMacPlatform,
@@ -201,7 +203,7 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
       onDrop={(e) => onDropOnGroup(e, group.id)}
       className={`tf-bottom-nav-group inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] tf-text-sm tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
         isDropTarget
-          ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] font-medium scale-[1.02] ring-1 ring-[var(--tf-accent)]'
+          ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] font-medium scale-[1.02] ring-1 ring-[var(--tf-accent)]'
           : isSelected
           ? 'font-semibold'
           : 'font-medium text-[var(--tf-text-secondary)]'
@@ -1751,8 +1753,8 @@ export function KanbanBoard({
   );
 
   const handleScrollBoardBy = (deltaX: number) => {
-    boardScrollRef.current?.scrollBy({ left: deltaX, behavior: 'smooth' });
-    bottomNavListRef.current?.scrollBy({ left: deltaX * 0.5, behavior: 'smooth' });
+    scrollContainerBy(boardScrollRef.current, deltaX);
+    scrollContainerBy(bottomNavListRef.current, deltaX * 0.5);
   };
 
   const handleBoardWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -2190,14 +2192,20 @@ export function KanbanBoard({
                   }}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
                 >
-                  {cloudSyncStatus === 'connecting' ? (
-                    <Loader2
-                      className="w-4 h-4 animate-spin shrink-0"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  )}
+                  <IconSwap
+                    active={cloudSyncStatus === 'connecting'}
+                    className="w-4 h-4 shrink-0"
+                    idle={<RefreshCw className="w-4 h-4" />}
+                    busy={
+                      <Loader2
+                        className={
+                          cloudSyncStatus === 'connecting'
+                            ? 'w-4 h-4 animate-spin'
+                            : 'w-4 h-4'
+                        }
+                      />
+                    }
+                  />
                   <span>
                     {cloudSyncStatus === 'connecting'
                       ? t.auth.retryingSyncBtn
@@ -2376,21 +2384,26 @@ export function KanbanBoard({
                 : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55 hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-surface)]'
             }`}
           >
-            {isImportingGroup ? (
-              <Loader2
-                className="w-5 h-5 animate-spin text-[var(--tf-accent)]"
-                aria-hidden="true"
-              />
-            ) : (
-              <FolderPlus
-                aria-hidden="true"
-                className={`w-5 h-5 transition-colors duration-150 ease-out ${
-                  isNewGroupDropActive
-                    ? 'text-[var(--tf-accent)]'
-                    : 'text-[var(--tf-text-secondary)]'
-                }`}
-              />
-            )}
+            <IconSwap
+              active={isImportingGroup}
+              className="w-5 h-5 shrink-0"
+              idle={
+                <FolderPlus
+                  className={`w-5 h-5 transition-colors duration-150 ease-out ${
+                    isNewGroupDropActive
+                      ? 'text-[var(--tf-accent)]'
+                      : 'text-[var(--tf-text-secondary)]'
+                  }`}
+                />
+              }
+              busy={
+                <Loader2
+                  className={`w-5 h-5 text-[var(--tf-accent)] ${
+                    isImportingGroup ? 'animate-spin' : ''
+                  }`}
+                />
+              }
+            />
 
             <div className="space-y-1">
               <h2 className="tf-text-body font-semibold text-[var(--tf-text)]">

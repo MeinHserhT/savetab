@@ -155,7 +155,7 @@ export function HeaderToolsMenu({
           data-testid="header-tools-menu"
           data-state={dataState}
           onAnimationEnd={handleAnimationEnd}
-          className={`absolute right-0 mt-1.5 w-80 max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-1 z-50 space-y-1 origin-top-right ${
+          className={`absolute right-0 mt-1.5 w-80 max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover tf-popover-pop p-1 z-50 space-y-1 origin-top-right ${
             isClosing ? 'tf-pop-out' : 'tf-pop-in'
           }`}
         >

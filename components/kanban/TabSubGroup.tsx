@@ -80,7 +80,7 @@ export const TabSubGroup = React.memo(function TabSubGroup({
           {subGroup.kind === 'youtube-channel' ? (
             <Play
               aria-hidden="true"
-              className="w-3.5 h-3.5 fill-current text-[var(--tf-text-muted)] shrink-0"
+              className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
             />
           ) : activeIconUrl ? (
             <img
@@ -106,7 +106,7 @@ export const TabSubGroup = React.memo(function TabSubGroup({
                   return 2;
                 });
               }}
-              className="w-3.5 h-3.5 rounded-[2px] object-contain shrink-0"
+              className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain shrink-0"
             />
           ) : (
             <Globe
