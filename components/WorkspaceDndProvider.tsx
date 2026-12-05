@@ -1269,10 +1269,10 @@ export function WorkspaceDndProvider({
                   )}
                 </span>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-[13px] leading-[1.35] font-medium text-[var(--tf-text)] truncate">
+                  <p className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
                     {activeLink.title}
                   </p>
-                  <p className="flex items-center gap-1.5 tf-text-sm leading-[1.35] text-[var(--tf-text-muted)] truncate">
+                  <p className="flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-muted)] truncate">
                     <span className="truncate text-[var(--tf-text-secondary)]">
                       {activeLink.domain}
                     </span>

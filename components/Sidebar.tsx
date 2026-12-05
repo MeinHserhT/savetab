@@ -49,6 +49,7 @@ import {
 import {
   createFoldersFromParsedDrop,
   findDraggedInternalLink,
+  getPreferredScrollBehavior,
   moveLinkToNewDefaultGroup,
   ParsedTabGroupDrop,
   parseTabGroupFromDataTransferAsync,
@@ -396,7 +397,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
           }}
           aria-label={canAddSubgroup ? addSubfolderAria : maxDepthReachedTitle}
           title={canAddSubgroup ? addSubfolderTitle : maxDepthReachedTitle}
-          className="hidden md:inline-flex touch:hidden md:opacity-0 md:w-0 md:overflow-hidden md:group-hover:w-[var(--tf-ctl-sm)] md:group-hover:opacity-100 md:group-focus-within:w-[var(--tf-ctl-sm)] md:group-focus-within:opacity-100 md:focus-visible:w-[var(--tf-ctl-sm)] md:focus-visible:opacity-100 items-center justify-center md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-sm)] rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card)] disabled:opacity-40 transition-[opacity,color,background-color] duration-150 tf-press shrink-0"
+          className="hidden md:inline-flex touch:hidden md:opacity-0 md:w-0 md:overflow-hidden md:group-hover:w-[var(--tf-ctl-sm)] md:group-hover:opacity-100 md:group-focus-within:w-[var(--tf-ctl-sm)] md:group-focus-within:opacity-100 md:focus-visible:w-[var(--tf-ctl-sm)] md:focus-visible:opacity-100 items-center justify-center md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-sm)] rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card)] disabled:opacity-50 transition-[opacity,color,background-color] duration-150 tf-press shrink-0"
         >
           <FolderPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         </button>
@@ -1414,7 +1415,10 @@ export function Sidebar({
       } else {
         requestAnimationFrame(() => {
           const el = document.getElementById(`sidebar-folder-${created.id}`);
-          el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          el?.scrollIntoView({
+            behavior: getPreferredScrollBehavior(),
+            block: 'nearest',
+          });
         });
       }
     }
@@ -2346,32 +2350,10 @@ export function Sidebar({
                 <p className="tf-text-body text-[var(--tf-text-secondary)]">
                   {t.sidebar.confirmDeletePromptPrefix}{' '}
                   <span className="font-semibold text-[var(--tf-text)]">
-                    “{displayedDeleteFolder.name}”
+                    {`"${displayedDeleteFolder.name}"`}
                   </span>
                   ?
                 </p>
-
-                <div className="flex items-center justify-between py-2.5 border-y border-[var(--tf-border)] gap-2">
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      aria-hidden="true"
-                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                        (
-                          groupStyles[displayedDeleteFolder.color ?? 'blue'] ??
-                          groupStyles.blue
-                        ).dot
-                      }`}
-                    />
-                    <span className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
-                      {displayedDeleteFolder.name}
-                    </span>
-                  </span>
-                  <span className="tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0">
-                    {displayedDeleteSubgroupCount > 0
-                      ? `${t.sidebar.subgroupCountLabel(displayedDeleteSubgroupCount)} · ${t.sidebar.formatTabCount(displayedDeleteTabCount)}`
-                      : t.sidebar.formatTabCount(displayedDeleteTabCount)}
-                  </span>
-                </div>
 
                 {displayedDeleteSubgroupCount > 0 ? (
                   <p className="tf-text-sm text-[var(--tf-danger)]">
@@ -2444,7 +2426,7 @@ export function Sidebar({
                 : { top: `${rowMenuPos.top}px` }),
               maxHeight: `${rowMenuPos.maxHeight}px`,
             }}
-            className={`z-50 overflow-y-auto min-w-[196px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover flex flex-col gap-0.5 ${
+            className={`z-50 overflow-y-auto min-w-[196px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover tf-popover-pop flex flex-col gap-0.5 ${
               rowMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
             } ${
               rowMenuPos.placeAbove ? 'origin-bottom-right' : 'origin-top-right'
@@ -2482,7 +2464,7 @@ export function Sidebar({
                 closeRowMenu(false);
                 handleStartAddSubfolder(displayedRowMenuFolder.id);
               }}
-              className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
+              className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-50 rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
             >
               <FolderPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{t.sidebar.addSubfolderTitle}</span>
@@ -2527,7 +2509,7 @@ export function Sidebar({
               bottom: `${exportMenuPos.bottom}px`,
               width: `${exportMenuPos.width}px`,
             }}
-            className={`z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-1 space-y-0.5 origin-bottom ${
+            className={`z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover tf-popover-pop p-1 space-y-0.5 origin-bottom ${
               exportMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
             }`}
           >

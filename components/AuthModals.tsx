@@ -31,6 +31,7 @@ import {
   type FirebaseModule,
   getLoadedFirebase,
 } from '@/lib/firebase-loader';
+import { IconSwap } from '@/components/IconSwap';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import {
   type AuthUserSummary,
@@ -505,14 +506,18 @@ export function AuthDialogModal({
               aria-busy={submittingAction === 'google'}
               className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] tf-text-sm font-semibold flex items-center justify-center gap-2 transition-colors tf-press disabled:opacity-50"
             >
-              {submittingAction === 'google' ? (
-                <Loader2
-                  className="w-4 h-4 animate-spin shrink-0"
-                  aria-hidden="true"
-                />
-              ) : (
-                <GoogleMark />
-              )}
+              <IconSwap
+                active={submittingAction === 'google'}
+                idle={<GoogleMark />}
+                busy={
+                  <Loader2
+                    className={`w-4 h-4 ${
+                      submittingAction === 'google' ? 'animate-spin' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                }
+              />
               <span>
                 {submittingAction === 'google'
                   ? t.auth.signingIn
@@ -530,17 +535,23 @@ export function AuthDialogModal({
               data-testid="modal-guest-login-btn"
               className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-transparent hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center justify-center gap-2 transition-colors tf-press disabled:opacity-50"
             >
-              {isGuestSubmitting ? (
-                <Loader2
-                  className="w-4 h-4 animate-spin shrink-0"
-                  aria-hidden="true"
-                />
-              ) : (
-                <UserIcon
-                  className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
-                  aria-hidden="true"
-                />
-              )}
+              <IconSwap
+                active={isGuestSubmitting}
+                idle={
+                  <UserIcon
+                    className="w-4 h-4 text-[var(--tf-text-secondary)]"
+                    aria-hidden="true"
+                  />
+                }
+                busy={
+                  <Loader2
+                    className={`w-4 h-4 ${
+                      isGuestSubmitting ? 'animate-spin' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                }
+              />
               <span>
                 {isGuestSubmitting ? t.auth.enteringGuest : t.auth.guestModalBtn}
               </span>
@@ -692,9 +703,10 @@ export function AuthDialogModal({
 
             {authSuccess && (
               <div
+                key={authSuccess}
                 role="status"
                 aria-live="polite"
-                className="p-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-success-soft)] border border-[var(--tf-success-border)] text-[var(--tf-success)] tf-text-sm flex items-start gap-2 tf-pop-in"
+                className="p-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-success-soft)] border border-[var(--tf-success-border)] text-[var(--tf-success)] tf-text-sm flex items-start gap-2 tf-pulse"
               >
                 <CheckCircle2
                   className="w-4 h-4 shrink-0 mt-0.5"
@@ -710,12 +722,24 @@ export function AuthDialogModal({
               aria-busy={submittingAction === 'email'}
               className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center justify-center gap-2 transition-opacity tf-press disabled:opacity-50"
             >
-              {submittingAction === 'email' && (
-                <Loader2
-                  className="w-4 h-4 animate-spin shrink-0"
-                  aria-hidden="true"
-                />
-              )}
+              <IconSwap
+                active={submittingAction === 'email'}
+                idle={
+                  authMode === 'login' ? (
+                    <LogIn className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <UserPlus className="w-4 h-4" aria-hidden="true" />
+                  )
+                }
+                busy={
+                  <Loader2
+                    className={`w-4 h-4 ${
+                      submittingAction === 'email' ? 'animate-spin' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                }
+              />
               <span>
                 {submittingAction === 'email'
                   ? authMode === 'login'
@@ -855,7 +879,7 @@ export function GuestSignOutConfirmModal({
             type="button"
             onClick={() => onClose(true)}
             aria-label={t.auth.closeModalAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -871,7 +895,7 @@ export function GuestSignOutConfirmModal({
               ref={cancelBtnRef}
               type="button"
               onClick={() => onClose(true)}
-              className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
+              className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors tf-press"
             >
               {t.sidebar.cancel}
             </button>
@@ -885,16 +909,18 @@ export function GuestSignOutConfirmModal({
                   onClose(false);
                 }
               }}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity duration-150 tf-press disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity tf-press disabled:opacity-50"
             >
-              {isSigningOut ? (
-                <Loader2
-                  className="w-4 h-4 animate-spin shrink-0"
-                  aria-hidden="true"
-                />
-              ) : (
-                <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
-              )}
+              <IconSwap
+                active={isSigningOut}
+                idle={<LogOut className="w-4 h-4" aria-hidden="true" />}
+                busy={
+                  <Loader2
+                    className={`w-4 h-4 ${isSigningOut ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                }
+              />
               <span>
                 {isSigningOut
                   ? t.auth.signingOut
@@ -1089,7 +1115,7 @@ export function AuthAccountMenu({
       inert={isClosing}
       data-state={dataState}
       onAnimationEnd={handleAnimationEnd}
-      className={`fixed right-2.5 top-[3.75rem] sm:absolute sm:top-auto sm:right-0 sm:mt-1.5 w-72 max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] tf-popover p-3.5 z-50 space-y-3 origin-top-right ${
+      className={`fixed right-2.5 top-[3.75rem] sm:absolute sm:top-auto sm:right-0 sm:mt-1.5 w-72 max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop p-3.5 z-50 space-y-3 origin-top-right ${
         isClosing ? 'tf-pop-out' : 'tf-pop-in'
       }`}
     >
@@ -1168,11 +1194,18 @@ export function AuthAccountMenu({
                 data-testid="auth-retry-sync-btn"
                 className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium transition-colors tf-press disabled:opacity-50"
               >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    isRetryingSync ? 'animate-spin' : ''
-                  }`}
-                  aria-hidden="true"
+                <IconSwap
+                  active={isRetryingSync}
+                  className="w-3.5 h-3.5"
+                  idle={<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
+                  busy={
+                    <Loader2
+                      className={`w-3.5 h-3.5 ${
+                        isRetryingSync ? 'animate-spin' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  }
                 />
                 <span>
                   {isRetryingSync ? t.auth.retryingSyncBtn : t.auth.retrySyncBtn}
@@ -1238,12 +1271,19 @@ export function AuthAccountMenu({
                 aria-busy={menuBusyAction === 'save-password'}
                 className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center justify-center gap-1.5 transition-opacity tf-press disabled:opacity-50"
               >
-                {menuBusyAction === 'save-password' && (
-                  <Loader2
-                    className="w-3.5 h-3.5 animate-spin shrink-0"
-                    aria-hidden="true"
-                  />
-                )}
+                <IconSwap
+                  active={menuBusyAction === 'save-password'}
+                  className="w-3.5 h-3.5"
+                  idle={<Lock className="w-3.5 h-3.5" aria-hidden="true" />}
+                  busy={
+                    <Loader2
+                      className={`w-3.5 h-3.5 ${
+                        menuBusyAction === 'save-password' ? 'animate-spin' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  }
+                />
                 <span>
                   {menuBusyAction === 'save-password'
                     ? t.auth.savingPasswordBtn
@@ -1270,7 +1310,7 @@ export function AuthAccountMenu({
               role={menuFeedback.type === 'error' ? 'alert' : 'status'}
               className={`p-2.5 rounded-[var(--tf-radius-md)] border tf-text-sm flex items-start gap-2 ${
                 menuFeedback.type === 'success'
-                  ? 'bg-[var(--tf-success-soft)] border-[var(--tf-success-border)] text-[var(--tf-success)]'
+                  ? 'bg-[var(--tf-success-soft)] border-[var(--tf-success-border)] text-[var(--tf-success)] tf-pulse'
                   : 'bg-[var(--tf-danger-soft)] border-[var(--tf-danger-border)] text-[var(--tf-danger)] tf-shake'
               }`}
             >
@@ -1309,14 +1349,17 @@ export function AuthAccountMenu({
         aria-busy={isSigningOut}
         className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center justify-center gap-2 px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] border border-transparent hover:border-[var(--tf-danger-border)] transition-colors tf-press disabled:opacity-50"
       >
-        {isSigningOut ? (
-          <Loader2
-            className="w-3.5 h-3.5 animate-spin shrink-0"
-            aria-hidden="true"
-          />
-        ) : (
-          <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        )}
+        <IconSwap
+          active={isSigningOut}
+          className="w-3.5 h-3.5"
+          idle={<LogOut className="w-3.5 h-3.5" aria-hidden="true" />}
+          busy={
+            <Loader2
+              className={`w-3.5 h-3.5 ${isSigningOut ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+          }
+        />
         <span>{isSigningOut ? t.auth.signingOut : t.auth.signOut}</span>
       </button>
     </div>

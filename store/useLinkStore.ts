@@ -716,18 +716,26 @@ async function persistConsolidatedState(
       if (!updatedItem || !updatedItem.folder_id) return;
       if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
 
+      const targetFolder = useLinkStore
+        .getState()
+        .folders.find((f) => f.id === updatedItem.folder_id);
       try {
-        await fb.updateLinkInFirestore(linkId, {
-          title: updatedItem.title,
-          description: updatedItem.description,
-          folder_id: updatedItem.folder_id,
-          order_index: updatedItem.order_index,
-          image_url: updatedItem.image_url,
-          reading_minutes: updatedItem.reading_minutes,
-          tags: updatedItem.tags,
-          channel_name: updatedItem.channel_name,
-          video_duration: updatedItem.video_duration,
-        });
+        await fb.updateLinkInFirestore(
+          linkId,
+          {
+            title: updatedItem.title,
+            description: updatedItem.description,
+            folder_id: updatedItem.folder_id,
+            order_index: updatedItem.order_index,
+            image_url: updatedItem.image_url,
+            reading_minutes: updatedItem.reading_minutes,
+            tags: updatedItem.tags,
+            channel_name: updatedItem.channel_name,
+            video_duration: updatedItem.video_duration,
+          },
+          targetFolder,
+          defaultSavedGroupName()
+        );
       } catch {
         // Ignore transient cloud sync errors during auto-consolidation
       }
@@ -748,19 +756,20 @@ function buildImmediateLinkItem(
   providedTitle?: string
 ): LinkItem {
   const linkUrl = parsedUrl.toString();
-  const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
+  const fallbackDomain =
+    parsedUrl.hostname.replace(/^www\./i, '').slice(0, MAX_LINK_DOMAIN_LENGTH) ||
+    'example.com';
   const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
   const nowIso = new Date().toISOString();
   const trimmedTitle = (providedTitle || '').trim().slice(0, MAX_LINK_TITLE_LENGTH);
-  const resolvedTitle =
-    trimmedTitle || (ytId ? `YouTube Video (${ytId})` : fallbackDomain);
+  const resolvedTitle = trimmedTitle || fallbackDomain;
 
   return {
     id: makeUniqueId('lnk', orderIndex),
     user_id: userId,
     folder_id: folderId,
     url: linkUrl,
-    domain: fallbackDomain.slice(0, MAX_LINK_DOMAIN_LENGTH) || 'example.com',
+    domain: fallbackDomain,
     title: resolvedTitle,
     description: ytId
       ? `YouTube video clip (https://www.youtube.com/watch?v=${ytId}).`
@@ -1160,7 +1169,8 @@ async function startCloudSyncForUser(options: {
                     user.uid,
                     itemToRestore,
                     itemToRestore.folder_id || fallbackFid,
-                    targetFolderObj
+                    targetFolderObj,
+                    defaultSavedGroupName()
                   )
                   .catch(() => {
                     restoredMissingCloudLinkIds.delete(itemToRestore.id);
@@ -1203,7 +1213,8 @@ async function startCloudSyncForUser(options: {
               isLoading: false,
               errorMessage: storeErr().cloudSyncFailed,
             });
-          }
+          },
+          defaultSavedGroupName()
         ),
     });
     if (!unsubscribe || isStale()) {
@@ -1705,8 +1716,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             (!isPlaceholderLikeTitle(trimmedPayloadTitle, fallbackDomain) ||
               !metadata?.title)
               ? trimmedPayloadTitle
-              : metadata?.title ||
-                (ytId ? `YouTube Video (${ytId})` : fallbackDomain);
+              : metadata?.title || fallbackDomain;
 
           const resolvedReadingMinutes =
             typeof metadata?.reading_minutes === 'number' &&
@@ -1917,7 +1927,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                   authUser.uid,
                   placedLink,
                   placedLink.folder_id ?? fallbackFolderId,
-                  targetFolderObj
+                  targetFolderObj,
+                  defaultSavedGroupName()
                 );
               } catch (cloudErr) {
                 console.warn('Cloud link sync failed:', cloudErr);
@@ -1958,7 +1969,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                     canCreateUnconfirmedLink(placedLink.id, {
                       pendingLocalCreateIds,
                       everSeenCloudIds,
-                    })
+                    }),
+                    defaultSavedGroupName()
                   );
                 } catch (cloudErr) {
                   console.warn('Cloud reorder sync warning:', cloudErr);
@@ -2100,7 +2112,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             typeof effectivePatch.folder_id === 'string'
               ? get().folders.find((f) => f.id === effectivePatch.folder_id)
               : undefined;
-          await fb.updateLinkInFirestore(id, effectivePatch, targetFolder);
+          await fb.updateLinkInFirestore(
+            id,
+            effectivePatch,
+            targetFolder,
+            defaultSavedGroupName()
+          );
         }
       } catch (error) {
         console.warn('Cloud link update failed:', error);
@@ -2220,7 +2237,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             canCreateUnconfirmedLink(linkId, {
               pendingLocalCreateIds,
               everSeenCloudIds,
-            })
+            }),
+            defaultSavedGroupName()
           );
           // Deleted on another device (or only in the cached snapshot): drop it, never re-create.
           if (!stillInCloud && isActiveWorkspace(authUser.uid, sessionToken)) {
@@ -2456,7 +2474,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             authUser.uid,
             placedLink,
             targetFolderId,
-            targetFolder
+            targetFolder,
+            defaultSavedGroupName()
           );
         } catch (error) {
           console.warn('Cloud link restore failed:', error);
@@ -2492,7 +2511,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               canCreateUnconfirmedLink(placedLink.id, {
                 pendingLocalCreateIds,
                 everSeenCloudIds,
-              })
+              }),
+              defaultSavedGroupName()
             );
           } catch (error) {
             // Link itself is already created in Firestore; keep it locally and only report reorder sync issue.
@@ -2932,7 +2952,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               fallbackDomain,
             title:
               (bl.title || '').trim().slice(0, MAX_LINK_TITLE_LENGTH) ||
-              (ytId ? `YouTube Video (${ytId})` : fallbackDomain),
+              fallbackDomain,
             description: (bl.description || '').slice(
               0,
               MAX_LINK_DESCRIPTION_LENGTH

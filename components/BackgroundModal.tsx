@@ -43,6 +43,7 @@ import {
 } from '@/store/useBackgroundStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useThemeStore } from '@/store/useThemeStore';
+import { IconSwap } from '@/components/IconSwap';
 import { useAnimatedPresence } from '@/lib/usePresence';
 
 const FOCUSABLE_SELECTOR =
@@ -576,22 +577,22 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               >
                 <div className={`h-0.5 w-full ${previewTeal.topBar}`} />
                 <div className="tf-lane-header px-2 py-1 border-b flex items-center justify-between gap-1.5">
-                  <span className="h-1.5 w-11 sm:w-14 rounded-[2px] bg-[var(--tf-group-ink)]/85" />
-                  <span className="h-2.5 w-4 rounded-[2px] bg-[var(--tf-group-ink)]/50" />
+                  <span className="h-1.5 w-11 sm:w-14 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/85" />
+                  <span className="h-2.5 w-4 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/50" />
                 </div>
                 <div className="tf-lane-body p-1.5 space-y-1">
-                  <div className="tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
-                    <span className={`w-2 h-2 rounded-[2px] shrink-0 ${previewTeal.dot}`} />
+                  <div className="tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-[var(--tf-radius-xs)] shrink-0 ${previewTeal.dot}`} />
                     <div className="flex-1 min-w-0 space-y-0.5">
-                      <div className="h-1.5 w-4/5 rounded-[1px] bg-[var(--tf-text)]/80" />
-                      <div className="h-1 w-3/5 rounded-[1px] bg-[var(--tf-text-muted)]/60" />
+                      <div className="h-1.5 w-4/5 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80" />
+                      <div className="h-1 w-3/5 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60" />
                     </div>
                   </div>
-                  <div className="tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-[2px] shrink-0 bg-[var(--tf-text-muted)]/70" />
+                  <div className="tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-[var(--tf-radius-xs)] shrink-0 bg-[var(--tf-text-muted)]/70" />
                     <div className="flex-1 min-w-0 space-y-0.5">
-                      <div className="h-1.5 w-3/4 rounded-[1px] bg-[var(--tf-text)]/80" />
-                      <div className="h-1 w-1/2 rounded-[1px] bg-[var(--tf-text-muted)]/60" />
+                      <div className="h-1.5 w-3/4 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80" />
+                      <div className="h-1 w-1/2 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60" />
                     </div>
                   </div>
                 </div>
@@ -603,22 +604,22 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               >
                 <div className={`h-0.5 w-full ${previewCrimson.topBar}`} />
                 <div className="tf-lane-header px-2 py-1 border-b flex items-center justify-between gap-1.5">
-                  <span className="h-1.5 w-12 sm:w-14 rounded-[2px] bg-[var(--tf-group-ink)]/85" />
-                  <span className="h-2.5 w-4 rounded-[2px] bg-[var(--tf-group-ink)]/50" />
+                  <span className="h-1.5 w-12 sm:w-14 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/85" />
+                  <span className="h-2.5 w-4 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/50" />
                 </div>
                 <div className="tf-lane-body p-1.5 space-y-1">
-                  <div className="tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
-                    <span className={`w-2 h-2 rounded-[2px] shrink-0 ${previewCrimson.dot}`} />
+                  <div className="tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-[var(--tf-radius-xs)] shrink-0 ${previewCrimson.dot}`} />
                     <div className="flex-1 min-w-0 space-y-0.5">
-                      <div className="h-1.5 w-5/6 rounded-[1px] bg-[var(--tf-text)]/80" />
-                      <div className="h-1 w-2/5 rounded-[1px] bg-[var(--tf-text-muted)]/60" />
+                      <div className="h-1.5 w-5/6 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80" />
+                      <div className="h-1 w-2/5 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60" />
                     </div>
                   </div>
-                  <div className="hidden sm:flex tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-[2px] shrink-0 bg-[var(--tf-text-muted)]/70" />
+                  <div className="hidden sm:flex tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-[var(--tf-radius-xs)] shrink-0 bg-[var(--tf-text-muted)]/70" />
                     <div className="flex-1 min-w-0 space-y-0.5">
-                      <div className="h-1.5 w-2/3 rounded-[1px] bg-[var(--tf-text)]/80" />
-                      <div className="h-1 w-1/2 rounded-[1px] bg-[var(--tf-text-muted)]/60" />
+                      <div className="h-1.5 w-2/3 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80" />
+                      <div className="h-1 w-1/2 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60" />
                     </div>
                   </div>
                 </div>
@@ -761,6 +762,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 type="button"
                 data-testid="bg-upload-trigger"
                 disabled={isProcessingUpload}
+                aria-busy={isProcessingUpload}
                 onClick={() => fileInputRef.current?.click()}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -784,21 +786,25 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)]'
                 }`}
               >
-                {isProcessingUpload ? (
-                  <Loader2
-                    className="w-4 h-4 animate-spin text-[var(--tf-accent)] shrink-0"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Upload
-                    className={`w-4 h-4 shrink-0 ${
-                      isFileDragOver
-                        ? 'text-[var(--tf-accent)]'
-                        : 'text-[var(--tf-text-secondary)]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                )}
+                <IconSwap
+                  active={isProcessingUpload}
+                  idle={
+                    <Upload
+                      className={`w-4 h-4 ${
+                        isFileDragOver
+                          ? 'text-[var(--tf-accent)]'
+                          : 'text-[var(--tf-text-secondary)]'
+                      }`}
+                    />
+                  }
+                  busy={
+                    <Loader2
+                      className={`w-4 h-4 text-[var(--tf-accent)]${
+                        isProcessingUpload ? ' animate-spin' : ''
+                      }`}
+                    />
+                  }
+                />
                 <span>
                   {isProcessingUpload
                     ? t.background.processingUpload
@@ -924,14 +930,20 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   type="submit"
                   data-testid="bg-apply-url-btn"
                   disabled={isCheckingUrl}
+                  aria-busy={isCheckingUrl}
                   className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] transition-colors tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
                 >
-                  {isCheckingUrl && (
-                    <Loader2
-                      className="w-4 h-4 animate-spin text-[var(--tf-accent)] shrink-0"
-                      aria-hidden="true"
-                    />
-                  )}
+                  <IconSwap
+                    active={isCheckingUrl}
+                    idle={<Check className="w-4 h-4" />}
+                    busy={
+                      <Loader2
+                        className={`w-4 h-4 text-[var(--tf-accent)]${
+                          isCheckingUrl ? ' animate-spin' : ''
+                        }`}
+                      />
+                    }
+                  />
                   <span>
                     {isCheckingUrl
                       ? t.background.checkingUrlBtn
@@ -1008,7 +1020,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   disabled={!hasWallpaper}
                   value={config.dimOpacity}
                   onChange={(e) => setDimOpacity(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-45"
+                  className="tf-range w-full disabled:opacity-50"
                 />
               </div>
 
@@ -1038,7 +1050,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   disabled={!hasWallpaper}
                   value={config.blurPx}
                   onChange={(e) => setBlurPx(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-45"
+                  className="tf-range w-full disabled:opacity-50"
                 />
               </div>
 
@@ -1068,7 +1080,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   disabled={!hasWallpaper}
                   value={config.groupTransparency}
                   onChange={(e) => setGroupTransparency(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-45"
+                  className="tf-range w-full disabled:opacity-50"
                 />
               </div>
             </div>
@@ -1104,7 +1116,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       disabled={!hasWallpaper}
                       aria-pressed={isActive}
                       onClick={() => setFit(option.value)}
-                      className={`min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-45 ${
+                      className={`min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-50 ${
                         isActive
                           ? 'bg-[var(--tf-elevated)] border border-[var(--tf-border-strong)] font-semibold text-[var(--tf-text)]'
                           : 'border border-transparent font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -1177,7 +1189,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               setUrlInput('');
               void resetToDefault();
             }}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] enabled:hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-45"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] enabled:hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-50"
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{t.background.resetBtn}</span>

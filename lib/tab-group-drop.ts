@@ -1716,16 +1716,29 @@ export async function moveLinkToNewDefaultGroup(options: {
   }
 }
 
+export function getPreferredScrollBehavior(): ScrollBehavior {
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return prefersReducedMotion ? 'auto' : 'smooth';
+}
+
+export function scrollContainerBy(
+  el: HTMLElement | null,
+  deltaX: number
+): void {
+  el?.scrollBy({ left: deltaX, behavior: getPreferredScrollBehavior() });
+}
+
+export const scrollContainerHorizontally = scrollContainerBy;
+
 export function scrollToBoardColumn(
   folderId: string | null | undefined,
   cardId?: string | null
 ): void {
   if (typeof document === 'undefined' || !folderId) return;
-  const prefersReducedMotion =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const behavior: ScrollBehavior = prefersReducedMotion ? 'auto' : 'smooth';
+  const behavior = getPreferredScrollBehavior();
 
   if (cardId) {
     const cardEl = document.getElementById(

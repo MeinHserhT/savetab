@@ -434,13 +434,13 @@ export const LaneColumn = React.memo(function LaneColumn({
       onDragOver={(e) => onDragOverLane(e, group.id)}
       onDragLeave={(e) => onDragLeaveLane(e, group.id)}
       onDrop={(e) => onDropOnLane(e, group.id)}
-      className={`tf-lane relative w-[min(calc(100vw-3.5rem),304px)] sm:w-[276px] md:w-[288px] lg:w-[300px] shrink-0 flex flex-col max-h-full rounded-[var(--tf-radius-lg)] border transition-[opacity,scale,background-color,border-color] duration-[180ms] ease-out focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-2 ${
+      className={`tf-lane relative overflow-hidden w-[min(calc(100vw-3.5rem),304px)] sm:w-[276px] md:w-[288px] lg:w-[300px] shrink-0 flex flex-col max-h-full rounded-[var(--tf-radius-lg)] border transition-[opacity,scale,background-color,border-color] duration-[180ms] ease-out focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-2 ${
         isDraggingThisGroup
           ? 'opacity-50 scale-[0.98] border-dashed border-[var(--tf-accent)]'
           : isGroupReorderTarget
           ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)]'
           : isDropTarget
-          ? 'border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
+          ? 'border-dashed border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)]/40'
           : ''
       }`}
     >
@@ -602,7 +602,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                       : { top: `${colorPopoverPos.top}px` }),
                     maxHeight: `${colorPopoverPos.maxHeight}px`,
                   }}
-                  className={`z-40 overflow-y-auto p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover w-max max-w-[calc(100vw-1rem)] ${
+                  className={`z-40 overflow-y-auto p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop w-max max-w-[calc(100vw-1rem)] ${
                     colorPopoverPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
                   } ${
                     colorPopoverPos.placeAbove
@@ -686,7 +686,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                       : { top: `${actionsPopoverPos.top}px` }),
                     maxHeight: `${actionsPopoverPos.maxHeight}px`,
                   }}
-                  className={`z-40 overflow-y-auto min-w-[176px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover flex flex-col gap-0.5 ${
+                  className={`z-40 overflow-y-auto min-w-[176px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop flex flex-col gap-0.5 ${
                     actionsPopoverPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
                   } ${
                     actionsPopoverPos.placeAbove
@@ -720,7 +720,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                       onClosePopovers();
                       onOpenAllInGroup(groupLinks, group.name);
                     }}
-                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-md)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-50 rounded-[var(--tf-radius-md)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
                   >
                     <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span className="tf-tabular">

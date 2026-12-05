@@ -30,6 +30,7 @@ import {
   createRetryableModal,
   ModalErrorBoundary,
 } from '@/components/ModalErrorBoundary';
+import { IconSwap } from '@/components/IconSwap';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
@@ -556,17 +557,24 @@ export function AuthControl() {
               className="min-w-[44px] min-h-[44px] sm:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-0 sm:px-2.5 xl:px-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-transparent hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center justify-center gap-1.5 transition-colors tf-press shrink-0 whitespace-nowrap disabled:opacity-50"
               title={t.auth.guestBtnTitle}
             >
-              {isGuestSubmitting ? (
-                <Loader2
-                  className="w-3.5 h-3.5 animate-spin shrink-0"
-                  aria-hidden="true"
-                />
-              ) : (
-                <UserIcon
-                  className="w-3.5 h-3.5 text-[var(--tf-text-secondary)] shrink-0"
-                  aria-hidden="true"
-                />
-              )}
+              <IconSwap
+                active={isGuestSubmitting}
+                className="w-3.5 h-3.5"
+                idle={
+                  <UserIcon
+                    className="w-3.5 h-3.5 text-[var(--tf-text-secondary)]"
+                    aria-hidden="true"
+                  />
+                }
+                busy={
+                  <Loader2
+                    className={`w-3.5 h-3.5 ${
+                      isGuestSubmitting ? 'animate-spin' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                }
+              />
               <span className="sr-only sm:not-sr-only md:hidden">
                 {isGuestSubmitting ? t.auth.enteringGuest : t.auth.guestBtnMobile}
               </span>

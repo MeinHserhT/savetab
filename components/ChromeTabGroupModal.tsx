@@ -14,6 +14,7 @@ import {
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
+import { IconSwap } from '@/components/IconSwap';
 import { normalizeLinkUrlKey } from '@/lib/kanban-rules';
 import { formatShortcutCopy, useIsMacPlatform } from '@/lib/platform';
 import {
@@ -647,14 +648,17 @@ export function ChromeTabGroupModal({
                 aria-busy={isImportingGroup}
                 className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 transition-opacity duration-150 tf-press whitespace-nowrap shrink-0"
               >
-                {isImportingGroup ? (
-                  <Loader2
-                    className="w-4 h-4 animate-spin shrink-0"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <FolderPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                )}
+                <IconSwap
+                  active={isImportingGroup}
+                  idle={<FolderPlus className="w-4 h-4" />}
+                  busy={
+                    <Loader2
+                      className={`w-4 h-4${
+                        isImportingGroup ? ' animate-spin' : ''
+                      }`}
+                    />
+                  }
+                />
                 <span>
                   {isImportingGroup
                     ? t.chromeImport.creatingBtn

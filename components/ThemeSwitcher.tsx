@@ -6,9 +6,44 @@ import { ThemeMode } from '@/lib/types';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
-const REVEAL_MS = 220;
-const REVEAL_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const FALLBACK_REVEAL_MS = 240;
+const FALLBACK_REVEAL_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const ICON_PARTS = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+function parseCssDurationMs(raw: string, fallback: number): number {
+  const value = raw.trim();
+  if (!value) return fallback;
+  if (value.endsWith('ms')) {
+    const ms = Number.parseFloat(value.slice(0, -2));
+    return Number.isFinite(ms) && ms > 0 ? ms : fallback;
+  }
+  if (value.endsWith('s')) {
+    const sec = Number.parseFloat(value.slice(0, -1));
+    return Number.isFinite(sec) && sec > 0 ? sec * 1000 : fallback;
+  }
+  const num = Number.parseFloat(value);
+  return Number.isFinite(num) && num > 0 ? num : fallback;
+}
+
+function readRevealTiming(root: HTMLElement): {
+  duration: number;
+  easing: string;
+} {
+  const styles = getComputedStyle(root);
+  const duration = parseCssDurationMs(
+    styles.getPropertyValue('--dur-base'),
+    FALLBACK_REVEAL_MS
+  );
+  const rawEaseOut = styles.getPropertyValue('--ease-out').trim();
+  const rawEaseOutSmooth = styles.getPropertyValue('--ease-out-smooth').trim();
+  const easing =
+    rawEaseOut && !rawEaseOut.includes('var(')
+      ? rawEaseOut
+      : rawEaseOutSmooth && !rawEaseOutSmooth.includes('var(')
+      ? rawEaseOutSmooth
+      : FALLBACK_REVEAL_EASING;
+  return { duration, easing };
+}
 
 export function ThemeSwitcher() {
   const { mode, setMode, initTheme } = useThemeStore();
@@ -48,6 +83,7 @@ export function ThemeSwitcher() {
       Math.max(x, window.innerWidth - x),
       Math.max(y, window.innerHeight - y)
     );
+    const { duration, easing } = readRevealTiming(root);
 
     root.dataset.themeSwitching = 'reveal';
     const transition = document.startViewTransition(() => {
@@ -72,8 +108,8 @@ export function ThemeSwitcher() {
             ],
           },
           {
-            duration: REVEAL_MS,
-            easing: REVEAL_EASING,
+            duration,
+            easing,
             pseudoElement: '::view-transition-new(root)',
           }
         );
