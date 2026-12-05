@@ -66,6 +66,9 @@ export interface Translations {
     dropNewGroupCollapsedTitle: string;
     addSubfolderTitle: string;
     addSubfolderAria: (parentName: string) => string;
+    expandGroupAria: (name: string) => string;
+    collapseGroupAria: (name: string) => string;
+    addingGroup: string;
     parentGroupLabel: string;
     topLevelGroupOption: string;
   };
@@ -99,6 +102,8 @@ export interface Translations {
     emptyBoardSubtext: string;
     emptyBoardAddBtn: string;
     emptyBoardImportBtn: string;
+    cloudLoadErrorTitle: string;
+    cloudLoadErrorSubtext: string;
     dropNewGroupTitle: string;
     dropNewGroupSubtext: string;
     dropNewGroupActive: string;
@@ -168,6 +173,7 @@ export interface Translations {
     quickInputAria: (name: string) => string;
     quickInputPlaceholder: string;
     save: string;
+    saving: string;
     saveQuickAria: (name: string) => string;
     cancelQuickAria: string;
     errEmptyUrl: string;
@@ -179,6 +185,7 @@ export interface Translations {
     urlInputLabel: string;
     urlPlaceholder: string;
     save: string;
+    saving: string;
     dropActiveHint: string;
     dropIdleHint: string;
     errEmptyUrl: string;
@@ -252,6 +259,16 @@ export interface Translations {
     errUnauthorizedDomain: (domain: string) => string;
     copyDomainBtn: string;
     domainCopiedBtn: string;
+    errCopyDomainFailed: string;
+    errSessionResumeFailed: string;
+    errSignOutFailed: string;
+    syncConnectingStatus: string;
+    retryingSyncBtn: string;
+    enteringGuest: string;
+    signingIn: string;
+    creatingAccount: string;
+    signingOut: string;
+    savingPasswordBtn: string;
     openFirebaseDomainsLink: string;
   };
   storeErrors: {
@@ -359,6 +376,34 @@ export interface Translations {
     errUrlLoadFailed: string;
     errRuntimeLoad: string;
     storageSessionOnlyNotice: string;
+    pauseMotionLabel: string;
+    pauseMotionDesc: string;
+    pauseMotionPausedState: string;
+    pauseMotionPlayingState: string;
+  };
+  errors: {
+    pageErrorTitle: string;
+    pageErrorDescription: string;
+    retryBtn: string;
+    backToWorkspace: string;
+    notFoundTitle: string;
+    notFoundDescription: string;
+    modalLoadErrorTitle: string;
+    modalLoadErrorDescription: string;
+    modalCloseBtn: string;
+    modalCloseAria: string;
+    modalLoadingStatus: string;
+  };
+  dnd: {
+    screenReaderInstructions: string;
+    tabItem: (title: string) => string;
+    groupItem: (name: string) => string;
+    newGroupTarget: string;
+    fallbackItem: string;
+    onDragStart: (itemLabel: string) => string;
+    onDragOver: (itemLabel: string, targetLabel: string | null) => string;
+    onDragEnd: (itemLabel: string, targetLabel: string | null) => string;
+    onDragCancel: (itemLabel: string) => string;
   };
 }
 
@@ -433,6 +478,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Kéo thả tab hoặc thư mục dấu trang vào đây để tạo nhóm tab mới',
       addSubfolderTitle: 'Tạo thư mục con',
       addSubfolderAria: (parentName) => `Tạo thư mục con trong ${parentName}`,
+      expandGroupAria: (name) => `Mở rộng nhóm ${name}`,
+      collapseGroupAria: (name) => `Thu gọn nhóm ${name}`,
+      addingGroup: 'Đang thêm...',
       parentGroupLabel: 'Thuộc thư mục cha',
       topLevelGroupOption: 'Thư mục gốc (cấp 1)',
     },
@@ -468,6 +516,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Kéo thả tab hoặc thư mục dấu trang từ Chrome vào đây, hoặc nhấn Ctrl/⌘+V để dán nhiều URL và tạo nhóm tab mới.',
       emptyBoardAddBtn: 'Thêm liên kết',
       emptyBoardImportBtn: 'Nhập nhóm tab',
+      cloudLoadErrorTitle: 'Không thể tải dữ liệu từ đám mây',
+      cloudLoadErrorSubtext:
+        'Không thể kết nối để tải các nhóm tab đã lưu của tài khoản này. Kiểm tra mạng rồi thử đồng bộ lại.',
       dropNewGroupTitle: 'Thả để tạo nhóm tab mới',
       dropNewGroupSubtext:
         'Kéo thả tab từ Chrome hoặc thư mục dấu trang vào đây để tạo nhóm mới và sửa tên ngay.',
@@ -578,6 +629,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       quickInputAria: (name) => `Nhập nhanh URL cho ${name}`,
       quickInputPlaceholder: 'https://example.com/bai-viet',
       save: 'Lưu',
+      saving: 'Đang lưu...',
       saveQuickAria: (name: string) => `Lưu nhanh liên kết vào ${name}`,
       cancelQuickAria: 'Huỷ dán nhanh',
       errEmptyUrl: 'Vui lòng nhập hoặc dán một URL hợp lệ.',
@@ -589,6 +641,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       urlInputLabel: 'Địa chỉ URL liên kết',
       urlPlaceholder: 'Dán hoặc kéo thả URL vào đây',
       save: 'Lưu',
+      saving: 'Đang lưu...',
       dropActiveHint: 'Thả URL để lưu ngay',
       dropIdleHint: 'Kéo thả liên kết vào ô này hoặc nhấn Enter',
       errEmptyUrl: 'Vui lòng nhập hoặc kéo thả một URL hợp lệ.',
@@ -675,6 +728,18 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         `Tên miền "${domain}" chưa có trong danh sách Authorized domains của Firebase Authentication. Sao chép tên miền bên dưới và thêm vào Firebase Console:`,
       copyDomainBtn: 'Sao chép tên miền',
       domainCopiedBtn: 'Đã sao chép',
+      errCopyDomainFailed:
+        'Không thể sao chép tự động. Hãy chọn và sao chép tên miền thủ công.',
+      errSessionResumeFailed:
+        'Không thể khôi phục phiên đăng nhập trước đó. Đang mở bảng chế độ khách.',
+      errSignOutFailed: 'Không thể đăng xuất lúc này. Vui lòng thử lại.',
+      syncConnectingStatus: 'Đang kết nối đám mây...',
+      retryingSyncBtn: 'Đang thử lại...',
+      enteringGuest: 'Đang vào chế độ khách...',
+      signingIn: 'Đang đăng nhập...',
+      creatingAccount: 'Đang tạo tài khoản...',
+      signingOut: 'Đang đăng xuất...',
+      savingPasswordBtn: 'Đang lưu...',
       openFirebaseDomainsLink: 'Mở Firebase Authorized Domains',
     },
     storeErrors: {
@@ -799,6 +864,45 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Không thể hiển thị hình nền hiện tại. Hãy chọn hình nền khác hoặc thử URL mới.',
       storageSessionOnlyNotice:
         'Trình duyệt đang hạn chế bộ nhớ cục bộ. Hình nền tùy chỉnh sẽ giữ trong phiên này.',
+      pauseMotionLabel: 'Tạm dừng chuyển động nền',
+      pauseMotionDesc: 'Dừng video, GIF và ảnh WebP động ở nền',
+      pauseMotionPausedState: 'Đang tạm dừng',
+      pauseMotionPlayingState: 'Đang phát',
+    },
+    errors: {
+      pageErrorTitle: 'Đã xảy ra sự cố không mong muốn',
+      pageErrorDescription:
+        'Bảng làm việc gặp lỗi khi hiển thị. Bạn có thể thử tải lại hoặc quay về trang chính.',
+      retryBtn: 'Thử lại',
+      backToWorkspace: 'Về bảng làm việc',
+      notFoundTitle: '404: Không tìm thấy trang',
+      notFoundDescription:
+        'Địa chỉ bạn mở không tồn tại hoặc đã thay đổi trên TabFlow.',
+      modalLoadErrorTitle: 'Không thể mở hộp thoại',
+      modalLoadErrorDescription:
+        'Hộp thoại này cần tải thêm mã từ mạng hoặc gặp lỗi hiển thị. Hãy kiểm tra kết nối rồi thử lại.',
+      modalCloseBtn: 'Đóng',
+      modalCloseAria: 'Đóng hộp thoại',
+      modalLoadingStatus: 'Đang mở hộp thoại...',
+    },
+    dnd: {
+      screenReaderInstructions:
+        'Để nhấc một mục cần kéo, nhấn phím Space. Khi đang kéo, dùng các phím mũi tên để di chuyển. Nhấn Space lần nữa để thả vào vị trí mới, hoặc nhấn Escape để huỷ.',
+      tabItem: (title) => `tab "${title}"`,
+      groupItem: (name) => `nhóm "${name}"`,
+      newGroupTarget: 'vùng tạo nhóm tab mới',
+      fallbackItem: 'mục đang kéo',
+      onDragStart: (itemLabel) => `Đã nhấc ${itemLabel}.`,
+      onDragOver: (itemLabel, targetLabel) =>
+        targetLabel
+          ? `Đang di chuyển ${itemLabel} qua ${targetLabel}.`
+          : `Đang di chuyển ${itemLabel} ra ngoài vùng thả hợp lệ.`,
+      onDragEnd: (itemLabel, targetLabel) =>
+        targetLabel
+          ? `Đã thả ${itemLabel} vào ${targetLabel}.`
+          : `Đã thả ${itemLabel}.`,
+      onDragCancel: (itemLabel) =>
+        `Đã huỷ kéo thả, giữ nguyên vị trí của ${itemLabel}.`,
     },
   },
   en: {
@@ -871,6 +975,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Drop tabs or a bookmark folder here to create a tab group',
       addSubfolderTitle: 'Add subgroup',
       addSubfolderAria: (parentName) => `Add subgroup inside ${parentName}`,
+      expandGroupAria: (name) => `Expand ${name}`,
+      collapseGroupAria: (name) => `Collapse ${name}`,
+      addingGroup: 'Adding...',
       parentGroupLabel: 'Inside group',
       topLevelGroupOption: 'None (top level)',
     },
@@ -906,6 +1013,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Drag tabs or bookmark folders here from Chrome, or press Ctrl/⌘+V to paste a list of URLs.',
       emptyBoardAddBtn: 'Add link',
       emptyBoardImportBtn: 'Import tab group',
+      cloudLoadErrorTitle: 'Could not load cloud workspace',
+      cloudLoadErrorSubtext:
+        'Could not connect to load the saved tab groups for this account. Check your connection and retry sync.',
       dropNewGroupTitle: 'Drop tabs for a new group',
       dropNewGroupSubtext:
         'Drag tabs or a bookmark folder from Chrome. You can rename the group right after.',
@@ -1016,6 +1126,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       quickInputAria: (name) => `URL for ${name}`,
       quickInputPlaceholder: 'https://example.com/article',
       save: 'Save',
+      saving: 'Saving...',
       saveQuickAria: (name: string) => `Save link to ${name}`,
       cancelQuickAria: 'Cancel',
       errEmptyUrl: 'Enter or paste a URL.',
@@ -1027,6 +1138,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       urlInputLabel: 'URL',
       urlPlaceholder: 'Paste or drop a URL',
       save: 'Save link',
+      saving: 'Saving...',
       dropActiveHint: 'Drop to save',
       dropIdleHint: 'Drop a link here or press Enter',
       errEmptyUrl: 'Enter or drop a URL.',
@@ -1112,6 +1224,18 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         `The domain "${domain}" is not in Firebase Authorized domains yet. Copy the domain below and add it in Firebase Console:`,
       copyDomainBtn: 'Copy domain',
       domainCopiedBtn: 'Copied',
+      errCopyDomainFailed:
+        'Could not copy automatically. Select and copy the domain manually.',
+      errSessionResumeFailed:
+        'Could not restore your previous sign-in session. Opened the guest workspace instead.',
+      errSignOutFailed: 'Could not sign out right now. Please try again.',
+      syncConnectingStatus: 'Connecting to cloud...',
+      retryingSyncBtn: 'Retrying...',
+      enteringGuest: 'Starting guest session...',
+      signingIn: 'Signing in...',
+      creatingAccount: 'Creating account...',
+      signingOut: 'Signing out...',
+      savingPasswordBtn: 'Saving...',
       openFirebaseDomainsLink: 'Open Firebase Authorized Domains',
     },
     storeErrors: {
@@ -1238,6 +1362,49 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'The current custom background could not be loaded. Pick another backdrop or try a different URL.',
       storageSessionOnlyNotice:
         'Browser storage is restricted. Your custom background applies to this session only.',
+      pauseMotionLabel: 'Pause background motion',
+      pauseMotionDesc: 'Pause looping video, GIF, and animated WebP backgrounds',
+      pauseMotionPausedState: 'Paused',
+      pauseMotionPlayingState: 'Playing',
+    },
+    errors: {
+      pageErrorTitle: 'Something went wrong',
+      pageErrorDescription:
+        'The workspace ran into a display error. Try again or return to the main workspace.',
+      retryBtn: 'Try again',
+      backToWorkspace: 'Back to workspace',
+      notFoundTitle: '404: Page not found',
+      notFoundDescription:
+        'The page you requested does not exist or has moved on TabFlow.',
+      modalLoadErrorTitle: 'Could not open dialog',
+      modalLoadErrorDescription:
+        'This dialog could not load over the network or ran into an error. Check your connection and try again.',
+      modalCloseBtn: 'Close',
+      modalCloseAria: 'Close dialog',
+      modalLoadingStatus: 'Opening dialog...',
+    },
+    dnd: {
+      screenReaderInstructions:
+        'To pick up a draggable item, press Space. While dragging, use the arrow keys to move it. Press Space again to drop it in the new position, or press Escape to cancel.',
+      tabItem: (title) => `tab "${title}"`,
+      groupItem: (name) => `group "${name}"`,
+      newGroupTarget: 'new tab group drop zone',
+      fallbackItem: 'draggable item',
+      onDragStart: (itemLabel) => `Picked up ${itemLabel}.`,
+      onDragOver: (itemLabel, targetLabel) =>
+        targetLabel
+          ? `Moved ${itemLabel} over ${targetLabel}.`
+          : `Moved ${itemLabel} outside a valid drop target.`,
+      onDragEnd: (itemLabel, targetLabel) =>
+        targetLabel
+          ? `Dropped ${itemLabel} onto ${targetLabel}.`
+          : `Dropped ${itemLabel}.`,
+      onDragCancel: (itemLabel) =>
+        `Dragging cancelled. Kept ${itemLabel} in its original position.`,
     },
   },
 };
+
+export function getTranslations(lang: LanguageCode = 'vi'): Translations {
+  return TRANSLATIONS[lang] ?? TRANSLATIONS.vi;
+}

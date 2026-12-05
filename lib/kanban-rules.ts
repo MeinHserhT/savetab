@@ -536,6 +536,115 @@ export function parseHttpUrl(rawInput: string): URL {
   return parsed;
 }
 
+export type UserUrlValidationResult =
+  | { ok: true; url: string }
+  | { ok: false; reason: 'empty' | 'invalid' };
+
+const IPV4_LITERAL_REGEX = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+function isValidIpv4Literal(host: string): boolean {
+  const match = IPV4_LITERAL_REGEX.exec(host);
+  if (!match) return false;
+  for (let i = 1; i <= 4; i++) {
+    const part = match[i];
+    if (part.length > 1 && part.startsWith('0')) return false;
+    const num = Number(part);
+    if (!Number.isInteger(num) || num < 0 || num > 255) return false;
+  }
+  return true;
+}
+
+function isValidDomainHostname(host: string): boolean {
+  if (!host.includes('.') || host.startsWith('.') || host.endsWith('.')) {
+    return false;
+  }
+  const labels = host.split('.');
+  if (labels.length < 2) return false;
+  for (const label of labels) {
+    if (!label || label.length > 63) return false;
+    if (label.startsWith('-') || label.endsWith('-')) return false;
+    if (!/^[a-z0-9-]+$/i.test(label)) return false;
+  }
+  const tld = labels[labels.length - 1];
+  return /^[a-z]{2,}$/i.test(tld) || /^xn--[a-z0-9-]{2,}$/i.test(tld);
+}
+
+/**
+ * Strictly validates user-entered URLs before saving: rejects empty input, internal whitespace,
+ * non-http(s) schemes, and bare dotless hostnames unless `localhost` or a valid IPv4/IPv6 literal.
+ */
+export function validateUserUrlInput(raw: string): UserUrlValidationResult {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return { ok: false, reason: 'empty' };
+  }
+  if (/\s/.test(trimmed)) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  if (hasScheme) {
+    if (!/^https?:\/\//i.test(trimmed) || /^https?:\/\/\//i.test(trimmed)) {
+      return { ok: false, reason: 'invalid' };
+    }
+  } else {
+    if (trimmed.startsWith('/')) {
+      return { ok: false, reason: 'invalid' };
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed)) {
+      return { ok: false, reason: 'invalid' };
+    }
+  }
+
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!host) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  // Extract the raw authority host so WHATWG numeric IPv4 shorthand ("12345" -> "0.0.48.57")
+  // cannot pass as a dotted IPv4 address.
+  const withoutScheme = candidate.replace(/^https?:\/\//i, '');
+  const authority = withoutScheme.split(/[/?#]/, 1)[0] ?? '';
+  const atIndex = authority.lastIndexOf('@');
+  const hostPort = atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
+  const rawHost = hostPort.startsWith('[')
+    ? hostPort.slice(0, hostPort.indexOf(']') + 1)
+    : hostPort.split(':', 1)[0] ?? '';
+
+  if (host === 'localhost') {
+    return { ok: true, url: parsed.toString() };
+  }
+
+  if (host.startsWith('[') && host.endsWith(']')) {
+    return { ok: true, url: parsed.toString() };
+  }
+
+  if (isValidIpv4Literal(host)) {
+    if (!isValidIpv4Literal(rawHost)) {
+      return { ok: false, reason: 'invalid' };
+    }
+    return { ok: true, url: parsed.toString() };
+  }
+
+  if (isValidDomainHostname(host)) {
+    return { ok: true, url: parsed.toString() };
+  }
+
+  return { ok: false, reason: 'invalid' };
+}
+
 /**
  * Returns a normalized absolute http(s) URL within `maxLength`, or '' for invalid/other schemes.
  * Used for stored URL fields that Firestore rules require to be http(s).

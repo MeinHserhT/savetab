@@ -33,7 +33,10 @@ import {
   type FirebaseModule,
   getLoadedFirebase,
 } from '@/lib/firebase-loader';
-import type { AuthUserSummary } from '@/store/useLinkStore';
+import {
+  type AuthUserSummary,
+  useLinkStore,
+} from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
 const FIREBASE_PROJECT_ID =
@@ -77,22 +80,35 @@ export function AuthDialogModal({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [isLocalSubmitting, setIsLocalSubmitting] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState<
+    'google' | 'email' | 'forgot' | null
+  >(null);
   const [authError, setAuthError] = useState<string | null>(initialError);
   const [authSuccess, setAuthSuccess] = useState<string | null>(null);
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(
     initialUnauthorizedDomain
   );
   const [domainCopied, setDomainCopied] = useState(false);
+  const [copyDomainError, setCopyDomainError] = useState<string | null>(null);
 
   const modalDialogRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
+  const closedRef = useRef(false);
   const copyDomainTimerRef = useRef<number | null>(null);
 
+  const isLocalSubmitting = submittingAction !== null;
   const isSubmitting = isLocalSubmitting || isGuestSubmitting;
+
+  const canUpdateModal = () => mountedRef.current && !closedRef.current;
+
+  const requestClose = (restoreFocus = true) => {
+    closedRef.current = true;
+    onClose(restoreFocus);
+  };
 
   useEffect(() => {
     mountedRef.current = true;
+    closedRef.current = false;
     return () => {
       mountedRef.current = false;
       if (copyDomainTimerRef.current !== null) {
@@ -105,6 +121,7 @@ export function AuthDialogModal({
   useEffect(() => {
     setAuthError(initialError);
     setUnauthorizedDomain(initialUnauthorizedDomain);
+    setCopyDomainError(null);
   }, [initialError, initialUnauthorizedDomain]);
 
   useEffect(() => {
@@ -121,8 +138,9 @@ export function AuthDialogModal({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
-      if (e.key === 'Escape' && !isSubmitting) {
+      if (e.key === 'Escape') {
         e.preventDefault();
+        closedRef.current = true;
         onClose(true);
         return;
       }
@@ -149,20 +167,23 @@ export function AuthDialogModal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSubmitting, onClose]);
+  }, [onClose]);
 
   const resetForm = (nextMode: AuthMode = 'login') => {
     setAuthMode(nextMode);
     setAuthError(null);
     setAuthSuccess(null);
     setUnauthorizedDomain(null);
+    setCopyDomainError(null);
     setPassword('');
     setConfirmPassword('');
   };
 
   const handleCopyDomain = async (domainToCopy: string) => {
+    setCopyDomainError(null);
     try {
       await navigator.clipboard.writeText(domainToCopy);
+      if (!canUpdateModal()) return;
       setDomainCopied(true);
       if (copyDomainTimerRef.current !== null) {
         window.clearTimeout(copyDomainTimerRef.current);
@@ -174,15 +195,20 @@ export function AuthDialogModal({
         }
       }, 2000);
     } catch {
-      // Clipboard write may be denied in restricted frames.
+      if (canUpdateModal()) {
+        setDomainCopied(false);
+        setCopyDomainError(t.auth.errCopyDomainFailed);
+      }
     }
   };
 
   const handleGoogleSignIn = async () => {
-    setIsLocalSubmitting(true);
+    if (isSubmitting) return;
+    setSubmittingAction('google');
     setAuthError(null);
     setAuthSuccess(null);
     setUnauthorizedDomain(null);
+    setCopyDomainError(null);
     try {
       // Invoke popup synchronously when Firebase is already ready so popup blockers never trigger.
       const cachedFb = isAuthSubscribed() ? getLoadedFirebase() : null;
@@ -244,8 +270,11 @@ export function AuthDialogModal({
         );
         await syncAuthUser(toAuthUserSummary(result.user));
       }
-      onClose(false);
+      if (canUpdateModal()) {
+        requestClose(false);
+      }
     } catch (err: unknown) {
+      if (!canUpdateModal()) return;
       const code = authErrorCode(err);
       const msg = err instanceof Error ? err.message : '';
       if (
@@ -263,38 +292,46 @@ export function AuthDialogModal({
       }
     } finally {
       if (mountedRef.current) {
-        setIsLocalSubmitting(false);
+        setSubmittingAction(null);
       }
     }
   };
 
   const handleForgotPassword = async () => {
+    if (isSubmitting) return;
     setAuthError(null);
     setAuthSuccess(null);
+    setCopyDomainError(null);
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setAuthError(t.auth.errResetMissingEmail);
       return;
     }
 
-    setIsLocalSubmitting(true);
+    setSubmittingAction('forgot');
     try {
       const fb = await ensureAuthSubscribed();
       await fb.sendPasswordResetEmail(fb.auth, trimmedEmail);
-      setAuthSuccess(t.auth.resetEmailSent(trimmedEmail));
+      if (canUpdateModal()) {
+        setAuthSuccess(t.auth.resetEmailSent(trimmedEmail));
+      }
     } catch (err: unknown) {
-      setAuthError(mapAuthError(err, t.auth, t.auth.errGenericAuth));
+      if (canUpdateModal()) {
+        setAuthError(mapAuthError(err, t.auth, t.auth.errGenericAuth));
+      }
     } finally {
       if (mountedRef.current) {
-        setIsLocalSubmitting(false);
+        setSubmittingAction(null);
       }
     }
   };
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setAuthError(null);
     setAuthSuccess(null);
+    setCopyDomainError(null);
 
     const trimmedEmail = email.trim();
     const trimmedName = displayName.trim().slice(0, MAX_DISPLAY_NAME_LENGTH);
@@ -319,7 +356,7 @@ export function AuthDialogModal({
       }
     }
 
-    setIsLocalSubmitting(true);
+    setSubmittingAction('email');
     try {
       const fb = await ensureAuthSubscribed();
       if (authMode === 'register') {
@@ -348,17 +385,23 @@ export function AuthDialogModal({
         void fb.sendEmailVerification(cred.user).catch(() => {
           // Ignore verification email rate limits.
         });
-        onClose(false);
+        if (canUpdateModal()) {
+          requestClose(false);
+        }
       } else {
         await fb.signInWithEmailAndPassword(fb.auth, trimmedEmail, password);
-        onClose(false);
+        if (canUpdateModal()) {
+          requestClose(false);
+        }
       }
     } catch (err: unknown) {
-      setAuthError(mapAuthError(err, t.auth, t.auth.errGenericAuth));
+      if (canUpdateModal()) {
+        setAuthError(mapAuthError(err, t.auth, t.auth.errGenericAuth));
+      }
     } finally {
       onPendingRegistrationNameChange(null);
       if (mountedRef.current) {
-        setIsLocalSubmitting(false);
+        setSubmittingAction(null);
       }
     }
   };
@@ -387,8 +430,8 @@ export function AuthDialogModal({
       aria-modal="true"
       aria-labelledby="auth-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isSubmitting) {
-          onClose(true);
+        if (e.target === e.currentTarget) {
+          requestClose(true);
         }
       }}
     >
@@ -417,10 +460,9 @@ export function AuthDialogModal({
           </div>
           <button
             type="button"
-            onClick={() => onClose(true)}
-            disabled={isSubmitting}
+            onClick={() => requestClose(true)}
             aria-label={t.auth.closeModalAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press shrink-0 disabled:opacity-50"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -434,7 +476,7 @@ export function AuthDialogModal({
           >
             <span
               aria-hidden="true"
-              className={`tf-segmented-thumb w-[calc(50%-2px)] ${
+              className={`tf-segmented-thumb ui-ease w-[calc(50%-2px)] ${
                 authMode === 'register' ? 'translate-x-full' : ''
               }`}
             />
@@ -447,7 +489,7 @@ export function AuthDialogModal({
               tabIndex={authMode === 'login' ? 0 : -1}
               onClick={() => resetForm('login')}
               onKeyDown={handleModeTabKeyDown}
-              className={`tf-segmented-item min-h-[44px] md:min-h-0 md:h-9 gap-1.5 tf-press ${
+              className={`tf-segmented-item min-h-[44px] md:min-h-0 md:h-9 touch:min-h-[44px] touch:h-11 gap-1.5 tf-press ${
                 authMode === 'login'
                   ? 'font-semibold text-[var(--tf-text)]'
                   : 'font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -465,7 +507,7 @@ export function AuthDialogModal({
               tabIndex={authMode === 'register' ? 0 : -1}
               onClick={() => resetForm('register')}
               onKeyDown={handleModeTabKeyDown}
-              className={`tf-segmented-item min-h-[44px] md:min-h-0 md:h-9 gap-1.5 tf-press ${
+              className={`tf-segmented-item min-h-[44px] md:min-h-0 md:h-9 touch:min-h-[44px] touch:h-11 gap-1.5 tf-press ${
                 authMode === 'register'
                   ? 'font-semibold text-[var(--tf-text)]'
                   : 'font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -493,11 +535,21 @@ export function AuthDialogModal({
               type="button"
               onClick={handleGoogleSignIn}
               disabled={isSubmitting}
-              className="w-full min-h-[44px] md:min-h-[40px] px-4 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] tf-text-sm font-semibold flex items-center justify-center gap-2 transition-colors tf-press disabled:opacity-50"
+              aria-busy={submittingAction === 'google'}
+              className="w-full min-h-[44px] md:min-h-[40px] touch:min-h-[44px] px-4 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text)] tf-text-sm font-semibold flex items-center justify-center gap-2 transition-colors tf-press disabled:opacity-50"
             >
-              <GoogleMark />
+              {submittingAction === 'google' ? (
+                <Loader2
+                  className="w-4 h-4 animate-spin shrink-0"
+                  aria-hidden="true"
+                />
+              ) : (
+                <GoogleMark />
+              )}
               <span>
-                {authMode === 'login'
+                {submittingAction === 'google'
+                  ? t.auth.signingIn
+                  : authMode === 'login'
                   ? t.auth.googleLogin
                   : t.auth.googleRegister}
               </span>
@@ -507,14 +559,24 @@ export function AuthDialogModal({
               type="button"
               onClick={onGuestSignIn}
               disabled={isSubmitting}
+              aria-busy={isGuestSubmitting}
               data-testid="modal-guest-login-btn"
-              className="w-full min-h-[44px] md:min-h-[40px] px-4 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-transparent hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center justify-center gap-2 transition-colors tf-press disabled:opacity-50"
+              className="w-full min-h-[44px] md:min-h-[40px] touch:min-h-[44px] px-4 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-transparent hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center justify-center gap-2 transition-colors tf-press disabled:opacity-50"
             >
-              <UserIcon
-                className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
-                aria-hidden="true"
-              />
-              <span>{t.auth.guestModalBtn}</span>
+              {isGuestSubmitting ? (
+                <Loader2
+                  className="w-4 h-4 animate-spin shrink-0"
+                  aria-hidden="true"
+                />
+              ) : (
+                <UserIcon
+                  className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
+                  aria-hidden="true"
+                />
+              )}
+              <span>
+                {isGuestSubmitting ? t.auth.enteringGuest : t.auth.guestModalBtn}
+              </span>
             </button>
           </div>
 
@@ -549,7 +611,7 @@ export function AuthDialogModal({
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder={t.auth.displayNamePlaceholder}
-                    className="w-full min-h-[44px] md:min-h-[40px] pl-9 pr-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
+                    className="w-full min-h-[44px] md:min-h-[40px] touch:min-h-[44px] pl-9 pr-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
                   />
                 </div>
               </div>
@@ -575,7 +637,7 @@ export function AuthDialogModal({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={t.auth.emailPlaceholder}
-                  className="w-full min-h-[44px] md:min-h-[40px] pl-9 pr-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
+                  className="w-full min-h-[44px] md:min-h-[40px] touch:min-h-[44px] pl-9 pr-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
                 />
               </div>
             </div>
@@ -592,9 +654,12 @@ export function AuthDialogModal({
                   type="button"
                   onClick={handleForgotPassword}
                   disabled={isSubmitting}
-                  className="min-h-[44px] md:min-h-0 px-1 -mr-1 inline-flex items-center tf-text-sm font-medium text-[var(--tf-accent-text)] hover:underline disabled:opacity-50"
+                  aria-busy={submittingAction === 'forgot'}
+                  className="min-h-[44px] md:min-h-0 touch:min-h-[44px] px-1 -mr-1 inline-flex items-center tf-text-sm font-medium text-[var(--tf-accent-text)] hover:underline tf-press disabled:opacity-50"
                 >
-                  {t.auth.forgotPasswordBtn}
+                  {submittingAction === 'forgot'
+                    ? t.auth.loading
+                    : t.auth.forgotPasswordBtn}
                 </button>
               </div>
               <div className="relative">
@@ -613,7 +678,7 @@ export function AuthDialogModal({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full min-h-[44px] md:min-h-[40px] pl-9 pr-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
+                  className="w-full min-h-[44px] md:min-h-[40px] touch:min-h-[44px] pl-9 pr-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
                 />
               </div>
             </div>
@@ -638,7 +703,7 @@ export function AuthDialogModal({
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full min-h-[44px] md:min-h-[40px] pl-9 pr-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
+                    className="w-full min-h-[44px] md:min-h-[40px] touch:min-h-[44px] pl-9 pr-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
                   />
                 </div>
               </div>
@@ -666,7 +731,7 @@ export function AuthDialogModal({
                       <button
                         type="button"
                         onClick={() => handleCopyDomain(unauthorizedDomain)}
-                        className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[36px] px-2.5 rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border-control)] text-[var(--tf-text)] tf-text-sm font-medium shrink-0 transition-colors"
+                        className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border-control)] text-[var(--tf-text)] tf-text-sm font-medium shrink-0 transition-colors tf-press"
                       >
                         {domainCopied ? (
                           <>
@@ -686,11 +751,19 @@ export function AuthDialogModal({
                         )}
                       </button>
                     </div>
+                    {copyDomainError && (
+                      <p
+                        role="alert"
+                        className="tf-text-sm text-[var(--tf-danger)] font-medium"
+                      >
+                        {copyDomainError}
+                      </p>
+                    )}
                     <a
                       href={FIREBASE_AUTHORIZED_DOMAINS_URL}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full min-h-[44px] md:min-h-[38px] px-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] text-[var(--tf-danger-fg)] hover:opacity-90 tf-text-sm font-semibold flex items-center justify-center gap-1.5 transition-opacity"
+                      className="w-full min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] text-[var(--tf-danger-fg)] hover:opacity-90 tf-text-sm font-semibold flex items-center justify-center gap-1.5 transition-opacity"
                     >
                       <span>{t.auth.openFirebaseDomainsLink}</span>
                       <ExternalLink
@@ -720,13 +793,21 @@ export function AuthDialogModal({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full min-h-[44px] md:min-h-[40px] px-4 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center justify-center gap-2 transition-opacity tf-press disabled:opacity-50"
+              aria-busy={submittingAction === 'email'}
+              className="w-full min-h-[44px] md:min-h-[40px] touch:min-h-[44px] px-4 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center justify-center gap-2 transition-opacity tf-press disabled:opacity-50"
             >
-              {isSubmitting && (
-                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              {submittingAction === 'email' && (
+                <Loader2
+                  className="w-4 h-4 animate-spin shrink-0"
+                  aria-hidden="true"
+                />
               )}
               <span>
-                {authMode === 'login'
+                {submittingAction === 'email'
+                  ? authMode === 'login'
+                    ? t.auth.signingIn
+                    : t.auth.creatingAccount
+                  : authMode === 'login'
                   ? t.auth.submitLogin
                   : t.auth.submitRegister}
               </span>
@@ -740,17 +821,27 @@ export function AuthDialogModal({
 }
 
 export interface GuestSignOutConfirmModalProps {
+  isSigningOut?: boolean;
   onClose: (restoreFocus?: boolean) => void;
   onConfirmSignOut: () => Promise<void>;
 }
 
 export function GuestSignOutConfirmModal({
+  isSigningOut = false,
   onClose,
   onConfirmSignOut,
 }: GuestSignOutConfirmModalProps) {
   const { t } = useLanguageStore();
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     window.dispatchEvent(
@@ -836,7 +927,7 @@ export function GuestSignOutConfirmModal({
             type="button"
             onClick={() => onClose(true)}
             aria-label={t.auth.closeModalAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -852,20 +943,35 @@ export function GuestSignOutConfirmModal({
               ref={cancelBtnRef}
               type="button"
               onClick={() => onClose(true)}
-              className="min-h-[44px] md:min-h-[38px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
+              className="min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
             >
               {t.sidebar.cancel}
             </button>
             <button
               type="button"
+              disabled={isSigningOut}
+              aria-busy={isSigningOut}
               onClick={async () => {
-                onClose(false);
                 await onConfirmSignOut();
+                if (mountedRef.current) {
+                  onClose(false);
+                }
               }}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity duration-150 tf-press"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity duration-150 tf-press disabled:opacity-50"
             >
-              <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t.auth.confirmGuestSignOutBtn}</span>
+              {isSigningOut ? (
+                <Loader2
+                  className="w-4 h-4 animate-spin shrink-0"
+                  aria-hidden="true"
+                />
+              ) : (
+                <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {isSigningOut
+                  ? t.auth.signingOut
+                  : t.auth.confirmGuestSignOutBtn}
+              </span>
             </button>
           </div>
         </div>
@@ -877,7 +983,7 @@ export function GuestSignOutConfirmModal({
 
 export interface AuthAccountMenuProps {
   authUser: AuthUserSummary;
-  isCloudSynced: boolean;
+  isSigningOut?: boolean;
   userLabel: string;
   menuRef: React.RefObject<HTMLDivElement | null>;
   ensureAuthSubscribed: () => Promise<FirebaseModule>;
@@ -889,7 +995,7 @@ export interface AuthAccountMenuProps {
 
 export function AuthAccountMenu({
   authUser,
-  isCloudSynced,
+  isSigningOut = false,
   userLabel,
   menuRef,
   ensureAuthSubscribed,
@@ -898,6 +1004,7 @@ export function AuthAccountMenu({
   onOpenSwitchAccount,
   onSignOutClick,
 }: AuthAccountMenuProps) {
+  const cloudSyncStatus = useLinkStore((s) => s.cloudSyncStatus);
   const { t } = useLanguageStore();
 
   const [isRetryingSync, setIsRetryingSync] = useState(false);
@@ -907,10 +1014,13 @@ export function AuthAccountMenu({
     type: 'error' | 'success';
     text: string;
   } | null>(null);
-  const [isMenuBusy, setIsMenuBusy] = useState(false);
+  const [menuBusyAction, setMenuBusyAction] = useState<
+    'save-password' | 'reset-link' | null
+  >(null);
 
   const setPasswordToggleRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
+  const isMenuBusy = menuBusyAction !== null;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -966,6 +1076,7 @@ export function AuthAccountMenu({
 
   const handleDirectPasswordSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isMenuBusy) return;
     setMenuFeedback(null);
 
     if (newPasswordInput.length < 6) {
@@ -973,47 +1084,55 @@ export function AuthAccountMenu({
       return;
     }
 
-    setIsMenuBusy(true);
+    setMenuBusyAction('save-password');
     try {
       const fb = await ensureAuthSubscribed();
       if (!fb.auth.currentUser) return;
       await fb.updatePassword(fb.auth.currentUser, newPasswordInput);
-      setNewPasswordInput('');
-      setMenuFeedback({
-        type: 'success',
-        text: t.auth.passwordUpdatedSuccess,
-      });
+      if (mountedRef.current) {
+        setNewPasswordInput('');
+        setMenuFeedback({
+          type: 'success',
+          text: t.auth.passwordUpdatedSuccess,
+        });
+      }
     } catch (err: unknown) {
-      setMenuFeedback({
-        type: 'error',
-        text: mapAuthError(err, t.auth, t.auth.errGenericAuth),
-      });
+      if (mountedRef.current) {
+        setMenuFeedback({
+          type: 'error',
+          text: mapAuthError(err, t.auth, t.auth.errGenericAuth),
+        });
+      }
     } finally {
       if (mountedRef.current) {
-        setIsMenuBusy(false);
+        setMenuBusyAction(null);
       }
     }
   };
 
   const handleSendResetLinkForCurrentUser = async () => {
-    if (!authUser.email) return;
+    if (!authUser.email || isMenuBusy) return;
     setMenuFeedback(null);
-    setIsMenuBusy(true);
+    setMenuBusyAction('reset-link');
     try {
       const fb = await ensureAuthSubscribed();
       await fb.sendPasswordResetEmail(fb.auth, authUser.email);
-      setMenuFeedback({
-        type: 'success',
-        text: t.auth.resetEmailSent(authUser.email),
-      });
+      if (mountedRef.current) {
+        setMenuFeedback({
+          type: 'success',
+          text: t.auth.resetEmailSent(authUser.email),
+        });
+      }
     } catch (err: unknown) {
-      setMenuFeedback({
-        type: 'error',
-        text: mapAuthError(err, t.auth, t.auth.errGenericAuth),
-      });
+      if (mountedRef.current) {
+        setMenuFeedback({
+          type: 'error',
+          text: mapAuthError(err, t.auth, t.auth.errGenericAuth),
+        });
+      }
     } finally {
       if (mountedRef.current) {
-        setIsMenuBusy(false);
+        setMenuBusyAction(null);
       }
     }
   };
@@ -1023,7 +1142,7 @@ export function AuthAccountMenu({
       id="auth-account-menu"
       role="region"
       aria-label={t.auth.accountSyncTitle}
-      className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-1.5rem)] rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] tf-popover p-3.5 z-50 space-y-3 tf-pop-in origin-top-right"
+      className="fixed right-2.5 top-[3.75rem] sm:absolute sm:top-auto sm:right-0 sm:mt-1.5 w-72 max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] tf-popover p-3.5 z-50 space-y-3 tf-pop-in origin-top-right"
     >
       <div className="flex items-start gap-3 pb-3 border-b border-[var(--tf-border)]">
         {authUser.photoURL ? (
@@ -1060,7 +1179,7 @@ export function AuthAccountMenu({
               {t.auth.guestAccountSubtext}
             </p>
           ) : null}
-          {isCloudSynced ? (
+          {cloudSyncStatus === 'synced' ? (
             <p className="pt-1 inline-flex items-center gap-1.5 tf-text-sm text-[var(--tf-success)] font-medium">
               <CheckCircle2
                 className="w-3.5 h-3.5 shrink-0"
@@ -1068,21 +1187,37 @@ export function AuthAccountMenu({
               />
               <span>{t.auth.onlineSyncStatus}</span>
             </p>
-          ) : (
+          ) : cloudSyncStatus === 'paused' || isRetryingSync ? (
             <div className="pt-1.5 space-y-1.5">
-              <p className="inline-flex items-center gap-1.5 tf-text-sm text-[var(--tf-danger)] font-medium">
-                <AlertCircle
-                  className="w-3.5 h-3.5 shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{t.auth.syncPausedStatus}</span>
-              </p>
+              {isRetryingSync ? (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  aria-busy="true"
+                  className="inline-flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-secondary)] font-medium"
+                >
+                  <Loader2
+                    className="w-3.5 h-3.5 animate-spin text-[var(--tf-accent)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{t.auth.syncConnectingStatus}</span>
+                </p>
+              ) : (
+                <p className="inline-flex items-center gap-1.5 tf-text-sm text-[var(--tf-danger)] font-medium">
+                  <AlertCircle
+                    className="w-3.5 h-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{t.auth.syncPausedStatus}</span>
+                </p>
+              )}
               <button
                 type="button"
                 onClick={handleRetrySync}
                 disabled={isRetryingSync}
+                aria-busy={isRetryingSync}
                 data-testid="auth-retry-sync-btn"
-                className="w-full min-h-[44px] md:min-h-[30px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium transition-colors tf-press disabled:opacity-50"
+                className="w-full min-h-[44px] md:min-h-[30px] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium transition-colors tf-press disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 shrink-0 ${
@@ -1090,9 +1225,24 @@ export function AuthAccountMenu({
                   }`}
                   aria-hidden="true"
                 />
-                <span>{t.auth.retrySyncBtn}</span>
+                <span>
+                  {isRetryingSync ? t.auth.retryingSyncBtn : t.auth.retrySyncBtn}
+                </span>
               </button>
             </div>
+          ) : (
+            <p
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              className="pt-1 inline-flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-secondary)] font-medium"
+            >
+              <Loader2
+                className="w-3.5 h-3.5 animate-spin text-[var(--tf-accent)] shrink-0"
+                aria-hidden="true"
+              />
+              <span>{t.auth.syncConnectingStatus}</span>
+            </p>
           )}
         </div>
       </div>
@@ -1107,7 +1257,7 @@ export function AuthAccountMenu({
               setIsSetPasswordOpen((prev) => !prev);
               setMenuFeedback(null);
             }}
-            className="w-full min-h-[44px] md:min-h-[36px] flex items-center justify-center gap-2 px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] transition-colors tf-press"
+            className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] flex items-center justify-center gap-2 px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] transition-colors tf-press"
           >
             <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{t.auth.setPasswordMenuBtn}</span>
@@ -1131,28 +1281,36 @@ export function AuthAccountMenu({
                 value={newPasswordInput}
                 onChange={(e) => setNewPasswordInput(e.target.value)}
                 placeholder={t.auth.newPasswordPlaceholder}
-                className="w-full min-h-[44px] md:min-h-[38px] px-3 py-1.5 tf-text-sm rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
+                className="w-full min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-3 py-1.5 tf-text-sm rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
               />
               <button
                 type="submit"
                 disabled={isMenuBusy}
-                className="w-full min-h-[44px] md:min-h-[36px] px-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center justify-center gap-1.5 transition-opacity tf-press disabled:opacity-50"
+                aria-busy={menuBusyAction === 'save-password'}
+                className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center justify-center gap-1.5 transition-opacity tf-press disabled:opacity-50"
               >
-                {isMenuBusy && (
+                {menuBusyAction === 'save-password' && (
                   <Loader2
-                    className="w-3.5 h-3.5 animate-spin"
+                    className="w-3.5 h-3.5 animate-spin shrink-0"
                     aria-hidden="true"
                   />
                 )}
-                <span>{t.auth.savePasswordBtn}</span>
+                <span>
+                  {menuBusyAction === 'save-password'
+                    ? t.auth.savingPasswordBtn
+                    : t.auth.savePasswordBtn}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={handleSendResetLinkForCurrentUser}
                 disabled={isMenuBusy}
-                className="w-full min-h-[44px] md:min-h-[32px] py-1.5 px-2 tf-text-sm font-medium text-[var(--tf-accent-text)] hover:underline text-center disabled:opacity-50"
+                aria-busy={menuBusyAction === 'reset-link'}
+                className="w-full min-h-[44px] md:min-h-[32px] touch:min-h-[44px] py-1.5 px-2 tf-text-sm font-medium text-[var(--tf-accent-text)] hover:underline text-center tf-press disabled:opacity-50"
               >
-                {t.auth.sendResetLinkInsteadBtn}
+                {menuBusyAction === 'reset-link'
+                  ? t.auth.loading
+                  : t.auth.sendResetLinkInsteadBtn}
               </button>
             </form>
           )}
@@ -1188,7 +1346,7 @@ export function AuthAccountMenu({
         <button
           type="button"
           onClick={onOpenSwitchAccount}
-          className="w-full min-h-[44px] md:min-h-[36px] flex items-center justify-center gap-2 px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] transition-colors tf-press"
+          className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] flex items-center justify-center gap-2 px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-text)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] transition-colors tf-press"
         >
           <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{t.auth.switchAccountBtn}</span>
@@ -1198,10 +1356,19 @@ export function AuthAccountMenu({
       <button
         type="button"
         onClick={onSignOutClick}
-        className="w-full min-h-[44px] md:min-h-[36px] flex items-center justify-center gap-2 px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] border border-transparent hover:border-[var(--tf-danger-border)] transition-colors tf-press"
+        disabled={isSigningOut}
+        aria-busy={isSigningOut}
+        className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] flex items-center justify-center gap-2 px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] border border-transparent hover:border-[var(--tf-danger-border)] transition-colors tf-press disabled:opacity-50"
       >
-        <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        <span>{t.auth.signOut}</span>
+        {isSigningOut ? (
+          <Loader2
+            className="w-3.5 h-3.5 animate-spin shrink-0"
+            aria-hidden="true"
+          />
+        ) : (
+          <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span>{isSigningOut ? t.auth.signingOut : t.auth.signOut}</span>
       </button>
     </div>
   );

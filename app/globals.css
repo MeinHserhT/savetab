@@ -16,6 +16,9 @@
 /* `dark:` follows the in-app theme (html.dark), not the OS preference. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* `touch:` preserves 44px tap targets on coarse-pointer devices >= 768px without changing fine-pointer desktop. */
+@custom-variant touch (@media (pointer: coarse));
+
 :root {
   /* Strict 3-size body scale (exempt masthead wordmark lives in --text-wordmark). */
   --text-heading: 1.125rem;
@@ -120,6 +123,9 @@
     cursor: pointer;
   }
 
+  :is(input[type], button, select, textarea):disabled,
+  :is(a[href], [role], button, select, input, textarea)[aria-disabled="true"],
+  label:has(> input:disabled),
   :disabled,
   [aria-disabled="true"] {
     cursor: not-allowed;
@@ -194,6 +200,19 @@ body {
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1;
+  text-decoration-line: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  transition:
+    color 160ms var(--ease-out),
+    text-decoration-color 160ms var(--ease-out);
+}
+
+.tf-wordmark:hover,
+:is(a, button):hover > .tf-wordmark {
+  color: var(--tf-accent-text);
+  text-decoration-color: currentColor;
 }
 
 .tf-heading {
@@ -227,7 +246,7 @@ body {
 
 .tf-skip-link {
   position: fixed;
-  top: -64px;
+  top: 12px;
   left: 12px;
   z-index: 200;
   padding: 10px 16px;
@@ -237,11 +256,12 @@ body {
   font-size: var(--text-sm);
   font-weight: 600;
   text-decoration: none;
-  transition: top 160ms var(--ease-out);
+  transform: translateY(calc(-100% - 24px));
+  transition: transform 160ms var(--ease-out);
 }
 
 .tf-skip-link:focus-visible {
-  top: 12px;
+  transform: translateY(0);
 }
 
 .tf-segmented {
@@ -423,6 +443,14 @@ body {
     background-color: color-mix(in srgb, var(--tf-group-color) 18%, var(--tf-elevated));
   }
 
+  /* Raise dark-theme muted text to --tf-text-secondary on group-tinted hover and card highlight surfaces (>= 4.5:1 across all 24 colors). */
+  :root:not([data-theme="light"]) .tf-bottom-nav-group:hover,
+  :root:not([data-theme="light"]) .tf-sidebar-folder:hover,
+  :root:not([data-theme="light"]) [data-dnd-link-wrapper].ring-2,
+  :root:not([data-theme="light"]) [data-dnd-link-wrapper][data-highlighted="true"] {
+    --tf-text-muted: var(--tf-text-secondary);
+  }
+
   .tf-lane-card {
     background-color: var(--tf-card);
   }
@@ -525,6 +553,12 @@ body {
     }
   }
 
+  @media (pointer: coarse) {
+    .tf-range {
+      height: 44px;
+    }
+  }
+
   .tf-range::-webkit-slider-runnable-track {
     height: 6px;
     border-radius: 999px;
@@ -567,6 +601,38 @@ body {
   .tf-range:not(:disabled):active::-moz-range-thumb {
     scale: 1.1;
   }
+}
+
+/* Unlayered on purpose: override bg-transparent / bg-[var(--tf-accent-soft)] utilities inside
+   translucent glass lanes so empty-lane, loading, and highlighted-card text always meets WCAG AA. */
+[data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-body > [data-testid^="empty-lane-"],
+[data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-body > [role="status"] {
+  background-color: color-mix(
+    in srgb,
+    var(--tf-card) var(--tf-lane-card-alpha, 100%),
+    transparent
+  );
+  border-radius: var(--tf-radius-md);
+}
+
+[data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-body > [data-testid^="empty-lane-"].border-dashed,
+[data-has-wallpaper="true"][data-lane-translucent="true"] [data-dnd-link-wrapper].ring-2,
+[data-has-wallpaper="true"][data-lane-translucent="true"] [data-dnd-link-wrapper][data-highlighted="true"] {
+  background-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--tf-accent) 14%, var(--tf-card)) var(--tf-lane-card-alpha, 100%),
+    transparent
+  );
+}
+
+[data-theme="light"] [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-body > [data-testid^="empty-lane-"].border-dashed,
+[data-theme="light"] [data-has-wallpaper="true"][data-lane-translucent="true"] [data-dnd-link-wrapper].ring-2,
+[data-theme="light"] [data-has-wallpaper="true"][data-lane-translucent="true"] [data-dnd-link-wrapper][data-highlighted="true"] {
+  background-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--tf-accent) 10%, var(--tf-card)) var(--tf-lane-card-alpha, 100%),
+    transparent
+  );
 }
 
 /* Restrained editorial elevation: only floating popovers, modals, and active drag cards lift. */
@@ -626,7 +692,7 @@ body {
 
 .tf-press {
   transition-property:
-    color, background-color, border-color, outline-color, fill, stroke, opacity, box-shadow, scale;
+    color, background-color, border-color, outline-color, fill, stroke, opacity, scale;
   transition-duration: 160ms;
   transition-timing-function: var(--ease-out);
 }
@@ -651,13 +717,12 @@ html[lang="en"] .lang-indicator {
   padding: 0.25em;
   border: 0;
   border-radius: 25% / 50%;
-  background-color: hsl(48, 90%, 85%);
+  background-color: var(--tf-border-control);
   flex-shrink: 0;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition:
     background-color var(--tf-toggle-dur) ease-in-out,
-    box-shadow 150ms ease-in-out,
     scale 160ms var(--ease-out);
 }
 
@@ -665,6 +730,22 @@ html[lang="en"] .lang-indicator {
   .tf-theme-toggle {
     font-size: 11.3333px;
   }
+}
+
+@media (pointer: coarse) {
+  .tf-theme-toggle {
+    font-size: 14.6667px;
+  }
+}
+
+.tf-theme-toggle:not(:disabled):hover {
+  background-color: var(--tf-border-strong);
+  box-shadow: 0 0 0 1.5px var(--tf-elevated), 0 0 0 3px var(--tf-border-strong);
+}
+
+.tf-theme-toggle:not(:disabled):hover::before,
+.tf-theme-toggle:not(:disabled):hover .tf-theme-toggle-icon {
+  scale: 1.06;
 }
 
 .tf-theme-toggle:not(:disabled):active {
@@ -677,10 +758,11 @@ html[lang="en"] .lang-indicator {
   width: 2.5em;
   height: 2.5em;
   border-radius: 50%;
-  background-color: hsl(48, 90%, 55%);
+  background-color: var(--tf-accent-fg);
   transition:
     background-color var(--tf-toggle-dur) ease-in-out,
-    transform var(--tf-toggle-dur) ease-in-out;
+    transform var(--tf-toggle-dur) ease-in-out,
+    scale 160ms var(--ease-out);
 }
 
 .tf-theme-toggle-icon,
@@ -696,25 +778,26 @@ html[lang="en"] .lang-indicator {
   width: 1.5em;
   height: 1.5em;
   z-index: 1;
-  transition: transform var(--tf-toggle-dur) ease-in-out;
+  transition:
+    transform var(--tf-toggle-dur) ease-in-out,
+    scale 160ms var(--ease-out);
 }
 
 .tf-theme-toggle-icon-part {
   border-radius: 50%;
-  box-shadow: 0.4em -0.4em 0 0.5em hsl(0, 0%, 100%) inset;
+  box-shadow: 0.4em -0.4em 0 0.5em var(--tf-accent) inset;
   top: calc(50% - 0.5em);
   left: calc(50% - 0.5em);
   width: 1em;
   height: 1em;
   transform: scale(0.5);
   transition:
-    box-shadow var(--tf-toggle-dur) ease-in-out,
     opacity var(--tf-toggle-dur) ease-in-out,
     transform var(--tf-toggle-dur) ease-in-out;
 }
 
 .tf-theme-toggle-icon-part ~ .tf-theme-toggle-icon-part {
-  background-color: hsl(0, 0%, 100%);
+  background-color: var(--tf-accent);
   border-radius: 0.05em;
   box-shadow: none;
   top: 50%;
@@ -754,11 +837,15 @@ html[lang="en"] .lang-indicator {
 }
 
 html[data-theme="dark"] .tf-theme-toggle {
-  background-color: hsl(198, 90%, 15%);
+  background-color: var(--tf-accent);
+}
+
+html[data-theme="dark"] .tf-theme-toggle:not(:disabled):hover {
+  background-color: var(--tf-accent-text);
+  box-shadow: 0 0 0 1.5px var(--tf-elevated), 0 0 0 3px var(--tf-accent-text);
 }
 
 html[data-theme="dark"] .tf-theme-toggle::before {
-  background-color: hsl(198, 90%, 55%);
   transform: translateX(3em);
 }
 
@@ -767,7 +854,7 @@ html[data-theme="dark"] .tf-theme-toggle-icon {
 }
 
 html[data-theme="dark"] .tf-theme-toggle-icon-part:nth-child(1) {
-  box-shadow: 0.2em -0.2em 0 0.2em hsl(0, 0%, 100%) inset;
+  box-shadow: 0.2em -0.2em 0 0.2em var(--tf-accent) inset;
   transform: scale(1);
 }
 
@@ -844,17 +931,16 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   height: 2px;
   border-radius: 9999px;
   background-color: var(--tf-accent);
-  transition: transform 0.5s var(--ease-out), width 0.5s var(--ease-out);
+  transform-origin: left center;
+  transition: transform 0.5s var(--ease-out);
 }
 
 .tf-menu-toggle-bars span:nth-child(2) {
-  transform: translateY(-6px);
-  width: 12px;
+  transform: translate(0, -6px) rotate(0deg) scaleX(0.6667);
 }
 
 .tf-menu-toggle-bars span:nth-child(3) {
-  transform: translateY(6px);
-  width: 7px;
+  transform: translate(0, 6px) rotate(0deg) scaleX(0.3889);
 }
 
 .tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(1) {
@@ -862,20 +948,20 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
 }
 
 .tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(2) {
-  width: 18px;
-  transform: translateY(0) rotate(45deg);
+  transform: translate(2.64px, -6.36px) rotate(45deg) scaleX(1);
   transition-delay: 0.2s;
 }
 
 .tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(3) {
-  width: 18px;
-  transform: translateY(0) rotate(-45deg);
+  transform: translate(2.64px, 6.36px) rotate(-45deg) scaleX(1);
   transition-delay: 0.4s;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .tf-press:not(:disabled):active,
-  .tf-theme-toggle:not(:disabled):active {
+  .tf-theme-toggle:not(:disabled):active,
+  .tf-theme-toggle:not(:disabled):hover::before,
+  .tf-theme-toggle:not(:disabled):hover .tf-theme-toggle-icon {
     scale: none;
   }
 
@@ -883,12 +969,23 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
     transition-delay: 0ms !important;
   }
 
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  *:not(.ui-ease),
+  *:not(.ui-ease)::before,
+  *:not(.ui-ease)::after {
+    transition-duration: 0.01ms !important;
   }
 }

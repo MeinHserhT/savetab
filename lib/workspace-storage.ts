@@ -101,7 +101,7 @@ function sanitizeLoadedLink(raw: Record<string, unknown>, index: number): LinkIt
   const order_index = isNumber(raw.order_index) ? (raw.order_index as number) : index;
   const reading_minutes = isNumber(raw.reading_minutes)
     ? (raw.reading_minutes as number)
-    : 5;
+    : 0;
   const status = isLinkStatus(raw.status) ? raw.status : LinkStatus.UNREAD;
   const scrape_status =
     raw.scrape_status === 'degraded' || raw.scrape_status === 'manual'

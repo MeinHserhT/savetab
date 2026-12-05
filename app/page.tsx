@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { Search } from 'lucide-react';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
@@ -13,26 +12,36 @@ import { KanbanBoard } from '@/components/KanbanBoard';
 import { WorkspaceDndProvider } from '@/components/WorkspaceDndProvider';
 import { HeaderToolsMenu } from '@/components/HeaderToolsMenu';
 import { AuthControl } from '@/components/AuthControl';
+import {
+  createRetryableModal,
+  ModalErrorBoundary,
+} from '@/components/ModalErrorBoundary';
 import { LinkStatus } from '@/lib/types';
 
-const AddLinkModal = dynamic(
-  () => import('@/components/AddLinkModal').then((m) => m.AddLinkModal),
-  { ssr: false }
+const AddLinkModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/AddLinkModal')).AddLinkModal,
+  }),
+  { variant: 'modal' }
 );
-const ChromeTabGroupModal = dynamic(
-  () =>
-    import('@/components/ChromeTabGroupModal').then(
-      (m) => m.ChromeTabGroupModal
-    ),
-  { ssr: false }
+const ChromeTabGroupModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/ChromeTabGroupModal'))
+      .ChromeTabGroupModal,
+  }),
+  { variant: 'modal' }
 );
-const CommandPalette = dynamic(
-  () => import('@/components/CommandPalette').then((m) => m.CommandPalette),
-  { ssr: false }
+const CommandPalette = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/CommandPalette')).CommandPalette,
+  }),
+  { variant: 'palette' }
 );
-const BackgroundModal = dynamic(
-  () => import('@/components/BackgroundModal').then((m) => m.BackgroundModal),
-  { ssr: false }
+const BackgroundModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/BackgroundModal')).BackgroundModal,
+  }),
+  { variant: 'modal' }
 );
 
 export default function HomePage() {
@@ -45,6 +54,7 @@ export default function HomePage() {
   const [isImportGroupModalOpen, setIsImportGroupModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isBackgroundModalOpen, setIsBackgroundModalOpen] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [externalModalCount, setExternalModalCount] = useState(0);
   const [shortcutHint, setShortcutHint] = useState<'Ctrl+K' | '⌘K'>('Ctrl+K');
   const [modalDefaultStatus, setModalDefaultStatus] = useState<LinkStatus>(
@@ -53,10 +63,27 @@ export default function HomePage() {
   const [modalDefaultFolderId, setModalDefaultFolderId] = useState<
     string | null
   >(null);
+  const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null);
   const addModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const importModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const backgroundModalReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  const preloadCommandPalette = useCallback(() => {
+    void CommandPalette.preload();
+  }, []);
+
+  const preloadImportModal = useCallback(() => {
+    void ChromeTabGroupModal.preload();
+  }, []);
+
+  const preloadBackgroundModal = useCallback(() => {
+    void BackgroundModal.preload();
+  }, []);
+
+  const handleOpenMobileDrawer = useCallback(() => {
+    setIsMobileDrawerOpen(true);
+  }, []);
 
   const openCommandPalette = useCallback(() => {
     // Capture before React applies inert to <header>/<main> (which blurs activeElement).
@@ -219,16 +246,13 @@ export default function HomePage() {
 
       <header
         inert={isAnyModalOpen}
-        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-0 sm:gap-2 md:gap-2.5 xl:gap-3.5 px-2.5 sm:px-3 md:px-4 xl:px-6 py-1.5 sm:py-0 sm:h-14 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
+        className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-1.5 gap-y-0 sm:gap-2 md:gap-2.5 xl:gap-3.5 px-2 sm:px-3 md:px-4 xl:px-6 py-1.5 sm:py-0 sm:h-14 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
       >
         <h1 className="m-0 flex items-center shrink-0 order-1">
-          <a
-            href="#all-groups"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveFolderId(null);
-            }}
-            className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-0 py-1 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] whitespace-nowrap shrink-0"
+          <button
+            type="button"
+            onClick={() => setActiveFolderId(null)}
+            className="inline-flex items-center gap-1.5 sm:gap-2 min-h-[44px] sm:min-h-0 touch:min-h-[44px] py-1 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] tf-press whitespace-nowrap shrink-0"
           >
             <Image
               src={logoMark}
@@ -239,19 +263,21 @@ export default function HomePage() {
               fetchPriority="high"
               sizes="28px"
               referrerPolicy="no-referrer"
-              className="w-7 h-7 shrink-0 object-contain"
+              className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 object-contain"
             />
             <span className="tf-wordmark">TabFlow</span>
-          </a>
+          </button>
         </h1>
 
         <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto min-w-0 flex items-center justify-between sm:justify-end gap-2 pt-1.5 mt-1 border-t border-[var(--tf-border)] sm:pt-0 sm:mt-0 sm:border-t-0">
           <button
             type="button"
             data-testid="quick-search-trigger"
+            onPointerEnter={preloadCommandPalette}
+            onFocus={preloadCommandPalette}
             onClick={openCommandPalette}
             title={t.commandPalette.triggerTitle}
-            className="flex-1 sm:flex-initial inline-flex items-center justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 sm:w-36 md:w-44 lg:w-56 xl:w-64 px-3 md:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:h-11 sm:w-36 md:w-44 lg:w-56 xl:w-64 px-3 md:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
               <Search
@@ -274,11 +300,13 @@ export default function HomePage() {
           className="hidden sm:block sm:order-3 w-px h-5 bg-[var(--tf-border)] shrink-0"
         />
 
-        <div className="order-2 sm:order-4 flex items-center gap-2 shrink-0">
+        <div className="order-2 sm:order-4 flex items-center gap-1.5 sm:gap-2 shrink-0">
           <AuthControl />
           <HeaderToolsMenu
             onOpenImportModal={handleOpenImportModal}
             onOpenBackgroundModal={handleOpenBackgroundModal}
+            onPreloadImportModal={preloadImportModal}
+            onPreloadBackgroundModal={preloadBackgroundModal}
           />
         </div>
       </header>
@@ -290,43 +318,58 @@ export default function HomePage() {
           inert={isAnyModalOpen}
           className="relative flex-1 flex flex-row min-h-0 overflow-hidden"
         >
-          <Sidebar />
+          <Sidebar
+            isMobileDrawerOpen={isMobileDrawerOpen}
+            onMobileDrawerOpenChange={setIsMobileDrawerOpen}
+            mobileDrawerTriggerRef={mobileDrawerTriggerRef}
+          />
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
             onOpenImportModal={handleOpenImportModal}
+            isMobileDrawerOpen={isMobileDrawerOpen}
+            onOpenMobileDrawer={handleOpenMobileDrawer}
+            mobileDrawerTriggerRef={mobileDrawerTriggerRef}
           />
         </main>
       </WorkspaceDndProvider>
 
       {isAddModalOpen && (
-        <AddLinkModal
-          isOpen={isAddModalOpen}
-          defaultStatus={modalDefaultStatus}
-          defaultFolderId={modalDefaultFolderId}
-          onClose={handleCloseAddModal}
-        />
+        <ModalErrorBoundary onClose={handleCloseAddModal}>
+          <AddLinkModal
+            isOpen={isAddModalOpen}
+            defaultStatus={modalDefaultStatus}
+            defaultFolderId={modalDefaultFolderId}
+            onClose={handleCloseAddModal}
+          />
+        </ModalErrorBoundary>
       )}
 
       {isImportGroupModalOpen && (
-        <ChromeTabGroupModal
-          isOpen={isImportGroupModalOpen}
-          onClose={handleCloseImportModal}
-        />
+        <ModalErrorBoundary onClose={handleCloseImportModal}>
+          <ChromeTabGroupModal
+            isOpen={isImportGroupModalOpen}
+            onClose={handleCloseImportModal}
+          />
+        </ModalErrorBoundary>
       )}
 
       {isCommandPaletteOpen && (
-        <CommandPalette
-          isOpen={isCommandPaletteOpen}
-          onClose={handleCloseCommandPalette}
-          onOpenBackgroundModal={handleOpenBackgroundModal}
-        />
+        <ModalErrorBoundary onClose={handleCloseCommandPalette}>
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={handleCloseCommandPalette}
+            onOpenBackgroundModal={handleOpenBackgroundModal}
+          />
+        </ModalErrorBoundary>
       )}
 
       {isBackgroundModalOpen && (
-        <BackgroundModal
-          isOpen={isBackgroundModalOpen}
-          onClose={handleCloseBackgroundModal}
-        />
+        <ModalErrorBoundary onClose={handleCloseBackgroundModal}>
+          <BackgroundModal
+            isOpen={isBackgroundModalOpen}
+            onClose={handleCloseBackgroundModal}
+          />
+        </ModalErrorBoundary>
       )}
     </div>
   );

@@ -19,11 +19,15 @@ export function ThemeSwitcher() {
     initTheme();
   }, [initTheme]);
 
-  // Grow the new theme from the clicked toggle; fall back to a single-frame swap when unsupported.
+  // Grow the new theme from the clicked toggle; fall back to a single-frame swap when unsupported or reduced motion is preferred.
   const handleToggle = (triggerEl: HTMLElement) => {
     const nextMode: ThemeMode = mode === 'dark' ? 'light' : 'dark';
     const root = document.documentElement;
-    if (typeof document.startViewTransition !== 'function') {
+    const reduceMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches;
+    if (reduceMotion || typeof document.startViewTransition !== 'function') {
+      activeTransition.current = null;
       root.dataset.themeSwitching = 'instant';
       try {
         flushSync(() => setMode(nextMode));
@@ -37,7 +41,6 @@ export function ThemeSwitcher() {
       return;
     }
 
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const { left, top, width, height } = triggerEl.getBoundingClientRect();
     const x = left + width / 2;
     const y = top + height / 2;
@@ -46,7 +49,7 @@ export function ThemeSwitcher() {
       Math.max(y, window.innerHeight - y)
     );
 
-    root.dataset.themeSwitching = reduceMotion ? 'fade' : 'reveal';
+    root.dataset.themeSwitching = 'reveal';
     const transition = document.startViewTransition(() => {
       flushSync(() => setMode(nextMode));
     });
@@ -59,7 +62,6 @@ export function ThemeSwitcher() {
       }
     });
 
-    if (reduceMotion) return;
     transition.ready
       .then(() => {
         root.animate(
@@ -90,11 +92,11 @@ export function ThemeSwitcher() {
       aria-label={t.theme.selectorAria}
       title={actionTitle}
       onClick={(e) => handleToggle(e.currentTarget)}
-      className="tf-theme-toggle"
+      className="tf-theme-toggle ui-ease"
     >
-      <span aria-hidden="true" className="tf-theme-toggle-icon">
+      <span aria-hidden="true" className="tf-theme-toggle-icon ui-ease">
         {ICON_PARTS.map((part) => (
-          <span key={part} className="tf-theme-toggle-icon-part" />
+          <span key={part} className="tf-theme-toggle-icon-part ui-ease" />
         ))}
       </span>
     </button>

@@ -414,6 +414,7 @@ export const LaneColumn = React.memo(function LaneColumn({
   const colorKey: TabGroupColor = group.color ?? 'blue';
   const isGroupReorderTarget = reorderPosition !== null;
   const laneAriaName = parentPath ? `${parentPath} / ${group.name}` : group.name;
+  const colorPopoverId = `lane-color-picker-${group.id}`;
 
   return (
     <section
@@ -434,7 +435,7 @@ export const LaneColumn = React.memo(function LaneColumn({
       onDragOver={(e) => onDragOverLane(e, group.id)}
       onDragLeave={(e) => onDragLeaveLane(e, group.id)}
       onDrop={(e) => onDropOnLane(e, group.id)}
-      className={`tf-lane relative w-[min(calc(100vw-3.5rem),304px)] sm:w-[276px] md:w-[288px] lg:w-[300px] shrink-0 flex flex-col max-h-full rounded-[var(--tf-radius-lg)] border transition-[opacity,scale,background-color,border-color,box-shadow] duration-[180ms] ease-out focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-2 ${
+      className={`tf-lane relative w-[min(calc(100vw-3.5rem),304px)] sm:w-[276px] md:w-[288px] lg:w-[300px] shrink-0 flex flex-col max-h-full rounded-[var(--tf-radius-lg)] border transition-[opacity,scale,background-color,border-color] duration-[180ms] ease-out focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-2 ${
         isDraggingThisGroup
           ? 'opacity-50 scale-[0.98] border-dashed border-[var(--tf-accent)]'
           : isGroupReorderTarget
@@ -550,7 +551,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                       }}
                       aria-label={t.sidebar.editGroupNameAria(group.name)}
                       title={t.board.editGroupTitle}
-                      className="tf-lane-title w-full min-w-0 bg-transparent tf-text-body font-semibold truncate rounded-[var(--tf-radius-sm)] px-1.5 py-0.5 -mx-1 border border-transparent focus:border-[var(--tf-border-control)] focus:bg-[var(--tf-card)] focus:text-[var(--tf-text)] transition-colors duration-150 ease-out cursor-text"
+                      className="tf-lane-title w-full min-w-0 min-h-[44px] md:min-h-0 touch:min-h-[44px] bg-transparent tf-text-body font-semibold truncate rounded-[var(--tf-radius-sm)] px-1.5 py-0.5 -mx-1 border border-transparent focus:border-[var(--tf-border-control)] focus:bg-[var(--tf-card)] focus:text-[var(--tf-text)] transition-colors duration-150 ease-out cursor-text"
                     />
                   </div>
                 </>
@@ -572,10 +573,10 @@ export const LaneColumn = React.memo(function LaneColumn({
                   onToggleColorPicker(group.id);
                 }}
                 aria-expanded={showColorPicker}
-                aria-haspopup="true"
+                aria-controls={showColorPicker ? colorPopoverId : undefined}
                 aria-label={t.board.changeColorAria(group.name)}
                 title={t.board.changeColorTitle}
-                className="tf-lane-action min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 rounded-[var(--tf-radius-sm)] inline-flex items-center justify-center transition-colors duration-150 ease-out tf-press"
+                className="tf-lane-action min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] inline-flex items-center justify-center transition-colors duration-150 ease-out tf-press"
               >
                 <span
                   aria-hidden="true"
@@ -590,6 +591,7 @@ export const LaneColumn = React.memo(function LaneColumn({
             createPortal(
               <div
                 ref={colorPopoverRef}
+                id={colorPopoverId}
                 role="group"
                 aria-label={t.chromeImport.colorLabel}
                 onClick={(e) => e.stopPropagation()}
@@ -623,7 +625,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                         }
                       });
                     }}
-                    className="w-11 h-11 md:w-7 md:h-7 rounded-[var(--tf-radius-sm)] inline-flex items-center justify-center hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
+                    className="w-11 h-11 md:w-7 md:h-7 touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] inline-flex items-center justify-center hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
                   >
                     <span
                       aria-hidden="true"
@@ -651,9 +653,12 @@ export const LaneColumn = React.memo(function LaneColumn({
               }}
               title={t.board.addLinkToGroupTitle(group.name)}
               aria-label={t.board.addLinkToGroupAria(group.name)}
-              className="tf-lane-action min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press"
+              className="tf-lane-action hidden md:inline-flex min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press"
             >
-              <Plus className="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
+              <Plus
+                className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4"
+                aria-hidden="true"
+              />
             </button>
 
             <button
@@ -666,10 +671,10 @@ export const LaneColumn = React.memo(function LaneColumn({
               aria-expanded={isActionsMenuOpen}
               aria-haspopup="menu"
               aria-label={t.board.groupActionsAria(group.name)}
-              className="tf-lane-action min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press"
+              className="tf-lane-action min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press"
             >
               <MoreVertical
-                className="w-4 h-4 md:w-3.5 md:h-3.5"
+                className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4"
                 aria-hidden="true"
               />
             </button>
@@ -708,7 +713,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                         isVirtualUngrouped ? undefined : group.id
                       );
                     }}
-                    className="w-full min-h-[44px] md:min-h-[34px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out whitespace-nowrap"
+                    className="w-full min-h-[44px] md:min-h-[34px] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>{t.emptyLane.addLink}</span>
@@ -724,7 +729,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                       onClosePopovers();
                       onOpenAllInGroup(groupLinks, group.name);
                     }}
-                    className="w-full min-h-[44px] md:min-h-[34px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out whitespace-nowrap"
+                    className="w-full min-h-[44px] md:min-h-[34px] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
                   >
                     <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span className="tf-tabular">

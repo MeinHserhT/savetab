@@ -229,6 +229,10 @@ export function buildCloudLinkFields(
     /^\/\S*$/.test(rawFavicon) && rawFavicon.length <= 2048
       ? rawFavicon
       : toHttpUrlOrEmpty(rawFavicon) || '/favicon.ico';
+  const rawReadingMinutes = Number(link.reading_minutes);
+  const readingMinutes = Number.isFinite(rawReadingMinutes)
+    ? Math.max(0, Math.min(1000, Math.round(rawReadingMinutes)))
+    : 0;
   return {
     id: ids.id,
     user_id: ids.userId,
@@ -241,7 +245,7 @@ export function buildCloudLinkFields(
     favicon,
     status: isLinkStatus(link.status) ? link.status : LinkStatus.UNREAD,
     order_index: clampOrderIndex(link.order_index, 0),
-    reading_minutes: Math.max(1, Math.min(1000, Math.round(Number(link.reading_minutes) || 5))),
+    reading_minutes: readingMinutes,
     scrape_status:
       link.scrape_status === 'degraded' || link.scrape_status === 'manual'
         ? link.scrape_status

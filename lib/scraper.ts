@@ -143,7 +143,11 @@ export function resolveFaviconUrl(html: string, baseUrl: URL): string {
   return primaryIcon ?? touchIcon ?? `${baseUrl.origin}/favicon.ico`;
 }
 
-export function estimateReadingMinutes(htmlOrText: string, description: string): number {
+export function estimateReadingMinutes(
+  htmlOrText: string,
+  _description = ''
+): number {
+  void _description;
   const strippedBody = htmlOrText
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -156,8 +160,7 @@ export function estimateReadingMinutes(htmlOrText: string, description: string):
     return Math.max(1, Math.min(45, Math.round(words / 220)));
   }
 
-  const descWords = description ? description.split(/\s+/).length : 0;
-  return Math.max(3, Math.min(18, Math.round(descWords / 6) + 3));
+  return 0;
 }
 
 export function cleanScrapedTitle(rawTitle: string | null | undefined): string | null {
@@ -219,7 +222,7 @@ export function humanizeFallbackTitle(url: URL): string {
       /(^|\s)(\p{L})/gu,
       (_, space: string, ch: string) => `${space}${ch.toUpperCase()}`
     );
-    return clampText(`${formatted} — ${host}`, MAX_LINK_TITLE_LENGTH);
+    return clampText(`${formatted} (${host})`, MAX_LINK_TITLE_LENGTH);
   }
 
   return clampText(`${host} Reference Document`, MAX_LINK_TITLE_LENGTH);
@@ -714,7 +717,7 @@ async function fetchYouTubeOEmbedMetadata(
             ? resolveAbsoluteUrl(payload.thumbnail_url, parsedUrl)
             : null) || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         favicon: 'https://www.youtube.com/favicon.ico',
-        reading_minutes: 5,
+        reading_minutes: 0,
         video_duration: null,
         channel_name: author,
         scrape_status: 'ok',
@@ -822,7 +825,7 @@ async function resolveYouTubeMetadataSequentially(
     ),
     image_url: oembedMeta?.image_url || `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg`,
     favicon: 'https://www.youtube.com/favicon.ico',
-    reading_minutes: resolvedDurationSec ? Math.max(1, Math.round(resolvedDurationSec / 60)) : 5,
+    reading_minutes: resolvedDurationSec ? Math.max(1, Math.round(resolvedDurationSec / 60)) : 0,
     video_duration: resolvedDurationSec ? formatVideoDuration(resolvedDurationSec) : null,
     channel_name: resolvedChannel,
     scrape_status: resolvedTitle ? 'ok' : 'degraded',
@@ -945,7 +948,7 @@ export async function scrapeUrlMetadata(
     description: `Saved reference from ${domain}.`,
     image_url: ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null,
     favicon: ytVideoId ? 'https://www.youtube.com/favicon.ico' : `${parsedUrl.origin}/favicon.ico`,
-    reading_minutes: 5,
+    reading_minutes: 0,
     video_duration: null,
     channel_name: null,
     scrape_status: 'degraded',
