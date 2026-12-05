@@ -1,12 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  FolderPlus,
-  Image as ImageIcon,
-  Rows2,
-  Rows3,
-} from 'lucide-react';
+import { FolderPlus, Image as ImageIcon } from 'lucide-react';
+import { useAnimatedPresence } from '@/lib/usePresence';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -36,6 +32,8 @@ export function HeaderToolsMenu({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(isOpen, 140);
 
   const isCompact = cardDensity === 'compact';
 
@@ -134,7 +132,7 @@ export function HeaderToolsMenu({
         onPointerEnter={handlePreloadMenuModals}
         onFocus={handlePreloadMenuModals}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`tf-menu-toggle w-[44px] h-[44px] md:w-8 md:h-8 touch:w-[44px] touch:h-[44px] touch:min-w-[44px] touch:min-h-[44px] rounded-[var(--tf-radius-md)] border transition-colors tf-press shrink-0 ${
+        className={`tf-menu-toggle w-[44px] h-[44px] md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:w-[44px] touch:h-[44px] touch:min-w-[44px] touch:min-h-[44px] rounded-[var(--tf-radius-md)] border transition-colors tf-press shrink-0 ${
           isOpen
             ? 'border-[var(--tf-border-strong)] bg-[var(--tf-card-hover)]'
             : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)]'
@@ -147,13 +145,19 @@ export function HeaderToolsMenu({
         </span>
       </button>
 
-      {isOpen && (
+      {shouldRender && (
         <div
           id="header-tools-dropdown"
-          role="region"
+          role={isClosing ? undefined : 'region'}
           aria-label={t.header.toolsMenuAria}
+          aria-hidden={isClosing || undefined}
+          inert={isClosing}
           data-testid="header-tools-menu"
-          className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-2 z-50 space-y-2 tf-pop-in origin-top-right"
+          data-state={dataState}
+          onAnimationEnd={handleAnimationEnd}
+          className={`absolute right-0 mt-1.5 w-80 max-w-[calc(100vw-1.25rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-1 z-50 space-y-1 origin-top-right ${
+            isClosing ? 'tf-pop-out' : 'tf-pop-in'
+          }`}
         >
           <div className="space-y-1">
             <button
@@ -163,11 +167,11 @@ export function HeaderToolsMenu({
               onFocus={onPreloadBackgroundModal}
               onClick={handleOpenBackground}
               title={t.header.backgroundTitle}
-              className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
+              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
             >
               <span className="inline-flex items-center gap-2.5 min-w-0">
                 <ImageIcon
-                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                  className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
                   aria-hidden="true"
                 />
                 <span className="truncate">{t.header.backgroundBtn}</span>
@@ -177,47 +181,57 @@ export function HeaderToolsMenu({
               </span>
             </button>
 
-            <button
-              type="button"
-              data-testid="card-density-toggle"
-              aria-pressed={isCompact}
-              title={
-                isCompact
-                  ? t.header.densitySwitchToComfortableTitle
-                  : t.header.densitySwitchToCompactTitle
-              }
-              onClick={() => setCardDensity(isCompact ? 'rich' : 'compact')}
-              className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
-            >
-              <span className="inline-flex items-center gap-2.5 min-w-0">
-                {isCompact ? (
-                  <Rows3
-                    className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Rows2
-                    className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="truncate">{t.header.densityMenuLabel}</span>
+            <div className="px-2.5 py-1.5 flex items-center justify-between gap-3">
+              <span className="tf-text-sm font-medium text-[var(--tf-text)] min-w-0 truncate">
+                {t.header.cardDensityAria}
               </span>
-              <span
-                className={`px-2 py-0.5 rounded-[var(--tf-radius-sm)] tf-text-sm font-semibold border shrink-0 ${
-                  isCompact
-                    ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)]'
-                    : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)]'
-                }`}
+              <div
+                role="group"
+                aria-label={t.header.cardDensityAria}
+                data-testid="card-density-toggle"
+                className="tf-segmented grid-cols-2 shrink-0"
               >
-                {isCompact ? t.header.densityOnState : t.header.densityOffState}
-              </span>
-            </button>
+                <span
+                  aria-hidden="true"
+                  className={`tf-segmented-thumb ui-ease w-[calc(50%-2px)] ${
+                    isCompact ? 'translate-x-full' : ''
+                  }`}
+                />
+                <button
+                  type="button"
+                  data-testid="card-density-rich"
+                  onClick={() => setCardDensity('rich')}
+                  aria-pressed={!isCompact}
+                  title={t.header.densitySwitchToComfortableTitle}
+                  className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-2.5 md:px-2 touch:px-2.5 tf-press ${
+                    !isCompact
+                      ? 'font-semibold text-[var(--tf-text)]'
+                      : 'font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
+                  }`}
+                >
+                  <span>{t.header.cardDensityRichShort}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="card-density-compact"
+                  onClick={() => setCardDensity('compact')}
+                  aria-pressed={isCompact}
+                  title={t.header.densitySwitchToCompactTitle}
+                  className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-2.5 md:px-2 touch:px-2.5 tf-press ${
+                    isCompact
+                      ? 'font-semibold text-[var(--tf-text)]'
+                      : 'font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
+                  }`}
+                >
+                  <span>{t.header.cardDensityCompactShort}</span>
+                </button>
+              </div>
+            </div>
 
             <div className="px-2.5 py-1.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="tf-text-sm font-medium text-[var(--tf-text)]">
-                  {t.theme.selectorAria}
+                  {t.header.toolsMenuSectionAppearance}
                 </p>
                 <p className="tf-text-sm text-[var(--tf-text-muted)]">
                   {mode === 'dark' ? t.theme.darkLabel : t.theme.lightLabel}
@@ -234,7 +248,7 @@ export function HeaderToolsMenu({
             </div>
           </div>
 
-          <div className="pt-2 border-t border-[var(--tf-border)]">
+          <div className="pt-1 mt-1 border-t border-[var(--tf-border)]">
             <button
               type="button"
               data-testid="header-menu-import-btn"
@@ -242,7 +256,7 @@ export function HeaderToolsMenu({
               onFocus={onPreloadImportModal}
               onClick={handleOpenImport}
               title={t.header.importTabGroupTitle}
-              className="w-full min-h-[44px] touch:min-h-[44px] px-3 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] hover:bg-[color-mix(in_srgb,var(--tf-accent)_22%,transparent)] flex items-center justify-center gap-2 tf-text-sm font-semibold transition-colors tf-press"
+              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-2 md:py-1.5 touch:py-2 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 flex items-center justify-center gap-2 tf-text-sm font-semibold transition-opacity tf-press"
             >
               <FolderPlus
                 className="w-4 h-4 shrink-0"

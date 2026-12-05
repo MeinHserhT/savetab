@@ -10,6 +10,7 @@ import {
   parseTabGroupFromDataTransferAsync,
   parseTabGroupFromTextOrHtml,
 } from '@/lib/tab-group-drop';
+import { useAnimatedPresence } from '@/lib/usePresence';
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -134,7 +135,10 @@ export function AddLinkModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handleClose]);
 
-  if (!isOpen) return null;
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(isOpen, 140);
+
+  if (!shouldRender) return null;
 
   const saveUrl = async (rawUrl: string, providedTitle?: string) => {
     if (isScraping) return;
@@ -223,17 +227,26 @@ export function AddLinkModal({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="add-link-modal-title"
+      role={isClosing ? undefined : 'dialog'}
+      aria-modal={isClosing ? undefined : true}
+      aria-labelledby={isClosing ? undefined : 'add-link-modal-title'}
+      aria-hidden={isClosing || undefined}
+      inert={isClosing}
+      data-state={dataState}
       onClick={(e) => {
-        if (e.target === e.currentTarget) handleClose();
+        if (!isClosing && e.target === e.currentTarget) handleClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] tf-fade-in"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] ${
+        isClosing ? 'tf-fade-out pointer-events-none' : 'tf-fade-in'
+      }`}
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-md rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden tf-pop-in"
+        data-state={dataState}
+        onAnimationEnd={handleAnimationEnd}
+        className={`w-full max-w-md rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
+          isClosing ? 'tf-pop-out' : 'tf-pop-in'
+        }`}
       >
         <div className="px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
           <h2
@@ -241,7 +254,7 @@ export function AddLinkModal({
             className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
           >
             <Link2
-              className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+              className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
               aria-hidden="true"
             />
             <span className="truncate">{t.addModal.title}</span>
@@ -250,7 +263,7 @@ export function AddLinkModal({
             type="button"
             onClick={handleClose}
             aria-label={t.addModal.closeAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -295,13 +308,13 @@ export function AddLinkModal({
                   if (errorMessage) clearError();
                 }}
                 placeholder={t.addModal.urlPlaceholder}
-                className="flex-1 min-w-0 min-h-[44px] md:min-h-[40px] touch:min-h-[44px] px-3 py-2 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+                className="flex-1 min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
               />
               <button
                 type="submit"
                 disabled={isScraping}
                 aria-busy={isScraping}
-                className="min-h-[44px] md:min-h-[40px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 tf-text-sm font-semibold text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {isScraping && (
                   <Loader2
@@ -322,7 +335,11 @@ export function AddLinkModal({
             }`}
           >
             <Upload
-              className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+              className={`w-4 h-4 shrink-0 ${
+                isDragOver
+                  ? 'text-[var(--tf-accent)]'
+                  : 'text-[var(--tf-text-muted)]'
+              }`}
               aria-hidden="true"
             />
             <span>

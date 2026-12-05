@@ -9,14 +9,13 @@ import {
   Download,
   FileCode2,
   FileJson2,
+  Folder as FolderIcon,
   FolderPlus,
   GripVertical,
-  Layers,
   MoreVertical,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
-  Plus,
   Trash2,
   X,
 } from 'lucide-react';
@@ -31,12 +30,14 @@ import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
+import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
 import {
   getTabGroupCssVars,
   getTabGroupStyles,
   TabGroupStyleEntry,
 } from '@/components/kanban/tab-group-styles';
-import { Folder, LinkStatus, TAB_GROUP_COLORS, TabGroupColor } from '@/lib/types';
+import { Folder, LinkStatus, TabGroupColor } from '@/lib/types';
+import { useAnimatedPresence } from '@/lib/usePresence';
 import {
   MAX_FOLDER_DEPTH,
   MAX_FOLDER_NAME_BYTES,
@@ -71,6 +72,7 @@ interface SidebarFolderRowProps {
   depth?: number;
   hasChildren?: boolean;
   isTreeExpanded?: boolean;
+  isHiddenInCollapsedTree?: boolean;
   isCollapsed: boolean;
   isSelected: boolean;
   isNativeDropTarget: boolean;
@@ -111,6 +113,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
   depth = 0,
   hasChildren = false,
   isTreeExpanded = true,
+  isHiddenInCollapsedTree = false,
   isCollapsed,
   isSelected,
   isNativeDropTarget,
@@ -161,11 +164,16 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
     isOver,
   } = useSortable({
     id: `sidebar-folder:${folder.id}`,
-    disabled: isEditing
-      ? true
-      : isIncompatibleFolderDrag
-      ? { droppable: true }
-      : false,
+    disabled:
+      isHiddenInCollapsedTree || isEditing
+        ? true
+        : isIncompatibleFolderDrag
+        ? { droppable: true }
+        : false,
+    transition: {
+      duration: 200,
+      easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+    },
     data: {
       type: 'sidebar-folder',
       folderId: folder.id,
@@ -199,7 +207,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
         aria-label={collapsedTitle}
         aria-current={isSelected ? 'page' : undefined}
         className={`tf-sidebar-folder-collapsed w-full ${
-          depth > 0 ? 'h-7' : 'h-9'
+          depth > 0 ? 'h-[var(--tf-ctl-sm)]' : 'h-[var(--tf-ctl-lg)]'
         } touch:min-w-[44px] touch:min-h-[44px] touch:h-11 flex items-center justify-center rounded-[var(--tf-radius-md)] transition-colors duration-150 border tf-press ${
           isDropTarget
             ? 'bg-[var(--tf-accent-soft)] border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
@@ -282,7 +290,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
               }}
               aria-expanded={isTreeExpanded}
               aria-label={toggleTreeExpandAria}
-              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-5 md:h-5 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card)] transition-colors duration-150 tf-press shrink-0"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card)] transition-colors duration-150 tf-press shrink-0"
             >
               <ChevronRight
                 className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ui-ease ${
@@ -319,7 +327,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
                 }
               }}
               aria-label={editGroupNameAria}
-              className="w-full min-w-0 min-h-[44px] md:min-h-[28px] touch:min-h-[44px] bg-[var(--tf-card)] tf-text-sm font-medium text-[var(--tf-text)] truncate rounded-[var(--tf-radius-sm)] px-1.5 py-1 md:py-0.5 touch:py-1 border border-[var(--tf-accent)] transition-colors duration-150 cursor-text"
+              className="w-full min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] bg-[var(--tf-card)] tf-text-body font-medium text-[var(--tf-text)] truncate rounded-[var(--tf-radius-sm)] px-1.5 py-1 md:py-0.5 touch:py-1 border border-[var(--tf-accent)] transition-colors duration-150 cursor-text"
             />
           ) : (
             <button
@@ -337,7 +345,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
               }}
               title={editGroupNameTitle}
               aria-current={isSelected ? 'page' : undefined}
-              className="w-full min-w-0 min-h-[44px] md:min-h-[30px] touch:min-h-[44px] text-left bg-transparent tf-text-sm text-inherit truncate rounded-[var(--tf-radius-sm)] px-1.5 md:px-1 touch:px-1.5 py-2 md:py-1 touch:py-2 border border-transparent hover:border-[var(--tf-border)] transition-colors duration-150 tf-press"
+              className="w-full min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] text-left bg-transparent tf-text-sm text-inherit truncate rounded-[var(--tf-radius-sm)] px-1.5 md:px-1 touch:px-1.5 py-2 md:py-1 touch:py-2 border border-transparent hover:border-[var(--tf-border)] transition-colors duration-150 tf-press"
             >
               {folder.name}
             </button>
@@ -388,9 +396,9 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
           }}
           aria-label={canAddSubgroup ? addSubfolderAria : maxDepthReachedTitle}
           title={canAddSubgroup ? addSubfolderTitle : maxDepthReachedTitle}
-          className="hidden md:inline-flex touch:hidden md:opacity-0 md:w-0 md:overflow-hidden md:group-hover:w-6 md:group-hover:opacity-100 md:group-focus-within:w-6 md:group-focus-within:opacity-100 md:focus-visible:w-6 md:focus-visible:opacity-100 items-center justify-center md:min-w-0 md:min-h-0 md:h-6 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card)] disabled:opacity-40 transition-[opacity,color,background-color] duration-150 tf-press shrink-0"
+          className="hidden md:inline-flex touch:hidden md:opacity-0 md:w-0 md:overflow-hidden md:group-hover:w-[var(--tf-ctl-sm)] md:group-hover:opacity-100 md:group-focus-within:w-[var(--tf-ctl-sm)] md:group-focus-within:opacity-100 md:focus-visible:w-[var(--tf-ctl-sm)] md:focus-visible:opacity-100 items-center justify-center md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-sm)] rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card)] disabled:opacity-40 transition-[opacity,color,background-color] duration-150 tf-press shrink-0"
         >
-          <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <FolderPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         </button>
 
         <button
@@ -401,7 +409,7 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
           }}
           aria-label={deleteGroupAria}
           title={deleteGroupTitle}
-          className={`hidden md:inline-flex touch:hidden items-center justify-center md:min-w-0 md:min-h-0 md:w-6 md:h-6 rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press shrink-0 ${
+          className={`hidden md:inline-flex touch:hidden items-center justify-center md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press shrink-0 ${
             isConfirmingDelete
               ? 'text-[var(--tf-danger)] bg-[var(--tf-danger-soft)]'
               : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-card)]'
@@ -414,8 +422,23 @@ const SidebarFolderRow = React.memo(function SidebarFolderRow({
   );
 });
 
-function SidebarSubtreeReveal({ children }: { children: React.ReactNode }) {
-  return <div className="tf-fade-in">{children}</div>;
+function SidebarSubtreeReveal({
+  isOpen,
+  children,
+}: {
+  isOpen: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className="tf-collapsible ui-ease"
+      data-open={isOpen ? 'true' : 'false'}
+      aria-hidden={!isOpen || undefined}
+      inert={!isOpen}
+    >
+      <div className="tf-collapsible-inner ui-ease">{children}</div>
+    </div>
+  );
 }
 
 export function Sidebar({
@@ -466,7 +489,10 @@ export function Sidebar({
     [isMobileDrawerControlled, onMobileDrawerOpenChange]
   );
 
-  const isCollapsed = !isMobileDrawerOpen && isDesktopCollapsed;
+  const [isDrawerMounted, setIsDrawerMounted] = useState(isMobileDrawerOpen);
+  const [isDrawerVisualOpen, setIsDrawerVisualOpen] = useState(false);
+  const showMobileDrawerPortal = isMobileDrawerOpen || isDrawerMounted;
+  const isCollapsed = !showMobileDrawerPortal && isDesktopCollapsed;
   const [isAddingGroup, setIsAddingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [showEmptyGroupNameError, setShowEmptyGroupNameError] = useState(false);
@@ -480,9 +506,18 @@ export function Sidebar({
   const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<
     string | null
   >(null);
+  const [deleteModalSnapshot, setDeleteModalSnapshot] = useState<{
+    folder: Folder;
+    subgroupCount: number;
+    tabCount: number;
+  } | null>(null);
   const [openRowMenuFolderId, setOpenRowMenuFolderId] = useState<string | null>(
     null
   );
+  const [rowMenuSnapshot, setRowMenuSnapshot] = useState<{
+    folder: Folder;
+    canAddSubgroup: boolean;
+  } | null>(null);
   const [rowMenuPos, setRowMenuPos] = useState<{
     left: number;
     top?: number;
@@ -506,6 +541,8 @@ export function Sidebar({
   const desktopExpandBtnRef = useRef<HTMLButtonElement | null>(null);
   const drawerCollapseBtnRef = useRef<HTMLButtonElement | null>(null);
   const drawerContainerRef = useRef<HTMLDivElement | null>(null);
+  const drawerCloseTimerRef = useRef<number | null>(null);
+  const pendingMobileFocusRestoreRef = useRef(false);
   const newGroupTriggerRef = useRef<HTMLButtonElement | null>(null);
   const newGroupInputRef = useRef<HTMLInputElement | null>(null);
   const deleteModalRef = useRef<HTMLDivElement | null>(null);
@@ -525,6 +562,33 @@ export function Sidebar({
     isMobileDrawerOpenRef.current = isMobileDrawerOpen;
   }, [isMobileDrawerOpen]);
 
+  const clearDrawerCloseTimer = useCallback(() => {
+    if (drawerCloseTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(drawerCloseTimerRef.current);
+      drawerCloseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    clearDrawerCloseTimer();
+    if (isMobileDrawerOpen) {
+      setIsDrawerMounted(true);
+      const frame = requestAnimationFrame(() => {
+        // Commit the closed off-screen transform before toggling data-open so the slide transition runs.
+        void drawerContainerRef.current?.offsetWidth;
+        setIsDrawerVisualOpen(true);
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    setIsDrawerVisualOpen(false);
+    if (!isDrawerMounted) return;
+    drawerCloseTimerRef.current = window.setTimeout(() => {
+      drawerCloseTimerRef.current = null;
+      setIsDrawerMounted(false);
+    }, 290);
+    return clearDrawerCloseTimer;
+  }, [isMobileDrawerOpen, isDrawerMounted, clearDrawerCloseTimer]);
+
   const hasExportableData = links.length > 0 || folders.length > 0;
 
   const openMobileDrawer = useCallback(() => {
@@ -532,12 +596,51 @@ export function Sidebar({
   }, [setIsMobileDrawerOpen]);
 
   useEffect(() => {
-    if (!isMobileDrawerOpen) return;
+    if (!isMobileDrawerOpen || !isDrawerVisualOpen) return;
     const frame = requestAnimationFrame(() => {
       drawerCollapseBtnRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [isMobileDrawerOpen]);
+  }, [isMobileDrawerOpen, isDrawerVisualOpen]);
+
+  useEffect(() => {
+    if (isMobileDrawerOpen) {
+      pendingMobileFocusRestoreRef.current = false;
+      return;
+    }
+    if (!pendingMobileFocusRestoreRef.current) return;
+
+    let frame = 0;
+    let attempts = 0;
+    const MAX_ATTEMPTS = 20;
+
+    // Wait until page-level <main inert> clears after tabflow:external-modal delta -1 before focusing trigger.
+    const tryRestoreFocus = () => {
+      if (
+        !pendingMobileFocusRestoreRef.current ||
+        isMobileDrawerOpenRef.current
+      ) {
+        return;
+      }
+      const trigger = activeMobileDrawerTriggerRef.current;
+      if (trigger?.isConnected && !trigger.closest('[inert]')) {
+        trigger.focus();
+        if (document.activeElement === trigger) {
+          pendingMobileFocusRestoreRef.current = false;
+          return;
+        }
+      }
+      attempts += 1;
+      if (attempts < MAX_ATTEMPTS) {
+        frame = requestAnimationFrame(tryRestoreFocus);
+      } else {
+        pendingMobileFocusRestoreRef.current = false;
+      }
+    };
+
+    frame = requestAnimationFrame(tryRestoreFocus);
+    return () => cancelAnimationFrame(frame);
+  }, [isMobileDrawerOpen, activeMobileDrawerTriggerRef]);
 
   const handleExpandDesktopSidebar = useCallback(() => {
     setIsDesktopCollapsed(false);
@@ -552,28 +655,21 @@ export function Sidebar({
         isMobileDrawerOpenRef.current ||
         (typeof window !== 'undefined' && window.innerWidth < 768);
       if (isMobile) {
+        pendingMobileFocusRestoreRef.current = restoreFocus;
         setIsMobileDrawerOpen(false);
-      } else {
-        setIsDesktopCollapsed(true);
+        return;
       }
+      setIsDesktopCollapsed(true);
       if (!restoreFocus) return;
-      // Wait two frames on mobile so page-level inert clears before focusing the trigger.
       requestAnimationFrame(() => {
-        if (isMobile) {
-          requestAnimationFrame(() => {
-            activeMobileDrawerTriggerRef.current?.focus();
-          });
-        } else {
-          desktopExpandBtnRef.current?.focus();
-        }
+        desktopExpandBtnRef.current?.focus();
       });
     },
-    [activeMobileDrawerTriggerRef, setIsMobileDrawerOpen]
+    [setIsMobileDrawerOpen]
   );
 
   const closeRowMenu = useCallback((restoreFocus = false) => {
     setOpenRowMenuFolderId(null);
-    setRowMenuPos(null);
     if (restoreFocus) {
       const trigger = rowMenuTriggerElRef.current;
       requestAnimationFrame(() => {
@@ -589,10 +685,12 @@ export function Sidebar({
       setIsExportMenuOpen(false);
       if (openRowMenuFolderId === folderId) {
         setOpenRowMenuFolderId(null);
-        setRowMenuPos(null);
         return;
       }
       if (typeof window === 'undefined') return;
+      const latestFolders = useLinkStore.getState().folders;
+      const targetFolder = latestFolders.find((f) => f.id === folderId) ?? null;
+      if (!targetFolder) return;
       const rect = triggerEl.getBoundingClientRect();
       const menuWidth = 200;
       const approxHeight = 156;
@@ -607,6 +705,15 @@ export function Sidebar({
       const placeAbove = spaceBelow < approxHeight && spaceAbove > spaceBelow;
       const maxHeight = Math.max(120, placeAbove ? spaceAbove : spaceBelow);
       rowMenuTriggerElRef.current = triggerEl;
+      setRowMenuSnapshot({
+        folder: targetFolder,
+        canAddSubgroup: canSetFolderParent(
+          latestFolders,
+          null,
+          targetFolder.id,
+          MAX_FOLDER_DEPTH
+        ),
+      });
       setRowMenuPos({
         left,
         ...(placeAbove
@@ -625,6 +732,19 @@ export function Sidebar({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    const latestState = useLinkStore.getState();
+    const targetFolder =
+      latestState.folders.find((f) => f.id === folderId) ?? null;
+    if (targetFolder) {
+      const ids = getDescendantFolderIds(latestState.folders, targetFolder.id);
+      setDeleteModalSnapshot({
+        folder: targetFolder,
+        subgroupCount: Math.max(0, ids.size - 1),
+        tabCount: latestState.links.filter(
+          (l) => l.folder_id && ids.has(l.folder_id)
+        ).length,
+      });
+    }
     setConfirmDeleteFolderId(folderId);
   }, []);
 
@@ -667,7 +787,6 @@ export function Sidebar({
 
   const toggleExportMenu = useCallback(() => {
     setOpenRowMenuFolderId(null);
-    setRowMenuPos(null);
     if (isExportMenuOpen) {
       setIsExportMenuOpen(false);
       return;
@@ -834,7 +953,6 @@ export function Sidebar({
   useEffect(() => {
     setIsExportMenuOpen(false);
     setOpenRowMenuFolderId(null);
-    setRowMenuPos(null);
   }, [isCollapsed, isMobileDrawerOpen]);
 
   const rowMenuFolder = openRowMenuFolderId
@@ -844,11 +962,17 @@ export function Sidebar({
     ? canSetFolderParent(folders, null, rowMenuFolder.id, MAX_FOLDER_DEPTH)
     : false;
   const isRowMenuOpenAny = Boolean(rowMenuFolder);
+  const rowMenuPresence = useAnimatedPresence(isRowMenuOpenAny, 140);
+  const exportMenuPresence = useAnimatedPresence(isExportMenuOpen, 140);
+  const displayedRowMenuFolder =
+    rowMenuFolder ?? rowMenuSnapshot?.folder ?? null;
+  const displayedRowMenuCanAddSubgroup = rowMenuFolder
+    ? rowMenuCanAddSubgroup
+    : rowMenuSnapshot?.canAddSubgroup ?? false;
 
   useEffect(() => {
     if (openRowMenuFolderId && !rowMenuFolder) {
       setOpenRowMenuFolderId(null);
-      setRowMenuPos(null);
     }
   }, [openRowMenuFolderId, rowMenuFolder]);
 
@@ -985,6 +1109,15 @@ export function Sidebar({
         .length
     : 0;
   const isDeleteModalOpen = Boolean(folderPendingDelete);
+  const deleteModalPresence = useAnimatedPresence(isDeleteModalOpen, 140);
+  const displayedDeleteFolder =
+    folderPendingDelete ?? deleteModalSnapshot?.folder ?? null;
+  const displayedDeleteSubgroupCount = folderPendingDelete
+    ? pendingDeleteSubgroupCount
+    : deleteModalSnapshot?.subgroupCount ?? 0;
+  const displayedDeleteTabCount = folderPendingDelete
+    ? pendingDeleteTabCount
+    : deleteModalSnapshot?.tabCount ?? 0;
 
   const {
     rootFolders,
@@ -1549,7 +1682,11 @@ export function Sidebar({
   );
 
   const renderVisited = new Set<string>();
-  const renderFolderNode = (folder: Folder, depth: number): React.ReactNode => {
+  const renderFolderNode = (
+    folder: Folder,
+    depth: number,
+    isHiddenInCollapsedTree = false
+  ): React.ReactNode => {
     if (renderVisited.has(folder.id)) return null;
     renderVisited.add(folder.id);
 
@@ -1582,6 +1719,7 @@ export function Sidebar({
           depth={depth}
           hasChildren={hasChildren}
           isTreeExpanded={isTreeExpanded}
+          isHiddenInCollapsedTree={isHiddenInCollapsedTree}
           isCollapsed={isCollapsed}
           isSelected={isSelected}
           isNativeDropTarget={isNativeDropTarget}
@@ -1620,12 +1758,12 @@ export function Sidebar({
             data-testid={`sidebar-collapsed-subfolders-${folder.id}`}
             className="space-y-0.5 mt-0.5"
           >
-            {children.map((child) => renderFolderNode(child, depth + 1))}
+            {children.map((child) => renderFolderNode(child, depth + 1, false))}
           </div>
         )}
 
-        {!isCollapsed && hasChildren && isTreeExpanded && (
-          <SidebarSubtreeReveal>
+        {!isCollapsed && hasChildren && (
+          <SidebarSubtreeReveal isOpen={isTreeExpanded}>
             <SortableContext
               items={childSortableIds}
               strategy={verticalListSortingStrategy}
@@ -1634,7 +1772,13 @@ export function Sidebar({
                 data-testid={`sidebar-subfolder-tree-${folder.id}`}
                 className="ml-3 mt-0.5 pl-2 border-l border-[var(--tf-border)] space-y-0.5"
               >
-                {children.map((child) => renderFolderNode(child, depth + 1))}
+                {children.map((child) =>
+                  renderFolderNode(
+                    child,
+                    depth + 1,
+                    isHiddenInCollapsedTree || !isTreeExpanded
+                  )
+                )}
               </div>
             </SortableContext>
           </SidebarSubtreeReveal>
@@ -1668,7 +1812,7 @@ export function Sidebar({
                 aria-controls="sidebar-drawer"
                 aria-label={t.sidebar.expandSidebar}
                 title={t.sidebar.expandSidebar}
-                className="w-9 h-9 touch:w-11 touch:h-11 touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-md)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
+                className="w-[var(--tf-ctl-lg)] h-[var(--tf-ctl-lg)] touch:w-11 touch:h-11 touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-md)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
               >
                 <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -1682,9 +1826,9 @@ export function Sidebar({
                 }}
                 aria-label={t.sidebar.newGroup}
                 title={t.sidebar.newGroup}
-                className="w-9 h-9 touch:w-11 touch:h-11 touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-md)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
+                className="w-[var(--tf-ctl-lg)] h-[var(--tf-ctl-lg)] touch:w-11 touch:h-11 touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-md)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
               >
-                <Plus className="w-4 h-4" aria-hidden="true" />
+                <FolderPlus className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           ) : (
@@ -1698,9 +1842,9 @@ export function Sidebar({
                   setIsAddingGroup((prev) => !prev);
                 }}
                 aria-expanded={isAddingGroup}
-                className="inline-flex items-center justify-start gap-1.5 min-h-[44px] md:min-h-[32px] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-start gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
               >
-                <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <FolderPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{t.sidebar.newGroup}</span>
               </button>
               <button
@@ -1711,14 +1855,14 @@ export function Sidebar({
                 aria-controls="sidebar-drawer"
                 aria-label={t.sidebar.collapseSidebar}
                 title={t.sidebar.collapseSidebar}
-                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-md)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-md)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
               >
                 <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           )}
 
-          {isMobileDrawerOpen && errorMessage && (
+          {showMobileDrawerPortal && errorMessage && (
             <div
               role="alert"
               data-testid="sidebar-drawer-error"
@@ -1775,7 +1919,7 @@ export function Sidebar({
                     });
                   }}
                   aria-label={t.sidebar.cancelNewGroup}
-                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-7 md:h-7 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
+                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -1799,7 +1943,7 @@ export function Sidebar({
                 aria-describedby={
                   showEmptyGroupNameError ? 'sidebar-group-name-error' : undefined
                 }
-                className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-1.5 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+                className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-1.5 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
               />
               {showEmptyGroupNameError && (
                 <p
@@ -1825,7 +1969,7 @@ export function Sidebar({
                     onChange={(e) =>
                       setNewGroupParentId(e.target.value || null)
                     }
-                    className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-1.5 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-1.5 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] focus:border-[var(--tf-accent)] transition-colors duration-150"
                   >
                     <option value="">{t.sidebar.topLevelGroupOption}</option>
                     {validParentOptions.map((opt) => (
@@ -1836,38 +1980,17 @@ export function Sidebar({
                   </select>
                 </div>
               )}
-              <div
-                role="group"
-                aria-label={t.chromeImport.colorLabel}
-                className="grid grid-cols-6 gap-0.5 md:gap-1 touch:gap-0"
-              >
-                {TAB_GROUP_COLORS.map((cKey) => {
-                  const isSelected = newGroupColor === cKey;
-                  return (
-                    <button
-                      key={cKey}
-                      type="button"
-                      title={t.board.colors[cKey]}
-                      aria-label={t.board.setColorAria(t.board.colors[cKey])}
-                      aria-pressed={isSelected}
-                      onClick={() => setNewGroupColor(cKey)}
-                      className="w-11 h-11 md:w-7 md:h-7 touch:w-11 touch:h-11 touch:min-w-[44px] touch:min-h-[44px] rounded-full inline-flex items-center justify-center hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`w-5 h-5 md:w-4 md:h-4 touch:w-5 touch:h-5 rounded-full ${groupStyles[cKey].dot} transition-transform duration-150 ${
-                          isSelected
-                            ? 'ring-2 ring-[var(--tf-text)] ring-offset-2 ring-offset-[var(--tf-surface)] scale-110'
-                            : 'opacity-80 hover:opacity-100'
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
+              <ColorSwatchPicker
+                selectedColor={newGroupColor}
+                onSelect={setNewGroupColor}
+                getColorLabel={(color) => t.board.colors[color]}
+                groupAriaLabel={t.chromeImport.colorLabel}
+                ringOffsetClass="ring-offset-[var(--tf-surface)]"
+                columnsClass="grid-cols-6 gap-0.5 md:gap-1 touch:gap-0"
+              />
               <button
                 type="submit"
-                className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] py-2 px-3 tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] rounded-[var(--tf-radius-md)] hover:opacity-90 transition-opacity duration-150 tf-press whitespace-nowrap"
+                className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] py-2 px-3 tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] rounded-[var(--tf-radius-md)] hover:opacity-90 transition-opacity duration-150 tf-press whitespace-nowrap"
               >
                 {t.sidebar.addTabGroup}
               </button>
@@ -1887,8 +2010,8 @@ export function Sidebar({
             aria-current={activeFolderId === null ? 'page' : undefined}
             className={`w-full shrink-0 flex items-center ${
               isCollapsed
-                ? 'justify-center h-9 touch:min-w-[44px] touch:min-h-[44px] touch:h-11 border'
-                : 'justify-between min-h-[44px] md:min-h-[34px] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 border-l-2'
+                ? 'justify-center h-[var(--tf-ctl-lg)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 border'
+                : 'justify-between min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 border-l-2'
             } rounded-[var(--tf-radius-md)] tf-text-sm transition-colors duration-150 tf-press ${
               activeFolderId === null
                 ? isCollapsed
@@ -1900,8 +2023,12 @@ export function Sidebar({
             }`}
           >
             <span className="flex items-center gap-2 truncate">
-              <Layers
-                className="w-4 h-4 shrink-0 text-[var(--tf-accent)]"
+              <FolderIcon
+                className={`w-4 h-4 shrink-0 ${
+                  activeFolderId === null
+                    ? 'text-[var(--tf-text)]'
+                    : 'text-[var(--tf-text-secondary)]'
+                }`}
                 aria-hidden="true"
               />
               {!isCollapsed && (
@@ -1937,7 +2064,7 @@ export function Sidebar({
                       <div
                         key={i}
                         aria-hidden="true"
-                        className="w-full h-9 touch:min-h-[44px] touch:h-11 flex items-center justify-center rounded-[var(--tf-radius-md)] animate-pulse"
+                        className="w-full h-[var(--tf-ctl-lg)] touch:min-h-[44px] touch:h-11 flex items-center justify-center rounded-[var(--tf-radius-md)] animate-pulse"
                       >
                         <span className="w-3 h-3 rounded-full bg-[var(--tf-border)]" />
                       </div>
@@ -1946,7 +2073,7 @@ export function Sidebar({
                       <div
                         key={i}
                         aria-hidden="true"
-                        className="flex items-center justify-between pl-2 pr-2 py-0.5 md:py-1 touch:py-0.5 min-h-[48px] md:min-h-[38px] touch:min-h-[48px] rounded-[var(--tf-radius-md)] border-l-[3px] border-l-transparent animate-pulse"
+                        className="flex items-center justify-between pl-2 pr-2 py-0.5 md:py-1 touch:py-0.5 min-h-[48px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[48px] rounded-[var(--tf-radius-md)] border-l-[3px] border-l-transparent animate-pulse"
                       >
                         <span className="flex items-center gap-2 min-w-0 flex-1">
                           <span className="w-2.5 h-2.5 rounded-full bg-[var(--tf-border)] shrink-0" />
@@ -2004,8 +2131,8 @@ export function Sidebar({
                   }}
                   className={`w-full rounded-[var(--tf-radius-md)] border border-dashed transition-colors duration-150 tf-press ${
                     isCollapsed
-                      ? 'h-9 touch:min-w-[44px] touch:min-h-[44px] touch:h-11 flex items-center justify-center'
-                      : 'min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-2 flex items-start gap-2 text-left tf-text-sm font-medium leading-snug'
+                      ? 'h-[var(--tf-ctl-lg)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 flex items-center justify-center'
+                      : 'min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-2 flex items-start gap-2 text-left tf-text-sm font-medium leading-snug'
                   } ${
                     isDropNewGroupActive
                       ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] ring-1 ring-[var(--tf-accent)]'
@@ -2013,9 +2140,11 @@ export function Sidebar({
                   }`}
                 >
                   <FolderPlus
-                    className={`w-4 h-4 shrink-0 text-[var(--tf-accent)] ${
-                      isCollapsed ? '' : 'mt-0.5'
-                    }`}
+                    className={`w-4 h-4 shrink-0 ${
+                      isDropNewGroupActive
+                        ? 'text-[var(--tf-accent)]'
+                        : 'text-[var(--tf-text-secondary)]'
+                    } ${isCollapsed ? '' : 'mt-0.5'}`}
                     aria-hidden="true"
                   />
                   <span
@@ -2047,8 +2176,8 @@ export function Sidebar({
           onClick={toggleExportMenu}
           className={`w-full flex items-center ${
             isCollapsed
-              ? 'justify-center h-9 touch:min-w-[44px] touch:min-h-[44px] touch:h-11'
-              : 'justify-between gap-2 min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2'
+              ? 'justify-center h-[var(--tf-ctl-lg)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11'
+              : 'justify-between gap-2 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2'
           } rounded-[var(--tf-radius-md)] tf-text-sm font-medium border transition-colors duration-150 tf-press ${
             isExportMenuOpen
               ? 'border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)]'
@@ -2063,7 +2192,7 @@ export function Sidebar({
               />
             ) : (
               <Download
-                className="w-4 h-4 shrink-0 text-[var(--tf-accent)]"
+                className="w-4 h-4 shrink-0 text-[var(--tf-text-secondary)]"
                 aria-hidden="true"
               />
             )}
@@ -2097,28 +2226,47 @@ export function Sidebar({
           className="md:hidden absolute left-3 z-20 bottom-[calc(env(safe-area-inset-bottom)+1rem)] inline-flex items-center gap-2 min-h-[44px] min-w-[44px] px-3.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium tf-popover tf-press transition-colors duration-150"
         >
           <PanelLeftOpen
-            className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+            className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
             aria-hidden="true"
           />
           <span>{t.commandPalette.sectionGroups}</span>
         </button>
       )}
 
-      {isMobileDrawerOpen && typeof document !== 'undefined' ? (
+      {showMobileDrawerPortal && typeof document !== 'undefined' ? (
         createPortal(
           <>
             <div
               aria-hidden="true"
-              onClick={() => closeSidebar(true)}
-              className="md:hidden fixed inset-0 z-30 bg-[var(--tf-scrim)] tf-fade-in"
+              data-testid="sidebar-drawer-backdrop"
+              data-open={isDrawerVisualOpen ? 'true' : 'false'}
+              onClick={() => {
+                if (isMobileDrawerOpen) {
+                  closeSidebar(true);
+                }
+              }}
+              className="md:hidden fixed inset-0 z-30 bg-[var(--tf-scrim)] tf-backdrop ui-ease"
             />
             <div
               ref={drawerContainerRef}
               id="sidebar-drawer"
-              role="dialog"
-              aria-modal="true"
+              role={isMobileDrawerOpen ? 'dialog' : undefined}
+              aria-modal={isMobileDrawerOpen ? true : undefined}
               aria-label={t.sidebar.ariaLabel}
-              className="flex fixed inset-y-0 left-0 z-40 tf-modal-sheet w-[min(336px,88vw)] h-full shrink-0 border-r border-[var(--tf-border)] bg-[var(--tf-surface)] flex-col justify-between select-none transition-colors duration-200 overflow-hidden"
+              aria-hidden={!isMobileDrawerOpen || undefined}
+              inert={!isMobileDrawerOpen}
+              data-open={isDrawerVisualOpen ? 'true' : 'false'}
+              onTransitionEnd={(e) => {
+                if (
+                  !isMobileDrawerOpen &&
+                  e.target === e.currentTarget &&
+                  e.propertyName === 'transform'
+                ) {
+                  clearDrawerCloseTimer();
+                  setIsDrawerMounted(false);
+                }
+              }}
+              className="md:hidden flex fixed inset-y-0 left-0 z-40 tf-modal-sheet tf-drawer-panel ui-ease w-[min(336px,88vw)] h-full shrink-0 border-r border-[var(--tf-border)] bg-[var(--tf-surface)] flex-col justify-between select-none overflow-hidden"
             >
               {sidebarInner}
             </div>
@@ -2126,36 +2274,52 @@ export function Sidebar({
           document.body
         )
       ) : (
-        <aside
-          id="sidebar-drawer"
-          aria-label={t.sidebar.ariaLabel}
-          className={`${
-            isCollapsed
-              ? 'hidden md:flex md:w-[52px] touch:md:w-[60px]'
-              : 'hidden md:flex md:w-[268px] touch:md:w-[304px] lg:w-[276px] touch:lg:w-[304px] xl:w-[284px] touch:xl:w-[304px]'
-          } h-full shrink-0 border-r border-[var(--tf-border)] bg-[var(--tf-surface)] flex-col justify-between select-none transition-colors duration-200 overflow-hidden`}
+        <div
+          className="tf-sidebar-shell ui-ease"
+          data-collapsed={isDesktopCollapsed ? 'true' : 'false'}
         >
-          {sidebarInner}
-        </aside>
+          <aside
+            id="sidebar-drawer"
+            aria-label={t.sidebar.ariaLabel}
+            className="flex w-full h-full min-w-0 min-h-0 border-r border-[var(--tf-border)] bg-[var(--tf-surface)] flex-col justify-between select-none transition-colors duration-200 overflow-hidden"
+          >
+            {sidebarInner}
+          </aside>
+        </div>
       )}
 
-      {folderPendingDelete &&
+      {deleteModalPresence.shouldRender &&
+        displayedDeleteFolder &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-delete-group-title"
+            role={deleteModalPresence.isClosing ? undefined : 'dialog'}
+            aria-modal={deleteModalPresence.isClosing ? undefined : true}
+            aria-labelledby={
+              deleteModalPresence.isClosing
+                ? undefined
+                : 'confirm-delete-group-title'
+            }
+            aria-hidden={deleteModalPresence.isClosing || undefined}
+            inert={deleteModalPresence.isClosing}
+            data-state={deleteModalPresence.dataState}
             onClick={(e) => {
+              if (deleteModalPresence.isClosing) return;
               if (e.target === e.currentTarget) {
                 closeDeleteModal(true);
               }
             }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] tf-fade-in"
+            className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] ${
+              deleteModalPresence.isClosing ? 'tf-fade-out' : 'tf-fade-in'
+            }`}
           >
             <div
               ref={deleteModalRef}
-              className="w-full max-w-sm rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden tf-pop-in"
+              data-state={deleteModalPresence.dataState}
+              onAnimationEnd={deleteModalPresence.handleAnimationEnd}
+              className={`w-full max-w-sm rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
+                deleteModalPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
+              }`}
             >
               <div className="px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
                 <h2
@@ -2172,7 +2336,7 @@ export function Sidebar({
                   type="button"
                   onClick={() => closeDeleteModal(true)}
                   aria-label={t.sidebar.closeConfirmAria}
-                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -2182,7 +2346,7 @@ export function Sidebar({
                 <p className="tf-text-body text-[var(--tf-text-secondary)]">
                   {t.sidebar.confirmDeletePromptPrefix}{' '}
                   <span className="font-semibold text-[var(--tf-text)]">
-                    “{folderPendingDelete.name}”
+                    “{displayedDeleteFolder.name}”
                   </span>
                   ?
                 </p>
@@ -2193,32 +2357,32 @@ export function Sidebar({
                       aria-hidden="true"
                       className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                         (
-                          groupStyles[folderPendingDelete.color ?? 'blue'] ??
+                          groupStyles[displayedDeleteFolder.color ?? 'blue'] ??
                           groupStyles.blue
                         ).dot
                       }`}
                     />
                     <span className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
-                      {folderPendingDelete.name}
+                      {displayedDeleteFolder.name}
                     </span>
                   </span>
                   <span className="tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0">
-                    {pendingDeleteSubgroupCount > 0
-                      ? `${t.sidebar.subgroupCountLabel(pendingDeleteSubgroupCount)} · ${t.sidebar.formatTabCount(pendingDeleteTabCount)}`
-                      : t.sidebar.formatTabCount(pendingDeleteTabCount)}
+                    {displayedDeleteSubgroupCount > 0
+                      ? `${t.sidebar.subgroupCountLabel(displayedDeleteSubgroupCount)} · ${t.sidebar.formatTabCount(displayedDeleteTabCount)}`
+                      : t.sidebar.formatTabCount(displayedDeleteTabCount)}
                   </span>
                 </div>
 
-                {pendingDeleteSubgroupCount > 0 ? (
+                {displayedDeleteSubgroupCount > 0 ? (
                   <p className="tf-text-sm text-[var(--tf-danger)]">
                     {t.sidebar.deleteSubgroupsWarning(
-                      pendingDeleteSubgroupCount,
-                      pendingDeleteTabCount
+                      displayedDeleteSubgroupCount,
+                      displayedDeleteTabCount
                     )}
                   </p>
-                ) : pendingDeleteTabCount > 0 ? (
+                ) : displayedDeleteTabCount > 0 ? (
                   <p className="tf-text-sm text-[var(--tf-danger)]">
-                    {t.sidebar.confirmDeleteWarning(pendingDeleteTabCount)}
+                    {t.sidebar.confirmDeleteWarning(displayedDeleteTabCount)}
                   </p>
                 ) : null}
 
@@ -2227,14 +2391,15 @@ export function Sidebar({
                     ref={deleteCancelBtnRef}
                     type="button"
                     onClick={() => closeDeleteModal(true)}
-                    className="min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
+                    className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
                   >
                     {t.sidebar.cancel}
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
-                      const targetId = folderPendingDelete.id;
+                      if (deleteModalPresence.isClosing) return;
+                      const targetId = displayedDeleteFolder.id;
                       closeDeleteModal(false);
                       await deleteFolder(targetId);
                       requestAnimationFrame(() => {
@@ -2243,7 +2408,7 @@ export function Sidebar({
                         }
                       });
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity duration-150 tf-press"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity duration-150 tf-press"
                   >
                     <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>{t.sidebar.confirmDeleteBtn}</span>
@@ -2255,7 +2420,8 @@ export function Sidebar({
           document.body
         )}
 
-      {rowMenuFolder &&
+      {rowMenuPresence.shouldRender &&
+        displayedRowMenuFolder &&
         rowMenuPos &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -2263,8 +2429,12 @@ export function Sidebar({
             ref={rowMenuRef}
             role="menu"
             tabIndex={-1}
-            aria-label={t.board.groupActionsAria(rowMenuFolder.name)}
-            data-testid={`sidebar-folder-menu-${rowMenuFolder.id}`}
+            aria-label={t.board.groupActionsAria(displayedRowMenuFolder.name)}
+            aria-hidden={rowMenuPresence.isClosing || undefined}
+            inert={rowMenuPresence.isClosing}
+            data-state={rowMenuPresence.dataState}
+            data-testid={`sidebar-folder-menu-${displayedRowMenuFolder.id}`}
+            onAnimationEnd={rowMenuPresence.handleAnimationEnd}
             onClick={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
@@ -2274,19 +2444,22 @@ export function Sidebar({
                 : { top: `${rowMenuPos.top}px` }),
               maxHeight: `${rowMenuPos.maxHeight}px`,
             }}
-            className={`z-50 overflow-y-auto min-w-[196px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover flex flex-col gap-0.5 tf-pop-in ${
+            className={`z-50 overflow-y-auto min-w-[196px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover flex flex-col gap-0.5 ${
+              rowMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
+            } ${
               rowMenuPos.placeAbove ? 'origin-bottom-right' : 'origin-top-right'
             }`}
           >
-            {editingFolderId !== rowMenuFolder.id && (
+            {editingFolderId !== displayedRowMenuFolder.id && (
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
+                  if (rowMenuPresence.isClosing) return;
                   closeRowMenu(false);
-                  handleStartEditing(rowMenuFolder);
+                  handleStartEditing(displayedRowMenuFolder);
                 }}
-                className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press whitespace-nowrap"
+                className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
               >
                 <Pencil className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{t.sidebar.renameGroupBtn}</span>
@@ -2296,20 +2469,22 @@ export function Sidebar({
             <button
               type="button"
               role="menuitem"
-              disabled={!rowMenuCanAddSubgroup}
+              disabled={!displayedRowMenuCanAddSubgroup}
               title={
-                rowMenuCanAddSubgroup
+                displayedRowMenuCanAddSubgroup
                   ? t.sidebar.addSubfolderTitle
                   : t.sidebar.maxDepthReached
               }
               onClick={() => {
-                if (!rowMenuCanAddSubgroup) return;
+                if (rowMenuPresence.isClosing || !displayedRowMenuCanAddSubgroup) {
+                  return;
+                }
                 closeRowMenu(false);
-                handleStartAddSubfolder(rowMenuFolder.id);
+                handleStartAddSubfolder(displayedRowMenuFolder.id);
               }}
-              className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press whitespace-nowrap"
+              className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
             >
-              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <FolderPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{t.sidebar.addSubfolderTitle}</span>
             </button>
 
@@ -2317,12 +2492,13 @@ export function Sidebar({
               type="button"
               role="menuitem"
               onClick={() => {
+                if (rowMenuPresence.isClosing) return;
                 // Restore focus to the row trigger before opening delete modal so cancel returns focus cleanly.
                 rowMenuTriggerElRef.current?.focus();
                 closeRowMenu(false);
-                requestDeleteFolder(rowMenuFolder.id);
+                requestDeleteFolder(displayedRowMenuFolder.id);
               }}
-              className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press whitespace-nowrap"
+              className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
             >
               <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{t.sidebar.deleteGroupTitle}</span>
@@ -2331,7 +2507,7 @@ export function Sidebar({
           document.body
         )}
 
-      {isExportMenuOpen &&
+      {exportMenuPresence.shouldRender &&
         exportMenuPos &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -2340,25 +2516,34 @@ export function Sidebar({
             role="menu"
             tabIndex={-1}
             aria-label={t.exportWorkspace.menuAria}
+            aria-hidden={exportMenuPresence.isClosing || undefined}
+            inert={exportMenuPresence.isClosing}
+            data-state={exportMenuPresence.dataState}
             data-testid="export-workspace-menu"
+            onAnimationEnd={exportMenuPresence.handleAnimationEnd}
             style={{
               position: 'fixed',
               left: `${exportMenuPos.left}px`,
               bottom: `${exportMenuPos.bottom}px`,
               width: `${exportMenuPos.width}px`,
             }}
-            className="z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-1.5 space-y-1 tf-pop-in origin-bottom"
+            className={`z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-1 space-y-0.5 origin-bottom ${
+              exportMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
+            }`}
           >
             <button
               type="button"
               role="menuitem"
               data-testid="export-bookmarks-html-btn"
               disabled={!hasExportableData}
-              onClick={() => handleExportWorkspace('bookmarks')}
+              onClick={() => {
+                if (exportMenuPresence.isClosing) return;
+                void handleExportWorkspace('bookmarks');
+              }}
               className="w-full min-h-[44px] md:min-h-0 touch:min-h-[44px] text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[var(--tf-radius-md)] tf-text-sm transition-colors duration-150 enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-50 tf-press"
             >
               <FileCode2
-                className="w-4 h-4 text-[var(--tf-accent)] shrink-0 mt-0.5"
+                className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0 mt-0.5"
                 aria-hidden="true"
               />
               <span className="min-w-0 flex-1">
@@ -2376,11 +2561,14 @@ export function Sidebar({
               role="menuitem"
               data-testid="export-json-backup-btn"
               disabled={!hasExportableData}
-              onClick={() => handleExportWorkspace('json')}
+              onClick={() => {
+                if (exportMenuPresence.isClosing) return;
+                void handleExportWorkspace('json');
+              }}
               className="w-full min-h-[44px] md:min-h-0 touch:min-h-[44px] text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[var(--tf-radius-md)] tf-text-sm transition-colors duration-150 enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-50 tf-press"
             >
               <FileJson2
-                className="w-4 h-4 text-[var(--tf-accent)] shrink-0 mt-0.5"
+                className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0 mt-0.5"
                 aria-hidden="true"
               />
               <span className="min-w-0 flex-1">

@@ -19,6 +19,7 @@ import {
   DragOverEvent,
   DragOverlay,
   DragStartEvent,
+  DropAnimation,
   KeyboardCode,
   KeyboardCoordinateGetter,
   KeyboardSensor,
@@ -32,7 +33,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { Globe, GripVertical, Layers } from 'lucide-react';
+import { Folder as FolderIcon, Globe, GripVertical } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { Folder, LinkItem } from '@/lib/types';
@@ -1177,6 +1178,29 @@ export function WorkspaceDndProvider({
     [t, describeDndItem]
   );
 
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setPrefersReducedMotion(mq.matches);
+    const onChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const dropAnimation = useMemo<DropAnimation | null>(() => {
+    if (prefersReducedMotion) return null;
+    return {
+      duration: 180,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    };
+  }, [prefersReducedMotion]);
+
   const resolvedActiveFolderLabel =
     activeLinkFolderName || t.board.ungroupedGroupTitle;
 
@@ -1213,7 +1237,7 @@ export function WorkspaceDndProvider({
       >
         {children}
 
-        <DragOverlay dropAnimation={null} modifiers={OVERLAY_MODIFIERS}>
+        <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
           {activeLink ? (
             <div
               ref={overlayCardRef}
@@ -1248,7 +1272,7 @@ export function WorkspaceDndProvider({
                   <p className="text-[13px] leading-[1.35] font-medium text-[var(--tf-text)] truncate">
                     {activeLink.title}
                   </p>
-                  <p className="flex items-center gap-1.5 text-[12px] leading-[1.35] text-[var(--tf-text-muted)] truncate">
+                  <p className="flex items-center gap-1.5 tf-text-sm leading-[1.35] text-[var(--tf-text-muted)] truncate">
                     <span className="truncate text-[var(--tf-text-secondary)]">
                       {activeLink.domain}
                     </span>
@@ -1262,7 +1286,7 @@ export function WorkspaceDndProvider({
             </div>
           ) : activeFolder ? (
             <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
-              <Layers
+              <FolderIcon
                 className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
                 aria-hidden="true"
               />

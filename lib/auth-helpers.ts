@@ -46,12 +46,33 @@ export function isChunkLoadError(err: unknown): boolean {
   );
 }
 
+export function isUnauthorizedDomainError(err: unknown): boolean {
+  const code = authErrorCode(err);
+  if (code === 'auth/unauthorized-domain') return true;
+  return err instanceof Error && err.message.includes('auth/unauthorized-domain');
+}
+
 export function mapAuthError(
   err: unknown,
   authText: Translations['auth'],
   fallback: string,
   options?: { isGuest?: boolean }
 ): string {
+  if (isUnauthorizedDomainError(err)) {
+    const hostname =
+      typeof window !== 'undefined' && window.location.hostname
+        ? window.location.hostname
+        : 'unknown-host';
+    console.error(
+      `[TabFlow Auth] auth/unauthorized-domain on "${hostname}". Add this hostname to Firebase Console -> Authentication -> Settings -> Authorized domains.`,
+      err
+    );
+    const unauthorizedMessage = authText.errUnauthorizedDomain;
+    return typeof unauthorizedMessage === 'function'
+      ? unauthorizedMessage(hostname)
+      : unauthorizedMessage;
+  }
+
   const code = authErrorCode(err);
   switch (code) {
     case 'auth/popup-closed-by-user':
@@ -60,10 +81,16 @@ export function mapAuthError(
     case 'auth/popup-blocked':
       return authText.errPopupBlocked;
     case 'auth/operation-not-allowed':
-    case 'auth/admin-restricted-operation':
+    case 'auth/admin-restricted-operation': {
+      const provider = options?.isGuest ? 'Anonymous' : 'Email/Password';
+      console.error(
+        `[TabFlow Auth] ${code}: Enable "${provider}" in Firebase Console -> Authentication -> Sign-in method.`,
+        err
+      );
       return options?.isGuest
         ? authText.errGuestNotAllowed
         : authText.errOperationNotAllowed;
+    }
     case 'auth/invalid-credential':
     case 'auth/user-not-found':
     case 'auth/wrong-password':

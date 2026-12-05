@@ -43,6 +43,7 @@ import {
 } from '@/store/useBackgroundStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useThemeStore } from '@/store/useThemeStore';
+import { useAnimatedPresence } from '@/lib/usePresence';
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -226,6 +227,12 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     setIsCheckingUrl(false);
   }, []);
 
+  const handleClose = useCallback(() => {
+    cancelPendingUrlCheck();
+    setShake(false);
+    onClose();
+  }, [cancelPendingUrlCheck, onClose]);
+
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return;
@@ -302,7 +309,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
       if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        handleClose();
         return;
       }
       if (e.key !== 'Tab' || !dialogRef.current) return;
@@ -328,7 +335,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
   const handleUploadFile = useCallback(
     async (file: File | null | undefined) => {
@@ -401,7 +408,10 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     setCustomUrl(validated.url, probed.mediaType);
   };
 
-  if (!isOpen) return null;
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(isOpen, 140);
+
+  if (!shouldRender) return null;
 
   const activeSrc = resolveActiveBackgroundSrc(config, uploadedObjectUrl);
   const hasWallpaper = config.kind !== 'none' && Boolean(activeSrc);
@@ -423,18 +433,27 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="background-modal-title"
+      role={isClosing ? undefined : 'dialog'}
+      aria-modal={isClosing ? undefined : true}
+      aria-labelledby={isClosing ? undefined : 'background-modal-title'}
+      aria-hidden={isClosing || undefined}
+      inert={isClosing}
       data-testid="background-customizer-modal"
+      data-state={dataState}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!isClosing && e.target === e.currentTarget) handleClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[var(--tf-scrim)] tf-fade-in"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[var(--tf-scrim)] ${
+        isClosing ? 'tf-fade-out pointer-events-none' : 'tf-fade-in'
+      }`}
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2.5rem)] flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden tf-pop-in"
+        data-state={dataState}
+        onAnimationEnd={handleAnimationEnd}
+        className={`w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2.5rem)] flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
+          isClosing ? 'tf-pop-out' : 'tf-pop-in'
+        }`}
       >
         <div className="shrink-0 px-4 sm:px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
           <h2
@@ -442,7 +461,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
           >
             <ImageIcon
-              className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+              className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
               aria-hidden="true"
             />
             <span className="truncate">{t.background.modalTitle}</span>
@@ -450,9 +469,9 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
           <button
             ref={closeBtnRef}
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label={t.background.closeAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -558,7 +577,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 <div className={`h-0.5 w-full ${previewTeal.topBar}`} />
                 <div className="tf-lane-header px-2 py-1 border-b flex items-center justify-between gap-1.5">
                   <span className="h-1.5 w-11 sm:w-14 rounded-[2px] bg-[var(--tf-group-ink)]/85" />
-                  <span className="tf-lane-count h-2.5 w-4 rounded-[2px]" />
+                  <span className="h-2.5 w-4 rounded-[2px] bg-[var(--tf-group-ink)]/50" />
                 </div>
                 <div className="tf-lane-body p-1.5 space-y-1">
                   <div className="tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
@@ -585,7 +604,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 <div className={`h-0.5 w-full ${previewCrimson.topBar}`} />
                 <div className="tf-lane-header px-2 py-1 border-b flex items-center justify-between gap-1.5">
                   <span className="h-1.5 w-12 sm:w-14 rounded-[2px] bg-[var(--tf-group-ink)]/85" />
-                  <span className="tf-lane-count h-2.5 w-4 rounded-[2px]" />
+                  <span className="h-2.5 w-4 rounded-[2px] bg-[var(--tf-group-ink)]/50" />
                 </div>
                 <div className="tf-lane-body p-1.5 space-y-1">
                   <div className="tf-lane-card rounded-[3px] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
@@ -772,7 +791,11 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   />
                 ) : (
                   <Upload
-                    className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                    className={`w-4 h-4 shrink-0 ${
+                      isFileDragOver
+                        ? 'text-[var(--tf-accent)]'
+                        : 'text-[var(--tf-text-secondary)]'
+                    }`}
                     aria-hidden="true"
                   />
                 )}
@@ -785,7 +808,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 </span>
               </button>
 
-              <p className="tf-text-sm text-[var(--tf-text-muted)]">
+              <p className="tf-text-body text-[var(--tf-text-muted)] max-w-[65ch]">
                 {t.background.uploadHint}
               </p>
 
@@ -845,7 +868,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                           setFeedbackError(null);
                           activateSavedUpload();
                         }}
-                        className="min-h-[44px] md:min-h-[32px] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors tf-press"
+                        className="min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors tf-press"
                       >
                         {t.background.useUploadedBtn}
                       </button>
@@ -860,7 +883,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       }}
                       aria-label={t.background.removeUploadedAria}
                       title={t.background.removeUploadedAria}
-                      className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
+                      className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -894,14 +917,14 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       if (feedbackError) setFeedbackError(null);
                     }}
                     placeholder={t.background.urlPlaceholder}
-                    className="w-full min-h-[44px] md:min-h-[38px] touch:min-h-[44px] pl-9 pr-3 py-2 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
+                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] pl-9 pr-3 py-1.5 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
                   />
                 </div>
                 <button
                   type="submit"
                   data-testid="bg-apply-url-btn"
                   disabled={isCheckingUrl}
-                  className="min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] transition-colors tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                  className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] transition-colors tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
                 >
                   {isCheckingUrl && (
                     <Loader2
@@ -935,10 +958,10 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             {storageWarning === 'session-only' && (
               <p
                 role="status"
-                className="p-2.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] tf-text-sm flex items-start gap-2"
+                className="p-2.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] tf-text-sm flex items-start gap-2 max-w-[65ch]"
               >
                 <Info
-                  className="w-4 h-4 shrink-0 mt-0.5 text-[var(--tf-accent)]"
+                  className="w-4 h-4 shrink-0 mt-0.5 text-[var(--tf-text-secondary)]"
                   aria-hidden="true"
                 />
                 <span>{t.background.storageSessionOnlyNotice}</span>
@@ -1081,7 +1104,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       disabled={!hasWallpaper}
                       aria-pressed={isActive}
                       onClick={() => setFit(option.value)}
-                      className={`min-h-[44px] md:min-h-[30px] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-45 ${
+                      className={`min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-45 ${
                         isActive
                           ? 'bg-[var(--tf-elevated)] border border-[var(--tf-border-strong)] font-semibold text-[var(--tf-text)]'
                           : 'border border-transparent font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -1117,7 +1140,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 aria-labelledby="bg-pause-motion-label"
                 aria-describedby="bg-pause-motion-desc"
                 onClick={toggleMotionPaused}
-                className="inline-flex items-center gap-2.5 min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
+                className="inline-flex items-center gap-2.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
               >
                 <span className="tf-text-sm font-medium text-[var(--tf-text)]">
                   {motionPaused
@@ -1154,7 +1177,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               setUrlInput('');
               void resetToDefault();
             }}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] enabled:hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-45"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] enabled:hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-45"
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{t.background.resetBtn}</span>
@@ -1163,8 +1186,8 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
           <button
             type="button"
             data-testid="bg-done-btn"
-            onClick={onClose}
-            className="min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity tf-press"
+            onClick={handleClose}
+            className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity tf-press"
           >
             {t.background.doneBtn}
           </button>

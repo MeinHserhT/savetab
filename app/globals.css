@@ -11,6 +11,7 @@
 @theme {
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --default-transition-timing-function: var(--ease-out);
 }
 
 /* `dark:` follows the in-app theme (html.dark), not the OS preference. */
@@ -29,10 +30,16 @@
   --tf-radius-sm: 4px;
   --tf-radius-md: 6px;
   --tf-radius-lg: 10px;
+
+  /* 3-tier desktop control height scale (mobile < md and coarse-pointer `touch:` stay >= 44px). */
+  --tf-ctl-sm: 28px; /* compact inline icon/action buttons */
+  --tf-ctl-md: 32px; /* header/toolbar buttons, secondary modal buttons */
+  --tf-ctl-lg: 36px; /* primary CTAs, text inputs, modal footer buttons */
 }
 
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
   --tf-canvas: #13110f;
   --tf-surface: #1b1815;
   --tf-card: #221e1a;
@@ -66,6 +73,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --tf-canvas: #f7f4ee;
   --tf-surface: #efeae0;
   --tf-card: #fcfbf8;
@@ -309,9 +317,8 @@ body {
     --tf-lane-header-bg: color-mix(in srgb, var(--tf-group-color) 30%, var(--tf-surface));
     --tf-lane-header-border: color-mix(in srgb, var(--tf-group-color) 48%, var(--tf-border));
     --tf-lane-action-hover: color-mix(in srgb, var(--tf-group-color) 28%, transparent);
-    --tf-lane-count-bg: color-mix(in srgb, var(--tf-group-color) 24%, var(--tf-canvas));
-    --tf-lane-count-border: color-mix(in srgb, var(--tf-group-color) 64%, transparent);
-    --tf-lane-card-border: color-mix(in srgb, var(--tf-group-color) 24%, var(--tf-border));
+    --tf-lane-card-border: transparent;
+    --tf-lane-card-hover-border: color-mix(in srgb, var(--tf-group-color) 32%, var(--tf-border-control));
     --tf-lane-subgroup-border: color-mix(in srgb, var(--tf-group-color) 28%, var(--tf-border));
     --tf-lane-swatch-ring: var(--tf-surface);
     background-color: var(--tf-lane-bg);
@@ -325,9 +332,8 @@ body {
     --tf-lane-header-bg: color-mix(in srgb, var(--tf-group-color) 22%, var(--tf-card));
     --tf-lane-header-border: color-mix(in srgb, var(--tf-group-color) 40%, var(--tf-border));
     --tf-lane-action-hover: color-mix(in srgb, var(--tf-group-color) 18%, transparent);
-    --tf-lane-count-bg: color-mix(in srgb, var(--tf-group-color) 14%, var(--tf-card));
-    --tf-lane-count-border: color-mix(in srgb, var(--tf-group-color) 55%, transparent);
-    --tf-lane-card-border: color-mix(in srgb, var(--tf-group-color) 20%, var(--tf-border));
+    --tf-lane-card-border: transparent;
+    --tf-lane-card-hover-border: color-mix(in srgb, var(--tf-group-color) 28%, var(--tf-border-control));
     --tf-lane-subgroup-border: color-mix(in srgb, var(--tf-group-color) 26%, var(--tf-border));
     --tf-lane-swatch-ring: var(--tf-card);
   }
@@ -359,8 +365,7 @@ body {
   }
 
   .tf-lane-count {
-    background-color: var(--tf-lane-count-bg);
-    border: 1px solid var(--tf-lane-count-border);
+    font-variant-numeric: tabular-nums;
     color: var(--tf-group-ink);
   }
 
@@ -414,37 +419,44 @@ body {
 
   .tf-bottom-nav-group {
     background-color: color-mix(in srgb, var(--tf-group-color) 10%, transparent);
-    border-color: color-mix(in srgb, var(--tf-group-color) 32%, transparent);
+    border-color: transparent;
   }
 
   [data-theme="light"] .tf-bottom-nav-group {
     background-color: color-mix(in srgb, var(--tf-group-color) 8%, transparent);
-    border-color: color-mix(in srgb, var(--tf-group-color) 28%, transparent);
+    border-color: transparent;
   }
 
-  .tf-bottom-nav-group:hover {
+  .tf-bottom-nav-group:hover,
+  .tf-bottom-nav-group:focus-visible {
     background-color: color-mix(in srgb, var(--tf-group-color) 18%, var(--tf-card-hover));
     border-color: color-mix(in srgb, var(--tf-group-color) 62%, transparent);
     color: var(--tf-text);
   }
 
-  [data-theme="light"] .tf-bottom-nav-group:hover {
+  [data-theme="light"] .tf-bottom-nav-group:hover,
+  [data-theme="light"] .tf-bottom-nav-group:focus-visible {
     background-color: color-mix(in srgb, var(--tf-group-color) 14%, var(--tf-card-hover));
     border-color: color-mix(in srgb, var(--tf-group-color) 55%, transparent);
   }
 
-  .tf-bottom-nav-group[data-selected="true"] {
+  .tf-bottom-nav-group[data-selected="true"],
+  .tf-bottom-nav-group[aria-pressed="true"],
+  .tf-bottom-nav-group.tf-bottom-nav-group-active {
     background-color: color-mix(in srgb, var(--tf-group-color) 24%, var(--tf-elevated));
     border-color: var(--tf-group-color);
     color: var(--tf-group-ink);
   }
 
-  [data-theme="light"] .tf-bottom-nav-group[data-selected="true"] {
+  [data-theme="light"] .tf-bottom-nav-group[data-selected="true"],
+  [data-theme="light"] .tf-bottom-nav-group[aria-pressed="true"],
+  [data-theme="light"] .tf-bottom-nav-group.tf-bottom-nav-group-active {
     background-color: color-mix(in srgb, var(--tf-group-color) 18%, var(--tf-elevated));
   }
 
   /* Raise dark-theme muted text to --tf-text-secondary on group-tinted hover and card highlight surfaces (>= 4.5:1 across all 24 colors). */
   :root:not([data-theme="light"]) .tf-bottom-nav-group:hover,
+  :root:not([data-theme="light"]) .tf-bottom-nav-group:focus-visible,
   :root:not([data-theme="light"]) .tf-sidebar-folder:hover,
   :root:not([data-theme="light"]) [data-dnd-link-wrapper].ring-2,
   :root:not([data-theme="light"]) [data-dnd-link-wrapper][data-highlighted="true"] {
@@ -457,6 +469,11 @@ body {
 
   .tf-lane-card:hover {
     background-color: var(--tf-card-hover);
+    --tf-lane-card-border: var(--tf-lane-card-hover-border, var(--tf-border-control));
+  }
+
+  .tf-lane-card:focus-within {
+    --tf-lane-card-border: var(--tf-lane-card-hover-border, var(--tf-border-control));
   }
 
   .tf-lane-subgroup {
@@ -490,14 +507,6 @@ body {
     background-color: color-mix(
       in srgb,
       var(--tf-lane-header-bg) var(--tf-lane-header-alpha, 100%),
-      transparent
-    );
-  }
-
-  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-count {
-    background-color: color-mix(
-      in srgb,
-      var(--tf-lane-count-bg) var(--tf-lane-card-hover-alpha, 100%),
       transparent
     );
   }
@@ -549,7 +558,7 @@ body {
 
   @media (min-width: 768px) {
     .tf-range {
-      height: 28px;
+      height: var(--tf-ctl-sm);
     }
   }
 
@@ -645,7 +654,7 @@ body {
 }
 
 /* Motion primitives use individual scale/translate so they compose with inline transforms.
-   Unlayered on purpose: .tf-press must override Tailwind's layered transition-* utilities. */
+   Unlayered on purpose: .tf-press and disclosure primitives must override Tailwind's layered transition-* utilities. */
 @keyframes tf-pop-in {
   from {
     opacity: 0;
@@ -653,8 +662,28 @@ body {
   }
 }
 
+@keyframes tf-pop-out {
+  from {
+    opacity: 1;
+    scale: 1;
+  }
+  to {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
 @keyframes tf-fade-in {
   from {
+    opacity: 0;
+  }
+}
+
+@keyframes tf-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
     opacity: 0;
   }
 }
@@ -682,12 +711,145 @@ body {
   animation: tf-pop-in 180ms var(--ease-out);
 }
 
+.tf-pop-out {
+  animation: tf-pop-out 140ms var(--ease-out) forwards;
+  pointer-events: none;
+}
+
 .tf-fade-in {
   animation: tf-fade-in 160ms var(--ease-out);
 }
 
+.tf-fade-out {
+  animation: tf-fade-out 130ms var(--ease-out) forwards;
+  pointer-events: none;
+}
+
 .tf-shake {
   animation: tf-shake 280ms var(--ease-in-out);
+}
+
+/* Mounted scrim/backdrop transition (pair with .ui-ease and data-open="true" | "false"). */
+.tf-backdrop {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity 175ms var(--ease-out),
+    visibility 0s linear 175ms;
+}
+
+.tf-backdrop[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    opacity 220ms var(--ease-out),
+    visibility 0s linear 0s;
+}
+
+/* Mobile slide-in drawer panel (pair with .ui-ease and data-open="true" | "false"). */
+.tf-drawer-panel {
+  transform: translateX(-100%);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    transform 250ms var(--ease-out),
+    visibility 0s linear 250ms;
+}
+
+.tf-drawer-panel[data-open="true"] {
+  transform: translateX(0);
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    transform 320ms var(--ease-out),
+    visibility 0s linear 0s;
+}
+
+/* Desktop sidebar width shell (pair with .ui-ease and data-collapsed="true" | "false"; never animates `width`). */
+.tf-sidebar-shell {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .tf-sidebar-shell {
+    --tf-sidebar-w: 268px;
+    display: grid;
+    grid-template-columns: var(--tf-sidebar-w);
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+    flex-shrink: 0;
+    transition: grid-template-columns 280ms var(--ease-out);
+  }
+}
+
+@media (min-width: 1024px) {
+  .tf-sidebar-shell {
+    --tf-sidebar-w: 276px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .tf-sidebar-shell {
+    --tf-sidebar-w: 284px;
+  }
+}
+
+.tf-sidebar-shell[data-collapsed="true"] {
+  --tf-sidebar-w: 52px;
+}
+
+@media (pointer: coarse) {
+  .tf-sidebar-shell {
+    --tf-sidebar-w: 304px;
+  }
+
+  .tf-sidebar-shell[data-collapsed="true"] {
+    --tf-sidebar-w: 60px;
+  }
+}
+
+.tf-sidebar-shell > * {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Subtree accordion disclosure (pair both .tf-collapsible and .tf-collapsible-inner with .ui-ease). */
+.tf-collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows 240ms var(--ease-out),
+    opacity 190ms var(--ease-out),
+    visibility 0s linear 240ms;
+}
+
+.tf-collapsible[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    grid-template-rows 300ms var(--ease-out),
+    opacity 220ms var(--ease-out),
+    visibility 0s linear 0s;
+}
+
+.tf-collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+  transform: translateY(-6px);
+  transition: transform 240ms var(--ease-out);
+}
+
+.tf-collapsible[data-open="true"] > .tf-collapsible-inner {
+  transform: translateY(0);
+  transition-duration: 300ms;
 }
 
 .tf-press {
@@ -722,7 +884,7 @@ html[lang="en"] .lang-indicator {
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition:
-    background-color var(--tf-toggle-dur) ease-in-out,
+    background-color var(--tf-toggle-dur) var(--ease-in-out),
     scale 160ms var(--ease-out);
 }
 
@@ -760,8 +922,8 @@ html[lang="en"] .lang-indicator {
   border-radius: 50%;
   background-color: var(--tf-accent-fg);
   transition:
-    background-color var(--tf-toggle-dur) ease-in-out,
-    transform var(--tf-toggle-dur) ease-in-out,
+    background-color var(--tf-toggle-dur) var(--ease-in-out),
+    transform var(--tf-toggle-dur) var(--ease-in-out),
     scale 160ms var(--ease-out);
 }
 
@@ -779,7 +941,7 @@ html[lang="en"] .lang-indicator {
   height: 1.5em;
   z-index: 1;
   transition:
-    transform var(--tf-toggle-dur) ease-in-out,
+    transform var(--tf-toggle-dur) var(--ease-in-out),
     scale 160ms var(--ease-out);
 }
 
@@ -792,8 +954,8 @@ html[lang="en"] .lang-indicator {
   height: 1em;
   transform: scale(0.5);
   transition:
-    opacity var(--tf-toggle-dur) ease-in-out,
-    transform var(--tf-toggle-dur) ease-in-out;
+    opacity var(--tf-toggle-dur) var(--ease-in-out),
+    transform var(--tf-toggle-dur) var(--ease-in-out);
 }
 
 .tf-theme-toggle-icon-part ~ .tf-theme-toggle-icon-part {
@@ -930,9 +1092,17 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   width: 18px;
   height: 2px;
   border-radius: 9999px;
-  background-color: var(--tf-accent);
+  background-color: var(--tf-text-secondary);
   transform-origin: left center;
-  transition: transform 0.5s var(--ease-out);
+  transition:
+    transform 190ms var(--ease-out) 0ms,
+    background-color 160ms var(--ease-out) 0ms;
+}
+
+.tf-menu-toggle:hover .tf-menu-toggle-bars span,
+.tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span,
+.tf-menu-toggle[aria-expanded="true"] .tf-menu-toggle-bars span {
+  background-color: var(--tf-text);
 }
 
 .tf-menu-toggle-bars span:nth-child(2) {
@@ -943,18 +1113,23 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   transform: translate(0, 6px) rotate(0deg) scaleX(0.3889);
 }
 
+.tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span {
+  transition-duration: 240ms, 160ms;
+}
+
 .tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(1) {
   transform: translateX(36px);
+  transition-delay: 0ms;
 }
 
 .tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(2) {
   transform: translate(2.64px, -6.36px) rotate(45deg) scaleX(1);
-  transition-delay: 0.2s;
+  transition-delay: 30ms, 0ms;
 }
 
 .tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(3) {
   transform: translate(2.64px, 6.36px) rotate(-45deg) scaleX(1);
-  transition-delay: 0.4s;
+  transition-delay: 60ms, 0ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -965,7 +1140,10 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
     scale: none;
   }
 
-  .tf-menu-toggle-bars span {
+  .tf-menu-toggle-bars span,
+  .tf-backdrop:not(.ui-ease),
+  .tf-drawer-panel:not(.ui-ease),
+  .tf-collapsible:not(.ui-ease) {
     transition-delay: 0ms !important;
   }
 
