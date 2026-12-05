@@ -28,9 +28,12 @@ export function EmptyLaneState({
 }: EmptyLaneStateProps) {
   const [showInlineInput, setShowInlineInput] = useState(false);
   const [inlineUrl, setInlineUrl] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
+  const [savingSource, setSavingSource] = useState<'paste' | 'inline' | null>(
+    null
+  );
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
+  const isSaving = savingSource !== null;
 
   const { t } = useLanguageStore();
   const quickInputId = `empty-lane-url-${group.id}`;
@@ -46,9 +49,13 @@ export function EmptyLaneState({
           : [];
         const firstValidUrl = parsedTabs[0]?.url;
         if (firstValidUrl && parsedTabs.length === 1) {
-          setIsSaving(true);
-          const ok = await onQuickSaveUrl(firstValidUrl, group.id);
-          setIsSaving(false);
+          setSavingSource('paste');
+          let ok = false;
+          try {
+            ok = await onQuickSaveUrl(firstValidUrl, group.id);
+          } finally {
+            setSavingSource(null);
+          }
           if (ok) return;
           setInlineUrl(firstValidUrl);
         } else if (firstValidUrl) {
@@ -74,9 +81,13 @@ export function EmptyLaneState({
     const extractedUrl = parseTabGroupFromTextOrHtml(candidate).tabs[0]?.url;
     const urlToSave = extractedUrl || candidate;
     setFeedbackError(null);
-    setIsSaving(true);
-    const ok = await onQuickSaveUrl(urlToSave, group.id);
-    setIsSaving(false);
+    setSavingSource('inline');
+    let ok = false;
+    try {
+      ok = await onQuickSaveUrl(urlToSave, group.id);
+    } finally {
+      setSavingSource(null);
+    }
     if (ok) {
       setInlineUrl('');
       setShowInlineInput(false);
@@ -108,11 +119,16 @@ export function EmptyLaneState({
         <button
           type="button"
           disabled={isSaving}
+          aria-busy={savingSource === 'paste'}
           onClick={handleClipboardPaste}
-          aria-label={t.emptyLane.pasteUrlAria(group.name)}
-          className="flex-1 min-h-[44px] md:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 tf-text-sm font-medium text-[var(--tf-text)] tf-lane-card border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
+          aria-label={
+            savingSource === 'paste'
+              ? t.emptyLane.saving
+              : t.emptyLane.pasteUrlAria(group.name)
+          }
+          className="flex-1 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium text-[var(--tf-text)] tf-lane-card border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
         >
-          {isSaving ? (
+          {savingSource === 'paste' ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
           ) : (
             <ClipboardPaste
@@ -120,7 +136,11 @@ export function EmptyLaneState({
               aria-hidden="true"
             />
           )}
-          <span>{t.emptyLane.pasteUrl}</span>
+          <span>
+            {savingSource === 'paste'
+              ? t.emptyLane.saving
+              : t.emptyLane.pasteUrl}
+          </span>
         </button>
 
         <button
@@ -128,7 +148,7 @@ export function EmptyLaneState({
           disabled={isSaving}
           onClick={() => onAddViaModal(group.id)}
           aria-label={t.emptyLane.addLinkAria(group.name)}
-          className="flex-1 min-h-[44px] md:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
+          className="flex-1 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 touch:py-2 tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
         >
           <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{t.emptyLane.addLink}</span>
@@ -170,20 +190,29 @@ export function EmptyLaneState({
               }}
               placeholder={t.emptyLane.quickInputPlaceholder}
               autoFocus
-              className="flex-1 min-w-0 min-h-[44px] md:min-h-[34px] px-2.5 py-1.5 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+              className="flex-1 min-w-0 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] px-2.5 py-1.5 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
             />
             <button
               type="submit"
               disabled={isSaving}
-              aria-label={t.emptyLane.saveQuickAria(group.name)}
-              className="min-h-[44px] md:min-h-[34px] inline-flex items-center justify-center gap-1 px-3 py-1.5 tf-text-sm font-semibold bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
+              aria-busy={savingSource === 'inline'}
+              aria-label={
+                savingSource === 'inline'
+                  ? t.emptyLane.saving
+                  : t.emptyLane.saveQuickAria(group.name)
+              }
+              className="min-h-[44px] md:min-h-[34px] touch:min-h-[44px] inline-flex items-center justify-center gap-1 px-3 py-1.5 tf-text-sm font-semibold bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
             >
-              {isSaving ? (
+              {savingSource === 'inline' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
               ) : (
                 <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               )}
-              <span>{t.emptyLane.save}</span>
+              <span>
+                {savingSource === 'inline'
+                  ? t.emptyLane.saving
+                  : t.emptyLane.save}
+              </span>
             </button>
             <button
               type="button"
@@ -192,7 +221,7 @@ export function EmptyLaneState({
                 setFeedbackError(null);
               }}
               aria-label={t.emptyLane.cancelQuickAria}
-              className="min-w-[44px] min-h-[44px] md:min-w-[34px] md:min-h-[34px] inline-flex items-center justify-center text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-md)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+              className="min-w-[44px] min-h-[44px] md:min-w-[34px] md:min-h-[34px] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-md)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>

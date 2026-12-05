@@ -5,6 +5,7 @@ import { AlertCircle, Link2, Loader2, Upload, X } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { LinkStatus } from '@/lib/types';
+import { validateUserUrlInput } from '@/lib/kanban-rules';
 import {
   parseTabGroupFromDataTransferAsync,
   parseTabGroupFromTextOrHtml,
@@ -32,6 +33,7 @@ export function AddLinkModal({
   const isScraping = useLinkStore((s) => s.isScraping);
   const errorMessage = useLinkStore((s) => s.errorMessage);
   const clearError = useLinkStore((s) => s.clearError);
+  const cancelActiveScrape = useLinkStore((s) => s.cancelActiveScrape);
   const { t } = useLanguageStore();
 
   const [url, setUrl] = useState('');
@@ -42,13 +44,21 @@ export function AddLinkModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const isOpenRef = useRef(isOpen);
 
   const targetFolderId =
     defaultFolderId ?? activeFolderId ?? folders[0]?.id ?? null;
 
   const handleClose = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    cancelActiveScrape();
     clearError();
     setValidationError(null);
+    setShake(false);
     const target = returnFocusRef.current;
     returnFocusRef.current = null;
     onClose();
@@ -59,10 +69,17 @@ export function AddLinkModal({
         }
       });
     }
-  }, [clearError, onClose]);
+  }, [cancelActiveScrape, clearError, onClose]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    isOpenRef.current = isOpen;
+    if (!isOpen) {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      return;
+    }
     if (
       document.activeElement instanceof HTMLElement &&
       document.activeElement !== document.body &&
@@ -74,14 +91,20 @@ export function AddLinkModal({
     const frame = requestAnimationFrame(() => {
       inputRef.current?.focus();
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
   }, [isOpen, clearError]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
-      if (e.key === 'Escape' && !isScraping) {
+      if (e.key === 'Escape') {
         e.preventDefault();
         handleClose();
         return;
@@ -109,11 +132,12 @@ export function AddLinkModal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isScraping, handleClose]);
+  }, [isOpen, handleClose]);
 
   if (!isOpen) return null;
 
   const saveUrl = async (rawUrl: string, providedTitle?: string) => {
+    if (isScraping) return;
     const trimmed = rawUrl.trim();
     if (!trimmed) {
       setValidationError(t.addModal.errEmptyUrl);
@@ -133,14 +157,40 @@ export function AddLinkModal({
       }
     }
 
+    const validated = validateUserUrlInput(urlToSave);
+    if (!validated.ok) {
+      setValidationError(
+        validated.reason === 'empty'
+          ? t.addModal.errEmptyUrl
+          : t.storeErrors.invalidUrl
+      );
+      setShake(true);
+      return;
+    }
+
     setValidationError(null);
-    const created = await addLink({
-      url: urlToSave,
-      ...(titleToSave ? { title: titleToSave } : {}),
-      folder_id: targetFolderId,
-      tags: ['saved-tab'],
-      status: defaultStatus,
-    });
+    clearError();
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const created = await addLink(
+      {
+        url: validated.url,
+        ...(titleToSave ? { title: titleToSave } : {}),
+        folder_id: targetFolderId,
+        tags: ['saved-tab'],
+        status: defaultStatus,
+      },
+      { signal: controller.signal }
+    );
+
+    if (abortControllerRef.current === controller) {
+      abortControllerRef.current = null;
+    }
+    if (controller.signal.aborted || !isOpenRef.current) {
+      return;
+    }
 
     if (created) {
       setUrl('');
@@ -177,7 +227,7 @@ export function AddLinkModal({
       aria-modal="true"
       aria-labelledby="add-link-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isScraping) handleClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] tf-fade-in"
     >
@@ -199,9 +249,8 @@ export function AddLinkModal({
           <button
             type="button"
             onClick={handleClose}
-            disabled={isScraping}
             aria-label={t.addModal.closeAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0 disabled:opacity-50"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -246,12 +295,13 @@ export function AddLinkModal({
                   if (errorMessage) clearError();
                 }}
                 placeholder={t.addModal.urlPlaceholder}
-                className="flex-1 min-w-0 min-h-[44px] md:min-h-[40px] px-3 py-2 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+                className="flex-1 min-w-0 min-h-[44px] md:min-h-[40px] touch:min-h-[44px] px-3 py-2 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
               />
               <button
                 type="submit"
                 disabled={isScraping}
-                className="min-h-[44px] md:min-h-[40px] px-4 py-2 tf-text-sm font-semibold text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                aria-busy={isScraping}
+                className="min-h-[44px] md:min-h-[40px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {isScraping && (
                   <Loader2
@@ -259,7 +309,7 @@ export function AddLinkModal({
                     aria-hidden="true"
                   />
                 )}
-                <span>{t.addModal.save}</span>
+                <span>{isScraping ? t.addModal.saving : t.addModal.save}</span>
               </button>
             </div>
           </div>

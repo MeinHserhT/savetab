@@ -186,18 +186,18 @@ export function computeLaneTransparencyStyles(
 
   const ratio = clamped / MAX_GROUP_TRANSPARENCY;
   const laneAlphaPct = 100 - clamped;
-  const headerAlphaPct = Math.round(100 - clamped * 0.85);
-  // Cards sit on top of the translucent lane body, so decay their CSS alpha faster
-  // to keep combined visual opacity smooth (~70% at 50%, ~30% at 85%) without jumping at 0%.
-  const cardAlphaPct = Math.max(
-    18,
-    Math.round(Math.pow(1 - clamped / 100, 1.35) * 100)
-  );
-  const cardHoverAlphaPct = Math.min(
-    100,
-    cardAlphaPct + Math.round(24 * ratio)
-  );
-  const subgroupAlphaPct = Math.max(8, Math.round(60 * (laneAlphaPct / 100)));
+  // Keep text-bearing surfaces (headers, cards, subgroups) opaque enough for WCAG AA (>= 4.5:1)
+  // even at max transparency and 0% dim, while the lane body shell reveals the frosted wallpaper.
+  const headerAlphaPct = Math.round(100 - 10 * ratio);
+  const cardAlphaPct = Math.round(100 - 8 * ratio);
+  const cardHoverAlphaPct = Math.min(100, cardAlphaPct + Math.round(4 * ratio));
+  // Keep combined subgroup opacity over the translucent lane body at >= 90% with no step jump at 1%.
+  const laneAlpha = laneAlphaPct / 100;
+  const minSubgroupAlphaPct =
+    laneAlpha < 0.9
+      ? Math.ceil(((0.9 - laneAlpha) / (1 - laneAlpha)) * 100)
+      : 60;
+  const subgroupAlphaPct = Math.min(100, Math.max(60, minSubgroupAlphaPct));
   const blurPx = Number((ratio * MAX_LANE_GLASS_BLUR_PX * blurScale).toFixed(1));
 
   return {

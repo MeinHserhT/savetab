@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
 import {
   ChevronDown,
   Loader2,
@@ -28,21 +27,31 @@ import {
   getLoadedFirebase,
   loadFirebase,
 } from '@/lib/firebase-loader';
+import {
+  createRetryableModal,
+  ModalErrorBoundary,
+} from '@/components/ModalErrorBoundary';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
-const AuthDialogModal = dynamic(
-  () => import('@/components/AuthModals').then((m) => m.AuthDialogModal),
-  { ssr: false }
+const AuthDialogModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/AuthModals')).AuthDialogModal,
+  }),
+  { variant: 'modal' }
 );
-const GuestSignOutConfirmModal = dynamic(
-  () =>
-    import('@/components/AuthModals').then((m) => m.GuestSignOutConfirmModal),
-  { ssr: false }
+const GuestSignOutConfirmModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/AuthModals'))
+      .GuestSignOutConfirmModal,
+  }),
+  { variant: 'modal' }
 );
-const AuthAccountMenu = dynamic(
-  () => import('@/components/AuthModals').then((m) => m.AuthAccountMenu),
-  { ssr: false }
+const AuthAccountMenu = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/AuthModals')).AuthAccountMenu,
+  }),
+  { variant: 'popover' }
 );
 
 function getSafeLocalStorage(): Storage | null {
@@ -56,7 +65,6 @@ function getSafeLocalStorage(): Storage | null {
 
 export function AuthControl() {
   const authUser = useLinkStore((s) => s.authUser);
-  const isCloudSynced = useLinkStore((s) => s.isCloudSynced);
   const syncAuthUser = useLinkStore((s) => s.syncAuthUser);
   const reconnectCloudSync = useLinkStore((s) => s.reconnectCloudSync);
   const { t } = useLanguageStore();
@@ -72,6 +80,7 @@ export function AuthControl() {
   const [modalInitialUnauthorizedDomain, setModalInitialUnauthorizedDomain] =
     useState<string | null>(null);
   const [isGuestSubmitting, setIsGuestSubmitting] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
@@ -79,6 +88,10 @@ export function AuthControl() {
   const modalReturnFocusRef = useRef<HTMLElement | null>(null);
   const guestConfirmReturnFocusRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
+  const isModalOpenRef = useRef(false);
+  const modalCloseCountRef = useRef(0);
+  const guestSubmittingRef = useRef(false);
+  const signingOutRef = useRef(false);
   const authUnsubRef = useRef<(() => void) | null>(null);
   const subscribePromiseRef = useRef<Promise<FirebaseModule> | null>(null);
   const chunkRetryTimerRef = useRef<number | null>(null);
@@ -86,6 +99,10 @@ export function AuthControl() {
     email: string;
     displayName: string;
   } | null>(null);
+
+  useEffect(() => {
+    isModalOpenRef.current = isModalOpen;
+  }, [isModalOpen]);
 
   const isAuthSubscribed = useCallback(
     () => Boolean(authUnsubRef.current),
@@ -168,8 +185,14 @@ export function AuthControl() {
 
   const preloadAuth = useCallback(() => {
     void ensureAuthSubscribed().catch(() => {});
-    void import('@/components/AuthModals').catch(() => {});
+    void AuthDialogModal.preload();
   }, [ensureAuthSubscribed]);
+
+  const preloadAccountMenu = useCallback(() => {
+    void AuthAccountMenu.preload();
+    void GuestSignOutConfirmModal.preload();
+    void AuthDialogModal.preload();
+  }, []);
 
   // Lazily attach Firebase Auth only when a returning session exists or sign-in starts.
   useEffect(() => {
@@ -180,28 +203,40 @@ export function AuthControl() {
       setIsResumingSession(true);
     }
 
-    void detectSavedAuthSession().then((hasSession) => {
-      if (cancelled || authUnsubRef.current || subscribePromiseRef.current) {
-        return;
-      }
-      if (hasSession) {
-        setIsResumingSession(true);
-        void ensureAuthSubscribed().catch((err) => {
-          console.error('Firebase auth resume error:', err);
-          if (
-            !cancelled &&
-            !authUnsubRef.current &&
-            !subscribePromiseRef.current
-          ) {
-            setIsResumingSession(false);
-            void syncAuthUser(null);
-          }
-        });
-      } else {
+    const handleResumeFailure = (err: unknown) => {
+      console.error('Firebase auth resume error:', err);
+      if (
+        !cancelled &&
+        !authUnsubRef.current &&
+        !subscribePromiseRef.current
+      ) {
         setIsResumingSession(false);
+        useLinkStore
+          .getState()
+          .setErrorMessage(
+            useLanguageStore.getState().t.auth.errSessionResumeFailed
+          );
         void syncAuthUser(null);
       }
-    });
+    };
+
+    void detectSavedAuthSession()
+      .then((hasSession) => {
+        if (cancelled || authUnsubRef.current) {
+          return;
+        }
+        if (hasSession) {
+          setIsResumingSession(true);
+          void ensureAuthSubscribed().catch(handleResumeFailure);
+        } else {
+          if (subscribePromiseRef.current) {
+            return;
+          }
+          setIsResumingSession(false);
+          void syncAuthUser(null);
+        }
+      })
+      .catch(handleResumeFailure);
 
     const handleStorage = (event: StorageEvent) => {
       if (event.key === AUTH_SESSION_HINT_KEY && event.newValue === '1') {
@@ -248,6 +283,10 @@ export function AuthControl() {
     }
   }, []);
 
+  const handleCloseMenuFromBoundary = useCallback(() => {
+    closeMenu(true);
+  }, [closeMenu]);
+
   const openModal = useCallback(
     (mode: AuthMode = 'login') => {
       if (!isModalOpen && document.querySelector('[role="dialog"]')) {
@@ -261,12 +300,15 @@ export function AuthControl() {
       setModalInitialMode(mode);
       setModalInitialError(null);
       setModalInitialUnauthorizedDomain(null);
+      isModalOpenRef.current = true;
       setIsModalOpen(true);
     },
     [isModalOpen, preloadAuth]
   );
 
   const closeModal = useCallback((restoreFocus = true) => {
+    modalCloseCountRef.current += 1;
+    isModalOpenRef.current = false;
     setIsModalOpen(false);
     setModalInitialError(null);
     setModalInitialUnauthorizedDomain(null);
@@ -299,6 +341,10 @@ export function AuthControl() {
   }, []);
 
   const handleGuestSignIn = useCallback(async () => {
+    if (guestSubmittingRef.current) return;
+    guestSubmittingRef.current = true;
+    const startedInModal = isModalOpenRef.current;
+    const closeCountAtStart = modalCloseCountRef.current;
     setIsGuestSubmitting(true);
     setModalInitialError(null);
     setModalInitialUnauthorizedDomain(null);
@@ -315,8 +361,20 @@ export function AuthControl() {
         }
       }
       // onAuthStateChanged starts the session; syncing here too would race it.
-      closeModal(false);
+      if (
+        mountedRef.current &&
+        isModalOpenRef.current &&
+        modalCloseCountRef.current === closeCountAtStart
+      ) {
+        closeModal(false);
+      }
     } catch (err: unknown) {
+      if (
+        !mountedRef.current ||
+        (startedInModal && modalCloseCountRef.current !== closeCountAtStart)
+      ) {
+        return;
+      }
       const code = authErrorCode(err);
       const msg = err instanceof Error ? err.message : '';
       if (
@@ -334,24 +392,42 @@ export function AuthControl() {
           mapAuthError(err, t.auth, t.auth.errGenericAuth, { isGuest: true })
         );
       }
-      if (isModalOpen || !document.querySelector('[role="dialog"]')) {
+      if (isModalOpenRef.current || !document.querySelector('[role="dialog"]')) {
+        isModalOpenRef.current = true;
         setIsModalOpen(true);
       }
     } finally {
+      guestSubmittingRef.current = false;
       if (mountedRef.current) {
         setIsGuestSubmitting(false);
       }
     }
-  }, [ensureAuthSubscribed, closeModal, t.auth, isModalOpen]);
+  }, [ensureAuthSubscribed, closeModal, t.auth]);
 
   const performSignOut = useCallback(async () => {
-    setIsMenuOpen(false);
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    setIsSigningOut(true);
     try {
       const fb = await ensureAuthSubscribed();
       await fb.signOut(fb.auth);
       setAuthSessionHint(getSafeLocalStorage(), false);
+      if (mountedRef.current) {
+        setIsMenuOpen(false);
+      }
     } catch (err) {
       console.error('Sign out error:', err);
+      useLinkStore
+        .getState()
+        .setErrorMessage(useLanguageStore.getState().t.auth.errSignOutFailed);
+      if (mountedRef.current) {
+        setIsMenuOpen(false);
+      }
+    } finally {
+      signingOutRef.current = false;
+      if (mountedRef.current) {
+        setIsSigningOut(false);
+      }
     }
   }, [ensureAuthSubscribed]);
 
@@ -382,7 +458,7 @@ export function AuthControl() {
             role="status"
             aria-live="polite"
             aria-busy="true"
-            className="min-h-[44px] md:min-h-0 md:h-8 px-3 inline-flex items-center gap-2 tf-text-sm text-[var(--tf-text-secondary)] whitespace-nowrap"
+            className="min-h-[44px] md:min-h-0 md:h-8 touch:min-h-[44px] px-3 inline-flex items-center gap-2 tf-text-sm text-[var(--tf-text-secondary)] whitespace-nowrap"
           >
             <Loader2
               className="w-3.5 h-3.5 animate-spin text-[var(--tf-accent)] shrink-0"
@@ -396,10 +472,11 @@ export function AuthControl() {
               ref={menuTriggerRef}
               type="button"
               aria-expanded={isMenuOpen}
-              aria-haspopup="true"
               aria-controls="auth-account-menu"
+              onPointerEnter={preloadAccountMenu}
+              onFocus={preloadAccountMenu}
               onClick={() => setIsMenuOpen((prev) => !prev)}
-              className="min-h-[44px] md:min-h-0 md:h-8 pl-2 pr-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] flex items-center gap-2 tf-text-sm font-medium transition-colors tf-press"
+              className="min-h-[44px] md:min-h-0 md:h-8 touch:min-h-[44px] touch:h-11 pl-2 pr-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] flex items-center gap-2 tf-text-sm font-medium transition-colors tf-press"
               title={t.auth.accountSyncTitle}
             >
               {authUser.photoURL ? (
@@ -421,7 +498,7 @@ export function AuthControl() {
                   {userLabel.slice(0, 1).toUpperCase()}
                 </span>
               )}
-              <span className="max-w-[110px] md:max-w-[148px] truncate">
+              <span className="max-w-[72px] min-[380px]:max-w-[110px] md:max-w-[148px] truncate">
                 {userLabel}
               </span>
               <ChevronDown
@@ -431,20 +508,22 @@ export function AuthControl() {
             </button>
 
             {isMenuOpen && (
-              <AuthAccountMenu
-                authUser={authUser}
-                isCloudSynced={isCloudSynced}
-                userLabel={userLabel}
-                menuRef={menuRef}
-                ensureAuthSubscribed={ensureAuthSubscribed}
-                reconnectCloudSync={reconnectCloudSync}
-                onCloseMenu={closeMenu}
-                onOpenSwitchAccount={() => {
-                  setIsMenuOpen(false);
-                  openModal('login');
-                }}
-                onSignOutClick={handleSignOutClick}
-              />
+              <ModalErrorBoundary onClose={handleCloseMenuFromBoundary}>
+                <AuthAccountMenu
+                  authUser={authUser}
+                  isSigningOut={isSigningOut}
+                  userLabel={userLabel}
+                  menuRef={menuRef}
+                  ensureAuthSubscribed={ensureAuthSubscribed}
+                  reconnectCloudSync={reconnectCloudSync}
+                  onCloseMenu={closeMenu}
+                  onOpenSwitchAccount={() => {
+                    setIsMenuOpen(false);
+                    openModal('login');
+                  }}
+                  onSignOutClick={handleSignOutClick}
+                />
+              </ModalErrorBoundary>
             )}
           </div>
         ) : (
@@ -455,8 +534,12 @@ export function AuthControl() {
               onFocus={preloadAuth}
               onClick={handleGuestSignIn}
               disabled={isGuestSubmitting}
+              aria-busy={isGuestSubmitting}
+              aria-label={
+                isGuestSubmitting ? t.auth.enteringGuest : t.auth.guestBtn
+              }
               data-testid="header-guest-login-btn"
-              className="min-h-[44px] md:min-h-0 md:h-8 px-2.5 xl:px-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-transparent hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center gap-1.5 transition-colors tf-press shrink-0 whitespace-nowrap disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] sm:min-w-0 md:min-h-0 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-0 sm:px-2.5 xl:px-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-transparent hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center justify-center gap-1.5 transition-colors tf-press shrink-0 whitespace-nowrap disabled:opacity-50"
               title={t.auth.guestBtnTitle}
             >
               {isGuestSubmitting ? (
@@ -470,8 +553,12 @@ export function AuthControl() {
                   aria-hidden="true"
                 />
               )}
-              <span className="md:hidden">{t.auth.guestBtnMobile}</span>
-              <span className="hidden md:inline">{t.auth.guestBtn}</span>
+              <span className="sr-only sm:not-sr-only md:hidden">
+                {isGuestSubmitting ? t.auth.enteringGuest : t.auth.guestBtnMobile}
+              </span>
+              <span className="hidden md:inline">
+                {isGuestSubmitting ? t.auth.enteringGuest : t.auth.guestBtn}
+              </span>
             </button>
 
             <button
@@ -479,10 +566,13 @@ export function AuthControl() {
               onPointerEnter={preloadAuth}
               onFocus={preloadAuth}
               onClick={() => openModal('login')}
-              className="min-h-[44px] md:min-h-0 md:h-8 px-2.5 xl:px-3.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center gap-1.5 transition-opacity tf-press shrink-0 whitespace-nowrap"
+              className="min-h-[44px] md:min-h-0 md:h-8 touch:min-h-[44px] touch:h-11 px-2 sm:px-2.5 xl:px-3.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center gap-1.5 transition-opacity tf-press shrink-0 whitespace-nowrap"
               title={t.auth.signInBtnTitle}
             >
-              <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <LogIn
+                className="hidden min-[360px]:block w-3.5 h-3.5 shrink-0"
+                aria-hidden="true"
+              />
               <span className="md:hidden">{t.auth.signInBtnMobile}</span>
               <span className="hidden md:inline">{t.auth.signInBtn}</span>
             </button>
@@ -491,25 +581,30 @@ export function AuthControl() {
       </div>
 
       {isModalOpen && (
-        <AuthDialogModal
-          initialMode={modalInitialMode}
-          initialError={modalInitialError}
-          initialUnauthorizedDomain={modalInitialUnauthorizedDomain}
-          isGuestSubmitting={isGuestSubmitting}
-          isAuthSubscribed={isAuthSubscribed}
-          ensureAuthSubscribed={ensureAuthSubscribed}
-          syncAuthUser={syncAuthUser}
-          onGuestSignIn={handleGuestSignIn}
-          onPendingRegistrationNameChange={handlePendingRegistrationNameChange}
-          onClose={closeModal}
-        />
+        <ModalErrorBoundary onClose={closeModal}>
+          <AuthDialogModal
+            initialMode={modalInitialMode}
+            initialError={modalInitialError}
+            initialUnauthorizedDomain={modalInitialUnauthorizedDomain}
+            isGuestSubmitting={isGuestSubmitting}
+            isAuthSubscribed={isAuthSubscribed}
+            ensureAuthSubscribed={ensureAuthSubscribed}
+            syncAuthUser={syncAuthUser}
+            onGuestSignIn={handleGuestSignIn}
+            onPendingRegistrationNameChange={handlePendingRegistrationNameChange}
+            onClose={closeModal}
+          />
+        </ModalErrorBoundary>
       )}
 
       {isGuestSignOutConfirmOpen && (
-        <GuestSignOutConfirmModal
-          onClose={closeGuestSignOutConfirm}
-          onConfirmSignOut={performSignOut}
-        />
+        <ModalErrorBoundary onClose={closeGuestSignOutConfirm}>
+          <GuestSignOutConfirmModal
+            isSigningOut={isSigningOut}
+            onClose={closeGuestSignOutConfirm}
+            onConfirmSignOut={performSignOut}
+          />
+        </ModalErrorBoundary>
       )}
     </>
   );

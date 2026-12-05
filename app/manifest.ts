@@ -3,7 +3,7 @@ import { SITE_DESCRIPTION, SITE_NAME } from '@/lib/site-config';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: `${SITE_NAME} — Không gian quản lý tab Kanban`,
+    name: `${SITE_NAME}: quản lý tab dạng Kanban`,
     short_name: SITE_NAME,
     description: SITE_DESCRIPTION,
     start_url: '/',

@@ -10,6 +10,8 @@ import React, {
   useState,
 } from 'react';
 import {
+  Active,
+  Announcements,
   CollisionDetection,
   DndContext,
   DragEndEvent,
@@ -17,8 +19,12 @@ import {
   DragOverEvent,
   DragOverlay,
   DragStartEvent,
+  KeyboardCode,
+  KeyboardCoordinateGetter,
   KeyboardSensor,
   MouseSensor,
+  Over,
+  ScreenReaderInstructions,
   TouchSensor,
   closestCorners,
   pointerWithin,
@@ -26,7 +32,6 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { Globe, GripVertical, Layers } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -39,6 +44,21 @@ import { rubberBandToWindow } from '@/lib/rubber-band';
 
 // Module scope keeps the modifier array referentially stable across renders.
 const OVERLAY_MODIFIERS = [rubberBandToWindow];
+
+const ARROW_KEY_CODES = new Set<string>([
+  KeyboardCode.Down,
+  KeyboardCode.Up,
+  KeyboardCode.Left,
+  KeyboardCode.Right,
+]);
+
+interface KeyboardNavTarget {
+  activeId: string;
+  overId: string;
+  folderId: string;
+  position: 'before' | 'after' | 'self' | 'folder';
+  slotIndex: number;
+}
 
 interface WorkspaceDndContextValue {
   activeLink: LinkItem | null;
@@ -102,100 +122,15 @@ function computeOverPosition(
   return activeCenterY < overCenterY ? 'before' : 'after';
 }
 
-const customCollisionDetection: CollisionDetection = (args) => {
-  const activeType = args.active.data.current?.type;
-  const activeIdStr = String(args.active.id);
-  const containerById = new Map(
-    args.droppableContainers.map((container) => [
-      String(container.id),
-      container,
-    ])
-  );
-
-  const prioritizeCollisions = (
-    collisions: ReturnType<CollisionDetection>
-  ) => {
-    if (collisions.length === 0) return [];
-
-    // Floating z-20 bottom lane pills sit visually above board cards and columns.
-    const bottomFolderCollisions = collisions.filter((collision) =>
-      String(collision.id).startsWith('bottom-folder:')
-    );
-    if (bottomFolderCollisions.length > 0) {
-      return bottomFolderCollisions;
-    }
-
-    if (activeType !== 'link') {
-      return collisions;
-    }
-
-    const hoveredFolderIds = new Set<string>();
-    for (const collision of collisions) {
-      const container = containerById.get(String(collision.id));
-      const data = container?.data.current;
-      if (
-        (data?.type === 'folder' ||
-          data?.type === 'folder-column' ||
-          data?.type === 'sidebar-folder') &&
-        data.folderId
-      ) {
-        hoveredFolderIds.add(String(data.folderId));
-      }
-    }
-
-    const linkCollisions = collisions.filter((collision) => {
-      const cid = String(collision.id);
-      if (cid === activeIdStr) return false;
-      const container = containerById.get(cid);
-      const data = container?.data.current;
-      if (data?.type !== 'link') return false;
-      if (hoveredFolderIds.size > 0) {
-        const linkGroupId = String(
-          data.groupId ?? data.link?.folder_id ?? '__ungrouped__'
-        );
-        return hoveredFolderIds.has(linkGroupId);
-      }
-      return true;
-    });
-
-    if (linkCollisions.length > 0) {
-      return linkCollisions;
-    }
-
-    // Releasing on the dragged card's own slot should be a no-op instead of moving it to lane end.
-    const selfCollision = collisions.find(
-      (collision) => String(collision.id) === activeIdStr
-    );
-    if (selfCollision) {
-      return [selfCollision];
-    }
-
-    return collisions;
-  };
-
-  // Pointer drags (mouse/touch) require the pointer to be inside a real drop zone so
-  // releasing over the header or empty margins cancels cleanly without falling back to closestCorners.
-  if (args.pointerCoordinates) {
-    return prioritizeCollisions(pointerWithin(args));
-  }
-
-  // Keyboard drags have no pointer coordinates; use rect intersection, then closest corners.
-  const rectCollisions = prioritizeCollisions(rectIntersection(args));
-  if (rectCollisions.length > 0) {
-    return rectCollisions;
-  }
-
-  const cornerCollisions = closestCorners(args);
-  if (activeType === 'link') {
-    const nonSelfCorners = cornerCollisions.filter(
-      (collision) => String(collision.id) !== activeIdStr
-    );
-    if (nonSelfCorners.length > 0) {
-      return nonSelfCorners;
-    }
-  }
-  return cornerCollisions;
-};
+function isBoardLinkKeyboardDroppable(
+  idStr: string,
+  data: Record<string, unknown> | undefined
+): boolean {
+  if (data?.type === 'link') return true;
+  if (idStr.startsWith('folder-col:') && data?.type === 'folder') return true;
+  if (idStr === 'new-group-drop-zone' && data?.type === 'new-group') return true;
+  return false;
+}
 
 export function WorkspaceDndProvider({
   children,
@@ -215,6 +150,7 @@ export function WorkspaceDndProvider({
   const [isOverNewGroupZone, setIsOverNewGroupZone] = useState(false);
 
   const overPositionRef = useRef<'before' | 'after'>('after');
+  const keyboardTargetRef = useRef<KeyboardNavTarget | null>(null);
 
   const activeLinkFolderName = useLinkStore((s) => {
     if (!activeLink) return '';
@@ -275,6 +211,478 @@ export function WorkspaceDndProvider({
     state.rafId = requestAnimationFrame(step);
   }, []);
 
+  const customCollisionDetection = useCallback<CollisionDetection>((args) => {
+    const activeType = args.active.data.current?.type;
+    const activeIdStr = String(args.active.id);
+    const containerById = new Map(
+      args.droppableContainers.map((container) => [
+        String(container.id),
+        container,
+      ])
+    );
+
+    const prioritizeCollisions = (
+      collisions: ReturnType<CollisionDetection>,
+      includeBottomBar: boolean
+    ) => {
+      if (collisions.length === 0) return [];
+
+      // Floating z-20 bottom lane pills sit visually above board cards and columns for pointer drags.
+      if (includeBottomBar) {
+        const bottomFolderCollisions = collisions.filter((collision) =>
+          String(collision.id).startsWith('bottom-folder:')
+        );
+        if (bottomFolderCollisions.length > 0) {
+          return bottomFolderCollisions;
+        }
+      }
+
+      if (activeType !== 'link') {
+        return collisions;
+      }
+
+      const hoveredFolderIds = new Set<string>();
+      for (const collision of collisions) {
+        const container = containerById.get(String(collision.id));
+        const data = container?.data.current;
+        if (
+          (data?.type === 'folder' ||
+            data?.type === 'folder-column' ||
+            data?.type === 'sidebar-folder') &&
+          data.folderId
+        ) {
+          hoveredFolderIds.add(String(data.folderId));
+        }
+      }
+
+      const linkCollisions = collisions.filter((collision) => {
+        const cid = String(collision.id);
+        if (cid === activeIdStr) return false;
+        const container = containerById.get(cid);
+        const data = container?.data.current;
+        if (data?.type !== 'link') return false;
+        if (hoveredFolderIds.size > 0) {
+          const linkGroupId = String(
+            data.groupId ?? data.link?.folder_id ?? '__ungrouped__'
+          );
+          return hoveredFolderIds.has(linkGroupId);
+        }
+        return true;
+      });
+
+      if (linkCollisions.length > 0) {
+        return linkCollisions;
+      }
+
+      // Releasing on the dragged card's own slot should be a no-op instead of moving it to lane end.
+      const selfCollision = collisions.find(
+        (collision) => String(collision.id) === activeIdStr
+      );
+      if (selfCollision) {
+        return [selfCollision];
+      }
+
+      return collisions;
+    };
+
+    // Pointer drags (mouse/touch) require the pointer to be inside a real drop zone so
+    // releasing over the header or empty margins cancels cleanly without falling back to closestCorners.
+    if (args.pointerCoordinates) {
+      return prioritizeCollisions(pointerWithin(args), true);
+    }
+
+    // Keyboard drags use the explicit slot target set by workspaceKeyboardCoordinates when available.
+    const kbTarget = keyboardTargetRef.current;
+    if (kbTarget && kbTarget.activeId === activeIdStr) {
+      const targetContainer = containerById.get(kbTarget.overId);
+      if (targetContainer && !targetContainer.disabled) {
+        return [
+          {
+            id: targetContainer.id,
+            data: { droppableContainer: targetContainer, value: 0 },
+          },
+        ];
+      }
+    }
+
+    // Fallback for initial Space pickup before any arrow key press: scope containers
+    // strictly to the active item's surface so board cards never collide with sidebar or bottom nav.
+    const scopedContainers = args.droppableContainers.filter((container) => {
+      const cid = String(container.id);
+      const data = container.data.current as Record<string, unknown> | undefined;
+      if (activeType === 'link') {
+        return isBoardLinkKeyboardDroppable(cid, data);
+      }
+      if (activeType === 'sidebar-folder') {
+        return data?.type === 'sidebar-folder';
+      }
+      return true;
+    });
+    const scopedArgs = {
+      ...args,
+      droppableContainers: scopedContainers,
+    };
+
+    const rectCollisions = prioritizeCollisions(
+      rectIntersection(scopedArgs),
+      false
+    );
+    if (rectCollisions.length > 0) {
+      return rectCollisions;
+    }
+
+    const cornerCollisions = closestCorners(scopedArgs);
+    if (activeType === 'link') {
+      const nonSelfCorners = cornerCollisions.filter(
+        (collision) => String(collision.id) !== activeIdStr
+      );
+      if (nonSelfCorners.length > 0) {
+        return nonSelfCorners;
+      }
+    }
+    return cornerCollisions;
+  }, []);
+
+  const workspaceKeyboardCoordinates = useCallback<KeyboardCoordinateGetter>(
+    (event, { context }) => {
+      if (!ARROW_KEY_CODES.has(event.code)) {
+        return undefined;
+      }
+
+      const { active, collisionRect, droppableRects, droppableContainers } =
+        context;
+      if (!active || !collisionRect) {
+        return undefined;
+      }
+
+      event.preventDefault();
+      const activeIdStr = String(active.id);
+      const activeData = active.data.current;
+      const enabledContainers = droppableContainers
+        .getEnabled()
+        .filter((entry) => entry && !entry.disabled);
+
+      // Sidebar folder reordering via keyboard: step strictly among sibling sidebar rows.
+      if (activeData?.type === 'sidebar-folder') {
+        if (
+          event.code === KeyboardCode.Left ||
+          event.code === KeyboardCode.Right
+        ) {
+          return undefined;
+        }
+        const activeFolderObj = activeData.folder as Folder | undefined;
+        const activeParentId = activeFolderObj?.parent_id ?? null;
+        const siblingRows = enabledContainers
+          .filter((entry) => {
+            const data = entry.data.current;
+            if (data?.type !== 'sidebar-folder') return false;
+            const folderObj = data.folder as Folder | undefined;
+            return (folderObj?.parent_id ?? null) === activeParentId;
+          })
+          .map((entry) => ({
+            entry,
+            rect: droppableRects.get(entry.id),
+          }))
+          .filter(
+            (
+              item
+            ): item is {
+              entry: (typeof enabledContainers)[number];
+              rect: NonNullable<ReturnType<typeof droppableRects.get>>;
+            } => Boolean(item.rect)
+          )
+          .sort((a, b) => a.rect.top - b.rect.top);
+
+        if (siblingRows.length === 0) return undefined;
+
+        const currentTargetId =
+          keyboardTargetRef.current?.activeId === activeIdStr
+            ? keyboardTargetRef.current.overId
+            : activeIdStr;
+        const currentIdx = Math.max(
+          0,
+          siblingRows.findIndex(
+            (row) => String(row.entry.id) === currentTargetId
+          )
+        );
+        const delta = event.code === KeyboardCode.Down ? 1 : -1;
+        const nextIdx = Math.max(
+          0,
+          Math.min(siblingRows.length - 1, currentIdx + delta)
+        );
+        if (nextIdx === currentIdx && keyboardTargetRef.current?.activeId === activeIdStr) {
+          return undefined;
+        }
+        const nextRow = siblingRows[nextIdx];
+        const nextFolderId = String(nextRow.entry.data.current?.folderId ?? '');
+        keyboardTargetRef.current = {
+          activeId: activeIdStr,
+          overId: String(nextRow.entry.id),
+          folderId: nextFolderId,
+          position: String(nextRow.entry.id) === activeIdStr ? 'self' : 'folder',
+          slotIndex: nextIdx,
+        };
+        const targetNode = nextRow.entry.node.current;
+        if (targetNode) {
+          requestAnimationFrame(() => {
+            targetNode.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          });
+        }
+        return {
+          x: nextRow.rect.left,
+          y: nextRow.rect.top,
+        };
+      }
+
+      if (activeData?.type !== 'link') {
+        return undefined;
+      }
+
+      // Build ordered board columns (left-to-right) and their cards (top-to-bottom),
+      // excluding sidebar rows and bottom nav pills so arrow keys never leak off the board.
+      interface BoardCardSlot {
+        id: string;
+        rect: NonNullable<ReturnType<typeof droppableRects.get>>;
+        node: HTMLElement | null;
+      }
+      interface BoardLaneSlot {
+        folderId: string;
+        columnDroppableId: string;
+        columnRect: NonNullable<ReturnType<typeof droppableRects.get>>;
+        columnNode: HTMLElement | null;
+        cards: BoardCardSlot[];
+        isNewGroup: boolean;
+      }
+
+      const laneByFolderId = new Map<string, BoardLaneSlot>();
+      let newGroupColumn: BoardLaneSlot | null = null;
+
+      for (const entry of enabledContainers) {
+        const cid = String(entry.id);
+        const data = entry.data.current;
+        const rect = droppableRects.get(entry.id);
+        if (!rect) continue;
+
+        if (cid.startsWith('folder-col:') && data?.type === 'folder' && data.folderId) {
+          const folderId = String(data.folderId);
+          laneByFolderId.set(folderId, {
+            folderId,
+            columnDroppableId: cid,
+            columnRect: rect,
+            columnNode: entry.node.current,
+            cards: [],
+            isNewGroup: false,
+          });
+        } else if (cid === 'new-group-drop-zone' && data?.type === 'new-group') {
+          newGroupColumn = {
+            folderId: '__new_group__',
+            columnDroppableId: cid,
+            columnRect: rect,
+            columnNode: entry.node.current,
+            cards: [],
+            isNewGroup: true,
+          };
+        }
+      }
+
+      for (const entry of enabledContainers) {
+        const data = entry.data.current;
+        if (data?.type !== 'link') continue;
+        const rect = droppableRects.get(entry.id);
+        if (!rect) continue;
+        const cardFolderId = String(
+          data.groupId ?? data.link?.folder_id ?? '__ungrouped__'
+        );
+        const lane = laneByFolderId.get(cardFolderId);
+        if (lane) {
+          lane.cards.push({
+            id: String(entry.id),
+            rect,
+            node: entry.node.current,
+          });
+        }
+      }
+
+      const lanes = Array.from(laneByFolderId.values()).sort(
+        (a, b) => a.columnRect.left - b.columnRect.left
+      );
+      for (const lane of lanes) {
+        lane.cards.sort((a, b) => a.rect.top - b.rect.top);
+      }
+      if (newGroupColumn) {
+        lanes.push(newGroupColumn);
+      }
+
+      if (lanes.length === 0) {
+        return undefined;
+      }
+
+      const sourceLaneIndex = lanes.findIndex((lane) =>
+        lane.cards.some((card) => card.id === activeIdStr)
+      );
+      if (sourceLaneIndex === -1) {
+        return undefined;
+      }
+      const sourceCardIndex = lanes[sourceLaneIndex].cards.findIndex(
+        (card) => card.id === activeIdStr
+      );
+
+      let currentLaneIndex = sourceLaneIndex;
+      let currentSlotIndex = sourceCardIndex;
+
+      if (keyboardTargetRef.current?.activeId === activeIdStr) {
+        const trackedLaneIdx = lanes.findIndex(
+          (lane) => lane.folderId === keyboardTargetRef.current?.folderId
+        );
+        if (trackedLaneIdx !== -1) {
+          currentLaneIndex = trackedLaneIdx;
+          currentSlotIndex = keyboardTargetRef.current.slotIndex;
+        }
+      }
+
+      let nextLaneIndex = currentLaneIndex;
+      let nextSlotIndex = currentSlotIndex;
+
+      const currentLane = lanes[currentLaneIndex];
+      const isCurrentSourceLane = currentLaneIndex === sourceLaneIndex;
+
+      if (event.code === KeyboardCode.Down) {
+        if (!currentLane.isNewGroup && currentLane.cards.length > 0) {
+          const maxSlot = isCurrentSourceLane
+            ? currentLane.cards.length - 1
+            : currentLane.cards.length;
+          nextSlotIndex = Math.min(maxSlot, currentSlotIndex + 1);
+        }
+      } else if (event.code === KeyboardCode.Up) {
+        if (!currentLane.isNewGroup && currentLane.cards.length > 0) {
+          nextSlotIndex = Math.max(0, currentSlotIndex - 1);
+        }
+      } else if (event.code === KeyboardCode.Right) {
+        nextLaneIndex = Math.min(lanes.length - 1, currentLaneIndex + 1);
+        if (nextLaneIndex !== currentLaneIndex) {
+          const destLane = lanes[nextLaneIndex];
+          if (destLane.isNewGroup || destLane.cards.length === 0) {
+            nextSlotIndex = 0;
+          } else if (nextLaneIndex === sourceLaneIndex) {
+            nextSlotIndex = Math.min(destLane.cards.length - 1, currentSlotIndex);
+          } else {
+            nextSlotIndex = Math.min(destLane.cards.length, currentSlotIndex);
+          }
+        }
+      } else if (event.code === KeyboardCode.Left) {
+        nextLaneIndex = Math.max(0, currentLaneIndex - 1);
+        if (nextLaneIndex !== currentLaneIndex) {
+          const destLane = lanes[nextLaneIndex];
+          if (destLane.isNewGroup || destLane.cards.length === 0) {
+            nextSlotIndex = 0;
+          } else if (nextLaneIndex === sourceLaneIndex) {
+            nextSlotIndex = Math.min(destLane.cards.length - 1, currentSlotIndex);
+          } else {
+            nextSlotIndex = Math.min(destLane.cards.length, currentSlotIndex);
+          }
+        }
+      }
+
+      if (
+        nextLaneIndex === currentLaneIndex &&
+        nextSlotIndex === currentSlotIndex &&
+        keyboardTargetRef.current?.activeId === activeIdStr
+      ) {
+        return undefined;
+      }
+
+      const targetLane = lanes[nextLaneIndex];
+      let overId: string;
+      let position: KeyboardNavTarget['position'];
+      let targetRect: NonNullable<ReturnType<typeof droppableRects.get>>;
+      let targetNode: HTMLElement | null;
+
+      if (targetLane.isNewGroup || targetLane.cards.length === 0) {
+        overId = targetLane.columnDroppableId;
+        position = 'folder';
+        targetRect = targetLane.columnRect;
+        targetNode = targetLane.columnNode;
+      } else if (nextLaneIndex === sourceLaneIndex) {
+        if (nextSlotIndex === sourceCardIndex) {
+          const selfCard = targetLane.cards[sourceCardIndex];
+          overId = selfCard.id;
+          position = 'self';
+          targetRect = selfCard.rect;
+          targetNode = selfCard.node;
+        } else if (nextSlotIndex > sourceCardIndex) {
+          const card = targetLane.cards[nextSlotIndex];
+          overId = card.id;
+          position = 'after';
+          targetRect = card.rect;
+          targetNode = card.node;
+        } else {
+          const card = targetLane.cards[nextSlotIndex];
+          overId = card.id;
+          position = 'before';
+          targetRect = card.rect;
+          targetNode = card.node;
+        }
+      } else if (nextSlotIndex < targetLane.cards.length) {
+        const card = targetLane.cards[nextSlotIndex];
+        overId = card.id;
+        position = 'before';
+        targetRect = card.rect;
+        targetNode = card.node;
+      } else {
+        const lastCard = targetLane.cards[targetLane.cards.length - 1];
+        overId = lastCard.id;
+        position = 'after';
+        targetRect = lastCard.rect;
+        targetNode = lastCard.node;
+      }
+
+      keyboardTargetRef.current = {
+        activeId: activeIdStr,
+        overId,
+        folderId: targetLane.folderId,
+        position,
+        slotIndex: nextSlotIndex,
+      };
+
+      if (targetNode) {
+        requestAnimationFrame(() => {
+          targetNode?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        });
+      }
+
+      // Place translated active center explicitly above/below target center for visual overlay
+      // alignment and consistent before/after indicators. Keep orthogonal delta >= 0.5px so
+      // dnd-kit KeyboardSensor never short-circuits handleMove when auto-scrolling.
+      let nextX = targetRect.left;
+      let nextY = targetRect.top;
+      if (position === 'before' || position === 'after') {
+        const targetCenterY = targetRect.top + targetRect.height / 2;
+        const offsetY = position === 'before' ? -6 : 6;
+        nextY = targetCenterY + offsetY - collisionRect.height / 2;
+      }
+
+      if (
+        (event.code === KeyboardCode.Up || event.code === KeyboardCode.Down) &&
+        Math.abs(nextX - collisionRect.left) < 0.5
+      ) {
+        nextX =
+          targetRect.left + (collisionRect.left <= targetRect.left ? 0.5 : -0.5);
+      } else if (
+        (event.code === KeyboardCode.Left ||
+          event.code === KeyboardCode.Right) &&
+        Math.abs(nextY - collisionRect.top) < 0.5
+      ) {
+        nextY = nextY + (collisionRect.top <= nextY ? 0.5 : -0.5);
+      }
+
+      return {
+        x: nextX,
+        y: nextY,
+      };
+    },
+    []
+  );
+
   const sensors = useSensors(
     useSensor(MouseSensor, {
       activationConstraint: { distance: 5 },
@@ -283,13 +691,15 @@ export function WorkspaceDndProvider({
       activationConstraint: { delay: 200, tolerance: 8 },
     }),
     useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
+      coordinateGetter: workspaceKeyboardCoordinates,
+      scrollBehavior: 'auto',
     })
   );
 
   const resetDragState = useCallback(() => {
     stopTiltAnimation();
     overPositionRef.current = 'after';
+    keyboardTargetRef.current = null;
     setActiveLink(null);
     setActiveFolder(null);
     setOverFolderId(null);
@@ -304,6 +714,7 @@ export function WorkspaceDndProvider({
       tiltStateRef.current.lastX = 0;
       tiltStateRef.current.lastTime = performance.now();
       overPositionRef.current = 'after';
+      keyboardTargetRef.current = null;
       const data = event.active.data.current;
       if (data?.type === 'link' && data.link) {
         setActiveLink(data.link as LinkItem);
@@ -321,11 +732,12 @@ export function WorkspaceDndProvider({
 
   const handleDragMove = useCallback(
     (event: DragMoveEvent) => {
-      // Keyboard drags move in 25px jumps, which would read as velocity spikes.
+      // Keyboard drags move in discrete slot jumps, which would read as velocity spikes.
+      const isKeyboardDrag = event.activatorEvent instanceof KeyboardEvent;
       const reduceMotion =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reduceMotion && !(event.activatorEvent instanceof KeyboardEvent)) {
+      if (!reduceMotion && !isKeyboardDrag) {
         const now = performance.now();
         const state = tiltStateRef.current;
         const dt = Math.max(now - state.lastTime, 8);
@@ -340,12 +752,18 @@ export function WorkspaceDndProvider({
       if (!over) return;
       const overData = over.data.current;
       if (overData?.type === 'link' && overData.link) {
-        const nextPos = computeOverPosition(
-          active,
-          over,
-          event.activatorEvent,
-          event.delta.y
-        );
+        const kbTarget = isKeyboardDrag ? keyboardTargetRef.current : null;
+        const nextPos =
+          kbTarget &&
+          kbTarget.activeId === String(active.id) &&
+          (kbTarget.position === 'before' || kbTarget.position === 'after')
+            ? kbTarget.position
+            : computeOverPosition(
+                active,
+                over,
+                event.activatorEvent,
+                event.delta.y
+              );
         if (nextPos && nextPos !== overPositionRef.current) {
           overPositionRef.current = nextPos;
           setOverPosition(nextPos);
@@ -399,12 +817,21 @@ export function WorkspaceDndProvider({
         prev === nextFolderId ? prev : nextFolderId
       );
 
-      const nextPos = computeOverPosition(
-        active,
-        over,
-        event.activatorEvent,
-        event.delta.y
-      );
+      const kbTarget =
+        event.activatorEvent instanceof KeyboardEvent
+          ? keyboardTargetRef.current
+          : null;
+      const nextPos =
+        kbTarget &&
+        kbTarget.activeId === String(active.id) &&
+        (kbTarget.position === 'before' || kbTarget.position === 'after')
+          ? kbTarget.position
+          : computeOverPosition(
+              active,
+              over,
+              event.activatorEvent,
+              event.delta.y
+            );
       if (nextPos && nextPos !== overPositionRef.current) {
         overPositionRef.current = nextPos;
         setOverPosition(nextPos);
@@ -415,15 +842,19 @@ export function WorkspaceDndProvider({
   const handleDragEnd = useCallback(
     async (event: DragEndEvent) => {
       const { active, over } = event;
+      const isKeyboardDrag = event.activatorEvent instanceof KeyboardEvent;
       const currentOverPosition = overPositionRef.current;
+      const pendingKeyboardTarget = isKeyboardDrag
+        ? keyboardTargetRef.current
+        : null;
       resetDragState();
 
-      if (!over) {
+      if (!over && !pendingKeyboardTarget) {
         return;
       }
 
       const activeData = active.data.current;
-      const overData = over.data.current;
+      const overData = over?.data.current;
       const storeState = useLinkStore.getState();
 
       if (
@@ -432,7 +863,10 @@ export function WorkspaceDndProvider({
       ) {
         const sourceFolderId = String(activeData.folderId || '');
         const targetFolderId = String(
-          overData?.folderId ||
+          (pendingKeyboardTarget?.activeId === String(active.id)
+            ? pendingKeyboardTarget.folderId
+            : '') ||
+            overData?.folderId ||
             (overData?.type === 'link' ? overData?.groupId : '') ||
             ''
         );
@@ -488,6 +922,21 @@ export function WorkspaceDndProvider({
           .map((item) => item.id)
       );
 
+      const restoreKeyboardFocusIfNeeded = () => {
+        if (!isKeyboardDrag) return;
+        requestAnimationFrame(() => {
+          if (
+            !document.activeElement ||
+            document.activeElement === document.body
+          ) {
+            const movedHandle = document
+              .getElementById(`tab-link-card-${draggedLink.id}`)
+              ?.querySelector<HTMLElement>('button[aria-roledescription]');
+            movedHandle?.focus({ preventScroll: true });
+          }
+        });
+      };
+
       const executeIsolatedLinkMove = async (
         targetFolderId: string | null,
         targetLinkId: string | null,
@@ -513,7 +962,57 @@ export function WorkspaceDndProvider({
             });
           }
         }
+        restoreKeyboardFocusIfNeeded();
       };
+
+      // Authoritative keyboard drop target: guarantees exact slot order and zero cross-surface leaks.
+      if (
+        pendingKeyboardTarget &&
+        pendingKeyboardTarget.activeId === activeLinkId
+      ) {
+        if (pendingKeyboardTarget.position === 'self') {
+          return;
+        }
+        if (pendingKeyboardTarget.folderId === '__new_group__') {
+          await moveLinkToNewDefaultGroup({
+            linkId: draggedLink.id,
+            defaultGroupName: t.board.defaultNewGroupName,
+            folderCount: storeState.folders.length,
+            createFolder,
+            reorderLink: (id, targetFolderId, targetLinkId, pos) =>
+              executeIsolatedLinkMove(
+                targetFolderId,
+                targetLinkId ?? null,
+                pos ?? 'after'
+              ),
+            onCreatedGroup: (groupId) =>
+              useLinkStore.setState({
+                activeFolderId: null,
+                newlyCreatedGroupId: groupId,
+              }),
+          });
+          return;
+        }
+        const resolvedFolderId =
+          pendingKeyboardTarget.folderId === '__ungrouped__'
+            ? null
+            : pendingKeyboardTarget.folderId;
+        if (pendingKeyboardTarget.position === 'folder') {
+          await executeIsolatedLinkMove(resolvedFolderId, null, 'after');
+          return;
+        }
+        if (pendingKeyboardTarget.overId === draggedLink.id) {
+          return;
+        }
+        await executeIsolatedLinkMove(
+          resolvedFolderId,
+          pendingKeyboardTarget.overId,
+          pendingKeyboardTarget.position
+        );
+        return;
+      }
+
+      if (!over) return;
 
       if (overData?.type === 'new-group') {
         await moveLinkToNewDefaultGroup({
@@ -583,6 +1082,101 @@ export function WorkspaceDndProvider({
     ]
   );
 
+  const describeDndItem = useCallback(
+    (item: Active | Over | null): string | null => {
+      if (!item) return null;
+      const data = item.data.current;
+      const idStr = String(item.id);
+      const storeState = useLinkStore.getState();
+
+      if (
+        data?.type === 'new-group' ||
+        idStr === 'new-group-drop-zone' ||
+        idStr === 'sidebar-new-group-drop'
+      ) {
+        return t.dnd.newGroupTarget;
+      }
+
+      if (data?.type === 'link') {
+        const linkObj =
+          (data.link as LinkItem | undefined) ??
+          storeState.links.find((l) => l.id === idStr);
+        const title = linkObj?.title?.trim();
+        return title ? t.dnd.tabItem(title) : t.dnd.fallbackItem;
+      }
+
+      if (
+        data?.type === 'folder' ||
+        data?.type === 'folder-column' ||
+        data?.type === 'sidebar-folder'
+      ) {
+        const folderId = String(data.folderId ?? '');
+        if (folderId === '__ungrouped__') {
+          return t.dnd.groupItem(t.board.ungroupedGroupTitle);
+        }
+        const folderObj =
+          (data.folder as Folder | undefined) ??
+          storeState.folders.find((f) => f.id === folderId);
+        const name = folderObj?.name?.trim();
+        return name ? t.dnd.groupItem(name) : t.dnd.fallbackItem;
+      }
+
+      const matchedLink = storeState.links.find((l) => l.id === idStr);
+      if (matchedLink?.title?.trim()) {
+        return t.dnd.tabItem(matchedLink.title.trim());
+      }
+
+      const strippedFolderId = idStr.replace(
+        /^(folder-col|sidebar-folder|bottom-folder):/,
+        ''
+      );
+      if (strippedFolderId === '__ungrouped__') {
+        return t.dnd.groupItem(t.board.ungroupedGroupTitle);
+      }
+      const matchedFolder = storeState.folders.find(
+        (f) => f.id === strippedFolderId
+      );
+      if (matchedFolder?.name?.trim()) {
+        return t.dnd.groupItem(matchedFolder.name.trim());
+      }
+
+      return t.dnd.fallbackItem;
+    },
+    [t]
+  );
+
+  const accessibility = useMemo<{
+    announcements: Announcements;
+    screenReaderInstructions: ScreenReaderInstructions;
+  }>(
+    () => ({
+      screenReaderInstructions: {
+        draggable: t.dnd.screenReaderInstructions,
+      },
+      announcements: {
+        onDragStart({ active }) {
+          const itemLabel = describeDndItem(active) ?? t.dnd.fallbackItem;
+          return t.dnd.onDragStart(itemLabel);
+        },
+        onDragOver({ active, over }) {
+          const itemLabel = describeDndItem(active) ?? t.dnd.fallbackItem;
+          const targetLabel = describeDndItem(over);
+          return t.dnd.onDragOver(itemLabel, targetLabel);
+        },
+        onDragEnd({ active, over }) {
+          const itemLabel = describeDndItem(active) ?? t.dnd.fallbackItem;
+          const targetLabel = describeDndItem(over);
+          return t.dnd.onDragEnd(itemLabel, targetLabel);
+        },
+        onDragCancel({ active }) {
+          const itemLabel = describeDndItem(active) ?? t.dnd.fallbackItem;
+          return t.dnd.onDragCancel(itemLabel);
+        },
+      },
+    }),
+    [t, describeDndItem]
+  );
+
   const resolvedActiveFolderLabel =
     activeLinkFolderName || t.board.ungroupedGroupTitle;
 
@@ -610,6 +1204,7 @@ export function WorkspaceDndProvider({
       <DndContext
         sensors={sensors}
         collisionDetection={customCollisionDetection}
+        accessibility={accessibility}
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
         onDragOver={handleDragOver}

@@ -47,6 +47,125 @@ import { useThemeStore } from '@/store/useThemeStore';
 const FOCUSABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
+const MAX_PREVIEW_CANVAS_EDGE = 1280;
+
+interface FreezablePreviewImageProps {
+  src: string;
+  width: number;
+  height: number;
+  freeze: boolean;
+  maxCanvasEdge?: number;
+  referrerPolicy?: React.HTMLAttributeReferrerPolicy;
+  style?: React.CSSProperties;
+  className: string;
+  canvasTestId?: string;
+}
+
+function FreezablePreviewImage({
+  src,
+  width,
+  height,
+  freeze,
+  maxCanvasEdge = MAX_PREVIEW_CANVAS_EDGE,
+  referrerPolicy,
+  style,
+  className,
+  canvasTestId,
+}: FreezablePreviewImageProps) {
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [frozenSrc, setFrozenSrc] = useState<string | null>(null);
+  const [freezeFailedSrc, setFreezeFailedSrc] = useState<string | null>(null);
+
+  const drawFirstFrame = useCallback(
+    (img: HTMLImageElement, targetSrc: string) => {
+      const canvas = canvasRef.current;
+      if (
+        !canvas ||
+        !img.complete ||
+        img.naturalWidth <= 0 ||
+        img.naturalHeight <= 0
+      ) {
+        return;
+      }
+      try {
+        const scale = Math.min(
+          1,
+          maxCanvasEdge / Math.max(img.naturalWidth, img.naturalHeight)
+        );
+        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setFreezeFailedSrc(targetSrc);
+          return;
+        }
+        ctx.clearRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        setFreezeFailedSrc((prev) => (prev === targetSrc ? null : prev));
+        setFrozenSrc(targetSrc);
+      } catch {
+        setFrozenSrc((prev) => (prev === targetSrc ? null : prev));
+        setFreezeFailedSrc(targetSrc);
+      }
+    },
+    [maxCanvasEdge]
+  );
+
+  useEffect(() => {
+    if (!freeze) {
+      setFrozenSrc(null);
+      setFreezeFailedSrc(null);
+      return;
+    }
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      drawFirstFrame(img, src);
+    } else {
+      setFrozenSrc((prev) => (prev === src ? prev : null));
+    }
+  }, [freeze, src, drawFirstFrame]);
+
+  const showCanvas = freeze && frozenSrc === src;
+  const hideImgWhileFreezing = freeze && freezeFailedSrc !== src;
+
+  return (
+    <>
+      {freeze && (
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          data-testid={canvasTestId}
+          style={style}
+          className={`${className} ${showCanvas ? '' : 'hidden'}`}
+        />
+      )}
+      <img
+        key={src}
+        ref={imgRef}
+        src={src}
+        alt=""
+        width={width}
+        height={height}
+        referrerPolicy={referrerPolicy}
+        onLoad={(e) => {
+          if (freeze) {
+            drawFirstFrame(e.currentTarget, src);
+          }
+        }}
+        style={style}
+        className={`${className} ${
+          showCanvas ? 'hidden' : hideImgWhileFreezing ? 'opacity-0' : ''
+        }`}
+      />
+    </>
+  );
+}
+
 interface BackgroundModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -54,6 +173,7 @@ interface BackgroundModalProps {
 
 export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const config = useBackgroundStore((s) => s.config);
+  const motionPaused = useBackgroundStore((s) => s.motionPaused);
   const uploadedObjectUrl = useBackgroundStore((s) => s.uploadedObjectUrl);
   const uploadedFileName = useBackgroundStore((s) => s.uploadedFileName);
   const uploadedMediaType = useBackgroundStore((s) => s.uploadedMediaType);
@@ -69,6 +189,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const setBlurPx = useBackgroundStore((s) => s.setBlurPx);
   const setGroupTransparency = useBackgroundStore((s) => s.setGroupTransparency);
   const setFit = useBackgroundStore((s) => s.setFit);
+  const toggleMotionPaused = useBackgroundStore((s) => s.toggleMotionPaused);
   const resetToDefault = useBackgroundStore((s) => s.resetToDefault);
 
   const { t } = useLanguageStore();
@@ -80,11 +201,16 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const uploadThumbVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlRequestIdRef = useRef(0);
+
+  const shouldPauseMotion = motionPaused || prefersReducedMotion;
 
   const presetLabel = useCallback(
     (id: BackgroundPresetId): string => {
@@ -101,6 +227,19 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncPreference = () => setPrefersReducedMotion(query.matches);
+    syncPreference();
+    query.addEventListener?.('change', syncPreference);
+    return () => {
+      query.removeEventListener?.('change', syncPreference);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isOpen) return;
     setUrlInput(config.customUrl ?? '');
     setFeedbackError(null);
@@ -112,6 +251,50 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
       urlRequestIdRef.current += 1;
     };
   }, [isOpen, config.customUrl]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const reduceMotionQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+    const syncVideoPlayback = () => {
+      const paused =
+        document.hidden ||
+        motionPaused ||
+        prefersReducedMotion ||
+        Boolean(reduceMotionQuery?.matches);
+      const videos = [previewVideoRef.current, uploadThumbVideoRef.current];
+      for (const video of videos) {
+        if (!video) continue;
+        video.muted = true;
+        if (paused) {
+          video.pause();
+        } else {
+          void video.play().catch(() => {});
+        }
+      }
+    };
+
+    syncVideoPlayback();
+    document.addEventListener('visibilitychange', syncVideoPlayback);
+    reduceMotionQuery?.addEventListener?.('change', syncVideoPlayback);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVideoPlayback);
+      reduceMotionQuery?.removeEventListener?.('change', syncVideoPlayback);
+    };
+  }, [
+    isOpen,
+    motionPaused,
+    prefersReducedMotion,
+    config.kind,
+    config.mediaType,
+    config.customUrl,
+    uploadedObjectUrl,
+    uploadedMediaType,
+    imageLoadError,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -269,7 +452,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             type="button"
             onClick={onClose}
             aria-label={t.background.closeAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -283,6 +466,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             data-testid="background-live-preview"
             data-has-wallpaper={showPreviewWallpaper ? 'true' : 'false'}
             data-lane-translucent={isPreviewTranslucent ? 'true' : 'false'}
+            data-motion-paused={shouldPauseMotion ? 'true' : 'false'}
             style={previewTransparencyVars as React.CSSProperties | undefined}
             className="relative w-full aspect-[21/9] min-h-[120px] rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-canvas)] overflow-hidden select-none"
           >
@@ -291,16 +475,27 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 {config.mediaType === 'video' ? (
                   <video
                     key={activeSrc}
+                    ref={previewVideoRef}
                     src={activeSrc}
                     width={1376}
                     height={768}
-                    autoPlay
+                    autoPlay={!shouldPauseMotion}
                     loop
                     muted
                     playsInline
                     disablePictureInPicture
                     disableRemotePlayback
                     tabIndex={-1}
+                    onLoadedData={(e) => {
+                      if (shouldPauseMotion || document.hidden) {
+                        e.currentTarget.pause();
+                      }
+                    }}
+                    onPlay={(e) => {
+                      if (shouldPauseMotion || document.hidden) {
+                        e.currentTarget.pause();
+                      }
+                    }}
                     style={
                       config.blurPx > 0
                         ? {
@@ -314,12 +509,13 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     } object-center`}
                   />
                 ) : (
-                  <img
+                  <FreezablePreviewImage
                     src={activeSrc}
-                    alt=""
                     width={1376}
                     height={768}
+                    freeze={config.kind !== 'preset' && shouldPauseMotion}
                     referrerPolicy="no-referrer"
+                    canvasTestId="bg-preview-frozen-canvas"
                     style={
                       config.blurPx > 0
                         ? {
@@ -539,7 +735,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 type="file"
                 accept={ACCEPTED_BG_INPUT_ACCEPT}
                 onChange={handleFileInputChange}
-                className="sr-only"
+                className="hidden"
               />
 
               <button
@@ -598,25 +794,39 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     {uploadedMediaType === 'video' ? (
                       <video
+                        key={uploadedObjectUrl}
+                        ref={uploadThumbVideoRef}
                         src={uploadedObjectUrl}
                         width={48}
                         height={27}
                         muted
                         loop
-                        autoPlay
+                        autoPlay={!shouldPauseMotion}
                         playsInline
                         disablePictureInPicture
                         disableRemotePlayback
                         tabIndex={-1}
                         aria-hidden="true"
+                        onLoadedData={(e) => {
+                          if (shouldPauseMotion || document.hidden) {
+                            e.currentTarget.pause();
+                          }
+                        }}
+                        onPlay={(e) => {
+                          if (shouldPauseMotion || document.hidden) {
+                            e.currentTarget.pause();
+                          }
+                        }}
                         className="w-12 h-[27px] rounded-[var(--tf-radius-sm)] object-cover border border-[var(--tf-border)] shrink-0"
                       />
                     ) : (
-                      <img
+                      <FreezablePreviewImage
                         src={uploadedObjectUrl}
-                        alt=""
                         width={48}
                         height={27}
+                        maxCanvasEdge={192}
+                        freeze={shouldPauseMotion}
+                        canvasTestId="bg-upload-thumb-frozen-canvas"
                         className="w-12 h-[27px] rounded-[var(--tf-radius-sm)] object-cover border border-[var(--tf-border)] shrink-0"
                       />
                     )}
@@ -635,7 +845,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                           setFeedbackError(null);
                           activateSavedUpload();
                         }}
-                        className="min-h-[44px] md:min-h-[32px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors tf-press"
+                        className="min-h-[44px] md:min-h-[32px] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors tf-press"
                       >
                         {t.background.useUploadedBtn}
                       </button>
@@ -650,7 +860,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       }}
                       aria-label={t.background.removeUploadedAria}
                       title={t.background.removeUploadedAria}
-                      className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
+                      className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -684,14 +894,14 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       if (feedbackError) setFeedbackError(null);
                     }}
                     placeholder={t.background.urlPlaceholder}
-                    className="w-full min-h-[44px] md:min-h-[38px] pl-9 pr-3 py-2 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
+                    className="w-full min-h-[44px] md:min-h-[38px] touch:min-h-[44px] pl-9 pr-3 py-2 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors"
                   />
                 </div>
                 <button
                   type="submit"
                   data-testid="bg-apply-url-btn"
                   disabled={isCheckingUrl}
-                  className="min-h-[44px] md:min-h-[38px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] transition-colors tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                  className="min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] transition-colors tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
                 >
                   {isCheckingUrl && (
                     <Loader2
@@ -871,7 +1081,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       disabled={!hasWallpaper}
                       aria-pressed={isActive}
                       onClick={() => setFit(option.value)}
-                      className={`min-h-[44px] md:min-h-[30px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-45 ${
+                      className={`min-h-[44px] md:min-h-[30px] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-45 ${
                         isActive
                           ? 'bg-[var(--tf-elevated)] border border-[var(--tf-border-strong)] font-semibold text-[var(--tf-text)]'
                           : 'border border-transparent font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -882,6 +1092,53 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   );
                 })}
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[var(--tf-border)]">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <span
+                  id="bg-pause-motion-label"
+                  className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+                >
+                  {t.background.pauseMotionLabel}
+                </span>
+                <p
+                  id="bg-pause-motion-desc"
+                  className="tf-text-sm text-[var(--tf-text-muted)]"
+                >
+                  {t.background.pauseMotionDesc}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="bg-pause-motion-switch"
+                aria-checked={motionPaused}
+                aria-labelledby="bg-pause-motion-label"
+                aria-describedby="bg-pause-motion-desc"
+                onClick={toggleMotionPaused}
+                className="inline-flex items-center gap-2.5 min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
+              >
+                <span className="tf-text-sm font-medium text-[var(--tf-text)]">
+                  {motionPaused
+                    ? t.background.pauseMotionPausedState
+                    : t.background.pauseMotionPlayingState}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex items-center w-10 h-5 rounded-full p-0.5 transition-colors duration-150 ui-ease shrink-0 ${
+                    motionPaused
+                      ? 'bg-[var(--tf-accent)]'
+                      : 'bg-[var(--tf-border-control)]'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full bg-[var(--tf-accent-fg)] transition-transform duration-150 ease-out ui-ease ${
+                      motionPaused ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
           </section>
         </div>
@@ -897,7 +1154,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               setUrlInput('');
               void resetToDefault();
             }}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] enabled:hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-45"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] enabled:hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-45"
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{t.background.resetBtn}</span>
@@ -907,7 +1164,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             type="button"
             data-testid="bg-done-btn"
             onClick={onClose}
-            className="min-h-[44px] md:min-h-[36px] px-5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity tf-press"
+            className="min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity tf-press"
           >
             {t.background.doneBtn}
           </button>

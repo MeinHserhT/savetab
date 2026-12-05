@@ -1,26 +1,91 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   resolveActiveBackgroundSrc,
   useBackgroundStore,
 } from '@/store/useBackgroundStore';
 
+const MAX_FROZEN_CANVAS_EDGE = 2560;
+
 export function WorkspaceBackgroundLayer() {
   const config = useBackgroundStore((s) => s.config);
+  const motionPaused = useBackgroundStore((s) => s.motionPaused);
   const uploadedObjectUrl = useBackgroundStore((s) => s.uploadedObjectUrl);
   const imageLoadError = useBackgroundStore((s) => s.imageLoadError);
   const initBackground = useBackgroundStore((s) => s.initBackground);
   const setImageLoadError = useBackgroundStore((s) => s.setImageLoadError);
+
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [frozenSrc, setFrozenSrc] = useState<string | null>(null);
+  const [freezeFailedSrc, setFreezeFailedSrc] = useState<string | null>(null);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     void initBackground();
   }, [initBackground]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncPreference = () => setPrefersReducedMotion(query.matches);
+    syncPreference();
+    query.addEventListener?.('change', syncPreference);
+    return () => {
+      query.removeEventListener?.('change', syncPreference);
+    };
+  }, []);
+
   const activeSrc = resolveActiveBackgroundSrc(config, uploadedObjectUrl);
   const showMedia = Boolean(activeSrc) && !imageLoadError;
   const isVideo = showMedia && config.mediaType === 'video';
+  const shouldPauseMotion = motionPaused || prefersReducedMotion;
+  const canBeAnimatedImage = showMedia && !isVideo && config.kind !== 'preset';
+  const shouldFreezeImage = canBeAnimatedImage && shouldPauseMotion;
+
+  const drawFirstFrameToCanvas = useCallback(
+    (img: HTMLImageElement, src: string) => {
+      const canvas = canvasRef.current;
+      if (
+        !canvas ||
+        !img.complete ||
+        img.naturalWidth <= 0 ||
+        img.naturalHeight <= 0
+      ) {
+        return;
+      }
+      try {
+        const scale = Math.min(
+          1,
+          MAX_FROZEN_CANVAS_EDGE / Math.max(img.naturalWidth, img.naturalHeight)
+        );
+        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setFreezeFailedSrc(src);
+          return;
+        }
+        ctx.clearRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        setFreezeFailedSrc((prev) => (prev === src ? null : prev));
+        setFrozenSrc(src);
+      } catch {
+        setFrozenSrc((prev) => (prev === src ? null : prev));
+        setFreezeFailedSrc(src);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (!isVideo) return;
@@ -34,7 +99,12 @@ export function WorkspaceBackgroundLayer() {
 
     const syncPlayback = () => {
       video.muted = true;
-      if (document.hidden || reduceMotionQuery?.matches) {
+      if (
+        document.hidden ||
+        motionPaused ||
+        prefersReducedMotion ||
+        reduceMotionQuery?.matches
+      ) {
         video.pause();
       } else {
         void video.play().catch(() => {});
@@ -48,7 +118,21 @@ export function WorkspaceBackgroundLayer() {
       document.removeEventListener('visibilitychange', syncPlayback);
       reduceMotionQuery?.removeEventListener?.('change', syncPlayback);
     };
-  }, [isVideo, activeSrc]);
+  }, [isVideo, activeSrc, motionPaused, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (!shouldFreezeImage || !activeSrc) {
+      setFrozenSrc(null);
+      setFreezeFailedSrc(null);
+      return;
+    }
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      drawFirstFrameToCanvas(img, activeSrc);
+    } else {
+      setFrozenSrc((prev) => (prev === activeSrc ? prev : null));
+    }
+  }, [shouldFreezeImage, activeSrc, drawFirstFrameToCanvas]);
 
   if (!showMedia || !activeSrc) {
     return null;
@@ -64,6 +148,9 @@ export function WorkspaceBackgroundLayer() {
           transform: 'scale(1.06)',
         }
       : {};
+  const showFrozenCanvas = shouldFreezeImage && frozenSrc === activeSrc;
+  const hideImgWhileFreezing =
+    shouldFreezeImage && freezeFailedSrc !== activeSrc;
 
   return (
     <div
@@ -72,6 +159,7 @@ export function WorkspaceBackgroundLayer() {
       data-bg-kind={config.kind}
       data-bg-media={config.mediaType}
       data-bg-preset={config.kind === 'preset' ? config.presetId : undefined}
+      data-motion-paused={shouldPauseMotion ? 'true' : 'false'}
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none bg-[var(--tf-canvas)]"
     >
       {isVideo ? (
@@ -81,7 +169,7 @@ export function WorkspaceBackgroundLayer() {
           src={activeSrc}
           width={1376}
           height={768}
-          autoPlay
+          autoPlay={!shouldPauseMotion}
           loop
           muted
           playsInline
@@ -89,26 +177,61 @@ export function WorkspaceBackgroundLayer() {
           disableRemotePlayback
           preload="auto"
           tabIndex={-1}
-          onLoadedData={() => setImageLoadError(false)}
+          onLoadedData={(e) => {
+            setImageLoadError(false);
+            if (shouldPauseMotion || document.hidden) {
+              e.currentTarget.pause();
+            }
+          }}
+          onPlay={(e) => {
+            if (shouldPauseMotion || document.hidden) {
+              e.currentTarget.pause();
+            }
+          }}
           onError={() => setImageLoadError(true)}
           style={mediaStyle}
-          className={`tf-workspace-bg-img w-full h-full ${fitClass} object-center transition-[opacity,filter,transform] duration-200 ease-out`}
+          className={`tf-workspace-bg-img w-full h-full ${fitClass} object-center transition-[opacity,transform] duration-200 ease-out`}
         />
       ) : (
-        <img
-          key={activeSrc}
-          src={activeSrc}
-          alt=""
-          width={1376}
-          height={768}
-          decoding="async"
-          fetchPriority={config.kind === 'preset' ? 'high' : 'auto'}
-          referrerPolicy="no-referrer"
-          onLoad={() => setImageLoadError(false)}
-          onError={() => setImageLoadError(true)}
-          style={mediaStyle}
-          className={`tf-workspace-bg-img w-full h-full ${fitClass} object-center transition-[opacity,filter,transform] duration-200 ease-out`}
-        />
+        <>
+          {shouldFreezeImage && (
+            <canvas
+              ref={canvasRef}
+              aria-hidden="true"
+              data-testid="workspace-bg-frozen-canvas"
+              style={mediaStyle}
+              className={`tf-workspace-bg-img w-full h-full ${fitClass} object-center transition-[opacity,transform] duration-200 ease-out ${
+                showFrozenCanvas ? '' : 'hidden'
+              }`}
+            />
+          )}
+          <img
+            key={activeSrc}
+            ref={imgRef}
+            src={activeSrc}
+            alt=""
+            width={1376}
+            height={768}
+            decoding="async"
+            fetchPriority={config.kind === 'preset' ? 'high' : 'auto'}
+            referrerPolicy="no-referrer"
+            onLoad={(e) => {
+              setImageLoadError(false);
+              if (shouldFreezeImage) {
+                drawFirstFrameToCanvas(e.currentTarget, activeSrc);
+              }
+            }}
+            onError={() => setImageLoadError(true)}
+            style={mediaStyle}
+            className={`tf-workspace-bg-img w-full h-full ${fitClass} object-center transition-[opacity,transform] duration-200 ease-out ${
+              showFrozenCanvas
+                ? 'hidden'
+                : hideImgWhileFreezing
+                ? 'opacity-0'
+                : ''
+            }`}
+          />
+        </>
       )}
 
       {/* Theme-calibrated atmospheric scrim keeps lanes and overlays legible in both dark and light modes. */}

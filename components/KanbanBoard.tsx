@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
@@ -11,7 +12,9 @@ import {
   Globe,
   Info,
   Loader2,
+  PanelLeftOpen,
   Plus,
+  RefreshCw,
   Upload,
   X,
 } from 'lucide-react';
@@ -60,9 +63,12 @@ import {
   LaneColumn,
 } from '@/components/kanban/LaneColumn';
 
-interface KanbanBoardProps {
+export interface KanbanBoardProps {
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
   onOpenImportModal?: () => void;
+  isMobileDrawerOpen?: boolean;
+  onOpenMobileDrawer?: () => void;
+  mobileDrawerTriggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 const EMPTY_LINKS: LinkItem[] = [];
@@ -188,7 +194,7 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
       onDragOver={(e) => onDragOverGroup(e, group.id)}
       onDragLeave={(e) => onDragLeaveGroup(e, group.id)}
       onDrop={(e) => onDropOnGroup(e, group.id)}
-      className={`tf-bottom-nav-group inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] px-3 md:px-2.5 py-1.5 md:py-1 rounded-[var(--tf-radius-sm)] tf-text-sm tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
+      className={`tf-bottom-nav-group inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] tf-text-sm tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
         isDropTarget
           ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] font-medium scale-[1.02] ring-1 ring-[var(--tf-accent)]'
           : isSelected
@@ -228,6 +234,9 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
 export function KanbanBoard({
   onOpenAddModal,
   onOpenImportModal,
+  isMobileDrawerOpen = false,
+  onOpenMobileDrawer,
+  mobileDrawerTriggerRef,
 }: KanbanBoardProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
@@ -236,6 +245,8 @@ export function KanbanBoard({
   const newlyCreatedGroupId = useLinkStore((s) => s.newlyCreatedGroupId);
   const isImportingGroup = useLinkStore((s) => s.isImportingGroup);
   const isLoading = useLinkStore((s) => s.isLoading);
+  const cloudSyncStatus = useLinkStore((s) => s.cloudSyncStatus);
+  const cloudLoadFailed = useLinkStore((s) => s.cloudLoadFailed);
   const errorMessage = useLinkStore((s) => s.errorMessage);
   const workspaceNotice = useLinkStore((s) => s.workspaceNotice);
   const highlightedLinkId = useLinkStore((s) => s.highlightedLinkId);
@@ -244,7 +255,9 @@ export function KanbanBoard({
   const clearNewlyCreatedGroupId = useLinkStore(
     (s) => s.clearNewlyCreatedGroupId
   );
+  const setErrorMessage = useLinkStore((s) => s.setErrorMessage);
   const clearError = useLinkStore((s) => s.clearError);
+  const reconnectCloudSync = useLinkStore((s) => s.reconnectCloudSync);
   const clearNotice = useLinkStore((s) => s.clearNotice);
   const notifyPopupsBlocked = useLinkStore((s) => s.notifyPopupsBlocked);
   const clearHighlightedLinkId = useLinkStore((s) => s.clearHighlightedLinkId);
@@ -1638,14 +1651,20 @@ export function KanbanBoard({
     e.target.value = '';
     if (!file) return;
     const loaded = await readBookmarkFileText(file);
-    if (!loaded) return;
+    if (!loaded) {
+      setErrorMessage(t.storeErrors.backupImportFailed);
+      return;
+    }
     const parsed = parseTabGroupFromTextOrHtml(
       loaded.text,
       loaded.isHtml ? loaded.text : undefined
     );
     if (parsed.backup || parsed.tabs.length > 0) {
+      clearError();
       await populateOrCreateFromParsedPayload(parsed);
+      return;
     }
+    setErrorMessage(t.chromeImport.errNoValidUrls);
   };
 
   const executeOpenAllLinks = useCallback(
@@ -1837,7 +1856,7 @@ export function KanbanBoard({
       data-has-wallpaper={hasActiveWallpaper ? 'true' : 'false'}
       data-lane-translucent={isLaneTranslucent ? 'true' : 'false'}
       style={laneTransparencyVars as React.CSSProperties | undefined}
-      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,border-radius,scale] duration-[180ms] ease-out origin-center ${
+      className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-[background-color,border-color,scale] duration-[180ms] ease-out origin-center ${
         isExternalBoardDragOver
           ? 'drag-over scale-[0.994] motion-reduce:scale-100 bg-[var(--tf-accent-soft)] rounded-[var(--tf-radius-lg)] border-2 border-dashed border-[var(--tf-accent)]'
           : 'border-2 border-transparent bg-[var(--tf-canvas)]'
@@ -1871,21 +1890,36 @@ export function KanbanBoard({
       {errorMessage && (
         <div
           role="alert"
-          className={`relative z-10 mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-danger-border)] flex items-center justify-between gap-3 tf-text-sm text-[var(--tf-text)] shrink-0 ${
+          className={`relative z-10 mx-3 sm:mx-6 mt-3 sm:mt-4 px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-danger-border)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3 tf-text-sm text-[var(--tf-text)] shrink-0 ${
             hasActiveWallpaper
               ? 'bg-[var(--tf-elevated)] tf-popover'
               : 'bg-[var(--tf-danger-soft)]'
           }`}
         >
-          <span className="min-w-0 font-medium">{errorMessage}</span>
-          <button
-            type="button"
-            onClick={clearError}
-            aria-label={t.board.dismissErrorAria}
-            className="min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-7 md:h-7 md:my-0 md:mr-0 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] transition-colors duration-150 ease-out tf-press shrink-0"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
+          <span className="min-w-0 flex-1 font-medium">{errorMessage}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {cloudSyncStatus === 'paused' && (
+              <button
+                type="button"
+                data-testid="banner-retry-sync-btn"
+                onClick={() => {
+                  void reconnectCloudSync();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[32px] touch:min-h-[44px] px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-danger-border)] bg-[var(--tf-elevated)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-semibold transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t.auth.retrySyncBtn}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={clearError}
+              aria-label={t.board.dismissErrorAria}
+              className="min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-7 md:h-7 md:my-0 md:mr-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-2 touch:-mr-2 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] transition-colors duration-150 ease-out tf-press shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1925,7 +1959,7 @@ export function KanbanBoard({
             <button
               type="button"
               onClick={handleAssistPasteFromClipboard}
-              className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[34px] px-3 py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
             >
               <ClipboardPaste
                 className="w-3.5 h-3.5 shrink-0 text-[var(--tf-text-muted)]"
@@ -1936,7 +1970,7 @@ export function KanbanBoard({
             <button
               type="button"
               onClick={() => boardBookmarkFileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[34px] px-3 py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
             >
               <Upload
                 className="w-3.5 h-3.5 shrink-0 text-[var(--tf-text-muted)]"
@@ -1948,7 +1982,7 @@ export function KanbanBoard({
               type="button"
               onClick={() => setBookmarkDropAssist(null)}
               aria-label={t.board.dismissNoticeAria}
-              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -2016,7 +2050,7 @@ export function KanbanBoard({
           }
           void handleDropToCreateNewGroup(e);
         }}
-        className={`relative z-10 px-3 pt-3 sm:px-4 sm:pt-4 lg:px-6 lg:pt-6 pb-[calc(8.75rem+env(safe-area-inset-bottom))] md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ease-out ${
+        className={`relative z-10 px-3 pt-3 sm:px-4 sm:pt-4 lg:px-6 lg:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ease-out ${
           isExternalBoardDragOver ? 'drag-over bg-[var(--tf-accent-soft)]' : ''
         }`}
       >
@@ -2042,7 +2076,66 @@ export function KanbanBoard({
           </div>
         )}
 
-        {!isLoading && visibleGroups.length === 0 && (
+        {!isLoading && visibleGroups.length === 0 && cloudLoadFailed && (
+          <div
+            role="alert"
+            data-testid="cloud-load-error-state"
+            className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-4 sm:p-6 ${
+              hasActiveWallpaper
+                ? 'border-transparent bg-transparent'
+                : 'border-[var(--tf-danger-border)] bg-[var(--tf-surface)]/55'
+            }`}
+          >
+            <div
+              className={`max-w-md text-center space-y-3.5 ${
+                hasActiveWallpaper
+                  ? 'rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover px-5 py-6 sm:px-7 sm:py-7'
+                  : ''
+              }`}
+            >
+              <AlertTriangle
+                className="w-6 h-6 mx-auto text-[var(--tf-danger)]"
+                aria-hidden="true"
+              />
+              <div className="space-y-1.5">
+                <h2 className="tf-heading text-[var(--tf-text)]">
+                  {t.board.cloudLoadErrorTitle}
+                </h2>
+                <p className="tf-text-body text-[var(--tf-text-muted)] leading-relaxed max-w-[46ch] mx-auto">
+                  {t.board.cloudLoadErrorSubtext}
+                </p>
+              </div>
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="cloud-load-retry-btn"
+                  disabled={cloudSyncStatus === 'connecting'}
+                  aria-busy={cloudSyncStatus === 'connecting'}
+                  onClick={() => {
+                    void reconnectCloudSync();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  {cloudSyncStatus === 'connecting' ? (
+                    <Loader2
+                      className="w-4 h-4 animate-spin shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {cloudSyncStatus === 'connecting'
+                      ? t.auth.retryingSyncBtn
+                      : t.auth.retrySyncBtn}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!isLoading && visibleGroups.length === 0 && !cloudLoadFailed && (
           <div
             data-testid="empty-board-state"
             className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-4 sm:p-6 ${
@@ -2078,7 +2171,7 @@ export function KanbanBoard({
                 <button
                   type="button"
                   onClick={() => onOpenAddModal(LinkStatus.UNREAD)}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>{t.board.emptyBoardAddBtn}</span>
@@ -2087,7 +2180,7 @@ export function KanbanBoard({
                   <button
                     type="button"
                     onClick={onOpenImportModal}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
                   >
                     <FolderPlus
                       className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
@@ -2202,7 +2295,7 @@ export function KanbanBoard({
               }
             }}
             onDrop={handleDropToCreateNewGroup}
-            className={`w-[min(calc(100vw-3.5rem),264px)] sm:w-[256px] md:w-[272px] shrink-0 rounded-[var(--tf-radius-lg)] border border-dashed p-4 min-h-[188px] flex flex-col items-center justify-center text-center gap-2.5 transition-[color,background-color,border-color,box-shadow,scale] duration-[180ms] ease-out select-none ${
+            className={`w-[min(calc(100vw-3.5rem),264px)] sm:w-[256px] md:w-[272px] shrink-0 rounded-[var(--tf-radius-lg)] border border-dashed p-4 min-h-[188px] flex flex-col items-center justify-center text-center gap-2.5 transition-[color,background-color,border-color,scale] duration-[180ms] ease-out select-none ${
               isNewGroupDropActive
                 ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)] scale-[1.01]'
                 : hasActiveWallpaper
@@ -2243,7 +2336,7 @@ export function KanbanBoard({
               <button
                 type="button"
                 onClick={onOpenImportModal}
-                className="mt-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] px-3.5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
+                className="mt-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-3.5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{t.board.emptyBoardImportBtn}</span>
@@ -2257,7 +2350,7 @@ export function KanbanBoard({
         <div
           className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 sm:px-4 ${
             folders.length > 0
-              ? 'bottom-[calc(8.75rem+env(safe-area-inset-bottom))] md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
+              ? 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
               : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]'
           }`}
         >
@@ -2281,7 +2374,7 @@ export function KanbanBoard({
                 <button
                   type="button"
                   onClick={() => handleSelectBottomTab(noticeViewGroupId)}
-                  className="min-h-[44px] md:min-h-[32px] px-3 md:px-2.5 py-1.5 md:py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+                  className="min-h-[44px] md:min-h-[32px] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
                 >
                   {t.board.viewGroupBtn}
                 </button>
@@ -2294,7 +2387,7 @@ export function KanbanBoard({
                   onClick={() => {
                     void restoreDeletedLink(workspaceNotice.deletedLink);
                   }}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] px-3 md:px-2.5 py-1.5 md:py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
                 >
                   <span>{t.board.undoBtn}</span>
                   <span className="hidden sm:inline font-normal text-[var(--tf-text-muted)]">
@@ -2306,7 +2399,7 @@ export function KanbanBoard({
                 type="button"
                 onClick={clearNotice}
                 aria-label={t.board.dismissNoticeAria}
-                className="min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-7 md:h-7 md:my-0 md:mr-0 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
+                className="min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-7 md:h-7 md:my-0 md:mr-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-2 touch:-mr-2 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -2322,12 +2415,36 @@ export function KanbanBoard({
             onWheel={handleBottomNavWheel}
             className="pointer-events-auto flex items-center gap-1 p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover max-w-[min(100%,calc(100vw-1.5rem))]"
           >
+            {onOpenMobileDrawer && (
+              <button
+                ref={mobileDrawerTriggerRef}
+                type="button"
+                data-testid="mobile-sidebar-trigger"
+                aria-expanded={Boolean(isMobileDrawerOpen)}
+                aria-controls="sidebar-drawer"
+                aria-label={`${t.sidebar.expandSidebar} (${t.commandPalette.sectionGroups}: ${folders.length})`}
+                title={t.sidebar.expandSidebar}
+                onClick={onOpenMobileDrawer}
+                className="md:hidden min-w-[44px] min-h-[44px] px-2.5 inline-flex items-center justify-center gap-1.5 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium transition-colors duration-150 ease-out tf-press shrink-0"
+              >
+                <PanelLeftOpen
+                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="tf-tabular text-[var(--tf-text-secondary)]">
+                  {folders.length}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => handleScrollBoardBy(-320)}
               aria-label={t.board.scrollLeftAria}
               title={t.board.scrollLeftTitle}
-              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
+              className={`${
+                onOpenMobileDrawer ? 'hidden md:inline-flex' : 'inline-flex'
+              } min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0`}
             >
               <ChevronLeft className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -2376,7 +2493,7 @@ export function KanbanBoard({
               onClick={() => handleScrollBoardBy(320)}
               aria-label={t.board.scrollRightAria}
               title={t.board.scrollRightTitle}
-              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
             >
               <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -2419,7 +2536,7 @@ export function KanbanBoard({
                   type="button"
                   onClick={() => closeOpenAllModal(true)}
                   aria-label={t.sidebar.closeConfirmAria}
-                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
+                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -2441,7 +2558,7 @@ export function KanbanBoard({
                     ref={openAllCancelBtnRef}
                     type="button"
                     onClick={() => closeOpenAllModal(true)}
-                    className="min-h-[44px] md:min-h-[38px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 ease-out tf-press"
+                    className="min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 ease-out tf-press"
                   >
                     {t.sidebar.cancel}
                   </button>
@@ -2453,7 +2570,7 @@ export function KanbanBoard({
                       executeOpenAllLinks(linksToOpen);
                       closeOpenAllModal(true);
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-accent)] hover:opacity-90 text-[var(--tf-accent-fg)] transition-opacity duration-150 ease-out tf-press"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-accent)] hover:opacity-90 text-[var(--tf-accent-fg)] transition-opacity duration-150 ease-out tf-press"
                   >
                     <ExternalLink
                       className="w-4 h-4 shrink-0"

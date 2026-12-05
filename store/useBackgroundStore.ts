@@ -21,8 +21,35 @@ import {
   saveStoredBackgroundConfig,
 } from '@/lib/background-storage';
 
+export const BACKGROUND_MOTION_PAUSED_STORAGE_KEY =
+  'tabflow_bg_motion_paused_v1';
+
 let initPromise: Promise<void> | null = null;
 let activeUploadUrl: string | null = null;
+
+function loadStoredMotionPaused(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.localStorage.getItem(BACKGROUND_MOTION_PAUSED_STORAGE_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function saveStoredMotionPaused(paused: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (paused) {
+      window.localStorage.setItem(BACKGROUND_MOTION_PAUSED_STORAGE_KEY, '1');
+    } else {
+      window.localStorage.removeItem(BACKGROUND_MOTION_PAUSED_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage write failures (privacy mode / quota)
+  }
+}
 
 function replaceActiveUploadUrl(nextBlob: Blob | null): string | null {
   if (activeUploadUrl && typeof URL !== 'undefined') {
@@ -64,6 +91,7 @@ export function resolveActiveBackgroundSrc(
 
 interface BackgroundState {
   config: WorkspaceBackgroundConfig;
+  motionPaused: boolean;
   hydrated: boolean;
   uploadedObjectUrl: string | null;
   uploadedFileName: string | null;
@@ -86,6 +114,8 @@ interface BackgroundState {
   setBlurPx: (value: number) => void;
   setGroupTransparency: (value: number) => void;
   setFit: (fit: BackgroundFit) => void;
+  setMotionPaused: (paused: boolean) => void;
+  toggleMotionPaused: () => void;
   setImageLoadError: (hasError: boolean) => void;
   resetToDefault: () => Promise<void>;
 }
@@ -93,6 +123,7 @@ interface BackgroundState {
 export const useBackgroundStore = create<BackgroundState>((set, get) => ({
   // Match SSR HTML on initial render; initBackground() syncs persisted state post-hydration.
   config: { ...DEFAULT_BACKGROUND_CONFIG },
+  motionPaused: false,
   hydrated: false,
   uploadedObjectUrl: null,
   uploadedFileName: null,
@@ -107,10 +138,12 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
 
     initPromise = (async () => {
       const stored = loadStoredBackgroundConfig();
+      const storedMotionPaused = loadStoredMotionPaused();
       const needsUploadBlob = stored.kind === 'custom-upload';
 
       set({
         config: stored,
+        motionPaused: storedMotionPaused,
         hydrated: true,
         uploadedFileName: stored.customFileName,
         uploadedMediaType: stored.mediaType,
@@ -332,6 +365,19 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       config: next,
       storageWarning: saved ? get().storageWarning : 'session-only',
     });
+  },
+
+  setMotionPaused: (paused) => {
+    const normalized = Boolean(paused);
+    if (get().motionPaused === normalized) return;
+    saveStoredMotionPaused(normalized);
+    set({ motionPaused: normalized });
+  },
+
+  toggleMotionPaused: () => {
+    const next = !get().motionPaused;
+    saveStoredMotionPaused(next);
+    set({ motionPaused: next });
   },
 
   setImageLoadError: (hasError) => {

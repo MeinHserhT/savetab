@@ -610,7 +610,7 @@ function mapLinkDoc(docId: string, d: DocumentData, safeUid: string): LinkItem {
     favicon: String(d.favicon || ''),
     status: sanitizeStatus(d.status as LinkStatus),
     order_index: finiteOr(d.order_index ?? 0, 0),
-    reading_minutes: finiteOr(d.reading_minutes ?? 5, 5),
+    reading_minutes: Math.max(0, finiteOr(d.reading_minutes ?? 0, 0)),
     video_duration: typeof d.video_duration === 'string' ? d.video_duration : null,
     channel_name: typeof d.channel_name === 'string' ? d.channel_name : null,
     tags: Array.isArray(d.tags)

@@ -318,7 +318,7 @@ function parseTabFlowBackupObject(
     const readingMinutes =
       typeof rec.reading_minutes === 'number' &&
       Number.isFinite(rec.reading_minutes)
-        ? Math.max(1, Math.min(1000, Math.round(rec.reading_minutes)))
+        ? Math.max(0, Math.min(1000, Math.round(rec.reading_minutes)))
         : undefined;
 
     links.push({

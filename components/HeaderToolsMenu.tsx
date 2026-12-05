@@ -17,11 +17,15 @@ import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 interface HeaderToolsMenuProps {
   onOpenImportModal: () => void;
   onOpenBackgroundModal: () => void;
+  onPreloadImportModal?: () => void;
+  onPreloadBackgroundModal?: () => void;
 }
 
 export function HeaderToolsMenu({
   onOpenImportModal,
   onOpenBackgroundModal,
+  onPreloadImportModal,
+  onPreloadBackgroundModal,
 }: HeaderToolsMenuProps) {
   const cardDensity = useLinkStore((s) => s.cardDensity);
   const setCardDensity = useLinkStore((s) => s.setCardDensity);
@@ -99,6 +103,11 @@ export function HeaderToolsMenu({
         : t.background.presetInkPeaks
       : t.header.backgroundCustomHint;
 
+  const handlePreloadMenuModals = () => {
+    onPreloadBackgroundModal?.();
+    onPreloadImportModal?.();
+  };
+
   const handleOpenImport = () => {
     // Focus trigger before unmounting menu so closing the modal returns focus cleanly.
     triggerRef.current?.focus();
@@ -120,20 +129,21 @@ export function HeaderToolsMenu({
         data-testid="header-tools-trigger"
         data-open={isOpen ? 'true' : 'false'}
         aria-expanded={isOpen}
-        aria-haspopup="true"
         aria-controls="header-tools-dropdown"
         aria-label={t.header.toolsMenuAria}
+        onPointerEnter={handlePreloadMenuModals}
+        onFocus={handlePreloadMenuModals}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`tf-menu-toggle w-[44px] h-[44px] md:w-8 md:h-8 rounded-[var(--tf-radius-md)] border transition-colors tf-press shrink-0 ${
+        className={`tf-menu-toggle w-[44px] h-[44px] md:w-8 md:h-8 touch:w-[44px] touch:h-[44px] touch:min-w-[44px] touch:min-h-[44px] rounded-[var(--tf-radius-md)] border transition-colors tf-press shrink-0 ${
           isOpen
             ? 'border-[var(--tf-border-strong)] bg-[var(--tf-card-hover)]'
             : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)]'
         }`}
       >
         <span className="tf-menu-toggle-bars" aria-hidden="true">
-          <span />
-          <span />
-          <span />
+          <span className="ui-ease" />
+          <span className="ui-ease" />
+          <span className="ui-ease" />
         </span>
       </button>
 
@@ -149,9 +159,11 @@ export function HeaderToolsMenu({
             <button
               type="button"
               data-testid="background-customizer-trigger"
+              onPointerEnter={onPreloadBackgroundModal}
+              onFocus={onPreloadBackgroundModal}
               onClick={handleOpenBackground}
               title={t.header.backgroundTitle}
-              className="w-full min-h-[44px] md:min-h-[36px] px-2.5 py-2 md:py-1.5 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
+              className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
             >
               <span className="inline-flex items-center gap-2.5 min-w-0">
                 <ImageIcon
@@ -175,7 +187,7 @@ export function HeaderToolsMenu({
                   : t.header.densitySwitchToCompactTitle
               }
               onClick={() => setCardDensity(isCompact ? 'rich' : 'compact')}
-              className="w-full min-h-[44px] md:min-h-[36px] px-2.5 py-2 md:py-1.5 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
+              className="w-full min-h-[44px] md:min-h-[36px] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
             >
               <span className="inline-flex items-center gap-2.5 min-w-0">
                 {isCompact ? (
@@ -226,9 +238,11 @@ export function HeaderToolsMenu({
             <button
               type="button"
               data-testid="header-menu-import-btn"
+              onPointerEnter={onPreloadImportModal}
+              onFocus={onPreloadImportModal}
               onClick={handleOpenImport}
               title={t.header.importTabGroupTitle}
-              className="w-full min-h-[44px] px-3 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] hover:bg-[color-mix(in_srgb,var(--tf-accent)_22%,transparent)] flex items-center justify-center gap-2 tf-text-sm font-semibold transition-colors tf-press"
+              className="w-full min-h-[44px] touch:min-h-[44px] px-3 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] hover:bg-[color-mix(in_srgb,var(--tf-accent)_22%,transparent)] flex items-center justify-center gap-2 tf-text-sm font-semibold transition-colors tf-press"
             >
               <FolderPlus
                 className="w-4 h-4 shrink-0"

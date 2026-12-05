@@ -35,6 +35,7 @@ import {
   sanitizeFolderNameInput,
   toHttpUrlOrEmpty,
   validateLinkPatch,
+  validateUserUrlInput,
 } from '@/lib/kanban-rules';
 import {
   ParsedTabFlowBackup,
@@ -61,7 +62,17 @@ import {
   mergeCloudSnapshotLinks,
   runCloudSyncSetup,
 } from '@/lib/cloud-sync';
-import { planAuthTransition } from '@/lib/auth-session';
+import {
+  detectSavedAuthSession,
+  hasSyncAuthSessionHint,
+  planAuthTransition,
+} from '@/lib/auth-session';
+
+export type CloudSyncStatus = 'idle' | 'connecting' | 'synced' | 'paused';
+
+export interface AddLinkOptions {
+  signal?: AbortSignal;
+}
 
 export interface AuthUserSummary {
   uid: string;
@@ -175,6 +186,9 @@ let hasConfirmedServerLinksSnapshot = false;
 let hasConfirmedServerFoldersSnapshot = false;
 let pendingFolderReorderUntil = 0;
 let activeScrapeCount = 0;
+const CLIENT_SCRAPE_TIMEOUT_MS = 10_000;
+const activeScrapeControllers = new Set<AbortController>();
+let activeImportToken = 0;
 const deletedLinkStack: LinkItem[] = [];
 const MAX_UNDO_STACK_SIZE = 20;
 
@@ -194,6 +208,14 @@ function activePinnedIds(): Set<string> {
   ]);
 }
 
+function abortActiveScrapeControllers(): void {
+  const controllers = Array.from(activeScrapeControllers);
+  activeScrapeControllers.clear();
+  for (const controller of controllers) {
+    controller.abort();
+  }
+}
+
 // Per-workspace bookkeeping must not leak into the next uid's session.
 function resetSessionState(): void {
   manuallyMovedLinkIds.clear();
@@ -209,6 +231,8 @@ function resetSessionState(): void {
   hasConfirmedServerFoldersSnapshot = false;
   pendingFolderReorderUntil = 0;
   activeScrapeCount = 0;
+  abortActiveScrapeControllers();
+  activeImportToken += 1;
 }
 
 function removeSignedInCache(uid: string): void {
@@ -353,21 +377,52 @@ function readGuestWorkspace(): {
   };
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    (typeof DOMException !== 'undefined' &&
+      error instanceof DOMException &&
+      error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
 async function fetchScrapedMetadata(
-  url: string
+  url: string,
+  userSignal?: AbortSignal
 ): Promise<ScrapedMetadata | null> {
+  if (userSignal?.aborted) {
+    throw new DOMException('Scrape aborted', 'AbortError');
+  }
+
+  const fetchController = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    fetchController.abort();
+  }, CLIENT_SCRAPE_TIMEOUT_MS);
+
+  const onUserAbort = () => fetchController.abort();
+  userSignal?.addEventListener('abort', onUserAbort, { once: true });
+
   try {
     const targetLang = useLanguageStore.getState().lang;
     const response = await fetch('/api/scrape', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url, targetLang }),
+      signal: fetchController.signal,
     });
     if (!response.ok) return null;
     const data = await response.json();
     return data?.metadata ?? null;
-  } catch {
+  } catch (error) {
+    if (userSignal?.aborted || (!timedOut && isAbortError(error))) {
+      throw error;
+    }
     return null;
+  } finally {
+    clearTimeout(timeoutId);
+    userSignal?.removeEventListener('abort', onUserAbort);
   }
 }
 
@@ -601,7 +656,7 @@ function mergeCachedVideoDuration(
       link.reading_minutes ||
       memMatch?.reading_minutes ||
       storageMatch?.reading_minutes ||
-      5;
+      0;
 
     if (
       resolvedDuration !== (link.video_duration ?? null) ||
@@ -708,7 +763,7 @@ function buildImmediateLinkItem(
       : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`,
     status: LinkStatus.UNREAD,
     tags: ['saved-tab'],
-    reading_minutes: 5,
+    reading_minutes: 0,
     video_duration: null,
     channel_name: null,
     order_index: orderIndex,
@@ -722,6 +777,8 @@ interface LinkStoreState {
   authUser: AuthUserSummary | null;
   isAuthReady: boolean;
   isCloudSynced: boolean;
+  cloudSyncStatus: CloudSyncStatus;
+  cloudLoadFailed: boolean;
   links: LinkItem[];
   folders: Folder[];
   activeFolderId: string | null;
@@ -742,13 +799,19 @@ interface LinkStoreState {
   initCardDensity: () => void;
   setCardDensity: (density: 'rich' | 'compact') => void;
   clearNewlyCreatedGroupId: () => void;
+  setErrorMessage: (message: string | null) => void;
   clearError: () => void;
   clearNotice: () => void;
+  cancelActiveScrape: () => void;
+  cancelActiveImport: () => void;
   notifyPopupsBlocked: (blockedCount: number) => void;
   clearHighlightedLinkId: () => void;
   highlightLink: (linkId: string) => void;
 
-  addLink: (payload: CreateLinkPayload) => Promise<LinkItem | null>;
+  addLink: (
+    payload: CreateLinkPayload,
+    options?: AddLinkOptions
+  ) => Promise<LinkItem | null>;
   updateLink: (
     id: string,
     patch: Partial<
@@ -923,14 +986,22 @@ async function startCloudSyncForUser(options: {
               effectiveFolders,
               activePinnedIds()
             );
+            const isSynced =
+              hasConfirmedServerFoldersSnapshot ||
+              hasConfirmedServerLinksSnapshot ||
+              !meta.fromCache;
+            const nextCloudSyncStatus: CloudSyncStatus = isSynced
+              ? 'synced'
+              : get().cloudSyncStatus === 'paused'
+              ? 'paused'
+              : 'connecting';
             set({
               folders: effectiveFolders,
               links: consolidated.links,
               activeFolderId: nextActiveFolderId,
-              isCloudSynced:
-                hasConfirmedServerFoldersSnapshot ||
-                hasConfirmedServerLinksSnapshot ||
-                !meta.fromCache,
+              isCloudSynced: nextCloudSyncStatus === 'synced',
+              cloudSyncStatus: nextCloudSyncStatus,
+              ...(isSynced ? { cloudLoadFailed: false } : {}),
             });
           },
           (cloudLinks, meta) => {
@@ -1101,6 +1172,8 @@ async function startCloudSyncForUser(options: {
             set({
               links: consolidated.links,
               isCloudSynced: true,
+              cloudSyncStatus: 'synced',
+              cloudLoadFailed: false,
               isLoading: false,
             });
           },
@@ -1109,8 +1182,16 @@ async function startCloudSyncForUser(options: {
             // tell the user it no longer follows the cloud.
             console.error('Cloud sync listener error:', error);
             if (isStale()) return;
+            const hasVisibleWorkspaceData =
+              get().folders.length > 0 || get().links.length > 0;
+            const noCloudDataLoaded =
+              !hasConfirmedServerFoldersSnapshot &&
+              !hasConfirmedServerLinksSnapshot &&
+              !hasVisibleWorkspaceData;
             set({
               isCloudSynced: false,
+              cloudSyncStatus: 'paused',
+              cloudLoadFailed: noCloudDataLoaded,
               isLoading: false,
               errorMessage: storeErr().cloudSyncFailed,
             });
@@ -1126,8 +1207,16 @@ async function startCloudSyncForUser(options: {
   } catch (error) {
     console.error('Cloud sync setup error:', error);
     if (isStale()) return;
+    const hasVisibleWorkspaceData =
+      get().folders.length > 0 || get().links.length > 0;
+    const noCloudDataLoaded =
+      !hasConfirmedServerFoldersSnapshot &&
+      !hasConfirmedServerLinksSnapshot &&
+      !hasVisibleWorkspaceData;
     set({
       isCloudSynced: false,
+      cloudSyncStatus: 'paused',
+      cloudLoadFailed: noCloudDataLoaded,
       isLoading: false,
       errorMessage: storeErr().cloudSyncFailed,
     });
@@ -1153,6 +1242,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
     authUser: null,
     isAuthReady: false,
     isCloudSynced: false,
+    cloudSyncStatus: 'idle',
+    cloudLoadFailed: false,
     links: [],
     folders: [],
     activeFolderId: null,
@@ -1169,12 +1260,23 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
     fetchInitialData: async () => {
       // Signed-in workspaces come from the cached snapshot + Firestore (`syncAuthUser`).
       if (get().authUser) return;
+      if (!get().isAuthReady) {
+        // Keep loading active while a saved auth session is restoring so guest data never flashes.
+        if (hasSyncAuthSessionHint(getBrowserStorage())) return;
+        const hasSavedSession = await detectSavedAuthSession();
+        if (get().authUser) return;
+        if (hasSavedSession && !get().isAuthReady) return;
+        if (!get().isLoading) return;
+      }
       const guest = readGuestWorkspace();
       set({
         folders: guest.folders,
         links: guest.links,
+        isCloudSynced: false,
+        cloudSyncStatus: 'idle',
+        cloudLoadFailed: false,
         isLoading: false,
-        errorMessage: guest.errorMessage,
+        errorMessage: guest.errorMessage ?? get().errorMessage,
       });
     },
 
@@ -1204,9 +1306,29 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         }
         return;
       }
-      // Still signed out (duplicate null callback): keep the guest session as it is.
+      // Still signed out (duplicate null callback or failed session restore):
+      // finish loading the guest workspace if initial fetch deferred for a session hint.
       if (transition.kind === 'noop') {
-        set({ isAuthReady: true, isCloudSynced: false });
+        if (get().isLoading) {
+          const guest = readGuestWorkspace();
+          set({
+            folders: guest.folders,
+            links: guest.links,
+            isAuthReady: true,
+            isCloudSynced: false,
+            cloudSyncStatus: 'idle',
+            cloudLoadFailed: false,
+            isLoading: false,
+            errorMessage: guest.errorMessage ?? get().errorMessage,
+          });
+        } else {
+          set({
+            isAuthReady: true,
+            isCloudSynced: false,
+            cloudSyncStatus: 'idle',
+            cloudLoadFailed: false,
+          });
+        }
         return;
       }
 
@@ -1229,6 +1351,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           authUser: null,
           isAuthReady: true,
           isCloudSynced: false,
+          cloudSyncStatus: 'idle',
+          cloudLoadFailed: false,
           isScraping: false,
           activeFolderId: null,
           workspaceNotice: null,
@@ -1276,6 +1400,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         authUser: user,
         isAuthReady: true,
         isCloudSynced: false,
+        cloudSyncStatus: 'connecting',
+        cloudLoadFailed: false,
         isScraping: false,
         activeFolderId: null,
         workspaceNotice: null,
@@ -1308,7 +1434,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       stopFirestoreSubscription();
       hasConfirmedServerLinksSnapshot = false;
       hasConfirmedServerFoldersSnapshot = false;
-      set({ errorMessage: null });
+      const hasLocalData = get().folders.length > 0 || get().links.length > 0;
+      set({
+        isCloudSynced: false,
+        cloudSyncStatus: 'connecting',
+        cloudLoadFailed: false,
+        isLoading: !hasLocalData,
+        errorMessage: null,
+      });
 
       const storage = getBrowserStorage();
       await startCloudSyncForUser({
@@ -1345,12 +1478,31 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       set({ cardDensity: density });
     },
     clearNewlyCreatedGroupId: () => set({ newlyCreatedGroupId: null }),
+    setErrorMessage: (message) => {
+      if (message === null) {
+        guestSaveFailed = false;
+      }
+      set({ errorMessage: message });
+    },
     clearError: () => {
       guestSaveFailed = false;
       set({ errorMessage: null });
     },
     // Preserve `highlightedLinkId` so a timed-out toast never cancels a Ctrl+K card highlight.
     clearNotice: () => set({ workspaceNotice: null }),
+    cancelActiveScrape: () => {
+      abortActiveScrapeControllers();
+      if (activeScrapeCount > 0 || get().isScraping) {
+        activeScrapeCount = 0;
+        set({ isScraping: false });
+      }
+    },
+    cancelActiveImport: () => {
+      activeImportToken += 1;
+      if (get().isImportingGroup) {
+        set({ isImportingGroup: false });
+      }
+    },
     notifyPopupsBlocked: (blockedCount) => {
       if (blockedCount <= 0) return;
       set({
@@ -1379,10 +1531,19 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       }));
     },
 
-    addLink: async (payload) => {
+    addLink: async (payload, options) => {
+      const externalSignal = options?.signal;
+      if (externalSignal?.aborted) {
+        return null;
+      }
+      const validation = validateUserUrlInput(payload.url);
+      if (!validation.ok) {
+        set({ errorMessage: storeErr().invalidUrl });
+        return null;
+      }
       let parsedUrl: URL;
       try {
-        parsedUrl = parseHttpUrl(payload.url);
+        parsedUrl = parseHttpUrl(validation.url);
       } catch (error) {
         set({
           errorMessage:
@@ -1405,6 +1566,17 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         const sessionUser = get().authUser;
         const sessionUid = sessionUser?.uid;
         const sessionToken = authSessionToken;
+        const userAbortController = new AbortController();
+        const onExternalAbort = () => userAbortController.abort();
+        if (externalSignal) {
+          if (externalSignal.aborted) {
+            return null;
+          }
+          externalSignal.addEventListener('abort', onExternalAbort, {
+            once: true,
+          });
+        }
+        activeScrapeControllers.add(userAbortController);
         beginScrape();
         set({
           errorMessage: null,
@@ -1443,7 +1615,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                 payload.target_link_id ?? null,
                 payload.position ?? 'after'
               );
-              if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
+              if (
+                userAbortController.signal.aborted ||
+                !isActiveWorkspace(sessionUid, sessionToken)
+              ) {
+                return null;
+              }
               const movedDuplicate =
                 get().links.find(
                   (item) => item.id === preExistingDuplicate.id
@@ -1499,8 +1676,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
 
           // Metadata always comes from the stateless scraper (guest and signed-in alike);
           // a failed scrape falls back to locally derived metadata so adding never fails.
-          const metadata = await fetchScrapedMetadata(linkUrl);
-          if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
+          const metadata = await fetchScrapedMetadata(
+            linkUrl,
+            userAbortController.signal
+          );
+          if (
+            userAbortController.signal.aborted ||
+            !isActiveWorkspace(sessionUid, sessionToken)
+          ) {
+            return null;
+          }
           const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
           const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
           const authUser = sessionUser;
@@ -1514,6 +1699,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               ? trimmedPayloadTitle
               : metadata?.title ||
                 (ytId ? `YouTube Video (${ytId})` : fallbackDomain);
+
+          const resolvedReadingMinutes =
+            typeof metadata?.reading_minutes === 'number' &&
+            Number.isFinite(metadata.reading_minutes)
+              ? Math.max(0, Math.round(metadata.reading_minutes))
+              : 0;
 
           const createdLink: LinkItem = {
             id: makeUniqueId('lnk'),
@@ -1540,7 +1731,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                 : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
             status: payload.status ?? LinkStatus.UNREAD,
             tags: Array.isArray(payload.tags) ? payload.tags : [],
-            reading_minutes: metadata?.reading_minutes || 5,
+            reading_minutes: resolvedReadingMinutes,
             video_duration: metadata?.video_duration ?? null,
             channel_name: metadata?.channel_name ?? null,
             order_index: 0,
@@ -1588,7 +1779,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                   createdLink.channel_name ||
                   null,
               });
-              if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
+              if (
+                userAbortController.signal.aborted ||
+                !isActiveWorkspace(sessionUid, sessionToken)
+              ) {
+                return null;
+              }
             }
             const keptLink =
               get().links.find((item) => item.id === matchedDuplicate.id) ??
@@ -1767,6 +1963,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
 
           return placedLink;
         } catch (error) {
+          if (userAbortController.signal.aborted || isAbortError(error)) {
+            return null;
+          }
           console.error('Add link failed:', error);
           if (!isActiveWorkspace(sessionUid, sessionToken)) return null;
           set({
@@ -1774,6 +1973,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           });
           return null;
         } finally {
+          activeScrapeControllers.delete(userAbortController);
+          externalSignal?.removeEventListener('abort', onExternalAbort);
           endScrape(sessionUid, sessionToken);
         }
       };
@@ -2373,6 +2574,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
     }) => {
       const sessionUid = get().authUser?.uid;
       const sessionToken = authSessionToken;
+      const importToken = activeImportToken;
       const authUser = get().authUser;
       const currentFolders = get().folders;
       const currentLinks = get().links;
@@ -2514,7 +2716,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         if (authUser) {
           try {
             const fb = await loadFirebase();
-            if (!isActiveWorkspace(authUser.uid, sessionToken)) return null;
+            if (
+              importToken !== activeImportToken ||
+              !isActiveWorkspace(authUser.uid, sessionToken)
+            ) {
+              return null;
+            }
             await fb.batchCreateWorkspaceItemsInFirestore(
               authUser.uid,
               [folderWithOrder],
@@ -2536,15 +2743,22 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                   curr.newlyCreatedGroupId === folderWithOrder.id
                     ? null
                     : curr.newlyCreatedGroupId,
-                errorMessage: storeErr().importGroupFailed,
+                errorMessage:
+                  importToken === activeImportToken
+                    ? storeErr().importGroupFailed
+                    : curr.errorMessage,
               }));
             }
             return null;
           }
         }
 
-        return folderWithOrder;
+        return importToken === activeImportToken ? folderWithOrder : null;
       } catch (error) {
+        if (importToken !== activeImportToken) {
+          set({ isImportingGroup: false });
+          return null;
+        }
         console.error('Create folder with links failed:', error);
         if (!isActiveWorkspace(sessionUid, sessionToken)) {
           set({ isImportingGroup: false });
@@ -2561,6 +2775,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
     importWorkspaceBackup: async (backup) => {
       const sessionUid = get().authUser?.uid;
       const sessionToken = authSessionToken;
+      const importToken = activeImportToken;
       const authUser = get().authUser;
 
       if (
@@ -2727,8 +2942,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             reading_minutes:
               typeof bl.reading_minutes === 'number' &&
               Number.isFinite(bl.reading_minutes)
-                ? Math.max(1, Math.min(1000, Math.round(bl.reading_minutes)))
-                : 5,
+                ? Math.max(0, Math.min(1000, Math.round(bl.reading_minutes)))
+                : 0,
             video_duration: bl.video_duration ?? null,
             channel_name: bl.channel_name ?? null,
             tags: cleanTags,
@@ -2767,7 +2982,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         if (authUser && (newFolders.length > 0 || newLinks.length > 0)) {
           try {
             const fb = await loadFirebase();
-            if (!isActiveWorkspace(authUser.uid, sessionToken)) return null;
+            if (
+              importToken !== activeImportToken ||
+              !isActiveWorkspace(authUser.uid, sessionToken)
+            ) {
+              return null;
+            }
             await fb.batchCreateWorkspaceItemsInFirestore(
               authUser.uid,
               newFolders,
@@ -2787,19 +3007,28 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                 ),
                 links: curr.links.filter((l) => !createdLinkIds.has(l.id)),
                 workspaceNotice: null,
-                errorMessage: storeErr().backupImportFailed,
+                errorMessage:
+                  importToken === activeImportToken
+                    ? storeErr().backupImportFailed
+                    : curr.errorMessage,
               }));
             }
             return null;
           }
         }
 
-        return {
-          addedFolders: newFolders.length,
-          addedLinks: newLinks.length,
-          skippedDuplicates,
-        };
+        return importToken === activeImportToken
+          ? {
+              addedFolders: newFolders.length,
+              addedLinks: newLinks.length,
+              skippedDuplicates,
+            }
+          : null;
       } catch (error) {
+        if (importToken !== activeImportToken) {
+          set({ isImportingGroup: false });
+          return null;
+        }
         console.error('Import workspace backup failed:', error);
         if (!isActiveWorkspace(sessionUid, sessionToken)) {
           set({ isImportingGroup: false });
@@ -3056,7 +3285,7 @@ if (typeof window !== 'undefined') {
   let prevFoldersRef: Folder[] = [];
   let prevLinksRef: LinkItem[] = [];
   useLinkStore.subscribe((state) => {
-    if (state.isLoading) return;
+    if (state.isLoading || state.cloudLoadFailed) return;
     if (
       state.folders === prevFoldersRef &&
       state.links === prevLinksRef
