@@ -26,7 +26,7 @@ export function LanguageSwitcher() {
         onClick={() => setLanguage('vi')}
         aria-pressed={lang === 'vi'}
         title={t.header.langViTitle}
-        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-7 touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-2 tf-press ${
+        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-2 tf-press ${
           lang === 'vi'
             ? 'font-semibold text-[var(--tf-text)]'
             : 'font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -40,7 +40,7 @@ export function LanguageSwitcher() {
         onClick={() => setLanguage('en')}
         aria-pressed={lang === 'en'}
         title={t.header.langEnTitle}
-        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-7 touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-2 tf-press ${
+        className={`tf-segmented-item min-w-[44px] min-h-[44px] md:min-w-[36px] md:min-h-0 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-2 tf-press ${
           lang === 'en'
             ? 'font-semibold text-[var(--tf-text)]'
             : 'font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'

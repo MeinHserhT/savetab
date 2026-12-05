@@ -62,6 +62,18 @@ export function normalizeSearchText(input: string): string {
     .trim();
 }
 
+/** Internal system default tags that should never be exposed or matched in workspace search. */
+export const INTERNAL_DEFAULT_TAGS: ReadonlySet<string> = new Set(['saved-tab']);
+
+export function filterVisibleTags(tags?: readonly string[]): string[] {
+  if (!Array.isArray(tags) || tags.length === 0) return [];
+  return tags.filter((tag): tag is string => {
+    if (typeof tag !== 'string') return false;
+    const normalized = normalizeSearchText(tag.replace(/^#+/, ''));
+    return Boolean(normalized) && !INTERNAL_DEFAULT_TAGS.has(normalized);
+  });
+}
+
 function safeDecodeUrlForSearch(rawUrl: string): string {
   if (!rawUrl || !rawUrl.includes('%')) return rawUrl;
   try {
@@ -228,12 +240,10 @@ export function searchWorkspace(
     const normDecodedUrl =
       decodedUrl !== rawUrl ? normalizeSearchText(decodedUrl) : normUrl;
     const normDescription = normalizeSearchText(link.description || '');
-    const normTags = (Array.isArray(link.tags) ? link.tags : [])
-      .filter((tag): tag is string => typeof tag === 'string')
-      .map((tag) => ({
-        raw: tag,
-        norm: normalizeSearchText(tag.replace(/^#+/, '')),
-      }));
+    const normTags = filterVisibleTags(link.tags).map((tag) => ({
+      raw: tag,
+      norm: normalizeSearchText(tag.replace(/^#+/, '')),
+    }));
 
     let totalScore = 0;
     let allTokensMatched = true;

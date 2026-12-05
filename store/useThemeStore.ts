@@ -4,6 +4,10 @@ import { create } from 'zustand';
 import { ThemeMode } from '@/lib/types';
 
 const STORAGE_MODE_KEY = 'tabflow_theme_mode';
+export const THEME_META_COLORS: Record<ThemeMode, string> = {
+  dark: '#13110f',
+  light: '#f7f4ee',
+};
 
 export function applyThemeToDocument(mode: ThemeMode) {
   if (typeof document === 'undefined') return;
@@ -16,6 +20,22 @@ export function applyThemeToDocument(mode: ThemeMode) {
   } else {
     root.classList.add('light');
     root.classList.remove('dark');
+  }
+
+  const themeColor = THEME_META_COLORS[mode];
+  const metaTags = document.querySelectorAll('meta[name="theme-color"]');
+  if (metaTags.length > 0) {
+    const primary = metaTags[0];
+    primary.removeAttribute('media');
+    primary.setAttribute('content', themeColor);
+    for (let i = 1; i < metaTags.length; i += 1) {
+      metaTags[i].remove();
+    }
+  } else if (document.head) {
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'theme-color');
+    meta.setAttribute('content', themeColor);
+    document.head.appendChild(meta);
   }
 }
 

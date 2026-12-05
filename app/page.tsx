@@ -17,6 +17,11 @@ import {
   ModalErrorBoundary,
 } from '@/components/ModalErrorBoundary';
 import { LinkStatus } from '@/lib/types';
+import {
+  formatShortcutCopy,
+  getModKey,
+  useIsMacPlatform,
+} from '@/lib/platform';
 
 const AddLinkModal = createRetryableModal(
   async () => ({
@@ -50,13 +55,19 @@ export default function HomePage() {
   const initCardDensity = useLinkStore((s) => s.initCardDensity);
   const initTheme = useThemeStore((s) => s.initTheme);
   const { t, initLanguage } = useLanguageStore();
+  const isMac = useIsMacPlatform();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [hasOpenedAddModal, setHasOpenedAddModal] = useState(false);
   const [isImportGroupModalOpen, setIsImportGroupModalOpen] = useState(false);
+  const [hasOpenedImportGroupModal, setHasOpenedImportGroupModal] =
+    useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [hasOpenedCommandPalette, setHasOpenedCommandPalette] = useState(false);
   const [isBackgroundModalOpen, setIsBackgroundModalOpen] = useState(false);
+  const [hasOpenedBackgroundModal, setHasOpenedBackgroundModal] =
+    useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [externalModalCount, setExternalModalCount] = useState(0);
-  const [shortcutHint, setShortcutHint] = useState<'Ctrl+K' | '⌘K'>('Ctrl+K');
   const [modalDefaultStatus, setModalDefaultStatus] = useState<LinkStatus>(
     LinkStatus.UNREAD
   );
@@ -68,6 +79,8 @@ export default function HomePage() {
   const addModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const importModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const backgroundModalReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  const shortcutHint = `${getModKey(isMac)}+K`;
 
   const preloadCommandPalette = useCallback(() => {
     void CommandPalette.preload();
@@ -89,6 +102,7 @@ export default function HomePage() {
     // Capture before React applies inert to <header>/<main> (which blurs activeElement).
     paletteReturnFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setHasOpenedCommandPalette(true);
     setIsCommandPaletteOpen(true);
   }, []);
 
@@ -105,21 +119,17 @@ export default function HomePage() {
     }
   }, []);
 
+  const handleAbortCommandPalette = useCallback(() => {
+    setHasOpenedCommandPalette(false);
+    handleCloseCommandPalette(true);
+  }, [handleCloseCommandPalette]);
+
   useEffect(() => {
     initTheme();
     initLanguage();
     initCardDensity();
     fetchInitialData();
   }, [initTheme, initLanguage, initCardDensity, fetchInitialData]);
-
-  useEffect(() => {
-    if (
-      typeof navigator !== 'undefined' &&
-      /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
-    ) {
-      setShortcutHint('⌘K');
-    }
-  }, []);
 
   useEffect(() => {
     const handleExternalModal = (event: Event) => {
@@ -163,6 +173,7 @@ export default function HomePage() {
           : null;
       setModalDefaultStatus(defaultStatus);
       setModalDefaultFolderId(defaultFolderId ?? null);
+      setHasOpenedAddModal(true);
       setIsAddModalOpen(true);
     },
     []
@@ -181,11 +192,17 @@ export default function HomePage() {
     }
   }, []);
 
+  const handleAbortAddModal = useCallback(() => {
+    setHasOpenedAddModal(false);
+    handleCloseAddModal();
+  }, [handleCloseAddModal]);
+
   const handleOpenImportModal = useCallback(() => {
     importModalReturnFocusRef.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    setHasOpenedImportGroupModal(true);
     setIsImportGroupModalOpen(true);
   }, []);
 
@@ -202,6 +219,11 @@ export default function HomePage() {
     }
   }, []);
 
+  const handleAbortImportModal = useCallback(() => {
+    setHasOpenedImportGroupModal(false);
+    handleCloseImportModal();
+  }, [handleCloseImportModal]);
+
   const handleOpenBackgroundModal = useCallback(() => {
     const active = document.activeElement;
     if (
@@ -212,6 +234,7 @@ export default function HomePage() {
     } else if (paletteReturnFocusRef.current) {
       backgroundModalReturnFocusRef.current = paletteReturnFocusRef.current;
     }
+    setHasOpenedBackgroundModal(true);
     setIsBackgroundModalOpen(true);
   }, []);
 
@@ -227,6 +250,11 @@ export default function HomePage() {
       });
     }
   }, []);
+
+  const handleAbortBackgroundModal = useCallback(() => {
+    setHasOpenedBackgroundModal(false);
+    handleCloseBackgroundModal();
+  }, [handleCloseBackgroundModal]);
 
   const isPageModalOpen =
     isAddModalOpen ||
@@ -276,8 +304,8 @@ export default function HomePage() {
             onPointerEnter={preloadCommandPalette}
             onFocus={preloadCommandPalette}
             onClick={openCommandPalette}
-            title={t.commandPalette.triggerTitle}
-            className="flex-1 sm:flex-initial inline-flex items-center justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:h-11 sm:w-36 md:w-44 lg:w-56 xl:w-64 px-3 md:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap"
+            title={formatShortcutCopy(t.commandPalette.triggerTitle, isMac)}
+            className="flex-1 sm:flex-initial inline-flex items-center justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 sm:w-36 md:w-44 lg:w-56 xl:w-64 px-3 md:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
               <Search
@@ -333,8 +361,8 @@ export default function HomePage() {
         </main>
       </WorkspaceDndProvider>
 
-      {isAddModalOpen && (
-        <ModalErrorBoundary onClose={handleCloseAddModal}>
+      {hasOpenedAddModal && (
+        <ModalErrorBoundary onClose={handleAbortAddModal}>
           <AddLinkModal
             isOpen={isAddModalOpen}
             defaultStatus={modalDefaultStatus}
@@ -344,8 +372,8 @@ export default function HomePage() {
         </ModalErrorBoundary>
       )}
 
-      {isImportGroupModalOpen && (
-        <ModalErrorBoundary onClose={handleCloseImportModal}>
+      {hasOpenedImportGroupModal && (
+        <ModalErrorBoundary onClose={handleAbortImportModal}>
           <ChromeTabGroupModal
             isOpen={isImportGroupModalOpen}
             onClose={handleCloseImportModal}
@@ -353,8 +381,8 @@ export default function HomePage() {
         </ModalErrorBoundary>
       )}
 
-      {isCommandPaletteOpen && (
-        <ModalErrorBoundary onClose={handleCloseCommandPalette}>
+      {hasOpenedCommandPalette && (
+        <ModalErrorBoundary onClose={handleAbortCommandPalette}>
           <CommandPalette
             isOpen={isCommandPaletteOpen}
             onClose={handleCloseCommandPalette}
@@ -363,8 +391,8 @@ export default function HomePage() {
         </ModalErrorBoundary>
       )}
 
-      {isBackgroundModalOpen && (
-        <ModalErrorBoundary onClose={handleCloseBackgroundModal}>
+      {hasOpenedBackgroundModal && (
+        <ModalErrorBoundary onClose={handleAbortBackgroundModal}>
           <BackgroundModal
             isOpen={isBackgroundModalOpen}
             onClose={handleCloseBackgroundModal}

@@ -3,6 +3,9 @@ import { TabGroupColor } from './types';
 export type LanguageCode = 'vi' | 'en';
 
 export interface Translations {
+  meta: {
+    title: string;
+  };
   header: {
     skipToWorkspace: string;
     languageSelectorAria: string;
@@ -15,6 +18,9 @@ export interface Translations {
     densityCompactLabel: string;
     densitySwitchToCompactTitle: string;
     densitySwitchToComfortableTitle: string;
+    cardDensityAria: string;
+    cardDensityRichShort: string;
+    cardDensityCompactShort: string;
     backgroundBtn: string;
     backgroundTitle: string;
     backgroundCustomHint: string;
@@ -409,8 +415,11 @@ export interface Translations {
 
 export const TRANSLATIONS: Record<LanguageCode, Translations> = {
   vi: {
+    meta: {
+      title: 'TabFlow: lưu và sắp xếp tab trình duyệt dạng Kanban',
+    },
     header: {
-      skipToWorkspace: 'Bỏ qua đến bảng làm việc',
+      skipToWorkspace: 'Tới bảng làm việc',
       languageSelectorAria: 'Chọn ngôn ngữ giao diện',
       langViLabel: 'VI',
       langEnLabel: 'EN',
@@ -422,11 +431,14 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       densityCompactLabel: 'Gọn',
       densitySwitchToCompactTitle: 'Chuyển sang chế độ thẻ 1 dòng gọn',
       densitySwitchToComfortableTitle: 'Chuyển sang chế độ thẻ đầy đủ',
+      cardDensityAria: 'Chế độ hiển thị thẻ',
+      cardDensityRichShort: 'Đầy đủ',
+      cardDensityCompactShort: 'Gọn',
       backgroundBtn: 'Hình nền',
       backgroundTitle: 'Tùy chỉnh hình nền bảng làm việc',
       backgroundCustomHint: 'Tùy chỉnh',
       toolsMenuBtn: 'Tùy chỉnh',
-      toolsMenuAria: 'Mở menu tùy chỉnh bảng làm việc',
+      toolsMenuAria: 'Tùy chọn bảng làm việc',
       toolsMenuSectionWorkspace: 'Công cụ bảng',
       toolsMenuSectionAppearance: 'Giao diện',
       densityMenuLabel: 'Chế độ thẻ gọn',
@@ -435,7 +447,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       languageLabel: 'Ngôn ngữ',
     },
     theme: {
-      selectorAria: 'Chế độ hiển thị',
+      selectorAria: 'Giao diện tối',
       lightLabel: 'Sáng',
       darkLabel: 'Tối',
       lightTitle: 'Chuyển sang giao diện sáng',
@@ -511,9 +523,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       scrollLeftTitle: 'Cuộn trái',
       scrollRightAria: 'Cuộn bảng sang phải',
       scrollRightTitle: 'Cuộn phải',
-      emptyBoardTitle: 'Chưa có liên kết nào',
+      emptyBoardTitle: 'Lưu tab đầu tiên của bạn',
       emptyBoardSubtext:
-        'Kéo thả tab hoặc thư mục dấu trang từ Chrome vào đây, hoặc nhấn Ctrl/⌘+V để dán nhiều URL và tạo nhóm tab mới.',
+        'Kéo thả tab hoặc thư mục dấu trang từ Chrome vào đây, hoặc nhấn {mod}+V để dán nhiều URL và tạo nhóm tab mới.',
       emptyBoardAddBtn: 'Thêm liên kết',
       emptyBoardImportBtn: 'Nhập nhóm tab',
       cloudLoadErrorTitle: 'Không thể tải dữ liệu từ đám mây',
@@ -530,7 +542,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       dismissNoticeAria: 'Đóng thông báo',
       viewGroupBtn: 'Xem nhóm',
       undoBtn: 'Hoàn tác',
-      undoShortcutHint: 'Ctrl/⌘+Z',
+      undoShortcutHint: '{mod}+Z',
       linkDeletedNotice: (title) => `Đã xoá "${title}".`,
       linkRestoredFallbackNotice: (title, folderName) =>
         `Nhóm cũ đã bị xoá. Đã khôi phục "${title}" vào "${folderName}".`,
@@ -545,16 +557,16 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       popupsBlockedNotice: (blocked) =>
         `Trình duyệt đã chặn ${blocked} tab bật lên, hãy cho phép pop-up cho trang này để mở tất cả.`,
       sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
-        `Cùng trang web/kênh "${sourceLabel}": đã gộp vào nhóm "${groupName}".`,
+        `Đã gộp cùng các tab "${sourceLabel}" khác vào nhóm "${groupName}".`,
       bookmarkFolderDropAssistTitle: (groupName) =>
         `Đã tạo cột nhóm "${groupName}". Cách lấy toàn bộ liên kết từ thư mục Chrome:`,
       bookmarkFolderDropAssistDesc:
-        'Do bảo mật của Google Chrome không gửi danh sách liên kết khi kéo nguyên nút thư mục đóng từ Thanh dấu trang, bạn có thể: (1) Bấm mở thư mục trên Thanh dấu trang rồi kéo từng liên kết vào cột vừa tạo; hoặc (2) Nhấn Ctrl/⌘+Shift+O (Quản lý dấu trang), chọn thư mục, nhấn Ctrl/⌘+A rồi Ctrl/⌘+C và dán bằng Ctrl/⌘+V vào đây; hoặc (3) Bấm "Chọn file bookmarks.html" để nhập và tách mọi thư mục.',
-      bookmarkFolderDropPasteBtn: 'Dán từ clipboard (Ctrl/⌘+V)',
+        '(1) Mở thư mục trên Thanh dấu trang rồi kéo các liên kết vào nhóm này. (2) Mở Trình quản lý dấu trang ({bookmarkManager}), chọn thư mục, nhấn {mod}+A rồi {mod}+C, sau đó nhấn {mod}+V tại đây. (3) Tải lên tệp bookmarks.html để nhập mọi thư mục.',
+      bookmarkFolderDropPasteBtn: 'Dán từ clipboard ({mod}+V)',
       bookmarkFolderDropUploadBtn: 'Chọn file bookmarks.html',
       boardDropZoneTitle: 'Thả thư mục dấu trang, file bookmarks.html hoặc tab vào bảng',
       boardDropZoneSubtitle:
-        'Tự nhận diện thư mục cha/con, tách riêng từng cột nhóm tab và bỏ qua liên kết trùng lặp.',
+        'Mỗi thư mục thành một nhóm tab. Liên kết đã lưu được bỏ qua.',
       readingEstimateLabel: (minutes) => `${minutes} phút đọc`,
       colors: {
         blue: 'Xanh da trời',
@@ -580,7 +592,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         cyan: 'Xanh lơ',
         bronze: 'Nâu đồng',
         slate: 'Xanh đá',
-        zinc: 'Xám khói',
+        zinc: 'Xám ấm',
       },
     },
     chromeImport: {
@@ -610,14 +622,14 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       errNoValidUrls:
         'Chưa tìm thấy URL hợp lệ (http:// hoặc https://). Vui lòng dán ít nhất 1 liên kết.',
       errClipboardBlocked:
-        'Trình duyệt không cho phép đọc clipboard tự động. Hãy dán trực tiếp bằng Ctrl/⌘+V vào ô bên dưới.',
+        'Trình duyệt không cho phép đọc clipboard tự động. Hãy dán trực tiếp bằng {mod}+V vào ô bên dưới.',
       errChromeFolderBlocked:
-        'Chrome không gửi danh sách liên kết khi kéo nguyên nút thư mục đóng từ Thanh dấu trang. Nhấn Ctrl+Shift+O, chọn thư mục, nhấn Ctrl+A rồi Ctrl+C và bấm "Dán từ clipboard", hoặc xuất file bookmarks.html (nút ⋮ góc phải) rồi bấm "Chọn file bookmarks.html".',
+        'Chrome không gửi danh sách liên kết khi kéo nguyên nút thư mục đóng từ Thanh dấu trang. Nhấn {bookmarkManager}, chọn thư mục, nhấn {mod}+A rồi {mod}+C và bấm "Dán từ clipboard", hoặc xuất file bookmarks.html (nút ⋮ góc phải) rồi bấm "Chọn file bookmarks.html".',
       duplicateBatchAlert: (count, groupName) =>
         `Phát hiện ${count} liên kết trùng lặp (đã có trong nhóm "${groupName}" hoặc lặp lại trong danh sách). Các bản trùng lặp sẽ được bỏ qua và tab đã lưu vẫn giữ nguyên.`,
       extBookmarkTipTitle: '2 cách nhập thư mục dấu trang từ Chrome:',
       extBookmarkTipDesc:
-        'Cách 1: Mở Quản lý dấu trang (Ctrl+Shift+O), chọn thư mục, nhấn Ctrl+A rồi Ctrl+C và nhấn Ctrl+V vào bảng. Cách 2 (tách mọi thư mục): Trong Ctrl+Shift+O bấm nút ⋮ ở góc trên bên phải, chọn "Xuất dấu trang", rồi kéo thả file bookmarks.html vào bảng.',
+        'Cách 1: Mở Trình quản lý dấu trang ({bookmarkManager}), chọn thư mục, nhấn {mod}+A rồi {mod}+C và nhấn {mod}+V vào bảng. Cách 2 (tách mọi thư mục): Trong Trình quản lý dấu trang ({bookmarkManager}) bấm nút ⋮ ở góc trên bên phải, chọn "Xuất dấu trang", rồi kéo thả file bookmarks.html vào bảng.',
     },
     emptyLane: {
       noLinksIn: (name) => `Chưa có liên kết trong ${name}`,
@@ -638,7 +650,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     addModal: {
       title: 'Thêm liên kết',
       closeAria: 'Đóng hộp thoại',
-      urlInputLabel: 'Địa chỉ URL liên kết',
+      urlInputLabel: 'URL',
       urlPlaceholder: 'Dán hoặc kéo thả URL vào đây',
       save: 'Lưu',
       saving: 'Đang lưu...',
@@ -660,14 +672,15 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       signInBtn: 'Đăng nhập',
       signInBtnMobile: 'Đăng nhập',
       signInBtnTitle: 'Đăng nhập hoặc đăng ký để đồng bộ nhóm tab trên mọi thiết bị',
-      guestBtn: 'Chế độ khách',
-      guestBtnMobile: 'Khách',
-      guestBtnTitle: 'Dùng TabFlow không cần tạo tài khoản',
-      guestModalBtn: 'Tiếp tục với chế độ khách',
-      guestDisplayName: 'Khách',
-      guestAccountSubtext: 'Phiên khách',
-      switchAccountBtn: 'Đăng nhập tài khoản chính thức',
-      modalTitle: 'Tài khoản TabFlow',
+      guestBtn: 'Phiên tạm',
+      guestBtnMobile: 'Phiên tạm',
+      guestBtnTitle:
+        'Tạo phiên tạm trên đám mây không cần tài khoản. Không thể đăng nhập lại sau khi đăng xuất.',
+      guestModalBtn: 'Tiếp tục bằng phiên tạm',
+      guestDisplayName: 'Phiên tạm',
+      guestAccountSubtext: 'Phiên tạm trên đám mây',
+      switchAccountBtn: 'Đăng nhập bằng Google hoặc email',
+      modalTitle: 'Đồng bộ nhóm tab của bạn',
       closeModalAria: 'Đóng hộp thoại',
       tabLogin: 'Đăng nhập',
       tabRegister: 'Đăng ký',
@@ -687,17 +700,17 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Trình duyệt đã chặn cửa sổ bật lên (popup). Vui lòng cho phép popup và thử lại.',
       errGoogleFailed: 'Không thể đăng nhập bằng Google. Vui lòng thử lại.',
       errGuestNotAllowed:
-        'Phương thức Anonymous (Guest Login) chưa được bật trong Firebase Console. Mở Firebase Console, chọn Authentication, Sign-in method, Anonymous rồi bật lên, hoặc bấm "Tiếp tục với Google" ở trên.',
+        'Cách đăng nhập này tạm thời chưa dùng được. Hãy thử cách khác hoặc quay lại sau.',
       errMissingEmailPass: 'Vui lòng nhập đầy đủ email và mật khẩu.',
-      confirmGuestSignOutTitle: 'Đăng xuất khỏi phiên khách?',
+      confirmGuestSignOutTitle: 'Đăng xuất khỏi phiên tạm?',
       confirmGuestSignOut:
-        'Bạn đang dùng phiên khách. Sau khi đăng xuất sẽ không thể đăng nhập lại phiên này và các tab đã lưu trên đó sẽ mất vĩnh viễn. Hãy đăng nhập bằng Google trước để giữ lại. Vẫn đăng xuất?',
+        'Bạn đang dùng phiên tạm trên đám mây. Sau khi đăng xuất sẽ không thể đăng nhập lại phiên này và các tab đã lưu trên đó sẽ mất vĩnh viễn. Hãy đăng nhập bằng Google hoặc email trước để giữ lại. Vẫn đăng xuất?',
       confirmGuestSignOutBtn: 'Vẫn đăng xuất',
       errMissingName: 'Vui lòng nhập tên hiển thị của bạn.',
       errShortPassword: 'Mật khẩu phải có ít nhất 6 ký tự.',
       errPasswordMismatch: 'Mật khẩu xác nhận không khớp.',
       errOperationNotAllowed:
-        'Phương thức Email/Mật khẩu chưa được bật trong Firebase Console. Bạn có thể bấm "Tiếp tục với Google" ở trên hoặc bật Email/Password trong Firebase Console (Authentication, Sign-in method, Email/Password).',
+        'Đăng nhập bằng email tạm thời chưa dùng được. Hãy thử cách khác hoặc quay lại sau.',
       errInvalidCredential:
         'Email hoặc mật khẩu không chính xác. Nếu bạn từng đăng nhập bằng Google, hãy bấm "Quên hoặc đặt mật khẩu?" để tạo mật khẩu cho email này.',
       errEmailInUse:
@@ -715,7 +728,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Vui lòng nhập địa chỉ email ở ô trên trước khi nhận liên kết đặt mật khẩu.',
       resetEmailSent: (targetEmail) =>
         `Đã gửi liên kết đặt mật khẩu tới ${targetEmail}. Kiểm tra hộp thư (và mục Spam) để thiết lập mật khẩu đăng nhập bằng email.`,
-      setPasswordMenuBtn: 'Đặt hoặc đổi mật khẩu email',
+      setPasswordMenuBtn: 'Đặt hoặc đổi mật khẩu',
       setPasswordTitle: 'Thiết lập mật khẩu cho email này',
       newPasswordPlaceholder: 'Mật khẩu mới (ít nhất 6 ký tự)',
       savePasswordBtn: 'Lưu mật khẩu',
@@ -724,18 +737,18 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Đã lưu mật khẩu. Từ giờ bạn có thể đăng nhập bằng Google hoặc bằng email và mật khẩu này.',
       errRequiresRecentLogin:
         'Phiên đăng nhập đã lâu. Bấm "Gửi liên kết đặt mật khẩu qua email" bên dưới hoặc đăng nhập lại bằng Google để đổi mật khẩu trực tiếp.',
-      errUnauthorizedDomain: (domain) =>
-        `Tên miền "${domain}" chưa có trong danh sách Authorized domains của Firebase Authentication. Sao chép tên miền bên dưới và thêm vào Firebase Console:`,
+      errUnauthorizedDomain: () =>
+        'Cách đăng nhập này tạm thời chưa dùng được trên trang này. Hãy thử cách khác hoặc quay lại sau.',
       copyDomainBtn: 'Sao chép tên miền',
       domainCopiedBtn: 'Đã sao chép',
       errCopyDomainFailed:
         'Không thể sao chép tự động. Hãy chọn và sao chép tên miền thủ công.',
       errSessionResumeFailed:
-        'Không thể khôi phục phiên đăng nhập trước đó. Đang mở bảng chế độ khách.',
+        'Không thể khôi phục phiên đăng nhập trước đó. Đang mở các tab lưu trên trình duyệt này.',
       errSignOutFailed: 'Không thể đăng xuất lúc này. Vui lòng thử lại.',
       syncConnectingStatus: 'Đang kết nối đám mây...',
       retryingSyncBtn: 'Đang thử lại...',
-      enteringGuest: 'Đang vào chế độ khách...',
+      enteringGuest: 'Đang mở phiên tạm...',
       signingIn: 'Đang đăng nhập...',
       creatingAccount: 'Đang tạo tài khoản...',
       signingOut: 'Đang đăng xuất...',
@@ -762,23 +775,24 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       invalidFolderMove:
         'Không thể di chuyển nhóm vào vị trí này (tối đa 3 cấp thư mục).',
       cloudSyncFailed: 'Đồng bộ đám mây bị gián đoạn. Thay đổi có thể chưa được lưu cho đến khi kết nối lại.',
-      cloudSeedFailed: 'Không thể tải các tab khách lên đám mây. Chúng vẫn được giữ trong trình duyệt này.',
+      cloudSeedFailed:
+        'Không thể tải các tab lưu trên trình duyệt này lên đám mây. Chúng vẫn được giữ trên trình duyệt này.',
       cloudSaveFailed: 'Không thể lưu tab mới lên đám mây. Kiểm tra kết nối và thử lại.',
       guestStorageBlocked:
         'Không thể đọc dữ liệu tab đã lưu trong trình duyệt; thay đổi sẽ không được lưu.',
       guestSaveFailed:
         'Không thể lưu tab vào trình duyệt (bộ nhớ đầy hoặc bị chặn). Thay đổi chỉ còn trong phiên này.',
-      guestStorageCorrupt: (quarantineKey) =>
-        `Dữ liệu tab đã lưu trong trình duyệt bị hỏng; bản gốc được giữ lại ở khoá "${quarantineKey}".`,
+      guestStorageCorrupt: () =>
+        'Không thể đọc dữ liệu tab đã lưu trong trình duyệt này. Bảng làm việc đã được đặt lại; bản sao gốc vẫn được giữ lại.',
     },
     commandPalette: {
       triggerLabel: 'Tìm nhanh tab',
-      triggerTitle: 'Tìm kiếm nhanh (Ctrl/⌘+K)',
+      triggerTitle: 'Tìm kiếm nhanh ({mod}+K)',
       dialogTitle: 'Tìm kiếm nhanh TabFlow',
       inputLabel: 'Tìm tab hoặc nhóm tab',
-      inputPlaceholder: 'Tìm theo tiêu đề, tên miền, kênh YouTube, thẻ, nhóm...',
+      inputPlaceholder: 'Tìm theo tiêu đề, tên miền, kênh YouTube hoặc nhóm...',
       clearSearchAria: 'Xoá từ khoá tìm kiếm',
-      closeAria: 'Đóng tìm kiếm nhanh',
+      closeAria: 'Đóng tìm kiếm nhanh (Esc)',
       resultsAria: 'Kết quả tìm kiếm',
       sectionGroups: 'Nhóm tab',
       sectionTabs: 'Tab đã lưu',
@@ -835,9 +849,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       applyUrlBtn: 'Áp dụng',
       checkingUrlBtn: 'Đang kiểm tra...',
       adjustSectionLabel: 'Tinh chỉnh hiển thị',
-      dimLabel: 'Độ dịu nền',
+      dimLabel: 'Độ tối nền',
       blurLabel: 'Độ mờ nền',
-      groupTransparencyLabel: 'Độ trong nhóm tab',
+      groupTransparencyLabel: 'Độ trong suốt nhóm tab',
       fitLabel: 'Khung hình',
       fitCover: 'Phủ kín',
       fitContain: 'Vừa khung',
@@ -863,7 +877,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       errRuntimeLoad:
         'Không thể hiển thị hình nền hiện tại. Hãy chọn hình nền khác hoặc thử URL mới.',
       storageSessionOnlyNotice:
-        'Trình duyệt đang hạn chế bộ nhớ cục bộ. Hình nền tùy chỉnh sẽ giữ trong phiên này.',
+        'Trình duyệt đang hạn chế bộ nhớ cục bộ. Hình nền tùy chỉnh chỉ dùng trong phiên này.',
       pauseMotionLabel: 'Tạm dừng chuyển động nền',
       pauseMotionDesc: 'Dừng video, GIF và ảnh WebP động ở nền',
       pauseMotionPausedState: 'Đang tạm dừng',
@@ -906,6 +920,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     },
   },
   en: {
+    meta: {
+      title: 'TabFlow: organize browser tabs on a Kanban board',
+    },
     header: {
       skipToWorkspace: 'Skip to workspace',
       languageSelectorAria: 'Select interface language',
@@ -919,11 +936,14 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       densityCompactLabel: 'Compact',
       densitySwitchToCompactTitle: 'Switch to one-line cards',
       densitySwitchToComfortableTitle: 'Switch to two-line cards',
+      cardDensityAria: 'Card display mode',
+      cardDensityRichShort: 'Full',
+      cardDensityCompactShort: 'Compact',
       backgroundBtn: 'Backdrop',
       backgroundTitle: 'Customize workspace background',
       backgroundCustomHint: 'Custom',
       toolsMenuBtn: 'Options',
-      toolsMenuAria: 'Open workspace options menu',
+      toolsMenuAria: 'Workspace options',
       toolsMenuSectionWorkspace: 'Workspace',
       toolsMenuSectionAppearance: 'Appearance',
       densityMenuLabel: 'Compact cards',
@@ -932,7 +952,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       languageLabel: 'Language',
     },
     theme: {
-      selectorAria: 'Color theme',
+      selectorAria: 'Dark theme',
       lightLabel: 'Light',
       darkLabel: 'Dark',
       lightTitle: 'Switch to light theme',
@@ -1010,7 +1030,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       scrollRightTitle: 'Scroll right',
       emptyBoardTitle: 'Save your first tab',
       emptyBoardSubtext:
-        'Drag tabs or bookmark folders here from Chrome, or press Ctrl/⌘+V to paste a list of URLs.',
+        'Drag tabs or bookmark folders here from Chrome, or press {mod}+V to paste a list of URLs.',
       emptyBoardAddBtn: 'Add link',
       emptyBoardImportBtn: 'Import tab group',
       cloudLoadErrorTitle: 'Could not load cloud workspace',
@@ -1027,7 +1047,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       dismissNoticeAria: 'Dismiss notification',
       viewGroupBtn: 'View group',
       undoBtn: 'Undo',
-      undoShortcutHint: 'Ctrl/⌘+Z',
+      undoShortcutHint: '{mod}+Z',
       linkDeletedNotice: (title) => `Deleted "${title}".`,
       linkRestoredFallbackNotice: (title, folderName) =>
         `Original group was deleted. Restored "${title}" into "${folderName}".`,
@@ -1046,8 +1066,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       bookmarkFolderDropAssistTitle: (groupName) =>
         `Created "${groupName}". Chrome does not share links inside a closed bookmark folder, so bring them in one of these ways:`,
       bookmarkFolderDropAssistDesc:
-        '(1) Open the folder on your bookmarks bar and drag the links into this group. (2) Open Bookmark Manager (Ctrl/⌘+Shift+O), select the folder, press Ctrl/⌘+A then Ctrl/⌘+C, and press Ctrl/⌘+V here. (3) Upload an exported bookmarks.html file to import every folder.',
-      bookmarkFolderDropPasteBtn: 'Paste from clipboard',
+        '(1) Open the folder on your bookmarks bar and drag the links into this group. (2) Open Bookmark Manager ({bookmarkManager}), select the folder, press {mod}+A then {mod}+C, and press {mod}+V here. (3) Upload an exported bookmarks.html file to import every folder.',
+      bookmarkFolderDropPasteBtn: 'Paste from clipboard ({mod}+V)',
       bookmarkFolderDropUploadBtn: 'Upload bookmarks.html',
       boardDropZoneTitle: 'Drop tabs, a bookmark folder, or bookmarks.html',
       boardDropZoneSubtitle:
@@ -1070,7 +1090,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         gold: 'Gold',
         yellow: 'Yellow',
         lime: 'Lime',
-        green: 'Forest green',
+        green: 'Green',
         emerald: 'Emerald',
         mint: 'Mint',
         teal: 'Teal',
@@ -1107,14 +1127,14 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       errNoValidUrls:
         'No http:// or https:// links found. Paste at least one URL.',
       errClipboardBlocked:
-        'Browser clipboard access was blocked. Press Ctrl/⌘+V directly inside the box below.',
+        'Browser clipboard access was blocked. Press {mod}+V directly inside the box below.',
       errChromeFolderBlocked:
-        'Chrome does not share links inside a bookmark folder dragged from the bookmarks bar. Press Ctrl+Shift+O, select the folder, press Ctrl+A then Ctrl+C, and click "Paste from clipboard". Or export bookmarks.html (⋮ menu, top right) and click "Upload bookmarks.html".',
+        'Chrome does not share links inside a bookmark folder dragged from the bookmarks bar. Press {bookmarkManager}, select the folder, press {mod}+A then {mod}+C, and click "Paste from clipboard". Or export bookmarks.html (⋮ menu, top right) and click "Upload bookmarks.html".',
       duplicateBatchAlert: (count, groupName) =>
         `${count} link${count === 1 ? ' is' : 's are'} already saved (in "${groupName}" or repeated in the list) and will be skipped.`,
       extBookmarkTipTitle: 'Importing a Chrome bookmark folder',
       extBookmarkTipDesc:
-        'Single folder: open Bookmark Manager (Ctrl+Shift+O), click the folder, press Ctrl+A then Ctrl+C, and press Ctrl+V on the board. Every folder at once: in Bookmark Manager choose ⋮, Export bookmarks, then drop the bookmarks.html file onto the board.',
+        'Single folder: open Bookmark Manager ({bookmarkManager}), click the folder, press {mod}+A then {mod}+C, and press {mod}+V on the board. Every folder at once: in Bookmark Manager choose ⋮, Export bookmarks, then drop the bookmarks.html file onto the board.',
     },
     emptyLane: {
       noLinksIn: (name) => `No links in ${name}`,
@@ -1149,7 +1169,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       accountFallback: 'Account',
       userFallback: 'TabFlow user',
       accountSyncTitle: 'Account and sync',
-      onlineSyncStatus: 'Syncing across devices',
+      onlineSyncStatus: 'Synced to the cloud',
       accountSavedStatus: 'Saved to your account',
       syncPausedStatus: 'Sync paused',
       retrySyncBtn: 'Retry sync',
@@ -1157,12 +1177,13 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       signInBtn: 'Sign in',
       signInBtnMobile: 'Sign in',
       signInBtnTitle: 'Sign in to keep your tab groups on every device',
-      guestBtn: 'Guest mode',
-      guestBtnMobile: 'Guest',
-      guestBtnTitle: 'Use TabFlow without creating an account',
-      guestModalBtn: 'Continue as guest',
-      guestDisplayName: 'Guest',
-      guestAccountSubtext: 'Guest session',
+      guestBtn: 'Temporary session',
+      guestBtnMobile: 'Temporary',
+      guestBtnTitle:
+        'Start a temporary cloud session without an account. You cannot sign back into it after signing out.',
+      guestModalBtn: 'Continue with a temporary session',
+      guestDisplayName: 'Temporary session',
+      guestAccountSubtext: 'Temporary cloud session',
       switchAccountBtn: 'Sign in with Google or email',
       modalTitle: 'Sync your tab groups',
       closeModalAria: 'Close dialog',
@@ -1184,17 +1205,17 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Browser blocked the sign-in popup. Allow popups and try again.',
       errGoogleFailed: 'Could not sign in with Google. Please try again.',
       errGuestNotAllowed:
-        'Anonymous sign-in is not enabled in Firebase Console yet. Enable it under Authentication, Sign-in method, Anonymous, or click "Continue with Google" above.',
+        'This sign-in method is temporarily unavailable. Try another method or come back later.',
       errMissingEmailPass: 'Enter both your email and password.',
-      confirmGuestSignOutTitle: 'Sign out of guest session?',
+      confirmGuestSignOutTitle: 'Sign out of temporary session?',
       confirmGuestSignOut:
-        'You are using a guest account. After signing out you cannot sign back in to it, and the tabs saved in it will be lost permanently. Sign in with Google first to keep them. Sign out anyway?',
+        'You are using a temporary cloud session. After signing out you cannot sign back in to it, and the tabs saved in it will be lost permanently. Sign in with Google or email first to keep them. Sign out anyway?',
       confirmGuestSignOutBtn: 'Sign out anyway',
       errMissingName: 'Enter your display name.',
       errShortPassword: 'Password must be at least 6 characters.',
       errPasswordMismatch: 'Confirmation password does not match.',
       errOperationNotAllowed:
-        'Email/Password sign-in is not enabled in Firebase Console yet. Click "Continue with Google" above to sign in right away, or enable Email/Password under Authentication, Sign-in method.',
+        'Email sign-in is temporarily unavailable. Try another sign-in method or come back later.',
       errInvalidCredential:
         'Incorrect email or password. If you used Google before, click "Forgot or set password?" to add a password for this email.',
       errEmailInUse:
@@ -1205,7 +1226,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       errUserDisabled: 'This account has been disabled.',
       errAccountExistsDifferentCredential:
         'This email is already linked to another sign-in method.',
-      errGenericAuth: 'Sign-in failed. Please try again.',
+      errGenericAuth: 'Something went wrong. Please try again.',
       forgotPasswordBtn: 'Forgot or set password?',
       errResetMissingEmail:
         'Enter your email address above first, then request the link.',
@@ -1220,18 +1241,18 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Password saved. You can now sign in with Google or with your email and this password.',
       errRequiresRecentLogin:
         'For security, sign in again before changing the password, or click "Email me a password link" below.',
-      errUnauthorizedDomain: (domain) =>
-        `The domain "${domain}" is not in Firebase Authorized domains yet. Copy the domain below and add it in Firebase Console:`,
+      errUnauthorizedDomain: () =>
+        'This sign-in method is temporarily unavailable on this site. Try another method or come back later.',
       copyDomainBtn: 'Copy domain',
       domainCopiedBtn: 'Copied',
       errCopyDomainFailed:
         'Could not copy automatically. Select and copy the domain manually.',
       errSessionResumeFailed:
-        'Could not restore your previous sign-in session. Opened the guest workspace instead.',
+        'Could not restore your previous sign-in session. Opened the tabs saved in this browser instead.',
       errSignOutFailed: 'Could not sign out right now. Please try again.',
       syncConnectingStatus: 'Connecting to cloud...',
       retryingSyncBtn: 'Retrying...',
-      enteringGuest: 'Starting guest session...',
+      enteringGuest: 'Starting temporary session...',
       signingIn: 'Signing in...',
       creatingAccount: 'Creating account...',
       signingOut: 'Signing out...',
@@ -1258,23 +1279,24 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       invalidFolderMove:
         'Cannot move group here (maximum 3 nesting levels).',
       cloudSyncFailed: 'Cloud sync paused. Changes may not sync until reconnected.',
-      cloudSeedFailed: 'Could not upload guest tabs to cloud. They are still kept in this browser.',
+      cloudSeedFailed:
+        'Could not upload the tabs saved in this browser to the cloud. They are still kept in this browser.',
       cloudSaveFailed: 'Could not save the new tab to the cloud. Check your connection and try again.',
       guestStorageBlocked:
         'Browser storage is unavailable; changes will not be saved after reload.',
       guestSaveFailed:
         'Could not save tabs in this browser (storage full or blocked). Changes apply to this session only.',
-      guestStorageCorrupt: (quarantineKey) =>
-        `Saved browser tab data was corrupted; the original copy was preserved under "${quarantineKey}".`,
+      guestStorageCorrupt: () =>
+        'Could not read the tabs saved in this browser. Your workspace was reset, and the original data was kept.',
     },
     commandPalette: {
       triggerLabel: 'Search tabs',
-      triggerTitle: 'Search (Ctrl/⌘+K)',
+      triggerTitle: 'Search ({mod}+K)',
       dialogTitle: 'Search tabs',
       inputLabel: 'Search tabs or groups',
-      inputPlaceholder: 'Title, site, YouTube channel, tag, or group',
+      inputPlaceholder: 'Title, site, YouTube channel, or group',
       clearSearchAria: 'Clear search',
-      closeAria: 'Close search',
+      closeAria: 'Close search (Esc)',
       resultsAria: 'Search results',
       sectionGroups: 'Tab groups',
       sectionTabs: 'Saved tabs',

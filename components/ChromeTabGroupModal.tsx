@@ -7,16 +7,15 @@ import {
   Bookmark,
   ClipboardPaste,
   FolderPlus,
-  Layers,
   Loader2,
   Upload,
   X,
 } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
-import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
-import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
+import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
 import { normalizeLinkUrlKey } from '@/lib/kanban-rules';
+import { formatShortcutCopy, useIsMacPlatform } from '@/lib/platform';
 import {
   createFoldersFromParsedDrop,
   ParsedTabGroupDrop,
@@ -26,7 +25,8 @@ import {
   pickNextTabGroupColor,
   readBookmarkFileText,
 } from '@/lib/tab-group-drop';
-import { TAB_GROUP_COLORS, TabGroupColor } from '@/lib/types';
+import { TabGroupColor } from '@/lib/types';
+import { useAnimatedPresence } from '@/lib/usePresence';
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -48,9 +48,8 @@ export function ChromeTabGroupModal({
   const cancelActiveImport = useLinkStore((s) => s.cancelActiveImport);
   const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
   const importWorkspaceBackup = useLinkStore((s) => s.importWorkspaceBackup);
-  const { mode } = useThemeStore();
   const { t } = useLanguageStore();
-  const groupStyles = getTabGroupStyles(mode);
+  const isMac = useIsMacPlatform();
 
   const [groupName, setGroupName] = useState('');
   const [selectedColor, setSelectedColor] = useState<TabGroupColor>('blue');
@@ -215,7 +214,10 @@ export function ChromeTabGroupModal({
     }
   }, [parsedPayload.color]);
 
-  if (!isOpen) return null;
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(isOpen, 140);
+
+  if (!shouldRender) return null;
 
   const isRestoringBackup = Boolean(detectedBackup && !groupName.trim());
   const activeError = localError || errorMessage;
@@ -261,7 +263,9 @@ export function ChromeTabGroupModal({
         textareaRef.current?.focus();
       }
     } catch {
-      setLocalError(t.chromeImport.errClipboardBlocked);
+      setLocalError(
+        formatShortcutCopy(t.chromeImport.errClipboardBlocked, isMac)
+      );
       textareaRef.current?.focus();
     }
   };
@@ -346,7 +350,9 @@ export function ChromeTabGroupModal({
       if (dropped.groupName && !groupName.trim()) {
         setGroupName(dropped.groupName);
       }
-      setLocalError(t.chromeImport.errChromeFolderBlocked);
+      setLocalError(
+        formatShortcutCopy(t.chromeImport.errChromeFolderBlocked, isMac)
+      );
       setShake(true);
       return;
     }
@@ -375,24 +381,33 @@ export function ChromeTabGroupModal({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="chrome-import-modal-title"
+      role={isClosing ? undefined : 'dialog'}
+      aria-modal={isClosing ? undefined : true}
+      aria-labelledby={isClosing ? undefined : 'chrome-import-modal-title'}
+      aria-hidden={isClosing || undefined}
+      inert={isClosing}
+      data-state={dataState}
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (!isClosing && e.target === e.currentTarget) {
           handleClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[var(--tf-scrim)] tf-fade-in"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[var(--tf-scrim)] ${
+        isClosing ? 'tf-fade-out pointer-events-none' : 'tf-fade-in'
+      }`}
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-xl rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden flex flex-col max-h-[90dvh] tf-pop-in"
+        data-state={dataState}
+        onAnimationEnd={handleAnimationEnd}
+        className={`w-full max-w-xl rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden flex flex-col max-h-[90dvh] ${
+          isClosing ? 'tf-pop-out' : 'tf-pop-in'
+        }`}
       >
         <div className="px-5 py-3.5 border-b border-[var(--tf-border)] flex items-center justify-between gap-2 bg-[var(--tf-surface)] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <Layers
-              className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+            <FolderPlus
+              className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
               aria-hidden="true"
             />
             <h2
@@ -406,7 +421,7 @@ export function ChromeTabGroupModal({
             type="button"
             onClick={handleClose}
             aria-label={t.chromeImport.closeAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-8 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -435,7 +450,7 @@ export function ChromeTabGroupModal({
                     parsedPayload.groupName ||
                     t.chromeImport.groupNameOptionalPlaceholder
                   }
-                  className="w-full min-h-[44px] md:min-h-[40px] touch:min-h-[44px] px-3 py-2 tf-text-body rounded-[var(--tf-radius-md)] bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+                  className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 tf-text-body rounded-[var(--tf-radius-md)] bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
                 />
               </div>
 
@@ -446,35 +461,14 @@ export function ChromeTabGroupModal({
                 >
                   {t.chromeImport.colorLabel}
                 </span>
-                <div
-                  role="group"
-                  aria-labelledby="chrome-import-color-label"
-                  className="grid grid-cols-6 gap-0.5 md:gap-1 touch:gap-0.5 max-w-[280px] md:max-w-[200px] touch:max-w-[280px]"
-                >
-                  {TAB_GROUP_COLORS.map((cKey) => {
-                    const isSelected = selectedColor === cKey;
-                    return (
-                      <button
-                        key={cKey}
-                        type="button"
-                        title={t.board.colors[cKey]}
-                        aria-label={t.board.setColorAria(t.board.colors[cKey])}
-                        aria-pressed={isSelected}
-                        onClick={() => setSelectedColor(cKey)}
-                        className="w-11 h-11 md:w-7 md:h-7 touch:w-11 touch:h-11 touch:min-w-[44px] touch:min-h-[44px] rounded-full inline-flex items-center justify-center hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`w-5 h-5 md:w-4 md:h-4 rounded-full ${groupStyles[cKey].dot} transition-transform duration-150 ${
-                            isSelected
-                              ? 'ring-2 ring-[var(--tf-text)] ring-offset-2 ring-offset-[var(--tf-elevated)] scale-110'
-                              : 'opacity-80 hover:opacity-100'
-                          }`}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
+                <ColorSwatchPicker
+                  selectedColor={selectedColor}
+                  onSelect={setSelectedColor}
+                  getColorLabel={(cKey) => t.board.colors[cKey]}
+                  groupAriaLabel={t.chromeImport.colorLabel}
+                  ringOffsetClass="ring-offset-[var(--tf-elevated)]"
+                  className="max-w-[280px] md:max-w-[200px] touch:max-w-[280px]"
+                />
               </div>
             </div>
 
@@ -498,7 +492,7 @@ export function ChromeTabGroupModal({
                     type="button"
                     data-testid="upload-bookmarks-file-btn"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-md)] tf-text-sm font-medium bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
                   >
                     <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>{t.chromeImport.uploadBookmarkFileBtn}</span>
@@ -506,7 +500,7 @@ export function ChromeTabGroupModal({
                   <button
                     type="button"
                     onClick={handlePasteFromClipboard}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-md)] tf-text-sm font-medium bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
                   >
                     <ClipboardPaste
                       className="w-3.5 h-3.5 shrink-0"
@@ -597,13 +591,13 @@ export function ChromeTabGroupModal({
             <div className="pt-3.5 border-t border-[var(--tf-border)] space-y-1">
               <div className="tf-text-sm font-semibold text-[var(--tf-text)] flex items-center gap-1.5">
                 <Bookmark
-                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                  className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
                   aria-hidden="true"
                 />
                 <span>{t.chromeImport.extBookmarkTipTitle}</span>
               </div>
-              <p className="tf-text-sm text-[var(--tf-text-secondary)]">
-                {t.chromeImport.extBookmarkTipDesc}
+              <p className="tf-text-body text-[var(--tf-text-secondary)] max-w-[65ch]">
+                {formatShortcutCopy(t.chromeImport.extBookmarkTipDesc, isMac)}
               </p>
             </div>
 
@@ -643,7 +637,7 @@ export function ChromeTabGroupModal({
               <button
                 type="button"
                 onClick={handleClose}
-                className="min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
+                className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
               >
                 {t.sidebar.cancel}
               </button>
@@ -651,7 +645,7 @@ export function ChromeTabGroupModal({
                 type="submit"
                 disabled={isImportingGroup}
                 aria-busy={isImportingGroup}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 transition-opacity duration-150 tf-press whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 transition-opacity duration-150 tf-press whitespace-nowrap shrink-0"
               >
                 {isImportingGroup ? (
                   <Loader2

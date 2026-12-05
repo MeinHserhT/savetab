@@ -73,14 +73,14 @@ export const TabSubGroup = React.memo(function TabSubGroup({
     <div
       data-testid={`tab-subgroup-${subGroup.key}`}
       data-dnd-group-container="true"
-      className="tf-lane-subgroup rounded-[var(--tf-radius-md)] border border-[var(--tf-lane-subgroup-border,var(--tf-border))] p-1.5 transition-colors duration-150 ease-out"
+      className="tf-lane-subgroup rounded-[var(--tf-radius-sm)] p-1.5 transition-colors duration-150 ease-out"
     >
       <div className="px-1.5 pb-1.5 mb-1.5 border-b border-[var(--tf-lane-subgroup-border,var(--tf-border))] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           {subGroup.kind === 'youtube-channel' ? (
             <Play
               aria-hidden="true"
-              className="w-3.5 h-3.5 fill-current text-[var(--tf-danger)] shrink-0"
+              className="w-3.5 h-3.5 fill-current text-[var(--tf-text-muted)] shrink-0"
             />
           ) : activeIconUrl ? (
             <img

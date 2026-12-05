@@ -365,6 +365,12 @@ function readGuestWorkspace(): {
   lastGuestRaw = serializeWorkspaceData(
     guestPersistPayload(sanitizedFolders, consolidated.links)
   );
+  if (load.status === 'quarantined') {
+    console.error(
+      `[TabFlow Storage] Corrupt guest workspace quarantined under localStorage key "${load.quarantineKey}".`
+    );
+  }
+  const corruptErr = storeErr().guestStorageCorrupt;
   return {
     folders: sanitizedFolders,
     links: consolidated.links,
@@ -372,7 +378,9 @@ function readGuestWorkspace(): {
       load.status === 'blocked'
         ? storeErr().guestStorageBlocked
         : load.status === 'quarantined'
-        ? storeErr().guestStorageCorrupt(load.quarantineKey)
+        ? typeof corruptErr === 'function'
+          ? corruptErr(load.quarantineKey)
+          : corruptErr
         : null,
   };
 }

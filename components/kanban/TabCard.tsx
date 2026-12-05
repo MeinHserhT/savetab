@@ -20,6 +20,7 @@ import {
 import { LinkItem } from '@/lib/types';
 import { formatFaviconUrl } from '@/lib/tab-group-drop';
 import { shouldTranslateCJKTitle } from '@/lib/cjk-translate';
+import { useAnimatedPresence } from '@/lib/usePresence';
 
 export type TabCardMetaPatch = Partial<
   Pick<
@@ -298,7 +299,10 @@ export const TabCard = React.memo(function TabCard({
   const pointerDownOnCardRef = useRef(false);
   const suppressNextClickRef = useRef(false);
   const openedByTouchRef = useRef(false);
-  const [hoverRect, setHoverRect] = useState<HoverPreviewRect | null>(null);
+  const [hoverState, setHoverState] = useState<{
+    open: boolean;
+    rect: HoverPreviewRect | null;
+  }>({ open: false, rect: null });
   const previewCardId = `tab-link-preview-${link.id}`;
 
   const clearHoverTimer = useCallback(() => {
@@ -319,7 +323,7 @@ export const TabCard = React.memo(function TabCard({
   const dismissHoverPreview = useCallback(() => {
     clearHoverTimer();
     openedByTouchRef.current = false;
-    setHoverRect(null);
+    setHoverState((prev) => (prev.open ? { ...prev, open: false } : prev));
   }, [clearHoverTimer]);
 
   useEffect(() => {
@@ -352,7 +356,9 @@ export const TabCard = React.memo(function TabCard({
   const needsVideoDuration =
     isVideoUrl(link.url, ytVideoId) && !effectiveVideoDuration;
   const needsYouTubeChannel = Boolean(ytVideoId) && !effectiveChannelName;
-  const isPreviewOpen = hoverRect !== null;
+  const isPreviewOpen =
+    hoverState.open && !effectiveIsDragging && hoverState.rect !== null;
+  const previewPresence = useAnimatedPresence(isPreviewOpen, 140);
   const wantsCoverScrape =
     coverScrapeRequested && !link.image_url && !ytVideoId;
   const wantsScrape =
@@ -566,7 +572,7 @@ export const TabCard = React.memo(function TabCard({
         return;
       }
       if (document.querySelector('[role="dialog"]')) {
-        setHoverRect(null);
+        setHoverState((prev) => (prev.open ? { ...prev, open: false } : prev));
         return;
       }
       const el = rowRef.current;
@@ -598,13 +604,16 @@ export const TabCard = React.memo(function TabCard({
           120,
           Math.min(360, Math.floor(viewportH - clampedBottom - margin))
         );
-        setHoverRect({
-          left: clampedLeft,
-          bottom: clampedBottom,
-          width: cardWidth,
-          maxHeight,
-          placeAbove: true,
-          instant,
+        setHoverState({
+          open: true,
+          rect: {
+            left: clampedLeft,
+            bottom: clampedBottom,
+            width: cardWidth,
+            maxHeight,
+            placeAbove: true,
+            instant,
+          },
         });
       } else {
         const clampedTop = Math.min(
@@ -615,13 +624,16 @@ export const TabCard = React.memo(function TabCard({
           120,
           Math.min(360, Math.floor(viewportH - clampedTop - margin))
         );
-        setHoverRect({
-          left: clampedLeft,
-          top: clampedTop,
-          width: cardWidth,
-          maxHeight,
-          placeAbove: false,
-          instant,
+        setHoverState({
+          open: true,
+          rect: {
+            left: clampedLeft,
+            top: clampedTop,
+            width: cardWidth,
+            maxHeight,
+            placeAbove: false,
+            instant,
+          },
         });
       }
     },
@@ -651,7 +663,7 @@ export const TabCard = React.memo(function TabCard({
     // the cursor across a lane does not make previews pop.
     if (isPreviewOpen) lastPreviewClosedAt = performance.now();
     openedByTouchRef.current = false;
-    setHoverRect(null);
+    setHoverState((prev) => (prev.open ? { ...prev, open: false } : prev));
   }, [clearHoverTimer, isPreviewOpen]);
 
   const handleLinkFocus = useCallback(() => {
@@ -730,7 +742,7 @@ export const TabCard = React.memo(function TabCard({
   );
 
   useEffect(() => {
-    if (!hoverRect) return;
+    if (!isPreviewOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.key === 'Escape' ||
@@ -766,7 +778,7 @@ export const TabCard = React.memo(function TabCard({
       window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
       window.removeEventListener('tabflow:external-modal', handleExternalModal);
     };
-  }, [hoverRect, dismissHoverPreview]);
+  }, [isPreviewOpen, dismissHoverPreview]);
 
   const cleanDomain = (link.domain || '').replace(/^www\./i, '');
   const domainLabel =
@@ -846,14 +858,14 @@ export const TabCard = React.memo(function TabCard({
         onDrop={(e) => onDropOnLink(e, link, groupId)}
         onMouseEnter={scheduleHoverOpen}
         onMouseLeave={handleMouseLeaveCard}
-        className={`group relative select-none rounded-[var(--tf-radius-md)] border transition-[background-color,border-color,opacity] duration-[180ms] ease-out md:cursor-grab md:active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
+        className={`group relative select-none rounded-[var(--tf-radius-sm)] border transition-[background-color,border-color,opacity] duration-[180ms] ease-out md:cursor-grab md:active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
           effectiveIsDragging
             ? 'opacity-40 scale-[0.98] border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
             : isHighlighted
             ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] z-10'
             : dropPosition
             ? 'border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
-            : 'border-[var(--tf-lane-card-border,transparent)] tf-lane-card hover:border-[var(--tf-border-control)]'
+            : 'border-[var(--tf-lane-card-border,transparent)] tf-lane-card'
         }`}
       >
         <div
@@ -890,7 +902,7 @@ export const TabCard = React.memo(function TabCard({
                 listeners?.onKeyDown?.(e);
               }}
               aria-label={t.board.dragLinkAria(link.title)}
-              className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-6 md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
+              className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
                 density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
               } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] touch-none text-[var(--tf-text-muted)] opacity-80 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 transition-opacity duration-150 ease-out shrink-0 cursor-grab active:cursor-grabbing`}
             >
@@ -964,7 +976,7 @@ export const TabCard = React.memo(function TabCard({
                 <h3
                   className={
                     density === 'compact'
-                      ? 'text-[12px] leading-[1.35] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
+                      ? 'tf-text-sm leading-[1.35] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
                       : 'text-[13px] font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out leading-[1.35] tracking-[-0.005em] line-clamp-2 text-pretty'
                   }
                 >
@@ -993,7 +1005,7 @@ export const TabCard = React.memo(function TabCard({
                 }}
                 onClick={() => onDelete(link.id)}
                 aria-label={t.board.deleteLinkAria(link.title)}
-                className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-7 md:h-7 md:-mr-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-mr-2 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
+                className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:-mr-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-mr-2 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -1005,7 +1017,7 @@ export const TabCard = React.memo(function TabCard({
               <span
                 data-testid="link-domain-pill"
                 title={domainLabel}
-                className="text-[12px] leading-[1.35] text-[var(--tf-text-muted)] truncate min-w-0"
+                className="tf-text-sm leading-[1.35] text-[var(--tf-text-muted)] truncate min-w-0"
               >
                 {domainLabel}
               </span>
@@ -1013,7 +1025,7 @@ export const TabCard = React.memo(function TabCard({
               {readingEstimateText && (
                 <span
                   data-testid="link-reading-estimate"
-                  className="inline-flex items-center gap-1 text-[12px] leading-[1.35] tf-tabular text-[var(--tf-text-muted)] shrink-0"
+                  className="inline-flex items-center gap-1 tf-text-sm leading-[1.35] tf-tabular text-[var(--tf-text-muted)] shrink-0"
                 >
                   <Clock className="w-3 h-3 opacity-80 shrink-0" aria-hidden="true" />
                   <span>{readingEstimateText}</span>
@@ -1035,7 +1047,8 @@ export const TabCard = React.memo(function TabCard({
         </div>
       )}
 
-      {hoverRect &&
+      {previewPresence.shouldRender &&
+        hoverState.rect &&
         !effectiveIsDragging &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -1043,19 +1056,25 @@ export const TabCard = React.memo(function TabCard({
             id={previewCardId}
             role="tooltip"
             data-testid="chrome-tab-hover-card"
+            data-state={previewPresence.dataState}
+            onAnimationEnd={previewPresence.handleAnimationEnd}
             style={{
               position: 'fixed',
-              left: `${hoverRect.left}px`,
-              ...(hoverRect.placeAbove
-                ? { bottom: `${hoverRect.bottom}px` }
-                : { top: `${hoverRect.top}px` }),
-              width: `${hoverRect.width}px`,
-              maxHeight: `${hoverRect.maxHeight}px`,
+              left: `${hoverState.rect.left}px`,
+              ...(hoverState.rect.placeAbove
+                ? { bottom: `${hoverState.rect.bottom}px` }
+                : { top: `${hoverState.rect.top}px` }),
+              width: `${hoverState.rect.width}px`,
+              maxHeight: `${hoverState.rect.maxHeight}px`,
             }}
             className={`z-[120] pointer-events-none flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover overflow-hidden ${
-              hoverRect.instant
+              previewPresence.isClosing
+                ? hoverState.rect.placeAbove
+                  ? 'tf-pop-out origin-bottom'
+                  : 'tf-pop-out origin-top'
+                : hoverState.rect.instant
                 ? ''
-                : hoverRect.placeAbove
+                : hoverState.rect.placeAbove
                 ? 'tf-pop-in origin-bottom'
                 : 'tf-pop-in origin-top'
             }`}

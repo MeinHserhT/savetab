@@ -126,7 +126,7 @@ export function EmptyLaneState({
               ? t.emptyLane.saving
               : t.emptyLane.pasteUrlAria(group.name)
           }
-          className="flex-1 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium text-[var(--tf-text)] tf-lane-card border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
+          className="flex-1 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium text-[var(--tf-text)] tf-lane-card border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
         >
           {savingSource === 'paste' ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
@@ -148,7 +148,11 @@ export function EmptyLaneState({
           disabled={isSaving}
           onClick={() => onAddViaModal(group.id)}
           aria-label={t.emptyLane.addLinkAria(group.name)}
-          className="flex-1 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 touch:py-2 tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
+          className={`flex-1 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1.5 touch:py-2 tf-text-sm rounded-[var(--tf-radius-md)] tf-press whitespace-nowrap shrink-0 disabled:opacity-50 ${
+            showInlineInput
+              ? 'font-medium bg-[var(--tf-elevated)] border border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] transition-colors duration-150'
+              : 'font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity duration-150'
+          }`}
         >
           <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{t.emptyLane.addLink}</span>
@@ -190,7 +194,7 @@ export function EmptyLaneState({
               }}
               placeholder={t.emptyLane.quickInputPlaceholder}
               autoFocus
-              className="flex-1 min-w-0 min-h-[44px] md:min-h-[34px] touch:min-h-[44px] px-2.5 py-1.5 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+              className="flex-1 min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-1.5 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
             />
             <button
               type="submit"
@@ -201,7 +205,7 @@ export function EmptyLaneState({
                   ? t.emptyLane.saving
                   : t.emptyLane.saveQuickAria(group.name)
               }
-              className="min-h-[44px] md:min-h-[34px] touch:min-h-[44px] inline-flex items-center justify-center gap-1 px-3 py-1.5 tf-text-sm font-semibold bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] inline-flex items-center justify-center gap-1 px-3 py-1.5 tf-text-sm font-semibold bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               {savingSource === 'inline' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
@@ -221,7 +225,7 @@ export function EmptyLaneState({
                 setFeedbackError(null);
               }}
               aria-label={t.emptyLane.cancelQuickAria}
-              className="min-w-[44px] min-h-[44px] md:min-w-[34px] md:min-h-[34px] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-md)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 inline-flex items-center justify-center text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-md)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>

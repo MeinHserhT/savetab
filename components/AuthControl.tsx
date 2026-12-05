@@ -16,7 +16,6 @@ import {
 } from '@/lib/auth-session';
 import {
   type AuthMode,
-  authErrorCode,
   getSizedAvatarUrl,
   isChunkLoadError,
   mapAuthError,
@@ -71,17 +70,19 @@ export function AuthControl() {
 
   const [isResumingSession, setIsResumingSession] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [hasOpenedModal, setHasOpenedModal] = useState(false);
   const [isGuestSignOutConfirmOpen, setIsGuestSignOutConfirmOpen] =
+    useState(false);
+  const [hasOpenedGuestSignOutConfirm, setHasOpenedGuestSignOutConfirm] =
     useState(false);
   const [modalInitialMode, setModalInitialMode] = useState<AuthMode>('login');
   const [modalInitialError, setModalInitialError] = useState<string | null>(
     null
   );
-  const [modalInitialUnauthorizedDomain, setModalInitialUnauthorizedDomain] =
-    useState<string | null>(null);
   const [isGuestSubmitting, setIsGuestSubmitting] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [hasOpenedMenu, setHasOpenedMenu] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -103,6 +104,13 @@ export function AuthControl() {
   useEffect(() => {
     isModalOpenRef.current = isModalOpen;
   }, [isModalOpen]);
+
+  useEffect(() => {
+    if (!authUser) {
+      setIsMenuOpen(false);
+      setHasOpenedMenu(false);
+    }
+  }, [authUser]);
 
   const isAuthSubscribed = useCallback(
     () => Boolean(authUnsubRef.current),
@@ -284,6 +292,7 @@ export function AuthControl() {
   }, []);
 
   const handleCloseMenuFromBoundary = useCallback(() => {
+    setHasOpenedMenu(false);
     closeMenu(true);
   }, [closeMenu]);
 
@@ -299,8 +308,8 @@ export function AuthControl() {
       preloadAuth();
       setModalInitialMode(mode);
       setModalInitialError(null);
-      setModalInitialUnauthorizedDomain(null);
       isModalOpenRef.current = true;
+      setHasOpenedModal(true);
       setIsModalOpen(true);
     },
     [isModalOpen, preloadAuth]
@@ -311,7 +320,6 @@ export function AuthControl() {
     isModalOpenRef.current = false;
     setIsModalOpen(false);
     setModalInitialError(null);
-    setModalInitialUnauthorizedDomain(null);
     const target = modalReturnFocusRef.current;
     modalReturnFocusRef.current = null;
     if (restoreFocus && target) {
@@ -324,6 +332,11 @@ export function AuthControl() {
       });
     }
   }, []);
+
+  const abortModal = useCallback(() => {
+    setHasOpenedModal(false);
+    closeModal(true);
+  }, [closeModal]);
 
   const closeGuestSignOutConfirm = useCallback((restoreFocus = true) => {
     setIsGuestSignOutConfirmOpen(false);
@@ -340,6 +353,11 @@ export function AuthControl() {
     }
   }, []);
 
+  const abortGuestSignOutConfirm = useCallback(() => {
+    setHasOpenedGuestSignOutConfirm(false);
+    closeGuestSignOutConfirm(true);
+  }, [closeGuestSignOutConfirm]);
+
   const handleGuestSignIn = useCallback(async () => {
     if (guestSubmittingRef.current) return;
     guestSubmittingRef.current = true;
@@ -347,7 +365,6 @@ export function AuthControl() {
     const closeCountAtStart = modalCloseCountRef.current;
     setIsGuestSubmitting(true);
     setModalInitialError(null);
-    setModalInitialUnauthorizedDomain(null);
     try {
       const fb = await ensureAuthSubscribed();
       const cred = await fb.signInAnonymously(fb.auth);
@@ -375,25 +392,12 @@ export function AuthControl() {
       ) {
         return;
       }
-      const code = authErrorCode(err);
-      const msg = err instanceof Error ? err.message : '';
-      if (
-        code === 'auth/unauthorized-domain' ||
-        msg.includes('auth/unauthorized-domain')
-      ) {
-        const currentDomain =
-          typeof window !== 'undefined' && window.location.hostname
-            ? window.location.hostname
-            : 'your-domain.vercel.app';
-        setModalInitialUnauthorizedDomain(currentDomain);
-        setModalInitialError(t.auth.errUnauthorizedDomain(currentDomain));
-      } else {
-        setModalInitialError(
-          mapAuthError(err, t.auth, t.auth.errGenericAuth, { isGuest: true })
-        );
-      }
+      setModalInitialError(
+        mapAuthError(err, t.auth, t.auth.errGenericAuth, { isGuest: true })
+      );
       if (isModalOpenRef.current || !document.querySelector('[role="dialog"]')) {
         isModalOpenRef.current = true;
+        setHasOpenedModal(true);
         setIsModalOpen(true);
       }
     } finally {
@@ -439,6 +443,7 @@ export function AuthControl() {
           ? document.activeElement
           : null);
       setIsMenuOpen(false);
+      setHasOpenedGuestSignOutConfirm(true);
       setIsGuestSignOutConfirmOpen(true);
       return;
     }
@@ -458,7 +463,7 @@ export function AuthControl() {
             role="status"
             aria-live="polite"
             aria-busy="true"
-            className="min-h-[44px] md:min-h-0 md:h-8 touch:min-h-[44px] px-3 inline-flex items-center gap-2 tf-text-sm text-[var(--tf-text-secondary)] whitespace-nowrap"
+            className="min-h-[44px] md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-h-[44px] touch:h-11 px-3 inline-flex items-center gap-2 tf-text-sm text-[var(--tf-text-secondary)] whitespace-nowrap"
           >
             <Loader2
               className="w-3.5 h-3.5 animate-spin text-[var(--tf-accent)] shrink-0"
@@ -475,8 +480,16 @@ export function AuthControl() {
               aria-controls="auth-account-menu"
               onPointerEnter={preloadAccountMenu}
               onFocus={preloadAccountMenu}
-              onClick={() => setIsMenuOpen((prev) => !prev)}
-              className="min-h-[44px] md:min-h-0 md:h-8 touch:min-h-[44px] touch:h-11 pl-2 pr-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] flex items-center gap-2 tf-text-sm font-medium transition-colors tf-press"
+              onClick={() => {
+                setIsMenuOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setHasOpenedMenu(true);
+                  }
+                  return next;
+                });
+              }}
+              className="min-h-[44px] md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-h-[44px] touch:h-11 pl-2 pr-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] flex items-center gap-2 tf-text-sm font-medium transition-colors tf-press"
               title={t.auth.accountSyncTitle}
             >
               {authUser.photoURL ? (
@@ -507,9 +520,10 @@ export function AuthControl() {
               />
             </button>
 
-            {isMenuOpen && (
+            {hasOpenedMenu && (
               <ModalErrorBoundary onClose={handleCloseMenuFromBoundary}>
                 <AuthAccountMenu
+                  isOpen={isMenuOpen}
                   authUser={authUser}
                   isSigningOut={isSigningOut}
                   userLabel={userLabel}
@@ -539,7 +553,7 @@ export function AuthControl() {
                 isGuestSubmitting ? t.auth.enteringGuest : t.auth.guestBtn
               }
               data-testid="header-guest-login-btn"
-              className="min-w-[44px] min-h-[44px] sm:min-w-0 md:min-h-0 md:h-8 touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-0 sm:px-2.5 xl:px-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-transparent hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center justify-center gap-1.5 transition-colors tf-press shrink-0 whitespace-nowrap disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] sm:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 px-0 sm:px-2.5 xl:px-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-transparent hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center justify-center gap-1.5 transition-colors tf-press shrink-0 whitespace-nowrap disabled:opacity-50"
               title={t.auth.guestBtnTitle}
             >
               {isGuestSubmitting ? (
@@ -566,11 +580,11 @@ export function AuthControl() {
               onPointerEnter={preloadAuth}
               onFocus={preloadAuth}
               onClick={() => openModal('login')}
-              className="min-h-[44px] md:min-h-0 md:h-8 touch:min-h-[44px] touch:h-11 px-2 sm:px-2.5 xl:px-3.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] tf-text-sm font-semibold flex items-center gap-1.5 transition-opacity tf-press shrink-0 whitespace-nowrap"
+              className="min-h-[44px] md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-h-[44px] touch:h-11 px-2 sm:px-2.5 xl:px-3.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium flex items-center gap-1.5 transition-colors tf-press shrink-0 whitespace-nowrap"
               title={t.auth.signInBtnTitle}
             >
               <LogIn
-                className="hidden min-[360px]:block w-3.5 h-3.5 shrink-0"
+                className="hidden min-[360px]:block w-3.5 h-3.5 text-[var(--tf-text-secondary)] shrink-0"
                 aria-hidden="true"
               />
               <span className="md:hidden">{t.auth.signInBtnMobile}</span>
@@ -580,12 +594,12 @@ export function AuthControl() {
         )}
       </div>
 
-      {isModalOpen && (
-        <ModalErrorBoundary onClose={closeModal}>
+      {hasOpenedModal && (
+        <ModalErrorBoundary onClose={abortModal}>
           <AuthDialogModal
+            isOpen={isModalOpen}
             initialMode={modalInitialMode}
             initialError={modalInitialError}
-            initialUnauthorizedDomain={modalInitialUnauthorizedDomain}
             isGuestSubmitting={isGuestSubmitting}
             isAuthSubscribed={isAuthSubscribed}
             ensureAuthSubscribed={ensureAuthSubscribed}
@@ -597,9 +611,10 @@ export function AuthControl() {
         </ModalErrorBoundary>
       )}
 
-      {isGuestSignOutConfirmOpen && (
-        <ModalErrorBoundary onClose={closeGuestSignOutConfirm}>
+      {hasOpenedGuestSignOutConfirm && (
+        <ModalErrorBoundary onClose={abortGuestSignOutConfirm}>
           <GuestSignOutConfirmModal
+            isOpen={isGuestSignOutConfirmOpen}
             isSigningOut={isSigningOut}
             onClose={closeGuestSignOutConfirm}
             onConfirmSignOut={performSignOut}
