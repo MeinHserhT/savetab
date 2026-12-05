@@ -50,21 +50,6 @@ export const metadata: Metadata = {
   alternates: {
     canonical: '/',
   },
-  icons: {
-    icon: [
-      { url: '/favicon.ico', sizes: 'any' },
-      { url: '/assets/icons/icon-32.png', type: 'image/png', sizes: '32x32' },
-      { url: '/assets/icons/icon-192.png', type: 'image/png', sizes: '192x192' },
-    ],
-    shortcut: '/favicon.ico',
-    apple: [
-      {
-        url: '/assets/icons/apple-touch-icon.png',
-        sizes: '180x180',
-        type: 'image/png',
-      },
-    ],
-  },
   openGraph: {
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
