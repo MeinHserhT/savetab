@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FolderPlus, Image as ImageIcon } from 'lucide-react';
+import { ChevronRight, FolderPlus, Image as ImageIcon } from 'lucide-react';
+import { getBackgroundPreset } from '@/lib/background-presets';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
@@ -101,6 +102,9 @@ export function HeaderToolsMenu({
         : t.background.presetRainReflection
       : t.header.backgroundCustomHint;
 
+  const activePreset =
+    bgConfig.kind === 'preset' ? getBackgroundPreset(bgConfig.presetId) : null;
+
   const handlePreloadMenuModals = () => {
     onPreloadBackgroundModal?.();
     onPreloadImportModal?.();
@@ -159,7 +163,7 @@ export function HeaderToolsMenu({
             isClosing ? 'tf-pop-out' : 'tf-pop-in'
           }`}
         >
-          <div className="space-y-1">
+          <div className="pb-1.5 border-b border-[var(--tf-border)]">
             <button
               type="button"
               data-testid="background-customizer-trigger"
@@ -167,19 +171,43 @@ export function HeaderToolsMenu({
               onFocus={onPreloadBackgroundModal}
               onClick={handleOpenBackground}
               title={t.header.backgroundTitle}
-              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 rounded-[var(--tf-radius-md)] flex items-center justify-between gap-2.5 text-left tf-text-sm font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
+              className="group w-full min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border border-[color-mix(in_srgb,var(--tf-accent)_42%,var(--tf-border-control))] bg-[var(--tf-accent-soft)] hover:bg-[var(--tf-accent-soft-hover)] hover:border-[var(--tf-accent)] flex items-center justify-between gap-2.5 text-left transition-[background-color,border-color] duration-150 ease-out tf-press"
             >
-              <span className="inline-flex items-center gap-2.5 min-w-0">
-                <ImageIcon
-                  className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
-                  aria-hidden="true"
-                />
-                <span className="truncate">{t.header.backgroundBtn}</span>
+              <span className="inline-flex items-center gap-2.5 min-w-0 flex-1">
+                <span className="w-10 h-7 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-canvas)] overflow-hidden shrink-0 inline-flex items-center justify-center">
+                  {activePreset ? (
+                    <img
+                      src={activePreset.thumbSrc}
+                      alt=""
+                      width={40}
+                      height={28}
+                      decoding="async"
+                      className="w-full h-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.04]"
+                    />
+                  ) : (
+                    <ImageIcon
+                      className="w-4 h-4 text-[var(--tf-accent-text)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block tf-text-sm font-semibold text-[var(--tf-text)] leading-tight truncate">
+                    {t.header.backgroundBtn}
+                  </span>
+                  <span className="block tf-text-sm text-[var(--tf-text-secondary)] leading-tight truncate mt-0.5">
+                    {activeBackdropSummary}
+                  </span>
+                </span>
               </span>
-              <span className="tf-text-sm text-[var(--tf-text-muted)] truncate max-w-[116px] shrink-0">
-                {activeBackdropSummary}
-              </span>
+              <ChevronRight
+                className="w-4 h-4 text-[var(--tf-accent-text)] shrink-0 transition-transform duration-150 ease-out group-hover:translate-x-0.5"
+                aria-hidden="true"
+              />
             </button>
+          </div>
+
+          <div className="space-y-1">
 
             <div className="px-2.5 py-1.5 flex items-center justify-between gap-3">
               <span className="tf-text-sm font-medium text-[var(--tf-text)] min-w-0 truncate">
