@@ -1,7 +1,7 @@
 export type BackgroundPresetId =
-  | 'crimson-citadel'
-  | 'crimson-shrine'
-  | 'ink-peaks';
+  | 'white-dragon'
+  | 'shadow-dragon'
+  | 'rain-reflection';
 
 export type BackgroundKind = 'preset' | 'custom-url' | 'custom-upload' | 'none';
 
@@ -72,29 +72,29 @@ export const ACCEPTED_BG_INPUT_ACCEPT = [
 
 export const WORKSPACE_BACKGROUND_PRESETS: readonly BackgroundPreset[] = [
   {
-    id: 'crimson-citadel',
-    src: '/assets/backgrounds/crimson-citadel.webp',
-    thumbSrc: '/assets/backgrounds/crimson-citadel-thumb.webp',
-    width: 1376,
-    height: 768,
+    id: 'white-dragon',
+    src: '/assets/backgrounds/white-dragon.webp',
+    thumbSrc: '/assets/backgrounds/white-dragon-thumb.webp',
+    width: 1024,
+    height: 573,
     thumbWidth: 480,
     thumbHeight: 270,
   },
   {
-    id: 'crimson-shrine',
-    src: '/assets/backgrounds/crimson-shrine.webp',
-    thumbSrc: '/assets/backgrounds/crimson-shrine-thumb.webp',
-    width: 1376,
-    height: 768,
+    id: 'shadow-dragon',
+    src: '/assets/backgrounds/shadow-dragon.webp',
+    thumbSrc: '/assets/backgrounds/shadow-dragon-thumb.webp',
+    width: 1024,
+    height: 573,
     thumbWidth: 480,
     thumbHeight: 270,
   },
   {
-    id: 'ink-peaks',
-    src: '/assets/backgrounds/ink-peaks.webp',
-    thumbSrc: '/assets/backgrounds/ink-peaks-thumb.webp',
-    width: 1376,
-    height: 768,
+    id: 'rain-reflection',
+    src: '/assets/backgrounds/rain-reflection.webp',
+    thumbSrc: '/assets/backgrounds/rain-reflection-thumb.webp',
+    width: 1024,
+    height: 573,
     thumbWidth: 480,
     thumbHeight: 270,
   },
@@ -102,7 +102,7 @@ export const WORKSPACE_BACKGROUND_PRESETS: readonly BackgroundPreset[] = [
 
 export const DEFAULT_BACKGROUND_CONFIG: WorkspaceBackgroundConfig = {
   kind: 'preset',
-  presetId: 'crimson-citadel',
+  presetId: 'white-dragon',
   customUrl: null,
   customFileName: null,
   mediaType: 'image',

@@ -94,11 +94,11 @@ export function HeaderToolsMenu({
     bgConfig.kind === 'none'
       ? t.background.presetNone
       : bgConfig.kind === 'preset'
-      ? bgConfig.presetId === 'crimson-citadel'
-        ? t.background.presetCrimsonCitadel
-        : bgConfig.presetId === 'crimson-shrine'
-        ? t.background.presetCrimsonShrine
-        : t.background.presetInkPeaks
+      ? bgConfig.presetId === 'white-dragon'
+        ? t.background.presetWhiteDragon
+        : bgConfig.presetId === 'shadow-dragon'
+        ? t.background.presetShadowDragon
+        : t.background.presetRainReflection
       : t.header.backgroundCustomHint;
 
   const handlePreloadMenuModals = () => {

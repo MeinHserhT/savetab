@@ -344,9 +344,9 @@ export interface Translations {
     previewAria: string;
     previewSolidLabel: string;
     presetsLabel: string;
-    presetCrimsonCitadel: string;
-    presetCrimsonShrine: string;
-    presetInkPeaks: string;
+    presetWhiteDragon: string;
+    presetShadowDragon: string;
+    presetRainReflection: string;
     presetNone: string;
     customSectionLabel: string;
     uploadBtn: string;
@@ -831,9 +831,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       previewAria: 'Xem trước hình nền',
       previewSolidLabel: 'Đang dùng màu nền trơn',
       presetsLabel: 'Bộ hình nền có sẵn',
-      presetCrimsonCitadel: 'Thành cổ lá đỏ',
-      presetCrimsonShrine: 'Cầu đá lá đỏ',
-      presetInkPeaks: 'Đỉnh mây mực',
+      presetWhiteDragon: 'Thiếu nữ & Bạch Long',
+      presetShadowDragon: 'Chiến binh & Hắc Long',
+      presetRainReflection: 'Ánh mắt dưới mưa',
       presetNone: 'Nền trơn',
       customSectionLabel: 'Dùng ảnh hoặc video của riêng bạn',
       uploadBtn: 'Tải ảnh hoặc video từ máy',
@@ -1338,9 +1338,9 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       previewAria: 'Background preview',
       previewSolidLabel: 'Using solid color',
       presetsLabel: 'Built-in backgrounds',
-      presetCrimsonCitadel: 'Crimson Citadel',
-      presetCrimsonShrine: 'Crimson Shrine',
-      presetInkPeaks: 'Ink Peaks',
+      presetWhiteDragon: 'White Dragon',
+      presetShadowDragon: 'Shadow Dragon',
+      presetRainReflection: 'Rain Reflections',
       presetNone: 'Solid color',
       customSectionLabel: 'Use your own image or video',
       uploadBtn: 'Upload image or video',

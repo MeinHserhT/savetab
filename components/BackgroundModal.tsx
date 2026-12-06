@@ -216,9 +216,9 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   const presetLabel = useCallback(
     (id: BackgroundPresetId): string => {
-      if (id === 'crimson-citadel') return t.background.presetCrimsonCitadel;
-      if (id === 'crimson-shrine') return t.background.presetCrimsonShrine;
-      return t.background.presetInkPeaks;
+      if (id === 'white-dragon') return t.background.presetWhiteDragon;
+      if (id === 'shadow-dragon') return t.background.presetShadowDragon;
+      return t.background.presetRainReflection;
     },
     [t.background]
   );
@@ -497,8 +497,8 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     key={activeSrc}
                     ref={previewVideoRef}
                     src={activeSrc}
-                    width={1376}
-                    height={768}
+                    width={1024}
+                    height={573}
                     autoPlay={!shouldPauseMotion}
                     loop
                     muted
@@ -531,8 +531,8 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 ) : (
                   <FreezablePreviewImage
                     src={activeSrc}
-                    width={1376}
-                    height={768}
+                    width={1024}
+                    height={573}
                     freeze={config.kind !== 'preset' && shouldPauseMotion}
                     referrerPolicy="no-referrer"
                     canvasTestId="bg-preview-frozen-canvas"
@@ -677,6 +677,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       )}
                     </div>
                     <span
+                      title={label}
                       className={`px-2 py-2 tf-text-sm truncate min-h-[36px] flex items-center ${
                         isSelected
                           ? 'font-semibold text-[var(--tf-text)]'

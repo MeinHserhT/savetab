@@ -167,8 +167,8 @@ export function WorkspaceBackgroundLayer() {
           key={activeSrc}
           ref={videoRef}
           src={activeSrc}
-          width={1376}
-          height={768}
+          width={1024}
+          height={573}
           autoPlay={!shouldPauseMotion}
           loop
           muted
@@ -210,8 +210,8 @@ export function WorkspaceBackgroundLayer() {
             ref={imgRef}
             src={activeSrc}
             alt=""
-            width={1376}
-            height={768}
+            width={1024}
+            height={573}
             decoding="async"
             fetchPriority={config.kind === 'preset' ? 'high' : 'auto'}
             referrerPolicy="no-referrer"
