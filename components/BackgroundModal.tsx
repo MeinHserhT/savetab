@@ -627,8 +627,207 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             </div>
           </div>
 
+          {/* Display adjustments */}
+          <section
+            aria-labelledby="bg-adjust-heading"
+            className="space-y-3.5"
+          >
+            <h3
+              id="bg-adjust-heading"
+              className="tf-text-sm font-semibold text-[var(--tf-text)]"
+            >
+              {t.background.adjustSectionLabel}
+            </h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="bg-dim-slider"
+                    className={`tf-text-sm font-medium ${
+                      hasWallpaper
+                        ? 'text-[var(--tf-text-secondary)]'
+                        : 'text-[var(--tf-text-muted)]'
+                    }`}
+                  >
+                    {t.background.dimLabel}
+                  </label>
+                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
+                    {config.dimOpacity}%
+                  </span>
+                </div>
+                <input
+                  id="bg-dim-slider"
+                  data-testid="bg-dim-slider"
+                  type="range"
+                  min={MIN_DIM_OPACITY}
+                  max={MAX_DIM_OPACITY}
+                  step={1}
+                  disabled={!hasWallpaper}
+                  value={config.dimOpacity}
+                  onChange={(e) => setDimOpacity(Number(e.target.value))}
+                  className="tf-range w-full disabled:opacity-50"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="bg-blur-slider"
+                    className={`tf-text-sm font-medium ${
+                      hasWallpaper
+                        ? 'text-[var(--tf-text-secondary)]'
+                        : 'text-[var(--tf-text-muted)]'
+                    }`}
+                  >
+                    {t.background.blurLabel}
+                  </label>
+                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
+                    {config.blurPx}px
+                  </span>
+                </div>
+                <input
+                  id="bg-blur-slider"
+                  data-testid="bg-blur-slider"
+                  type="range"
+                  min={MIN_BLUR_PX}
+                  max={MAX_BLUR_PX}
+                  step={1}
+                  disabled={!hasWallpaper}
+                  value={config.blurPx}
+                  onChange={(e) => setBlurPx(Number(e.target.value))}
+                  className="tf-range w-full disabled:opacity-50"
+                />
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="bg-group-transparency-slider"
+                    className={`tf-text-sm font-medium ${
+                      hasWallpaper
+                        ? 'text-[var(--tf-text-secondary)]'
+                        : 'text-[var(--tf-text-muted)]'
+                    }`}
+                  >
+                    {t.background.groupTransparencyLabel}
+                  </label>
+                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
+                    {config.groupTransparency}%
+                  </span>
+                </div>
+                <input
+                  id="bg-group-transparency-slider"
+                  data-testid="bg-group-transparency-slider"
+                  type="range"
+                  min={MIN_GROUP_TRANSPARENCY}
+                  max={MAX_GROUP_TRANSPARENCY}
+                  step={1}
+                  disabled={!hasWallpaper}
+                  value={config.groupTransparency}
+                  onChange={(e) => setGroupTransparency(Number(e.target.value))}
+                  className="tf-range w-full disabled:opacity-50"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <span
+                id="bg-fit-label"
+                className={`tf-text-sm font-medium ${
+                  hasWallpaper
+                    ? 'text-[var(--tf-text-secondary)]'
+                    : 'text-[var(--tf-text-muted)]'
+                }`}
+              >
+                {t.background.fitLabel}
+              </span>
+              <div
+                role="group"
+                aria-labelledby="bg-fit-label"
+                className="inline-flex items-center gap-1 p-0.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-canvas)]"
+              >
+                {(
+                  [
+                    { value: 'cover', label: t.background.fitCover },
+                    { value: 'contain', label: t.background.fitContain },
+                  ] as const
+                ).map((option: { value: BackgroundFit; label: string }) => {
+                  const isActive = config.fit === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      data-testid={`bg-fit-${option.value}`}
+                      disabled={!hasWallpaper}
+                      aria-pressed={isActive}
+                      onClick={() => setFit(option.value)}
+                      className={`min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-50 ${
+                        isActive
+                          ? 'bg-[var(--tf-elevated)] border border-[var(--tf-border-strong)] font-semibold text-[var(--tf-text)]'
+                          : 'border border-transparent font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[var(--tf-border)]">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <span
+                  id="bg-pause-motion-label"
+                  className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+                >
+                  {t.background.pauseMotionLabel}
+                </span>
+                <p
+                  id="bg-pause-motion-desc"
+                  className="tf-text-sm text-[var(--tf-text-muted)]"
+                >
+                  {t.background.pauseMotionDesc}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="bg-pause-motion-switch"
+                aria-checked={motionPaused}
+                aria-labelledby="bg-pause-motion-label"
+                aria-describedby="bg-pause-motion-desc"
+                onClick={toggleMotionPaused}
+                className="inline-flex items-center gap-2.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
+              >
+                <span className="tf-text-sm font-medium text-[var(--tf-text)]">
+                  {motionPaused
+                    ? t.background.pauseMotionPausedState
+                    : t.background.pauseMotionPlayingState}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex items-center w-10 h-5 rounded-full p-0.5 transition-colors duration-150 ui-ease shrink-0 ${
+                    motionPaused
+                      ? 'bg-[var(--tf-accent)]'
+                      : 'bg-[var(--tf-border-control)]'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full bg-[var(--tf-accent-fg)] transition-transform duration-150 ease-out ui-ease ${
+                      motionPaused ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+          </section>
+
           {/* Preset gallery */}
-          <section aria-labelledby="bg-presets-heading" className="space-y-2.5">
+          <section
+            aria-labelledby="bg-presets-heading"
+            className="pt-4 border-t border-[var(--tf-border)] space-y-2.5"
+          >
             <h3
               id="bg-presets-heading"
               className="tf-text-sm font-semibold text-[var(--tf-text)]"
@@ -980,202 +1179,6 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 <span>{t.background.storageSessionOnlyNotice}</span>
               </p>
             )}
-          </section>
-
-          {/* Display adjustments */}
-          <section
-            aria-labelledby="bg-adjust-heading"
-            className="pt-4 border-t border-[var(--tf-border)] space-y-3.5"
-          >
-            <h3
-              id="bg-adjust-heading"
-              className="tf-text-sm font-semibold text-[var(--tf-text)]"
-            >
-              {t.background.adjustSectionLabel}
-            </h3>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="bg-dim-slider"
-                    className={`tf-text-sm font-medium ${
-                      hasWallpaper
-                        ? 'text-[var(--tf-text-secondary)]'
-                        : 'text-[var(--tf-text-muted)]'
-                    }`}
-                  >
-                    {t.background.dimLabel}
-                  </label>
-                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
-                    {config.dimOpacity}%
-                  </span>
-                </div>
-                <input
-                  id="bg-dim-slider"
-                  data-testid="bg-dim-slider"
-                  type="range"
-                  min={MIN_DIM_OPACITY}
-                  max={MAX_DIM_OPACITY}
-                  step={1}
-                  disabled={!hasWallpaper}
-                  value={config.dimOpacity}
-                  onChange={(e) => setDimOpacity(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-50"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="bg-blur-slider"
-                    className={`tf-text-sm font-medium ${
-                      hasWallpaper
-                        ? 'text-[var(--tf-text-secondary)]'
-                        : 'text-[var(--tf-text-muted)]'
-                    }`}
-                  >
-                    {t.background.blurLabel}
-                  </label>
-                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
-                    {config.blurPx}px
-                  </span>
-                </div>
-                <input
-                  id="bg-blur-slider"
-                  data-testid="bg-blur-slider"
-                  type="range"
-                  min={MIN_BLUR_PX}
-                  max={MAX_BLUR_PX}
-                  step={1}
-                  disabled={!hasWallpaper}
-                  value={config.blurPx}
-                  onChange={(e) => setBlurPx(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-50"
-                />
-              </div>
-
-              <div className="space-y-1.5 sm:col-span-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="bg-group-transparency-slider"
-                    className={`tf-text-sm font-medium ${
-                      hasWallpaper
-                        ? 'text-[var(--tf-text-secondary)]'
-                        : 'text-[var(--tf-text-muted)]'
-                    }`}
-                  >
-                    {t.background.groupTransparencyLabel}
-                  </label>
-                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
-                    {config.groupTransparency}%
-                  </span>
-                </div>
-                <input
-                  id="bg-group-transparency-slider"
-                  data-testid="bg-group-transparency-slider"
-                  type="range"
-                  min={MIN_GROUP_TRANSPARENCY}
-                  max={MAX_GROUP_TRANSPARENCY}
-                  step={1}
-                  disabled={!hasWallpaper}
-                  value={config.groupTransparency}
-                  onChange={(e) => setGroupTransparency(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-50"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <span
-                id="bg-fit-label"
-                className={`tf-text-sm font-medium ${
-                  hasWallpaper
-                    ? 'text-[var(--tf-text-secondary)]'
-                    : 'text-[var(--tf-text-muted)]'
-                }`}
-              >
-                {t.background.fitLabel}
-              </span>
-              <div
-                role="group"
-                aria-labelledby="bg-fit-label"
-                className="inline-flex items-center gap-1 p-0.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-canvas)]"
-              >
-                {(
-                  [
-                    { value: 'cover', label: t.background.fitCover },
-                    { value: 'contain', label: t.background.fitContain },
-                  ] as const
-                ).map((option: { value: BackgroundFit; label: string }) => {
-                  const isActive = config.fit === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      data-testid={`bg-fit-${option.value}`}
-                      disabled={!hasWallpaper}
-                      aria-pressed={isActive}
-                      onClick={() => setFit(option.value)}
-                      className={`min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-50 ${
-                        isActive
-                          ? 'bg-[var(--tf-elevated)] border border-[var(--tf-border-strong)] font-semibold text-[var(--tf-text)]'
-                          : 'border border-transparent font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[var(--tf-border)]">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <span
-                  id="bg-pause-motion-label"
-                  className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
-                >
-                  {t.background.pauseMotionLabel}
-                </span>
-                <p
-                  id="bg-pause-motion-desc"
-                  className="tf-text-sm text-[var(--tf-text-muted)]"
-                >
-                  {t.background.pauseMotionDesc}
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                data-testid="bg-pause-motion-switch"
-                aria-checked={motionPaused}
-                aria-labelledby="bg-pause-motion-label"
-                aria-describedby="bg-pause-motion-desc"
-                onClick={toggleMotionPaused}
-                className="inline-flex items-center gap-2.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
-              >
-                <span className="tf-text-sm font-medium text-[var(--tf-text)]">
-                  {motionPaused
-                    ? t.background.pauseMotionPausedState
-                    : t.background.pauseMotionPlayingState}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex items-center w-10 h-5 rounded-full p-0.5 transition-colors duration-150 ui-ease shrink-0 ${
-                    motionPaused
-                      ? 'bg-[var(--tf-accent)]'
-                      : 'bg-[var(--tf-border-control)]'
-                  }`}
-                >
-                  <span
-                    className={`w-4 h-4 rounded-full bg-[var(--tf-accent-fg)] transition-transform duration-150 ease-out ui-ease ${
-                      motionPaused ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </span>
-              </button>
-            </div>
           </section>
         </div>
 
