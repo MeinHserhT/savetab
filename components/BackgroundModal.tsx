@@ -4,8 +4,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  Contrast,
+  Droplets,
   Image as ImageIcon,
   Info,
+  Layers,
   Link2,
   Loader2,
   RotateCcw,
@@ -16,7 +19,12 @@ import {
 import {
   ACCEPTED_BG_INPUT_ACCEPT,
   BackgroundFit,
+  BackgroundMediaType,
   BackgroundPresetId,
+  DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_BLUR_PX,
+  DEFAULT_DIM_OPACITY,
+  DEFAULT_GROUP_TRANSPARENCY,
   getLaneTransparencyCssVars,
   isDefaultBackgroundConfig,
   MAX_BLUR_PX,
@@ -28,6 +36,7 @@ import {
   MIN_GROUP_TRANSPARENCY,
   validateCustomBackgroundUrl,
   WORKSPACE_BACKGROUND_PRESETS,
+  WorkspaceBackgroundConfig,
 } from '@/lib/background-presets';
 import {
   prepareUploadedBackgroundFile,
@@ -43,13 +52,166 @@ import {
 } from '@/store/useBackgroundStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useThemeStore } from '@/store/useThemeStore';
+import { CustomSlider } from '@/components/CustomSlider';
 import { IconSwap } from '@/components/IconSwap';
 import { useAnimatedPresence } from '@/lib/usePresence';
+import type { TabGroupColor } from '@/lib/types';
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 const MAX_PREVIEW_CANVAS_EDGE = 1280;
+const PREVIEW_LANE_BLUR_SCALE = 0.75;
+
+const LANE_TRANSPARENCY_CSS_VARS = [
+  '--tf-lane-bg-alpha',
+  '--tf-lane-header-alpha',
+  '--tf-lane-card-alpha',
+  '--tf-lane-card-hover-alpha',
+  '--tf-lane-subgroup-alpha',
+  '--tf-lane-blur',
+] as const;
+
+const formatPercentValue = (v: number) => `${v}%`;
+const formatPxValue = (v: number) => `${v}px`;
+
+const DIM_SLIDER_ICON = <Contrast className="w-3.5 h-3.5" />;
+const BLUR_SLIDER_ICON = <Droplets className="w-3.5 h-3.5" />;
+const TRANSPARENCY_SLIDER_ICON = <Layers className="w-3.5 h-3.5" />;
+
+interface DemoCardSpec {
+  titleWidth: string;
+  metaWidth: string;
+  useGroupDot?: boolean;
+  desktopOnly?: boolean;
+}
+
+interface DemoLaneSpec {
+  id: string;
+  color: TabGroupColor;
+  headerWidth: string;
+  desktopOnly?: boolean;
+  subgroupCards?: readonly DemoCardSpec[];
+  cards: readonly DemoCardSpec[];
+}
+
+const DEMO_PREVIEW_LANES: readonly DemoLaneSpec[] = [
+  {
+    id: 'teal',
+    color: 'teal',
+    headerWidth: 'w-11 sm:w-14',
+    cards: [
+      { titleWidth: 'w-4/5', metaWidth: 'w-3/5', useGroupDot: true },
+      { titleWidth: 'w-3/4', metaWidth: 'w-1/2' },
+      { titleWidth: 'w-5/6', metaWidth: 'w-2/5', useGroupDot: true },
+      { titleWidth: 'w-2/3', metaWidth: 'w-1/2', desktopOnly: true },
+    ],
+  },
+  {
+    id: 'crimson',
+    color: 'crimson',
+    headerWidth: 'w-12 sm:w-14',
+    subgroupCards: [
+      { titleWidth: 'w-5/6', metaWidth: 'w-2/5', useGroupDot: true },
+      { titleWidth: 'w-3/4', metaWidth: 'w-1/2' },
+    ],
+    cards: [
+      { titleWidth: 'w-4/5', metaWidth: 'w-3/5', useGroupDot: true },
+      { titleWidth: 'w-2/3', metaWidth: 'w-1/2', desktopOnly: true },
+    ],
+  },
+  {
+    id: 'amber',
+    color: 'amber',
+    headerWidth: 'w-10 sm:w-12',
+    cards: [
+      { titleWidth: 'w-3/4', metaWidth: 'w-1/2', useGroupDot: true },
+      { titleWidth: 'w-5/6', metaWidth: 'w-3/5' },
+      { titleWidth: 'w-2/3', metaWidth: 'w-2/5', useGroupDot: true },
+      { titleWidth: 'w-4/5', metaWidth: 'w-1/2', desktopOnly: true },
+    ],
+  },
+  {
+    id: 'indigo',
+    color: 'indigo',
+    headerWidth: 'w-12',
+    desktopOnly: true,
+    cards: [
+      { titleWidth: 'w-4/5', metaWidth: 'w-1/2', useGroupDot: true },
+      { titleWidth: 'w-3/4', metaWidth: 'w-3/5' },
+      { titleWidth: 'w-5/6', metaWidth: 'w-2/5', useGroupDot: true },
+    ],
+  },
+];
+
+function configsEqual(
+  a: WorkspaceBackgroundConfig,
+  b: WorkspaceBackgroundConfig
+): boolean {
+  return (
+    a.kind === b.kind &&
+    a.presetId === b.presetId &&
+    a.customUrl === b.customUrl &&
+    a.customFileName === b.customFileName &&
+    a.mediaType === b.mediaType &&
+    a.dimOpacity === b.dimOpacity &&
+    a.blurPx === b.blurPx &&
+    a.groupTransparency === b.groupTransparency &&
+    a.fit === b.fit
+  );
+}
+
+function applyDimToScrimElement(el: HTMLElement | null, dimOpacity: number) {
+  if (!el) return;
+  const dimAlpha = dimOpacity / 100;
+  const vignetteAlpha = Math.min(0.42, dimAlpha * 0.55 + 0.1);
+  el.style.backgroundColor = `rgb(var(--tf-bg-scrim-rgb) / ${dimAlpha.toFixed(2)})`;
+  el.style.backgroundImage = `radial-gradient(ellipse at 50% 42%, rgb(var(--tf-bg-scrim-rgb) / 0) 38%, rgb(var(--tf-bg-scrim-rgb) / ${vignetteAlpha.toFixed(2)}) 100%)`;
+}
+
+function applyBlurToMediaElements(
+  root: ParentNode | null,
+  selector: string,
+  blurPx: number
+) {
+  if (!root) return;
+  const nodes = root.querySelectorAll<HTMLElement>(selector);
+  for (const node of nodes) {
+    if (blurPx > 0) {
+      node.style.filter = `blur(${blurPx}px)`;
+      node.style.transform = 'scale(1.06)';
+    } else {
+      node.style.filter = '';
+      node.style.transform = '';
+    }
+  }
+}
+
+function applyLaneTransparencyToElement(
+  el: HTMLElement | null,
+  groupTransparency: number,
+  hasWallpaper: boolean,
+  blurScale: number
+) {
+  if (!el) return;
+  const vars = getLaneTransparencyCssVars(
+    groupTransparency,
+    hasWallpaper,
+    blurScale
+  );
+  if (!vars) {
+    el.setAttribute('data-lane-translucent', 'false');
+    for (const key of LANE_TRANSPARENCY_CSS_VARS) {
+      el.style.removeProperty(key);
+    }
+    return;
+  }
+
+  el.setAttribute('data-lane-translucent', 'true');
+  for (const key of LANE_TRANSPARENCY_CSS_VARS) {
+    el.style.setProperty(key, vars[key]);
+  }
+}
 
 interface FreezablePreviewImageProps {
   src: string;
@@ -168,6 +330,13 @@ function FreezablePreviewImage({
   );
 }
 
+interface LocalPendingUpload {
+  blob: Blob;
+  fileName: string;
+  mediaType: BackgroundMediaType;
+  previewUrl: string;
+}
+
 interface BackgroundModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -181,25 +350,25 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const uploadedMediaType = useBackgroundStore((s) => s.uploadedMediaType);
   const imageLoadError = useBackgroundStore((s) => s.imageLoadError);
   const storageWarning = useBackgroundStore((s) => s.storageWarning);
-  const selectPreset = useBackgroundStore((s) => s.selectPreset);
-  const setNone = useBackgroundStore((s) => s.setNone);
-  const setCustomUrl = useBackgroundStore((s) => s.setCustomUrl);
-  const setCustomUpload = useBackgroundStore((s) => s.setCustomUpload);
-  const activateSavedUpload = useBackgroundStore((s) => s.activateSavedUpload);
-  const removeCustomUpload = useBackgroundStore((s) => s.removeCustomUpload);
-  const setDimOpacity = useBackgroundStore((s) => s.setDimOpacity);
-  const setBlurPx = useBackgroundStore((s) => s.setBlurPx);
-  const setGroupTransparency = useBackgroundStore((s) => s.setGroupTransparency);
-  const setFit = useBackgroundStore((s) => s.setFit);
-  const toggleMotionPaused = useBackgroundStore((s) => s.toggleMotionPaused);
-  const resetToDefault = useBackgroundStore((s) => s.resetToDefault);
+  const applyBackgroundSettings = useBackgroundStore(
+    (s) => s.applyBackgroundSettings
+  );
 
   const { t } = useLanguageStore();
   const themeMode = useThemeStore((s) => s.mode);
 
+  const [draftConfig, setDraftConfig] = useState<WorkspaceBackgroundConfig>(
+    () => ({ ...config })
+  );
+  const [draftMotionPaused, setDraftMotionPaused] = useState(motionPaused);
+  const [pendingUpload, setPendingUpload] = useState<LocalPendingUpload | null>(
+    null
+  );
+  const [pendingRemoveUpload, setPendingRemoveUpload] = useState(false);
   const [urlInput, setUrlInput] = useState(config.customUrl ?? '');
   const [isCheckingUrl, setIsCheckingUrl] = useState(false);
   const [isProcessingUpload, setIsProcessingUpload] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
@@ -208,11 +377,141 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewStageRef = useRef<HTMLDivElement>(null);
+  const previewScrimRef = useRef<HTMLDivElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const uploadThumbVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlRequestIdRef = useRef(0);
+  const showPreviewWallpaperRef = useRef(false);
+  const pendingUploadUrlRef = useRef<string | null>(null);
 
-  const shouldPauseMotion = motionPaused || prefersReducedMotion;
+  const shouldPauseMotion = draftMotionPaused || prefersReducedMotion;
+
+  const revokePendingUploadUrl = useCallback(() => {
+    if (pendingUploadUrlRef.current && typeof URL !== 'undefined') {
+      URL.revokeObjectURL(pendingUploadUrlRef.current);
+      pendingUploadUrlRef.current = null;
+    }
+  }, []);
+
+  const handleSliderScrubStart = useCallback(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-bg-scrubbing', 'true');
+    }
+  }, []);
+
+  const handleSliderScrubCleanup = useCallback(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.removeAttribute('data-bg-scrubbing');
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      handleSliderScrubCleanup();
+      revokePendingUploadUrl();
+    };
+  }, [handleSliderScrubCleanup, revokePendingUploadUrl]);
+
+  // Scrubbing updates ONLY the modal demo stage so dragging never touches the full workspace board.
+  const handleDimScrub = useCallback((nextDim: number) => {
+    applyDimToScrimElement(previewScrimRef.current, nextDim);
+  }, []);
+
+  const handleDimCommit = useCallback(
+    (finalDim: number) => {
+      handleDimScrub(finalDim);
+      handleSliderScrubCleanup();
+      setDraftConfig((prev) =>
+        prev.dimOpacity === finalDim ? prev : { ...prev, dimOpacity: finalDim }
+      );
+    },
+    [handleDimScrub, handleSliderScrubCleanup]
+  );
+
+  const handleBlurScrub = useCallback((nextBlur: number) => {
+    const previewBlur = nextBlur > 0 ? Math.round(nextBlur * 0.65) : 0;
+    applyBlurToMediaElements(
+      previewStageRef.current,
+      '.tf-preview-bg-media',
+      previewBlur
+    );
+  }, []);
+
+  const handleBlurCommit = useCallback(
+    (finalBlur: number) => {
+      handleBlurScrub(finalBlur);
+      handleSliderScrubCleanup();
+      setDraftConfig((prev) =>
+        prev.blurPx === finalBlur ? prev : { ...prev, blurPx: finalBlur }
+      );
+    },
+    [handleBlurScrub, handleSliderScrubCleanup]
+  );
+
+  const handleGroupTransparencyScrub = useCallback(
+    (nextTransparency: number) => {
+      applyLaneTransparencyToElement(
+        previewStageRef.current,
+        nextTransparency,
+        showPreviewWallpaperRef.current,
+        PREVIEW_LANE_BLUR_SCALE
+      );
+    },
+    []
+  );
+
+  const handleGroupTransparencyCommit = useCallback(
+    (finalTransparency: number) => {
+      handleSliderScrubCleanup();
+      applyLaneTransparencyToElement(
+        previewStageRef.current,
+        finalTransparency,
+        showPreviewWallpaperRef.current,
+        PREVIEW_LANE_BLUR_SCALE
+      );
+      setDraftConfig((prev) =>
+        prev.groupTransparency === finalTransparency
+          ? prev
+          : { ...prev, groupTransparency: finalTransparency }
+      );
+    },
+    [handleSliderScrubCleanup]
+  );
+
+  const effectiveUploadedUrl = pendingRemoveUpload
+    ? null
+    : pendingUpload
+    ? pendingUpload.previewUrl
+    : uploadedObjectUrl;
+  const effectiveUploadedFileName = pendingRemoveUpload
+    ? null
+    : pendingUpload
+    ? pendingUpload.fileName
+    : uploadedFileName;
+  const effectiveUploadedMediaType = pendingRemoveUpload
+    ? 'image'
+    : pendingUpload
+    ? pendingUpload.mediaType
+    : uploadedMediaType;
+
+  const activeSrc = resolveActiveBackgroundSrc(
+    draftConfig,
+    effectiveUploadedUrl
+  );
+  const hasWallpaper = draftConfig.kind !== 'none' && Boolean(activeSrc);
+  const isShowingCommittedSource =
+    draftConfig.kind === config.kind &&
+    draftConfig.presetId === config.presetId &&
+    draftConfig.customUrl === config.customUrl &&
+    !pendingUpload &&
+    !pendingRemoveUpload;
+  const showPreviewWallpaper =
+    hasWallpaper && !(isShowingCommittedSource && imageLoadError);
+
+  useEffect(() => {
+    showPreviewWallpaperRef.current = showPreviewWallpaper;
+  }, [showPreviewWallpaper]);
 
   const presetLabel = useCallback(
     (id: BackgroundPresetId): string => {
@@ -229,10 +528,57 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   }, []);
 
   const handleClose = useCallback(() => {
+    handleSliderScrubCleanup();
     cancelPendingUrlCheck();
+    revokePendingUploadUrl();
+    setPendingUpload(null);
+    setPendingRemoveUpload(false);
     setShake(false);
     onClose();
-  }, [cancelPendingUrlCheck, onClose]);
+  }, [
+    handleSliderScrubCleanup,
+    cancelPendingUrlCheck,
+    revokePendingUploadUrl,
+    onClose,
+  ]);
+
+  const handleSave = useCallback(async () => {
+    if (isSaving) return;
+    handleSliderScrubCleanup();
+    cancelPendingUrlCheck();
+    setIsSaving(true);
+    try {
+      await applyBackgroundSettings(draftConfig, {
+        motionPaused: draftMotionPaused,
+        pendingUpload: pendingUpload
+          ? {
+              blob: pendingUpload.blob,
+              fileName: pendingUpload.fileName,
+              mediaType: pendingUpload.mediaType,
+            }
+          : null,
+        clearCustomUpload: pendingRemoveUpload && !pendingUpload,
+      });
+      revokePendingUploadUrl();
+      setPendingUpload(null);
+      setPendingRemoveUpload(false);
+      setShake(false);
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
+  }, [
+    isSaving,
+    handleSliderScrubCleanup,
+    cancelPendingUrlCheck,
+    applyBackgroundSettings,
+    draftConfig,
+    draftMotionPaused,
+    pendingUpload,
+    pendingRemoveUpload,
+    revokePendingUploadUrl,
+    onClose,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -249,7 +595,13 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   useEffect(() => {
     if (!isOpen) return;
-    setUrlInput(config.customUrl ?? '');
+    const latest = useBackgroundStore.getState();
+    revokePendingUploadUrl();
+    setDraftConfig({ ...latest.config });
+    setDraftMotionPaused(latest.motionPaused);
+    setPendingUpload(null);
+    setPendingRemoveUpload(false);
+    setUrlInput(latest.config.customUrl ?? '');
     setFeedbackError(null);
     const frame = requestAnimationFrame(() => {
       closeBtnRef.current?.focus();
@@ -258,7 +610,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
       cancelAnimationFrame(frame);
       urlRequestIdRef.current += 1;
     };
-  }, [isOpen, config.customUrl]);
+  }, [isOpen, revokePendingUploadUrl]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -270,7 +622,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     const syncVideoPlayback = () => {
       const paused =
         document.hidden ||
-        motionPaused ||
+        draftMotionPaused ||
         prefersReducedMotion ||
         Boolean(reduceMotionQuery?.matches);
       const videos = [previewVideoRef.current, uploadThumbVideoRef.current];
@@ -294,14 +646,14 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     };
   }, [
     isOpen,
-    motionPaused,
+    draftMotionPaused,
     prefersReducedMotion,
-    config.kind,
-    config.mediaType,
-    config.customUrl,
-    uploadedObjectUrl,
-    uploadedMediaType,
-    imageLoadError,
+    draftConfig.kind,
+    draftConfig.mediaType,
+    draftConfig.customUrl,
+    effectiveUploadedUrl,
+    effectiveUploadedMediaType,
+    showPreviewWallpaper,
   ]);
 
   useEffect(() => {
@@ -359,14 +711,26 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
         setShake(true);
         return;
       }
-      await setCustomUpload(
-        prepared.blob,
-        prepared.fileName,
-        prepared.mediaType
-      );
+      revokePendingUploadUrl();
+      const previewUrl =
+        typeof URL !== 'undefined' ? URL.createObjectURL(prepared.blob) : '';
+      pendingUploadUrlRef.current = previewUrl || null;
+      setPendingUpload({
+        blob: prepared.blob,
+        fileName: prepared.fileName,
+        mediaType: prepared.mediaType,
+        previewUrl,
+      });
+      setPendingRemoveUpload(false);
+      setDraftConfig((prev) => ({
+        ...prev,
+        kind: 'custom-upload',
+        customFileName: prepared.fileName,
+        mediaType: prepared.mediaType,
+      }));
       setIsProcessingUpload(false);
     },
-    [cancelPendingUrlCheck, setCustomUpload, t.background]
+    [cancelPendingUrlCheck, revokePendingUploadUrl, t.background]
   );
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -406,7 +770,12 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
       return;
     }
 
-    setCustomUrl(validated.url, probed.mediaType);
+    setDraftConfig((prev) => ({
+      ...prev,
+      kind: 'custom-url',
+      customUrl: validated.url,
+      mediaType: probed.mediaType,
+    }));
   };
 
   const { shouldRender, isClosing, dataState, handleAnimationEnd } =
@@ -414,23 +783,27 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   if (!shouldRender) return null;
 
-  const activeSrc = resolveActiveBackgroundSrc(config, uploadedObjectUrl);
-  const hasWallpaper = config.kind !== 'none' && Boolean(activeSrc);
-  const showPreviewWallpaper = hasWallpaper && !imageLoadError;
-  const isAtDefault = isDefaultBackgroundConfig(config) && !uploadedObjectUrl;
-  const dimAlpha = config.dimOpacity / 100;
+  const isDraftAtDefault =
+    isDefaultBackgroundConfig(draftConfig) && !effectiveUploadedUrl;
+  const hasUnsavedChanges =
+    !configsEqual(draftConfig, config) ||
+    draftMotionPaused !== motionPaused ||
+    pendingUpload !== null ||
+    pendingRemoveUpload;
+  const dimAlpha = draftConfig.dimOpacity / 100;
   const vignetteAlpha = Math.min(0.42, dimAlpha * 0.55 + 0.1);
   const previewTransparencyVars = getLaneTransparencyCssVars(
-    config.groupTransparency,
+    draftConfig.groupTransparency,
     showPreviewWallpaper,
-    0.6
+    PREVIEW_LANE_BLUR_SCALE
   );
   const isPreviewTranslucent = Boolean(previewTransparencyVars);
   const previewGroupStyles = getTabGroupStyles(themeMode);
-  const previewTeal = previewGroupStyles.teal;
-  const previewCrimson = previewGroupStyles.crimson;
   const activeError =
-    feedbackError ?? (imageLoadError ? t.background.errRuntimeLoad : null);
+    feedbackError ??
+    (isShowingCommittedSource && imageLoadError
+      ? t.background.errRuntimeLoad
+      : null);
 
   return (
     <div
@@ -478,9 +851,10 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-5">
-          {/* Live workspace stage preview */}
+        {/* Pinned live workspace stage preview — stays visible while scrolling to display sliders */}
+        <div className="shrink-0 px-4 sm:px-5 py-3 border-b border-[var(--tf-border)] bg-[var(--tf-surface)]/65">
           <div
+            ref={previewStageRef}
             role="img"
             aria-label={t.background.previewAria}
             data-testid="background-live-preview"
@@ -488,11 +862,11 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             data-lane-translucent={isPreviewTranslucent ? 'true' : 'false'}
             data-motion-paused={shouldPauseMotion ? 'true' : 'false'}
             style={previewTransparencyVars as React.CSSProperties | undefined}
-            className="relative w-full aspect-[21/9] min-h-[120px] rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-canvas)] overflow-hidden select-none"
+            className="relative w-full h-[156px] sm:h-[204px] rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-canvas)] overflow-hidden select-none"
           >
             {showPreviewWallpaper && activeSrc ? (
               <>
-                {config.mediaType === 'video' ? (
+                {draftConfig.mediaType === 'video' ? (
                   <video
                     key={activeSrc}
                     ref={previewVideoRef}
@@ -517,15 +891,15 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       }
                     }}
                     style={
-                      config.blurPx > 0
+                      draftConfig.blurPx > 0
                         ? {
-                            filter: `blur(${Math.round(config.blurPx * 0.65)}px)`,
+                            filter: `blur(${Math.round(draftConfig.blurPx * 0.65)}px)`,
                             transform: 'scale(1.06)',
                           }
                         : undefined
                     }
-                    className={`w-full h-full ${
-                      config.fit === 'contain' ? 'object-contain' : 'object-cover'
+                    className={`tf-preview-bg-media w-full h-full ${
+                      draftConfig.fit === 'contain' ? 'object-contain' : 'object-cover'
                     } object-center`}
                   />
                 ) : (
@@ -533,23 +907,25 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     src={activeSrc}
                     width={1024}
                     height={573}
-                    freeze={config.kind !== 'preset' && shouldPauseMotion}
+                    freeze={draftConfig.kind !== 'preset' && shouldPauseMotion}
                     referrerPolicy="no-referrer"
                     canvasTestId="bg-preview-frozen-canvas"
                     style={
-                      config.blurPx > 0
+                      draftConfig.blurPx > 0
                         ? {
-                            filter: `blur(${Math.round(config.blurPx * 0.65)}px)`,
+                            filter: `blur(${Math.round(draftConfig.blurPx * 0.65)}px)`,
                             transform: 'scale(1.06)',
                           }
                         : undefined
                     }
-                    className={`w-full h-full ${
-                      config.fit === 'contain' ? 'object-contain' : 'object-cover'
+                    className={`tf-preview-bg-media w-full h-full ${
+                      draftConfig.fit === 'contain' ? 'object-contain' : 'object-cover'
                     } object-center`}
                   />
                 )}
                 <div
+                  ref={previewScrimRef}
+                  data-bg-scrim="true"
                   aria-hidden="true"
                   className="absolute inset-0"
                   style={{
@@ -559,74 +935,100 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 />
               </>
             ) : (
-              <div className="w-full h-full flex items-end sm:items-center justify-end p-3 sm:pr-6">
+              <div className="w-full h-full flex items-end justify-end p-2.5 sm:p-3">
                 <span className="tf-text-sm text-[var(--tf-text-muted)] text-right">
                   {t.background.previewSolidLabel}
                 </span>
               </div>
             )}
 
-            {/* Miniature board lanes matching live group tint, card opacity, and frosted glass */}
+            {/* Miniature multi-group workspace demo matching live group tint, subgroups, card opacity, and frosted glass */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-3 sm:inset-x-4 top-3 bottom-3 flex items-start gap-2.5"
+              className="pointer-events-none absolute inset-x-2.5 sm:inset-x-3.5 top-2.5 bottom-2.5 grid grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-2.5 items-start"
             >
-              <div
-                style={getTabGroupCssVars(previewTeal)}
-                className="tf-lane w-28 sm:w-32 rounded-[var(--tf-radius-md)] border overflow-hidden"
-              >
-                <div className={`h-0.5 w-full ${previewTeal.topBar}`} />
-                <div className="tf-lane-header px-2 py-1 border-b flex items-center justify-between gap-1.5">
-                  <span className="h-1.5 w-11 sm:w-14 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/85" />
-                  <span className="h-2.5 w-4 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/50" />
-                </div>
-                <div className="tf-lane-body p-1.5 space-y-1">
-                  <div className="tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
-                    <span className={`w-2 h-2 rounded-[var(--tf-radius-xs)] shrink-0 ${previewTeal.dot}`} />
-                    <div className="flex-1 min-w-0 space-y-0.5">
-                      <div className="h-1.5 w-4/5 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80" />
-                      <div className="h-1 w-3/5 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60" />
+              {DEMO_PREVIEW_LANES.map((lane) => {
+                const laneStyle = previewGroupStyles[lane.color];
+                return (
+                  <div
+                    key={lane.id}
+                    style={getTabGroupCssVars(laneStyle)}
+                    className={`tf-lane rounded-[var(--tf-radius-md)] border overflow-hidden flex-col ${
+                      lane.desktopOnly ? 'hidden sm:flex' : 'flex'
+                    }`}
+                  >
+                    <div className={`h-0.5 w-full ${laneStyle.topBar}`} />
+                    <div className="tf-lane-header px-1.5 sm:px-2 py-1 border-b flex items-center justify-between gap-1">
+                      <span
+                        className={`h-1.5 ${lane.headerWidth} rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/85`}
+                      />
+                      <span className="h-2.5 w-3.5 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/45 shrink-0" />
                     </div>
-                  </div>
-                  <div className="tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-[var(--tf-radius-xs)] shrink-0 bg-[var(--tf-text-muted)]/70" />
-                    <div className="flex-1 min-w-0 space-y-0.5">
-                      <div className="h-1.5 w-3/4 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80" />
-                      <div className="h-1 w-1/2 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60" />
-                    </div>
-                  </div>
-                </div>
-              </div>
+                    <div
+                      className={`tf-lane-body p-1.5 space-y-1 ${
+                        lane.id === 'indigo' ? 'pb-4' : ''
+                      }`}
+                    >
+                      {lane.subgroupCards && (
+                        <div className="tf-lane-subgroup rounded-[var(--tf-radius-xs)] p-1 space-y-1 border border-[var(--tf-lane-subgroup-border)]">
+                          {lane.subgroupCards.map((card, idx) => (
+                            <div
+                              key={`${lane.id}-sub-${idx}`}
+                              className="tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5"
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-[var(--tf-radius-xs)] shrink-0 ${
+                                  card.useGroupDot
+                                    ? laneStyle.dot
+                                    : 'bg-[var(--tf-text-muted)]/70'
+                                }`}
+                              />
+                              <div className="flex-1 min-w-0 space-y-0.5">
+                                <div
+                                  className={`h-1.5 ${card.titleWidth} rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80`}
+                                />
+                                <div
+                                  className={`h-1 ${card.metaWidth} rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60`}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
 
-              <div
-                style={getTabGroupCssVars(previewCrimson)}
-                className="tf-lane w-28 sm:w-32 rounded-[var(--tf-radius-md)] border overflow-hidden"
-              >
-                <div className={`h-0.5 w-full ${previewCrimson.topBar}`} />
-                <div className="tf-lane-header px-2 py-1 border-b flex items-center justify-between gap-1.5">
-                  <span className="h-1.5 w-12 sm:w-14 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/85" />
-                  <span className="h-2.5 w-4 rounded-[var(--tf-radius-xs)] bg-[var(--tf-group-ink)]/50" />
-                </div>
-                <div className="tf-lane-body p-1.5 space-y-1">
-                  <div className="tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 flex items-center gap-1.5">
-                    <span className={`w-2 h-2 rounded-[var(--tf-radius-xs)] shrink-0 ${previewCrimson.dot}`} />
-                    <div className="flex-1 min-w-0 space-y-0.5">
-                      <div className="h-1.5 w-5/6 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80" />
-                      <div className="h-1 w-2/5 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60" />
+                      {lane.cards.map((card, idx) => (
+                        <div
+                          key={`${lane.id}-card-${idx}`}
+                          className={`tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 items-center gap-1.5 ${
+                            card.desktopOnly ? 'hidden sm:flex' : 'flex'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-[var(--tf-radius-xs)] shrink-0 ${
+                              card.useGroupDot
+                                ? laneStyle.dot
+                                : 'bg-[var(--tf-text-muted)]/70'
+                            }`}
+                          />
+                          <div className="flex-1 min-w-0 space-y-0.5">
+                            <div
+                              className={`h-1.5 ${card.titleWidth} rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80`}
+                            />
+                            <div
+                              className={`h-1 ${card.metaWidth} rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60`}
+                            />
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                  <div className="hidden sm:flex tf-lane-card rounded-[var(--tf-radius-xs)] border border-[var(--tf-lane-card-border,transparent)] px-1.5 py-1 items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-[var(--tf-radius-xs)] shrink-0 bg-[var(--tf-text-muted)]/70" />
-                    <div className="flex-1 min-w-0 space-y-0.5">
-                      <div className="h-1.5 w-2/3 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text)]/80" />
-                      <div className="h-1 w-1/2 rounded-[var(--tf-radius-xs)] bg-[var(--tf-text-muted)]/60" />
-                    </div>
-                  </div>
-                </div>
-              </div>
+                );
+              })}
             </div>
           </div>
+        </div>
 
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-5">
           {/* Display adjustments */}
           <section
             aria-labelledby="bg-adjust-heading"
@@ -640,95 +1042,61 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="bg-dim-slider"
-                    className={`tf-text-sm font-medium ${
-                      hasWallpaper
-                        ? 'text-[var(--tf-text-secondary)]'
-                        : 'text-[var(--tf-text-muted)]'
-                    }`}
-                  >
-                    {t.background.dimLabel}
-                  </label>
-                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
-                    {config.dimOpacity}%
-                  </span>
-                </div>
-                <input
-                  id="bg-dim-slider"
-                  data-testid="bg-dim-slider"
-                  type="range"
-                  min={MIN_DIM_OPACITY}
-                  max={MAX_DIM_OPACITY}
-                  step={1}
-                  disabled={!hasWallpaper}
-                  value={config.dimOpacity}
-                  onChange={(e) => setDimOpacity(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-50"
-                />
-              </div>
+              <CustomSlider
+                id="bg-dim-slider"
+                testId="bg-dim-slider"
+                label={t.background.dimLabel}
+                icon={DIM_SLIDER_ICON}
+                variant="dim"
+                min={MIN_DIM_OPACITY}
+                max={MAX_DIM_OPACITY}
+                step={1}
+                defaultValue={DEFAULT_DIM_OPACITY}
+                disabled={!hasWallpaper}
+                value={draftConfig.dimOpacity}
+                formatValue={formatPercentValue}
+                onScrubStart={handleSliderScrubStart}
+                onChange={handleDimScrub}
+                onScrubEnd={handleDimCommit}
+              />
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="bg-blur-slider"
-                    className={`tf-text-sm font-medium ${
-                      hasWallpaper
-                        ? 'text-[var(--tf-text-secondary)]'
-                        : 'text-[var(--tf-text-muted)]'
-                    }`}
-                  >
-                    {t.background.blurLabel}
-                  </label>
-                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
-                    {config.blurPx}px
-                  </span>
-                </div>
-                <input
-                  id="bg-blur-slider"
-                  data-testid="bg-blur-slider"
-                  type="range"
-                  min={MIN_BLUR_PX}
-                  max={MAX_BLUR_PX}
-                  step={1}
-                  disabled={!hasWallpaper}
-                  value={config.blurPx}
-                  onChange={(e) => setBlurPx(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-50"
-                />
-              </div>
+              <CustomSlider
+                id="bg-blur-slider"
+                testId="bg-blur-slider"
+                label={t.background.blurLabel}
+                icon={BLUR_SLIDER_ICON}
+                variant="blur"
+                min={MIN_BLUR_PX}
+                max={MAX_BLUR_PX}
+                step={1}
+                largeStep={2}
+                defaultValue={DEFAULT_BLUR_PX}
+                disabled={!hasWallpaper}
+                value={draftConfig.blurPx}
+                formatValue={formatPxValue}
+                onScrubStart={handleSliderScrubStart}
+                onChange={handleBlurScrub}
+                onScrubEnd={handleBlurCommit}
+              />
 
-              <div className="space-y-1.5 sm:col-span-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="bg-group-transparency-slider"
-                    className={`tf-text-sm font-medium ${
-                      hasWallpaper
-                        ? 'text-[var(--tf-text-secondary)]'
-                        : 'text-[var(--tf-text-muted)]'
-                    }`}
-                  >
-                    {t.background.groupTransparencyLabel}
-                  </label>
-                  <span className="tf-text-sm tf-tabular font-medium text-[var(--tf-text)]">
-                    {config.groupTransparency}%
-                  </span>
-                </div>
-                <input
-                  id="bg-group-transparency-slider"
-                  data-testid="bg-group-transparency-slider"
-                  type="range"
-                  min={MIN_GROUP_TRANSPARENCY}
-                  max={MAX_GROUP_TRANSPARENCY}
-                  step={1}
-                  disabled={!hasWallpaper}
-                  value={config.groupTransparency}
-                  onChange={(e) => setGroupTransparency(Number(e.target.value))}
-                  className="tf-range w-full disabled:opacity-50"
-                />
-              </div>
+              <CustomSlider
+                id="bg-group-transparency-slider"
+                testId="bg-group-transparency-slider"
+                label={t.background.groupTransparencyLabel}
+                icon={TRANSPARENCY_SLIDER_ICON}
+                variant="transparency"
+                min={MIN_GROUP_TRANSPARENCY}
+                max={MAX_GROUP_TRANSPARENCY}
+                step={1}
+                defaultValue={DEFAULT_GROUP_TRANSPARENCY}
+                disabled={!hasWallpaper}
+                value={draftConfig.groupTransparency}
+                formatValue={formatPercentValue}
+                className="sm:col-span-2"
+                onScrubStart={handleSliderScrubStart}
+                onChange={handleGroupTransparencyScrub}
+                onScrubEnd={handleGroupTransparencyCommit}
+              />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -753,7 +1121,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     { value: 'contain', label: t.background.fitContain },
                   ] as const
                 ).map((option: { value: BackgroundFit; label: string }) => {
-                  const isActive = config.fit === option.value;
+                  const isActive = draftConfig.fit === option.value;
                   return (
                     <button
                       key={option.value}
@@ -761,7 +1129,13 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       data-testid={`bg-fit-${option.value}`}
                       disabled={!hasWallpaper}
                       aria-pressed={isActive}
-                      onClick={() => setFit(option.value)}
+                      onClick={() =>
+                        setDraftConfig((prev) =>
+                          prev.fit === option.value
+                            ? prev
+                            : { ...prev, fit: option.value }
+                        )
+                      }
                       className={`min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors tf-press disabled:opacity-50 ${
                         isActive
                           ? 'bg-[var(--tf-elevated)] border border-[var(--tf-border-strong)] font-semibold text-[var(--tf-text)]'
@@ -794,35 +1168,34 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 type="button"
                 role="switch"
                 data-testid="bg-pause-motion-switch"
-                aria-checked={motionPaused}
+                aria-checked={draftMotionPaused}
                 aria-labelledby="bg-pause-motion-label"
                 aria-describedby="bg-pause-motion-desc"
-                onClick={toggleMotionPaused}
+                onClick={() => setDraftMotionPaused((prev) => !prev)}
                 className="inline-flex items-center gap-2.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
               >
                 <span className="tf-text-sm font-medium text-[var(--tf-text)]">
-                  {motionPaused
+                  {draftMotionPaused
                     ? t.background.pauseMotionPausedState
                     : t.background.pauseMotionPlayingState}
                 </span>
                 <span
                   aria-hidden="true"
                   className={`relative inline-flex items-center w-10 h-5 rounded-full p-0.5 transition-colors duration-150 ui-ease shrink-0 ${
-                    motionPaused
+                    draftMotionPaused
                       ? 'bg-[var(--tf-accent)]'
                       : 'bg-[var(--tf-border-control)]'
                   }`}
                 >
                   <span
                     className={`w-4 h-4 rounded-full bg-[var(--tf-accent-fg)] transition-transform duration-150 ease-out ui-ease ${
-                      motionPaused ? 'translate-x-5' : 'translate-x-0'
+                      draftMotionPaused ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </span>
               </button>
             </div>
           </section>
-
           {/* Preset gallery */}
           <section
             aria-labelledby="bg-presets-heading"
@@ -838,7 +1211,8 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {WORKSPACE_BACKGROUND_PRESETS.map((preset) => {
                 const isSelected =
-                  config.kind === 'preset' && config.presetId === preset.id;
+                  draftConfig.kind === 'preset' &&
+                  draftConfig.presetId === preset.id;
                 const label = presetLabel(preset.id);
                 return (
                   <button
@@ -849,7 +1223,12 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     onClick={() => {
                       cancelPendingUrlCheck();
                       setFeedbackError(null);
-                      selectPreset(preset.id);
+                      setDraftConfig((prev) => ({
+                        ...prev,
+                        kind: 'preset',
+                        presetId: preset.id,
+                        mediaType: 'image',
+                      }));
                     }}
                     className={`group relative flex flex-col rounded-[var(--tf-radius-md)] border overflow-hidden text-left transition-colors duration-150 tf-press bg-[var(--tf-card)] ${
                       isSelected
@@ -892,14 +1271,18 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               <button
                 type="button"
                 data-testid="bg-preset-none"
-                aria-pressed={config.kind === 'none'}
+                aria-pressed={draftConfig.kind === 'none'}
                 onClick={() => {
                   cancelPendingUrlCheck();
                   setFeedbackError(null);
-                  setNone();
+                  setDraftConfig((prev) => ({
+                    ...prev,
+                    kind: 'none',
+                    mediaType: 'image',
+                  }));
                 }}
                 className={`group relative flex flex-col rounded-[var(--tf-radius-md)] border overflow-hidden text-left transition-colors duration-150 tf-press bg-[var(--tf-card)] ${
-                  config.kind === 'none'
+                  draftConfig.kind === 'none'
                     ? 'border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
                     : 'border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)]'
                 }`}
@@ -909,7 +1292,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     aria-hidden="true"
                     className="w-7 h-7 rounded-full border border-[var(--tf-border-strong)] bg-[var(--tf-surface)]"
                   />
-                  {config.kind === 'none' && (
+                  {draftConfig.kind === 'none' && (
                     <span
                       aria-hidden="true"
                       className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] inline-flex items-center justify-center"
@@ -920,7 +1303,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 </div>
                 <span
                   className={`px-2 py-2 tf-text-sm truncate min-h-[36px] flex items-center ${
-                    config.kind === 'none'
+                    draftConfig.kind === 'none'
                       ? 'font-semibold text-[var(--tf-text)]'
                       : 'font-medium text-[var(--tf-text-secondary)] group-hover:text-[var(--tf-text)]'
                   }`}
@@ -1018,14 +1401,14 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 {t.background.uploadHint}
               </p>
 
-              {uploadedObjectUrl && (
+              {effectiveUploadedUrl && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-border)] bg-[var(--tf-surface)]">
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    {uploadedMediaType === 'video' ? (
+                    {effectiveUploadedMediaType === 'video' ? (
                       <video
-                        key={uploadedObjectUrl}
+                        key={effectiveUploadedUrl}
                         ref={uploadThumbVideoRef}
-                        src={uploadedObjectUrl}
+                        src={effectiveUploadedUrl}
                         width={48}
                         height={27}
                         muted
@@ -1050,7 +1433,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       />
                     ) : (
                       <FreezablePreviewImage
-                        src={uploadedObjectUrl}
+                        src={effectiveUploadedUrl}
                         width={48}
                         height={27}
                         maxCanvasEdge={192}
@@ -1061,18 +1444,23 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     )}
                     <div className="min-w-0">
                       <p className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
-                        {uploadedFileName || t.background.uploadedLabel}
+                        {effectiveUploadedFileName || t.background.uploadedLabel}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {config.kind !== 'custom-upload' && (
+                    {draftConfig.kind !== 'custom-upload' && (
                       <button
                         type="button"
                         onClick={() => {
                           cancelPendingUrlCheck();
                           setFeedbackError(null);
-                          activateSavedUpload();
+                          setDraftConfig((prev) => ({
+                            ...prev,
+                            kind: 'custom-upload',
+                            customFileName: effectiveUploadedFileName,
+                            mediaType: effectiveUploadedMediaType,
+                          }));
                         }}
                         className="min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] transition-colors tf-press"
                       >
@@ -1085,7 +1473,19 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       onClick={() => {
                         cancelPendingUrlCheck();
                         setFeedbackError(null);
-                        void removeCustomUpload();
+                        revokePendingUploadUrl();
+                        setPendingUpload(null);
+                        setPendingRemoveUpload(Boolean(uploadedObjectUrl));
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          kind:
+                            prev.kind === 'custom-upload' ? 'preset' : prev.kind,
+                          customFileName: null,
+                          mediaType:
+                            prev.kind === 'custom-upload'
+                              ? 'image'
+                              : prev.mediaType,
+                        }));
                       }}
                       aria-label={t.background.removeUploadedAria}
                       title={t.background.removeUploadedAria}
@@ -1186,12 +1586,15 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
           <button
             type="button"
             data-testid="bg-reset-btn"
-            disabled={isAtDefault}
+            disabled={isDraftAtDefault || isSaving}
             onClick={() => {
               cancelPendingUrlCheck();
               setFeedbackError(null);
               setUrlInput('');
-              void resetToDefault();
+              revokePendingUploadUrl();
+              setPendingUpload(null);
+              setPendingRemoveUpload(Boolean(uploadedObjectUrl));
+              setDraftConfig({ ...DEFAULT_BACKGROUND_CONFIG });
             }}
             className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] enabled:hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-50"
           >
@@ -1199,14 +1602,35 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
             <span>{t.background.resetBtn}</span>
           </button>
 
-          <button
-            type="button"
-            data-testid="bg-done-btn"
-            onClick={handleClose}
-            className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity tf-press"
-          >
-            {t.background.doneBtn}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="bg-cancel-btn"
+              disabled={isSaving}
+              onClick={handleClose}
+              className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-50"
+            >
+              {t.background.cancelBtn}
+            </button>
+
+            <button
+              type="button"
+              data-testid="bg-done-btn"
+              disabled={isSaving}
+              aria-busy={isSaving}
+              onClick={() => {
+                void handleSave();
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold transition-opacity tf-press disabled:opacity-50 ${
+                hasUnsavedChanges
+                  ? 'bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] hover:opacity-90'
+                  : 'bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90'
+              }`}
+            >
+              <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t.background.saveBtn}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

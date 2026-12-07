@@ -28,7 +28,8 @@ export function HeaderToolsMenu({
   const setCardDensity = useLinkStore((s) => s.setCardDensity);
   const mode = useThemeStore((s) => s.mode);
   const { t } = useLanguageStore();
-  const bgConfig = useBackgroundStore((s) => s.config);
+  const bgKind = useBackgroundStore((s) => s.config.kind);
+  const bgPresetId = useBackgroundStore((s) => s.config.presetId);
 
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -92,18 +93,18 @@ export function HeaderToolsMenu({
   }, [isOpen, closeMenu]);
 
   const activeBackdropSummary =
-    bgConfig.kind === 'none'
+    bgKind === 'none'
       ? t.background.presetNone
-      : bgConfig.kind === 'preset'
-      ? bgConfig.presetId === 'white-dragon'
+      : bgKind === 'preset'
+      ? bgPresetId === 'white-dragon'
         ? t.background.presetWhiteDragon
-        : bgConfig.presetId === 'shadow-dragon'
+        : bgPresetId === 'shadow-dragon'
         ? t.background.presetShadowDragon
         : t.background.presetRainReflection
       : t.header.backgroundCustomHint;
 
   const activePreset =
-    bgConfig.kind === 'preset' ? getBackgroundPreset(bgConfig.presetId) : null;
+    bgKind === 'preset' ? getBackgroundPreset(bgPresetId) : null;
 
   const handlePreloadMenuModals = () => {
     onPreloadBackgroundModal?.();

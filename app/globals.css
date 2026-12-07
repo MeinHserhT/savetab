@@ -130,6 +130,7 @@
   [role="option"],
   [role="switch"],
   [role="radio"],
+  [role="slider"],
   input[type="checkbox"],
   input[type="radio"],
   input[type="file"],
@@ -621,67 +622,234 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     opacity: 0;
   }
 
-  .tf-range {
-    appearance: none;
-    -webkit-appearance: none;
+  .tf-slider-control {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
     height: 44px;
-    background: transparent;
-    padding: 0;
+    touch-action: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    cursor: pointer;
   }
 
   @media (min-width: 768px) {
-    .tf-range {
+    .tf-slider-control {
       height: var(--tf-ctl-sm);
     }
   }
 
   @media (pointer: coarse) {
-    .tf-range {
+    .tf-slider-control {
       height: 44px;
     }
   }
 
-  .tf-range::-webkit-slider-runnable-track {
-    height: 6px;
-    border-radius: 999px;
-    background-color: var(--tf-border-control);
+  .tf-slider-control:focus-visible {
+    outline: none;
   }
 
-  .tf-range::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-control {
+    cursor: grabbing;
+  }
+
+  .tf-slider-field[data-disabled="true"] .tf-slider-control {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  .tf-slider-track {
+    position: relative;
+    width: 100%;
+    height: 8px;
+    border-radius: 9999px;
+    overflow: hidden;
+    background-color: var(--tf-canvas);
+    border: 1px solid var(--tf-border-control);
+    transition:
+      border-color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .tf-slider-track::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .tf-slider-track[data-variant="transparency"]::before {
+    background-image: conic-gradient(
+      color-mix(in srgb, var(--tf-text-muted) 22%, transparent) 90deg,
+      transparent 90deg 180deg,
+      color-mix(in srgb, var(--tf-text-muted) 22%, transparent) 180deg 270deg,
+      transparent 270deg
+    );
+    background-size: 6px 6px;
+  }
+
+  .tf-slider-track[data-variant="dim"]::before {
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--tf-text) 16%, transparent) 100%
+    );
+  }
+
+  .tf-slider-track[data-variant="blur"]::before {
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--tf-accent) 18%, transparent) 100%
+    );
+  }
+
+  .tf-slider-field[data-disabled="false"] .tf-slider-control:hover .tf-slider-track,
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-track {
+    border-color: var(--tf-border-strong);
+  }
+
+  .tf-slider-fill {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background-color: var(--tf-accent);
+    transform-origin: left center;
+    transform: scaleX(var(--tf-slider-pct, 0));
+  }
+
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-fill {
+    will-change: transform;
+  }
+
+  .tf-slider-field[data-disabled="true"] .tf-slider-fill {
+    background-color: var(--tf-border-strong);
+  }
+
+  .tf-slider-default-mark {
+    pointer-events: none;
+    position: absolute;
+    top: 50%;
+    left: calc(9px + var(--tf-slider-default-pct, 0) * (100% - 18px));
+    width: 2px;
+    height: 12px;
+    border-radius: 9999px;
+    transform: translate(-50%, -50%);
+    background-color: var(--tf-border-strong);
+    opacity: 0.85;
+  }
+
+  .tf-slider-rail {
+    pointer-events: none;
+    position: absolute;
+    inset-block: 0;
+    left: 9px;
+    right: 9px;
+  }
+
+  @media (pointer: coarse) {
+    .tf-slider-default-mark {
+      left: calc(10px + var(--tf-slider-default-pct, 0) * (100% - 20px));
+    }
+
+    .tf-slider-rail {
+      left: 10px;
+      right: 10px;
+    }
+  }
+
+  .tf-slider-thumb-carrier {
+    position: absolute;
+    inset: 0;
+    transform: translate3d(calc(var(--tf-slider-pct, 0) * 100%), 0, 0);
+  }
+
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb-carrier {
+    will-change: transform;
+  }
+
+  .tf-slider-thumb {
+    position: absolute;
+    left: 0;
+    top: 50%;
     width: 18px;
     height: 18px;
-    margin-top: -6px;
-    border-radius: 999px;
+    margin-left: -9px;
+    margin-top: -9px;
+    border-radius: 9999px;
     background-color: var(--tf-accent);
     border: 2px solid var(--tf-elevated);
     box-shadow: var(--tf-shadow-thumb);
+    transition:
+      scale var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .tf-slider-thumb::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 4px;
+    height: 4px;
+    border-radius: 9999px;
+    background-color: var(--tf-accent-fg);
     transition: scale var(--dur-fast) var(--ease-out);
   }
 
-  .tf-range:not(:disabled):active::-webkit-slider-thumb {
-    scale: 1.1;
+  @media (pointer: coarse) {
+    .tf-slider-thumb {
+      width: 20px;
+      height: 20px;
+      margin-left: -10px;
+      margin-top: -10px;
+    }
   }
 
-  .tf-range::-moz-range-track {
-    height: 6px;
-    border-radius: 999px;
-    background-color: var(--tf-border-control);
+  .tf-slider-field[data-disabled="false"] .tf-slider-control:hover .tf-slider-thumb {
+    scale: 1.08;
+    box-shadow:
+      0 0 0 4px var(--tf-accent-soft),
+      var(--tf-shadow-thumb);
   }
 
-  .tf-range::-moz-range-thumb {
-    width: 18px;
-    height: 18px;
-    border-radius: 999px;
-    background-color: var(--tf-accent);
-    border: 2px solid var(--tf-elevated);
-    box-shadow: var(--tf-shadow-thumb);
-    transition: scale var(--dur-fast) var(--ease-out);
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb {
+    scale: 1.15;
+    box-shadow:
+      0 0 0 6px var(--tf-accent-soft-hover),
+      var(--tf-shadow-thumb);
   }
 
-  .tf-range:not(:disabled):active::-moz-range-thumb {
-    scale: 1.1;
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb::after {
+    scale: 0.8;
+  }
+
+  .tf-slider-control:focus-visible .tf-slider-thumb {
+    outline: 2px solid var(--tf-accent);
+    outline-offset: 3px;
+  }
+
+  .tf-slider-field[data-disabled="true"] .tf-slider-thumb {
+    background-color: var(--tf-border-strong);
+  }
+
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-label,
+  .tf-slider-field[data-disabled="false"]:focus-within .tf-slider-label {
+    color: var(--tf-text);
+  }
+
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-icon,
+  .tf-slider-field[data-disabled="false"]:focus-within .tf-slider-icon {
+    color: var(--tf-accent-text);
+  }
+
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-value,
+  .tf-slider-field[data-disabled="false"]:focus-within .tf-slider-value {
+    border-color: var(--tf-border-control);
+    background-color: var(--tf-card);
+    color: var(--tf-accent-text);
   }
 }
 
@@ -1194,6 +1362,17 @@ html[data-theme-switching] *:not(.tf-theme-toggle, .tf-theme-toggle *)::after {
   transition: none !important;
 }
 
+/* Freeze lane, card, and wallpaper transitions while actively scrubbing display sliders so dragging stays smooth. */
+html[data-bg-scrubbing="true"] .tf-lane,
+html[data-bg-scrubbing="true"] .tf-lane-header,
+html[data-bg-scrubbing="true"] .tf-lane-body,
+html[data-bg-scrubbing="true"] .tf-lane-subgroup,
+html[data-bg-scrubbing="true"] .tf-lane-card,
+html[data-bg-scrubbing="true"] .tf-workspace-bg-img,
+html[data-bg-scrubbing="true"] [data-bg-scrim] {
+  transition: none !important;
+}
+
 html[data-theme-switching="reveal"]::view-transition-old(root),
 html[data-theme-switching="reveal"]::view-transition-new(root) {
   animation: none;
@@ -1269,7 +1448,10 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   .tf-theme-toggle:not(:disabled):active::before,
   .tf-theme-toggle:not(:disabled):hover::before,
   .tf-theme-toggle:not(:disabled):hover .tf-theme-toggle-icon,
-  .tf-segmented:has(.tf-segmented-item:not(:disabled):active) .tf-segmented-thumb {
+  .tf-segmented:has(.tf-segmented-item:not(:disabled):active) .tf-segmented-thumb,
+  .tf-slider-field[data-disabled="false"] .tf-slider-control:hover .tf-slider-thumb,
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb,
+  .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb::after {
     scale: none;
   }
 
