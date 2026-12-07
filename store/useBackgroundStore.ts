@@ -80,13 +80,25 @@ function inferBlobMediaType(
 }
 
 export function resolveActiveBackgroundSrc(
-  config: WorkspaceBackgroundConfig,
+  config: Pick<WorkspaceBackgroundConfig, 'kind' | 'presetId' | 'customUrl'>,
   uploadedObjectUrl: string | null
 ): string | null {
   if (config.kind === 'none') return null;
   if (config.kind === 'custom-url') return config.customUrl;
   if (config.kind === 'custom-upload') return uploadedObjectUrl;
   return getBackgroundPreset(config.presetId).src;
+}
+
+export interface PendingBackgroundUpload {
+  blob: Blob;
+  fileName: string;
+  mediaType: BackgroundMediaType;
+}
+
+export interface ApplyBackgroundSettingsOptions {
+  motionPaused?: boolean;
+  pendingUpload?: PendingBackgroundUpload | null;
+  clearCustomUpload?: boolean;
 }
 
 interface BackgroundState {
@@ -117,6 +129,10 @@ interface BackgroundState {
   setMotionPaused: (paused: boolean) => void;
   toggleMotionPaused: () => void;
   setImageLoadError: (hasError: boolean) => void;
+  applyBackgroundSettings: (
+    nextConfig: WorkspaceBackgroundConfig,
+    options?: ApplyBackgroundSettingsOptions
+  ) => Promise<{ persisted: boolean }>;
   resetToDefault: () => Promise<void>;
 }
 
@@ -384,6 +400,58 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     if (get().imageLoadError !== hasError) {
       set({ imageLoadError: hasError });
     }
+  },
+
+  applyBackgroundSettings: async (nextConfig, options) => {
+    const normalized: WorkspaceBackgroundConfig = {
+      ...nextConfig,
+      dimOpacity: clampDimOpacity(nextConfig.dimOpacity),
+      blurPx: clampBlurPx(nextConfig.blurPx),
+      groupTransparency: clampGroupTransparency(nextConfig.groupTransparency),
+      fit: normalizeBackgroundFit(nextConfig.fit),
+    };
+
+    const nextMotionPaused =
+      options?.motionPaused !== undefined
+        ? Boolean(options.motionPaused)
+        : get().motionPaused;
+
+    let savedBlob = true;
+    let nextUploadedUrl = get().uploadedObjectUrl;
+    let nextUploadedName = get().uploadedFileName;
+    let nextUploadedMediaType = get().uploadedMediaType;
+
+    if (options?.pendingUpload) {
+      nextUploadedUrl = replaceActiveUploadUrl(options.pendingUpload.blob);
+      nextUploadedName = options.pendingUpload.fileName;
+      nextUploadedMediaType = options.pendingUpload.mediaType;
+      savedBlob = await saveCustomBackgroundBlob(options.pendingUpload.blob);
+    } else if (options?.clearCustomUpload) {
+      replaceActiveUploadUrl(null);
+      await deleteCustomBackgroundBlob();
+      nextUploadedUrl = null;
+      nextUploadedName = null;
+      nextUploadedMediaType = 'image';
+    }
+
+    const savedMeta = saveStoredBackgroundConfig(normalized);
+    if (options?.motionPaused !== undefined) {
+      saveStoredMotionPaused(nextMotionPaused);
+    }
+    clearPendingDocumentFlag();
+
+    const persisted = savedBlob && savedMeta;
+    set({
+      config: normalized,
+      motionPaused: nextMotionPaused,
+      uploadedObjectUrl: nextUploadedUrl,
+      uploadedFileName: nextUploadedName,
+      uploadedMediaType: nextUploadedMediaType,
+      isLoadingStoredUpload: false,
+      imageLoadError: false,
+      storageWarning: persisted ? null : 'session-only',
+    });
+    return { persisted };
   },
 
   resetToDefault: async () => {

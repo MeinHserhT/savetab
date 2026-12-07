@@ -283,19 +283,29 @@ export function KanbanBoard({
   const mode = useThemeStore((s) => s.mode);
   const t = useLanguageStore((s) => s.t);
   const isMac = useIsMacPlatform();
-  const bgConfig = useBackgroundStore((s) => s.config);
+  const bgKind = useBackgroundStore((s) => s.config.kind);
+  const bgPresetId = useBackgroundStore((s) => s.config.presetId);
+  const bgCustomUrl = useBackgroundStore((s) => s.config.customUrl);
+  const bgGroupTransparency = useBackgroundStore(
+    (s) => s.config.groupTransparency
+  );
   const bgUploadedObjectUrl = useBackgroundStore((s) => s.uploadedObjectUrl);
   const bgImageLoadError = useBackgroundStore((s) => s.imageLoadError);
   const hasActiveWallpaper =
     !bgImageLoadError &&
-    Boolean(resolveActiveBackgroundSrc(bgConfig, bgUploadedObjectUrl));
+    Boolean(
+      resolveActiveBackgroundSrc(
+        { kind: bgKind, presetId: bgPresetId, customUrl: bgCustomUrl },
+        bgUploadedObjectUrl
+      )
+    );
   const laneTransparencyVars = useMemo(
     () =>
       getLaneTransparencyCssVars(
-        bgConfig.groupTransparency,
+        bgGroupTransparency,
         hasActiveWallpaper
       ),
-    [bgConfig.groupTransparency, hasActiveWallpaper]
+    [bgGroupTransparency, hasActiveWallpaper]
   );
   const isLaneTranslucent = Boolean(laneTransparencyVars);
   const {

@@ -368,6 +368,8 @@ export interface Translations {
     fitCover: string;
     fitContain: string;
     resetBtn: string;
+    cancelBtn: string;
+    saveBtn: string;
     doneBtn: string;
     commandLabel: string;
     commandDesc: string;
@@ -856,6 +858,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       fitCover: 'Phủ kín',
       fitContain: 'Vừa khung',
       resetBtn: 'Khôi phục mặc định',
+      cancelBtn: 'Hủy',
+      saveBtn: 'Lưu',
       doneBtn: 'Xong',
       commandLabel: 'Tùy chỉnh hình nền',
       commandDesc: 'Chọn hình nền có sẵn, tải ảnh/video từ máy hoặc dán URL',
@@ -1363,6 +1367,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       fitCover: 'Fill',
       fitContain: 'Fit',
       resetBtn: 'Reset to default',
+      cancelBtn: 'Cancel',
+      saveBtn: 'Save',
       doneBtn: 'Done',
       commandLabel: 'Customize background',
       commandDesc: 'Switch presets, upload an image or video, or paste a URL',

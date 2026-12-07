@@ -9,7 +9,13 @@ import {
 const MAX_FROZEN_CANVAS_EDGE = 2560;
 
 export function WorkspaceBackgroundLayer() {
-  const config = useBackgroundStore((s) => s.config);
+  const kind = useBackgroundStore((s) => s.config.kind);
+  const presetId = useBackgroundStore((s) => s.config.presetId);
+  const customUrl = useBackgroundStore((s) => s.config.customUrl);
+  const mediaType = useBackgroundStore((s) => s.config.mediaType);
+  const dimOpacity = useBackgroundStore((s) => s.config.dimOpacity);
+  const blurPx = useBackgroundStore((s) => s.config.blurPx);
+  const fit = useBackgroundStore((s) => s.config.fit);
   const motionPaused = useBackgroundStore((s) => s.motionPaused);
   const uploadedObjectUrl = useBackgroundStore((s) => s.uploadedObjectUrl);
   const imageLoadError = useBackgroundStore((s) => s.imageLoadError);
@@ -41,11 +47,14 @@ export function WorkspaceBackgroundLayer() {
     };
   }, []);
 
-  const activeSrc = resolveActiveBackgroundSrc(config, uploadedObjectUrl);
+  const activeSrc = resolveActiveBackgroundSrc(
+    { kind, presetId, customUrl },
+    uploadedObjectUrl
+  );
   const showMedia = Boolean(activeSrc) && !imageLoadError;
-  const isVideo = showMedia && config.mediaType === 'video';
+  const isVideo = showMedia && mediaType === 'video';
   const shouldPauseMotion = motionPaused || prefersReducedMotion;
-  const canBeAnimatedImage = showMedia && !isVideo && config.kind !== 'preset';
+  const canBeAnimatedImage = showMedia && !isVideo && kind !== 'preset';
   const shouldFreezeImage = canBeAnimatedImage && shouldPauseMotion;
 
   const drawFirstFrameToCanvas = useCallback(
@@ -138,13 +147,13 @@ export function WorkspaceBackgroundLayer() {
     return null;
   }
 
-  const dimAlpha = config.dimOpacity / 100;
+  const dimAlpha = dimOpacity / 100;
   const vignetteAlpha = Math.min(0.42, dimAlpha * 0.55 + 0.1);
-  const fitClass = config.fit === 'contain' ? 'object-contain' : 'object-cover';
+  const fitClass = fit === 'contain' ? 'object-contain' : 'object-cover';
   const mediaStyle: React.CSSProperties =
-    config.blurPx > 0
+    blurPx > 0
       ? {
-          filter: `blur(${config.blurPx}px)`,
+          filter: `blur(${blurPx}px)`,
           transform: 'scale(1.06)',
         }
       : {};
@@ -156,9 +165,9 @@ export function WorkspaceBackgroundLayer() {
     <div
       aria-hidden="true"
       data-testid="workspace-background-layer"
-      data-bg-kind={config.kind}
-      data-bg-media={config.mediaType}
-      data-bg-preset={config.kind === 'preset' ? config.presetId : undefined}
+      data-bg-kind={kind}
+      data-bg-media={mediaType}
+      data-bg-preset={kind === 'preset' ? presetId : undefined}
       data-motion-paused={shouldPauseMotion ? 'true' : 'false'}
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none bg-[var(--tf-canvas)]"
     >
@@ -213,7 +222,7 @@ export function WorkspaceBackgroundLayer() {
             width={1024}
             height={573}
             decoding="async"
-            fetchPriority={config.kind === 'preset' ? 'high' : 'auto'}
+            fetchPriority={kind === 'preset' ? 'high' : 'auto'}
             referrerPolicy="no-referrer"
             onLoad={(e) => {
               setImageLoadError(false);
@@ -236,6 +245,7 @@ export function WorkspaceBackgroundLayer() {
 
       {/* Theme-calibrated atmospheric scrim keeps lanes and overlays legible in both dark and light modes. */}
       <div
+        data-bg-scrim="true"
         className="absolute inset-0 transition-opacity duration-200 ease-out"
         style={{
           backgroundColor: `rgb(var(--tf-bg-scrim-rgb) / ${dimAlpha.toFixed(2)})`,
