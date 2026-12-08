@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Globe, Play } from 'lucide-react';
 import type { TabSubGroup as TabSubGroupModel } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
-import { formatFaviconUrl } from '@/lib/tab-group-drop';
+import { getFaviconCandidates } from '@/lib/tab-group-drop';
 import { TabCard, TabCardMetaPatch } from '@/components/kanban/TabCard';
 
 export interface TabSubGroupProps {
@@ -44,30 +44,18 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   onDragOverLink,
   onDropOnLink,
 }: TabSubGroupProps) {
-  // 0 = site favicon, 1 = google.com/s2/favicons fallback, 2 = Globe icon
-  const [iconStage, setIconStage] = useState<0 | 1 | 2>(0);
+  const [iconStage, setIconStage] = useState(0);
 
   useEffect(() => {
     setIconStage(0);
   }, [subGroup.favicon, subGroup.domain]);
 
-  const primaryIconUrl = subGroup.favicon
-    ? formatFaviconUrl(subGroup.favicon, subGroup.domain)
-    : '';
-  const googleFallbackUrl = subGroup.domain
-    ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
-        subGroup.domain
-      )}&sz=64`
-    : '';
-  const isPrimaryAlreadyGoogle = primaryIconUrl.includes(
-    'google.com/s2/favicons'
+  const iconCandidates = getFaviconCandidates(
+    subGroup.favicon,
+    subGroup.domain,
+    subGroup.links[0]?.url
   );
-  const activeIconUrl =
-    iconStage === 0
-      ? primaryIconUrl || googleFallbackUrl
-      : iconStage === 1 && !isPrimaryAlreadyGoogle
-      ? googleFallbackUrl
-      : '';
+  const activeIconUrl = iconCandidates[iconStage] ?? '';
 
   return (
     <div
@@ -93,18 +81,9 @@ export const TabSubGroup = React.memo(function TabSubGroup({
               draggable={false}
               referrerPolicy="no-referrer"
               onError={() => {
-                setIconStage((prev) => {
-                  if (
-                    prev === 0 &&
-                    primaryIconUrl &&
-                    !isPrimaryAlreadyGoogle &&
-                    googleFallbackUrl &&
-                    googleFallbackUrl !== primaryIconUrl
-                  ) {
-                    return 1;
-                  }
-                  return 2;
-                });
+                setIconStage((prev) =>
+                  prev < iconCandidates.length ? prev + 1 : prev
+                );
               }}
               className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain shrink-0"
             />

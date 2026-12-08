@@ -664,11 +664,32 @@ export function isLinkStatus(value: unknown): value is LinkStatus {
   return Object.values(LinkStatus).includes(value as LinkStatus);
 }
 
+export function isGoogleFaviconProxyUrl(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    value.toLowerCase().includes('google.com/s2/favicons')
+  );
+}
+
 /** Validates a link patch (`folder_id` null = ungrouped); returns an error code or null if valid. */
 export function validateLinkPatch(
-  patch: { folder_id?: string | null; status?: unknown; title?: unknown; image_url?: unknown },
+  patch: {
+    folder_id?: string | null;
+    status?: unknown;
+    title?: unknown;
+    image_url?: unknown;
+    favicon?: unknown;
+    scrape_status?: unknown;
+  },
   folders: readonly Folder[]
-): 'unknown-folder' | 'invalid-status' | 'invalid-title' | 'invalid-image-url' | null {
+):
+  | 'unknown-folder'
+  | 'invalid-status'
+  | 'invalid-title'
+  | 'invalid-image-url'
+  | 'invalid-favicon'
+  | 'invalid-scrape-status'
+  | null {
   if (
     patch.folder_id !== undefined &&
     patch.folder_id !== null &&
@@ -685,6 +706,26 @@ export function validateLinkPatch(
     !toHttpUrlOrEmpty(patch.image_url)
   ) {
     return 'invalid-image-url';
+  }
+  if (patch.favicon !== undefined) {
+    if (typeof patch.favicon !== 'string') return 'invalid-favicon';
+    const trimmedFavicon = patch.favicon.trim();
+    if (trimmedFavicon !== '') {
+      const isRelativePath =
+        /^\/\S*$/.test(trimmedFavicon) &&
+        trimmedFavicon.length <= MAX_LINK_URL_LENGTH;
+      if (!isRelativePath && !toHttpUrlOrEmpty(trimmedFavicon)) {
+        return 'invalid-favicon';
+      }
+    }
+  }
+  if (
+    patch.scrape_status !== undefined &&
+    patch.scrape_status !== 'ok' &&
+    patch.scrape_status !== 'degraded' &&
+    patch.scrape_status !== 'manual'
+  ) {
+    return 'invalid-scrape-status';
   }
   return null;
 }
@@ -885,7 +926,14 @@ function mergeDuplicateLinkMetadata(kept: LinkItem, duplicate: LinkItem): {
     changed = true;
   }
 
-  if (!kept.favicon && duplicate.favicon) {
+  if (
+    (!kept.favicon || isGoogleFaviconProxyUrl(kept.favicon)) &&
+    duplicate.favicon &&
+    !isGoogleFaviconProxyUrl(duplicate.favicon)
+  ) {
+    next.favicon = duplicate.favicon;
+    changed = true;
+  } else if (!kept.favicon && duplicate.favicon) {
     next.favicon = duplicate.favicon;
     changed = true;
   }
@@ -1375,7 +1423,13 @@ export function clusterGroupLinksBySource(
     const prevRun = runs[runs.length - 1];
     if (prevRun && prevRun.bucketKey === meta.bucketKey) {
       prevRun.links.push(link);
-      if (!prevRun.favicon && meta.favicon) {
+      if (
+        (!prevRun.favicon || isGoogleFaviconProxyUrl(prevRun.favicon)) &&
+        meta.favicon &&
+        !isGoogleFaviconProxyUrl(meta.favicon)
+      ) {
+        prevRun.favicon = meta.favicon;
+      } else if (!prevRun.favicon && meta.favicon) {
         prevRun.favicon = meta.favicon;
       }
     } else {

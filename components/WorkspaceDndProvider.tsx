@@ -38,7 +38,7 @@ import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { Folder, LinkItem } from '@/lib/types';
 import {
-  formatFaviconUrl,
+  getFaviconCandidates,
   moveLinkToNewDefaultGroup,
 } from '@/lib/tab-group-drop';
 import { rubberBandToWindow } from '@/lib/rubber-band';
@@ -144,11 +144,30 @@ export function WorkspaceDndProvider({
   const t = useLanguageStore((s) => s.t);
 
   const [activeLink, setActiveLink] = useState<LinkItem | null>(null);
+  const [overlayFaviconStage, setOverlayFaviconStage] = useState(0);
   const [activeFolder, setActiveFolder] = useState<Folder | null>(null);
   const [overFolderId, setOverFolderId] = useState<string | null>(null);
   const [overLinkId, setOverLinkId] = useState<string | null>(null);
   const [overPosition, setOverPosition] = useState<'before' | 'after'>('after');
   const [isOverNewGroupZone, setIsOverNewGroupZone] = useState(false);
+
+  const activeLinkFaviconCandidates = useMemo(
+    () =>
+      activeLink
+        ? getFaviconCandidates(
+            activeLink.favicon,
+            activeLink.domain,
+            activeLink.url
+          )
+        : [],
+    [activeLink]
+  );
+  const activeOverlayFaviconUrl =
+    activeLinkFaviconCandidates[overlayFaviconStage] ?? '';
+
+  useEffect(() => {
+    setOverlayFaviconStage(0);
+  }, [activeLink?.id, activeLink?.favicon]);
 
   const overPositionRef = useRef<'before' | 'after'>('after');
   const keyboardTargetRef = useRef<KeyboardNavTarget | null>(null);
@@ -1250,15 +1269,22 @@ export function WorkspaceDndProvider({
                   aria-hidden="true"
                 />
                 <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
-                  {activeLink.favicon ? (
+                  {activeOverlayFaviconUrl ? (
                     <img
-                      src={formatFaviconUrl(activeLink.favicon)}
+                      src={activeOverlayFaviconUrl}
                       alt=""
                       width={16}
                       height={16}
                       loading="eager"
                       decoding="async"
                       referrerPolicy="no-referrer"
+                      onError={() => {
+                        setOverlayFaviconStage((prev) =>
+                          prev < activeLinkFaviconCandidates.length
+                            ? prev + 1
+                            : prev
+                        );
+                      }}
                       className="w-4 h-4 object-contain"
                     />
                   ) : (

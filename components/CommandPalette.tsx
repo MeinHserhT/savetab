@@ -16,7 +16,7 @@ import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
 import { toHttpUrlOrEmpty } from '@/lib/kanban-rules';
-import { formatFaviconUrl, scrollToBoardColumn } from '@/lib/tab-group-drop';
+import { getFaviconCandidates, scrollToBoardColumn } from '@/lib/tab-group-drop';
 import {
   filterVisibleTags,
   normalizeSearchText,
@@ -68,7 +68,7 @@ export function CommandPalette({
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [failedFavicons, setFailedFavicons] = useState<Set<string>>(() => new Set());
+  const [faviconStages, setFaviconStages] = useState<Record<string, number>>({});
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -641,12 +641,17 @@ export function CommandPalette({
                         const optionId = getOptionId(hit);
                         const displayTitle =
                           hit.link.title?.trim() || hit.cleanDomain || hit.link.url;
-                        const faviconUrl = formatFaviconUrl(
+                        const faviconCandidates = getFaviconCandidates(
                           hit.link.favicon,
-                          hit.link.domain
+                          hit.link.domain,
+                          hit.link.url
                         );
-                        const showFavicon =
-                          Boolean(faviconUrl) && !failedFavicons.has(hit.link.id);
+                        const faviconStageKey = `${hit.link.id}:${hit.link.favicon || ''}`;
+                        const faviconStage =
+                          faviconStages[faviconStageKey] ?? 0;
+                        const faviconUrl =
+                          faviconCandidates[faviconStage] ?? '';
+                        const showFavicon = Boolean(faviconUrl);
                         const folderDot =
                           typeof hit.folderColor === 'string' &&
                           Object.prototype.hasOwnProperty.call(
@@ -687,11 +692,15 @@ export function CommandPalette({
                                 decoding="async"
                                 referrerPolicy="no-referrer"
                                 onError={() => {
-                                  setFailedFavicons((prev) => {
-                                    if (prev.has(hit.link.id)) return prev;
-                                    const next = new Set(prev);
-                                    next.add(hit.link.id);
-                                    return next;
+                                  setFaviconStages((prev) => {
+                                    const current = prev[faviconStageKey] ?? 0;
+                                    if (current >= faviconCandidates.length) {
+                                      return prev;
+                                    }
+                                    return {
+                                      ...prev,
+                                      [faviconStageKey]: current + 1,
+                                    };
                                   });
                                 }}
                                 className="w-4 h-4 rounded-[var(--tf-radius-xs)] object-contain shrink-0"

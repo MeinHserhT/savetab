@@ -18,7 +18,11 @@ import {
   toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
-import { formatFaviconUrl } from '@/lib/tab-group-drop';
+import {
+  getFaviconCandidates,
+  isGoogleFaviconProxyUrl,
+  resolveOriginFaviconUrl,
+} from '@/lib/tab-group-drop';
 import { shouldTranslateCJKTitle } from '@/lib/cjk-translate';
 import { useAnimatedPresence } from '@/lib/usePresence';
 
@@ -28,7 +32,9 @@ export type TabCardMetaPatch = Partial<
     | 'title'
     | 'description'
     | 'image_url'
+    | 'favicon'
     | 'reading_minutes'
+    | 'scrape_status'
     | 'video_duration'
     | 'channel_name'
   >
@@ -255,8 +261,7 @@ export const TabCard = React.memo(function TabCard({
   onDragOverLink,
   onDropOnLink,
 }: TabCardProps) {
-  // 0 = site favicon, 1 = google.com/s2/favicons fallback, 2 = Globe icon
-  const [faviconStage, setFaviconStage] = useState<0 | 1 | 2>(0);
+  const [faviconStage, setFaviconStage] = useState(0);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   const [coverScrapeRequested, setCoverScrapeRequested] = useState(false);
   const [resolvedDuration, setResolvedDuration] = useState<string | null>(
@@ -344,6 +349,20 @@ export const TabCard = React.memo(function TabCard({
     touchAction: 'manipulation',
   };
 
+  const faviconCandidates = useMemo(
+    () => getFaviconCandidates(link.favicon, link.domain, link.url),
+    [link.favicon, link.domain, link.url]
+  );
+  const originFaviconUrl = useMemo(
+    () => resolveOriginFaviconUrl(link.url, link.domain),
+    [link.url, link.domain]
+  );
+  const activeFaviconUrl = faviconCandidates[faviconStage] ?? '';
+  const faviconFellBackToGoogle =
+    faviconStage > 0 &&
+    Boolean(activeFaviconUrl) &&
+    isGoogleFaviconProxyUrl(activeFaviconUrl);
+
   const effectiveVideoDuration = link.video_duration || resolvedDuration;
   const effectiveChannelName =
     resolveYouTubeChannelFromLink(link) || resolvedChannel;
@@ -352,7 +371,14 @@ export const TabCard = React.memo(function TabCard({
     () => extractYouTubeVideoIdFromUrl(link.url),
     [link.url]
   );
-  const needsTitle = isYt && isPlaceholderLikeTitle(link.title, link.domain);
+  const needsTitle = isPlaceholderLikeTitle(link.title, link.domain);
+  const needsFavicon =
+    !isYt &&
+    faviconFellBackToGoogle &&
+    (link.scrape_status !== 'ok' ||
+      !link.favicon ||
+      isGoogleFaviconProxyUrl(link.favicon) ||
+      (Boolean(originFaviconUrl) && link.favicon !== originFaviconUrl));
   const needsVideoDuration =
     isVideoUrl(link.url, ytVideoId) && !effectiveVideoDuration;
   const needsYouTubeChannel = Boolean(ytVideoId) && !effectiveChannelName;
@@ -363,10 +389,14 @@ export const TabCard = React.memo(function TabCard({
     coverScrapeRequested && !link.image_url && !ytVideoId;
   const wantsScrape =
     needsTitle ||
+    needsFavicon ||
     needsVideoDuration ||
     needsYouTubeChannel ||
     wantsCoverScrape;
   const wantsTranslate = !needsTitle && shouldTranslateCJKTitle(link.title);
+
+  const faviconStageRef = useRef(faviconStage);
+  faviconStageRef.current = faviconStage;
 
   useEffect(() => {
     setFaviconStage(0);
@@ -397,12 +427,17 @@ export const TabCard = React.memo(function TabCard({
 
     const controller = new AbortController();
     const { signal } = controller;
+    let scrapeStarted = false;
+    let scrapeFinished = false;
+    let activeTranslateKey: string | null = null;
+    let translateFinished = false;
 
     // Sequence metadata scrape before CJK translation to avoid concurrent title overwrites.
     const cancelQueue = enqueueBackgroundTask(async () => {
       let currentTitle = link.title;
 
       if (shouldRunScrape && !hasAttemptedKey(attemptedScrapeKeys, scrapeKey)) {
+        scrapeStarted = true;
         markAttemptedKey(attemptedScrapeKeys, scrapeKey);
         try {
           const res = await postJsonWithBackoff(
@@ -414,6 +449,7 @@ export const TabCard = React.memo(function TabCard({
             attemptedScrapeKeys.delete(scrapeKey);
             return;
           }
+          scrapeFinished = true;
           if (res?.ok) {
             const data = await res.json();
             if (signal.aborted) return;
@@ -424,13 +460,42 @@ export const TabCard = React.memo(function TabCard({
                 data.metadata.title
               ) {
                 const resolvedTitle = String(data.metadata.title).trim();
-                if (resolvedTitle && resolvedTitle !== currentTitle) {
+                if (
+                  resolvedTitle &&
+                  resolvedTitle !== currentTitle &&
+                  (!isPlaceholderLikeTitle(resolvedTitle, link.domain) ||
+                    !isPlaceholderLikeTitle(currentTitle, link.domain))
+                ) {
                   patch.title = resolvedTitle;
                   currentTitle = resolvedTitle;
                 }
               }
+              const scrapedFavicon =
+                typeof data.metadata.favicon === 'string'
+                  ? data.metadata.favicon.trim()
+                  : '';
+              if (
+                scrapedFavicon &&
+                !isGoogleFaviconProxyUrl(scrapedFavicon) &&
+                scrapedFavicon !== link.favicon &&
+                (!link.favicon ||
+                  isGoogleFaviconProxyUrl(link.favicon) ||
+                  faviconStageRef.current > 0 ||
+                  link.scrape_status !== 'ok')
+              ) {
+                patch.favicon = scrapedFavicon;
+              }
               if (!link.image_url && data.metadata.image_url) {
                 patch.image_url = String(data.metadata.image_url);
+              }
+              if (
+                typeof data.metadata.description === 'string' &&
+                data.metadata.description.trim() &&
+                link.scrape_status !== 'ok' &&
+                data.metadata.scrape_status === 'ok' &&
+                data.metadata.description !== link.description
+              ) {
+                patch.description = data.metadata.description;
               }
               if (data.metadata.video_duration) {
                 const dur = String(data.metadata.video_duration);
@@ -439,6 +504,20 @@ export const TabCard = React.memo(function TabCard({
                 if (typeof data.metadata.reading_minutes === 'number') {
                   patch.reading_minutes = data.metadata.reading_minutes;
                 }
+              } else if (
+                link.scrape_status !== 'ok' &&
+                data.metadata.scrape_status === 'ok' &&
+                typeof data.metadata.reading_minutes === 'number' &&
+                data.metadata.reading_minutes > 0 &&
+                link.reading_minutes <= 0
+              ) {
+                patch.reading_minutes = data.metadata.reading_minutes;
+              }
+              if (
+                link.scrape_status !== 'ok' &&
+                data.metadata.scrape_status === 'ok'
+              ) {
+                patch.scrape_status = 'ok';
               }
               if (ytVideoId) {
                 const scrapedChannel =
@@ -475,6 +554,7 @@ export const TabCard = React.memo(function TabCard({
             attemptedScrapeKeys.delete(scrapeKey);
             return;
           }
+          scrapeFinished = true;
         }
       }
 
@@ -486,6 +566,7 @@ export const TabCard = React.memo(function TabCard({
         shouldTranslateCJKTitle(currentTitle) &&
         !hasAttemptedKey(attemptedTranslateKeys, nextTranslateKey)
       ) {
+        activeTranslateKey = nextTranslateKey;
         markAttemptedKey(attemptedTranslateKeys, nextTranslateKey);
         try {
           const res = await postJsonWithBackoff(
@@ -497,6 +578,7 @@ export const TabCard = React.memo(function TabCard({
             attemptedTranslateKeys.delete(nextTranslateKey);
             return;
           }
+          translateFinished = true;
           if (!res?.ok) return;
           const data = await res.json();
           if (signal.aborted || !data?.translatedTitle) return;
@@ -513,7 +595,9 @@ export const TabCard = React.memo(function TabCard({
         } catch (err) {
           if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
             attemptedTranslateKeys.delete(nextTranslateKey);
+            return;
           }
+          translateFinished = true;
         }
       }
     });
@@ -521,15 +605,24 @@ export const TabCard = React.memo(function TabCard({
     return () => {
       controller.abort();
       cancelQueue();
+      if (scrapeStarted && !scrapeFinished) {
+        attemptedScrapeKeys.delete(scrapeKey);
+      }
+      if (activeTranslateKey && !translateFinished) {
+        attemptedTranslateKeys.delete(activeTranslateKey);
+      }
     };
   }, [
     link.id,
     link.url,
     link.domain,
     link.title,
+    link.favicon,
     link.image_url,
     link.channel_name,
     link.description,
+    link.reading_minutes,
+    link.scrape_status,
     lang,
     ytVideoId,
     needsTitle,
@@ -537,31 +630,6 @@ export const TabCard = React.memo(function TabCard({
     wantsTranslate,
     onUpdateLinkMeta,
   ]);
-
-  const primaryFaviconUrl = formatFaviconUrl(link.favicon, link.domain);
-  const googleFallbackFaviconUrl = useMemo(() => {
-    let host = (link.domain || '').trim();
-    if (!host) {
-      try {
-        host = new URL(link.url).hostname;
-      } catch {
-        host = '';
-      }
-    }
-    if (!host) return '';
-    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
-      host
-    )}&sz=64`;
-  }, [link.domain, link.url]);
-  const isPrimaryAlreadyGoogle = primaryFaviconUrl.includes(
-    'google.com/s2/favicons'
-  );
-  const activeFaviconUrl =
-    faviconStage === 0
-      ? primaryFaviconUrl || googleFallbackFaviconUrl
-      : faviconStage === 1 && !isPrimaryAlreadyGoogle
-      ? googleFallbackFaviconUrl
-      : '';
 
   const safeHref = useMemo(() => toHttpUrlOrEmpty(link.url), [link.url]);
 
@@ -950,18 +1018,9 @@ export const TabCard = React.memo(function TabCard({
                     draggable={false}
                     referrerPolicy="no-referrer"
                     onError={() => {
-                      setFaviconStage((prev) => {
-                        if (
-                          prev === 0 &&
-                          primaryFaviconUrl &&
-                          !isPrimaryAlreadyGoogle &&
-                          googleFallbackFaviconUrl &&
-                          googleFallbackFaviconUrl !== primaryFaviconUrl
-                        ) {
-                          return 1;
-                        }
-                        return 2;
-                      });
+                      setFaviconStage((prev) =>
+                        prev < faviconCandidates.length ? prev + 1 : prev
+                      );
                     }}
                     className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain"
                   />

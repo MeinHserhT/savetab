@@ -1320,7 +1320,9 @@ export type FirestoreLinkPatch = Partial<
     | 'channel_name'
     | 'video_duration'
     | 'image_url'
+    | 'favicon'
     | 'reading_minutes'
+    | 'scrape_status'
     | 'tags'
   >
 >;
@@ -1379,11 +1381,33 @@ async function applyLinkUpdateDoc(
   if (patch.image_url !== undefined) {
     updatePayload.image_url = toHttpUrlOrEmpty(patch.image_url);
   }
+  if (patch.favicon !== undefined) {
+    const rawFavicon =
+      typeof patch.favicon === 'string' ? patch.favicon.trim() : '';
+    if (
+      rawFavicon === '' ||
+      (/^\/\S*$/.test(rawFavicon) && rawFavicon.length <= 2048)
+    ) {
+      updatePayload.favicon = rawFavicon;
+    } else {
+      const safeFavicon = toHttpUrlOrEmpty(rawFavicon);
+      if (safeFavicon) {
+        updatePayload.favicon = safeFavicon;
+      }
+    }
+  }
   if (patch.reading_minutes !== undefined) {
     const rounded = Math.round(Number(patch.reading_minutes));
     if (Number.isFinite(rounded)) {
       updatePayload.reading_minutes = Math.max(0, Math.min(1000, rounded));
     }
+  }
+  if (
+    patch.scrape_status === 'ok' ||
+    patch.scrape_status === 'degraded' ||
+    patch.scrape_status === 'manual'
+  ) {
+    updatePayload.scrape_status = patch.scrape_status;
   }
   if (patch.tags !== undefined) {
     updatePayload.tags = Array.isArray(patch.tags)

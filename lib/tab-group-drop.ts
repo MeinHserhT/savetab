@@ -13,12 +13,15 @@ import {
 import {
   MAX_FOLDER_NAME_BYTES,
   decodeHtmlEntities,
+  isGoogleFaviconProxyUrl,
   isLinkStatus,
   normalizeLinkUrlKey,
   sanitizeFolderHierarchy,
   sanitizeFolderNameInput,
   toHttpUrlOrEmpty,
 } from './kanban-rules';
+
+export { isGoogleFaviconProxyUrl };
 
 export interface ParsedTabItem {
   url: string;
@@ -1763,6 +1766,113 @@ export function scrollToBoardColumn(
   });
 }
 
+export function resolveOriginFaviconUrl(
+  url?: string | null,
+  domain?: string | null
+): string {
+  const rawUrl = typeof url === 'string' ? url.trim() : '';
+  if (rawUrl) {
+    try {
+      const parsed = new URL(
+        /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(rawUrl)
+          ? rawUrl
+          : `https://${rawUrl}`
+      );
+      if (parsed.protocol === 'https:') {
+        return `${parsed.origin}/favicon.ico`;
+      }
+      if (
+        parsed.protocol === 'http:' &&
+        parsed.hostname.includes('.') &&
+        !parsed.port &&
+        !/^\d+(?:\.\d+){3}$/.test(parsed.hostname)
+      ) {
+        return `https://${parsed.hostname}/favicon.ico`;
+      }
+    } catch {
+      // Fall back to domain below.
+    }
+  }
+
+  const rawDomain = typeof domain === 'string' ? domain.trim() : '';
+  if (rawDomain) {
+    const cleanHost = rawDomain
+      .replace(/^https?:\/\//i, '')
+      .split('/')[0]
+      .trim();
+    if (
+      cleanHost &&
+      cleanHost.includes('.') &&
+      !/\s/.test(cleanHost) &&
+      !/^\d+(?:\.\d+){3}(?::\d+)?$/.test(cleanHost)
+    ) {
+      return `https://${cleanHost}/favicon.ico`;
+    }
+  }
+
+  return '';
+}
+
+export function buildGoogleFaviconUrl(
+  domain?: string | null,
+  url?: string | null,
+  size = 64
+): string {
+  let host = typeof domain === 'string' ? domain.trim() : '';
+  if (!host && typeof url === 'string' && url.trim()) {
+    try {
+      host = new URL(url.trim()).hostname;
+    } catch {
+      host = '';
+    }
+  }
+  if (!host) return '';
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
+    host
+  )}&sz=${size}`;
+}
+
+/**
+ * Returns an ordered, deduplicated list of favicon URLs to try for a saved tab:
+ * 1) Explicit non-proxy site favicon (if stored)
+ * 2) Direct origin `/favicon.ico` (works for sites unindexed by Google's favicon cache)
+ * 3) Google s2/favicons fallback (for sites whose icon lives at a non-root path)
+ */
+export function getFaviconCandidates(
+  favicon?: string | null,
+  domain?: string | null,
+  url?: string | null
+): string[] {
+  const candidates: string[] = [];
+  const pushUnique = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (trimmed && !candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
+  const trimmedFavicon = typeof favicon === 'string' ? favicon.trim() : '';
+  const isStoredGoogleProxy = isGoogleFaviconProxyUrl(trimmedFavicon);
+
+  if (trimmedFavicon && !isStoredGoogleProxy) {
+    pushUnique(trimmedFavicon);
+  }
+
+  const originFavicon = resolveOriginFaviconUrl(url, domain);
+  if (originFavicon) {
+    pushUnique(originFavicon);
+  }
+
+  const googleFallback = buildGoogleFaviconUrl(domain, url, 64);
+  if (googleFallback) {
+    pushUnique(googleFallback);
+  } else if (isStoredGoogleProxy) {
+    pushUnique(trimmedFavicon.replace(/([?&]sz=)\d+/i, '$164'));
+  }
+
+  return candidates;
+}
+
 export function formatFaviconUrl(
   favicon?: string | null,
   domain?: string | null
@@ -1778,4 +1888,5 @@ export function formatFaviconUrl(
     ? raw.replace(/([?&]sz=)\d+/i, '$124')
     : raw;
 }
+
 

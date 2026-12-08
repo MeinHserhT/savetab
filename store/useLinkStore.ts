@@ -39,7 +39,9 @@ import {
 } from '@/lib/kanban-rules';
 import {
   ParsedTabFlowBackup,
+  isGoogleFaviconProxyUrl,
   pickNextTabGroupColor,
+  resolveOriginFaviconUrl,
 } from '@/lib/tab-group-drop';
 import {
   GUEST_WORKSPACE_KEY,
@@ -777,7 +779,8 @@ function buildImmediateLinkItem(
     image_url: ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : null,
     favicon: ytId
       ? 'https://www.youtube.com/favicon.ico'
-      : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`,
+      : resolveOriginFaviconUrl(linkUrl, fallbackDomain) ||
+        `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`,
     status: LinkStatus.UNREAD,
     tags: ['saved-tab'],
     reading_minutes: 0,
@@ -841,7 +844,9 @@ interface LinkStoreState {
         | 'order_index'
         | 'tags'
         | 'image_url'
+        | 'favicon'
         | 'reading_minutes'
+        | 'scrape_status'
         | 'video_duration'
         | 'channel_name'
       >
@@ -1683,10 +1688,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               sessionToken
             );
 
-            const needsMetadataEnrichment = isPlaceholderLikeTitle(
-              immediateKept.title,
-              immediateKept.domain
-            );
+            const needsMetadataEnrichment =
+              isPlaceholderLikeTitle(
+                immediateKept.title,
+                immediateKept.domain
+              ) ||
+              !immediateKept.favicon ||
+              isGoogleFaviconProxyUrl(immediateKept.favicon);
 
             if (!needsMetadataEnrichment) {
               return immediateKept;
@@ -1746,7 +1754,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               metadata?.favicon ||
               (ytId
                 ? 'https://www.youtube.com/favicon.ico'
-                : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
+                : resolveOriginFaviconUrl(linkUrl, fallbackDomain) ||
+                  `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
             status: payload.status ?? LinkStatus.UNREAD,
             tags: Array.isArray(payload.tags) ? payload.tags : [],
             reading_minutes: resolvedReadingMinutes,
@@ -1770,12 +1779,25 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           const currentLinks = get().links;
           const currentFolders = get().folders;
 
-          // URL already saved: store nothing new, only enrich a placeholder title with scraped metadata.
+          // URL already saved: store nothing new, only enrich placeholder metadata with scraped values.
           const matchedDuplicate =
             (preExistingDuplicate &&
               currentLinks.find((item) => item.id === preExistingDuplicate.id)) ||
             findDuplicateLinkByUrl(linkUrl, currentLinks, currentFolders);
           if (matchedDuplicate) {
+            const duplicatePatch: Partial<
+              Pick<
+                LinkItem,
+                | 'title'
+                | 'description'
+                | 'image_url'
+                | 'favicon'
+                | 'reading_minutes'
+                | 'scrape_status'
+                | 'video_duration'
+                | 'channel_name'
+              >
+            > = {};
             if (
               isPlaceholderLikeTitle(
                 matchedDuplicate.title,
@@ -1783,20 +1805,42 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               ) &&
               !isPlaceholderLikeTitle(createdLink.title, createdLink.domain)
             ) {
-              await get().updateLink(matchedDuplicate.id, {
-                title: createdLink.title,
-                description:
-                  matchedDuplicate.description || createdLink.description,
-                image_url: matchedDuplicate.image_url || createdLink.image_url,
-                video_duration:
-                  matchedDuplicate.video_duration ||
-                  createdLink.video_duration ||
-                  null,
-                channel_name:
-                  matchedDuplicate.channel_name ||
-                  createdLink.channel_name ||
-                  null,
-              });
+              duplicatePatch.title = createdLink.title;
+              duplicatePatch.description =
+                matchedDuplicate.description || createdLink.description;
+              duplicatePatch.image_url =
+                matchedDuplicate.image_url || createdLink.image_url;
+              duplicatePatch.video_duration =
+                matchedDuplicate.video_duration ||
+                createdLink.video_duration ||
+                null;
+              duplicatePatch.channel_name =
+                matchedDuplicate.channel_name ||
+                createdLink.channel_name ||
+                null;
+            }
+            if (
+              (!matchedDuplicate.favicon ||
+                isGoogleFaviconProxyUrl(matchedDuplicate.favicon)) &&
+              createdLink.favicon &&
+              !isGoogleFaviconProxyUrl(createdLink.favicon)
+            ) {
+              duplicatePatch.favicon = createdLink.favicon;
+            }
+            if (
+              matchedDuplicate.scrape_status !== 'ok' &&
+              createdLink.scrape_status === 'ok'
+            ) {
+              duplicatePatch.scrape_status = 'ok';
+              if (
+                matchedDuplicate.reading_minutes <= 0 &&
+                createdLink.reading_minutes > 0
+              ) {
+                duplicatePatch.reading_minutes = createdLink.reading_minutes;
+              }
+            }
+            if (Object.keys(duplicatePatch).length > 0) {
+              await get().updateLink(matchedDuplicate.id, duplicatePatch);
               if (
                 userAbortController.signal.aborted ||
                 !isActiveWorkspace(sessionUid, sessionToken)
@@ -2101,7 +2145,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         patch.channel_name !== undefined ||
         patch.video_duration !== undefined ||
         patch.image_url !== undefined ||
+        patch.favicon !== undefined ||
         patch.reading_minutes !== undefined ||
+        patch.scrape_status !== undefined ||
         patch.tags !== undefined;
 
       try {
@@ -2136,8 +2182,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             revertedFields.order_index = targetLink.order_index;
           if (patch.image_url !== undefined)
             revertedFields.image_url = targetLink.image_url;
+          if (patch.favicon !== undefined)
+            revertedFields.favicon = targetLink.favicon;
           if (patch.reading_minutes !== undefined)
             revertedFields.reading_minutes = targetLink.reading_minutes;
+          if (patch.scrape_status !== undefined)
+            revertedFields.scrape_status = targetLink.scrape_status;
           if (patch.tags !== undefined) revertedFields.tags = targetLink.tags;
 
           set({
@@ -2961,10 +3011,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               ? toHttpUrlOrEmpty(bl.image_url) || null
               : null,
             favicon:
-              bl.favicon ||
+              (bl.favicon && !isGoogleFaviconProxyUrl(bl.favicon)
+                ? bl.favicon
+                : '') ||
               (ytId
                 ? 'https://www.youtube.com/favicon.ico'
-                : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
+                : resolveOriginFaviconUrl(linkUrl, fallbackDomain) ||
+                  bl.favicon ||
+                  `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
             status: isLinkStatus(bl.status) ? bl.status : LinkStatus.UNREAD,
             order_index: resolvedOrder,
             reading_minutes:
