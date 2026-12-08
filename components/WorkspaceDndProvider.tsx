@@ -37,10 +37,7 @@ import { Folder as FolderIcon, Globe, GripVertical } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { Folder, LinkItem } from '@/lib/types';
-import {
-  formatFaviconUrl,
-  moveLinkToNewDefaultGroup,
-} from '@/lib/tab-group-drop';
+import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
 import { rubberBandToWindow } from '@/lib/rubber-band';
 
 // Module scope keeps the modifier array referentially stable across renders.
@@ -65,22 +62,33 @@ interface WorkspaceDndContextValue {
   activeLink: LinkItem | null;
   activeFolder: Folder | null;
   overFolderId: string | null;
+  overNewGroupId: string | null;
+}
+
+interface WorkspaceDndLinkTargetContextValue {
   overLinkId: string | null;
   overPosition: 'before' | 'after';
-  isOverNewGroupZone: boolean;
 }
 
 const WorkspaceDndContext = createContext<WorkspaceDndContextValue>({
   activeLink: null,
   activeFolder: null,
   overFolderId: null,
-  overLinkId: null,
-  overPosition: 'after',
-  isOverNewGroupZone: false,
+  overNewGroupId: null,
 });
+
+const WorkspaceDndLinkTargetContext =
+  createContext<WorkspaceDndLinkTargetContextValue>({
+    overLinkId: null,
+    overPosition: 'after',
+  });
 
 export function useWorkspaceDnd() {
   return useContext(WorkspaceDndContext);
+}
+
+export function useWorkspaceDndLinkTarget() {
+  return useContext(WorkspaceDndLinkTargetContext);
 }
 
 function getPointerClientY(
@@ -144,11 +152,31 @@ export function WorkspaceDndProvider({
   const t = useLanguageStore((s) => s.t);
 
   const [activeLink, setActiveLink] = useState<LinkItem | null>(null);
+  const [overlayFaviconStage, setOverlayFaviconStage] = useState(0);
   const [activeFolder, setActiveFolder] = useState<Folder | null>(null);
   const [overFolderId, setOverFolderId] = useState<string | null>(null);
   const [overLinkId, setOverLinkId] = useState<string | null>(null);
   const [overPosition, setOverPosition] = useState<'before' | 'after'>('after');
-  const [isOverNewGroupZone, setIsOverNewGroupZone] = useState(false);
+  const [overNewGroupId, setOverNewGroupId] = useState<string | null>(null);
+  const prefersReducedMotionRef = useRef(false);
+
+  const activeLinkFaviconCandidates = useMemo(
+    () =>
+      activeLink
+        ? getFaviconCandidates(
+            activeLink.favicon,
+            activeLink.domain,
+            activeLink.url
+          )
+        : [],
+    [activeLink]
+  );
+  const activeOverlayFaviconUrl =
+    activeLinkFaviconCandidates[overlayFaviconStage] ?? '';
+
+  useEffect(() => {
+    setOverlayFaviconStage(0);
+  }, [activeLink?.id, activeLink?.favicon]);
 
   const overPositionRef = useRef<'before' | 'after'>('after');
   const keyboardTargetRef = useRef<KeyboardNavTarget | null>(null);
@@ -247,9 +275,7 @@ export function WorkspaceDndProvider({
         const container = containerById.get(String(collision.id));
         const data = container?.data.current;
         if (
-          (data?.type === 'folder' ||
-            data?.type === 'folder-column' ||
-            data?.type === 'sidebar-folder') &&
+          (data?.type === 'folder' || data?.type === 'sidebar-folder') &&
           data.folderId
         ) {
           hoveredFolderIds.add(String(data.folderId));
@@ -706,7 +732,7 @@ export function WorkspaceDndProvider({
     setOverFolderId(null);
     setOverLinkId(null);
     setOverPosition('after');
-    setIsOverNewGroupZone(false);
+    setOverNewGroupId(null);
   }, [stopTiltAnimation]);
 
   const handleDragStart = useCallback(
@@ -720,10 +746,7 @@ export function WorkspaceDndProvider({
       if (data?.type === 'link' && data.link) {
         setActiveLink(data.link as LinkItem);
         setActiveFolder(null);
-      } else if (
-        (data?.type === 'folder-column' || data?.type === 'sidebar-folder') &&
-        data.folder
-      ) {
+      } else if (data?.type === 'sidebar-folder' && data.folder) {
         setActiveFolder(data.folder as Folder);
         setActiveLink(null);
       }
@@ -735,10 +758,7 @@ export function WorkspaceDndProvider({
     (event: DragMoveEvent) => {
       // Keyboard drags move in discrete slot jumps, which would read as velocity spikes.
       const isKeyboardDrag = event.activatorEvent instanceof KeyboardEvent;
-      const reduceMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reduceMotion && !isKeyboardDrag) {
+      if (!prefersReducedMotionRef.current && !isKeyboardDrag) {
         const now = performance.now();
         const state = tiltStateRef.current;
         const dt = Math.max(now - state.lastTime, 8);
@@ -779,25 +799,26 @@ export function WorkspaceDndProvider({
     if (!over) {
       setOverFolderId((prev) => (prev === null ? prev : null));
       setOverLinkId((prev) => (prev === null ? prev : null));
-      setIsOverNewGroupZone((prev) => (prev === false ? prev : false));
+      setOverNewGroupId((prev) => (prev === null ? prev : null));
       return;
     }
 
     const overData = over.data.current;
 
     if (overData?.type === 'new-group') {
-      setIsOverNewGroupZone((prev) => (prev === true ? prev : true));
+      const nextNewGroupId = String(over.id);
+      setOverNewGroupId((prev) =>
+        prev === nextNewGroupId ? prev : nextNewGroupId
+      );
       setOverFolderId((prev) => (prev === null ? prev : null));
       setOverLinkId((prev) => (prev === null ? prev : null));
       return;
     }
 
-    setIsOverNewGroupZone((prev) => (prev === false ? prev : false));
+    setOverNewGroupId((prev) => (prev === null ? prev : null));
 
     if (
-      (overData?.type === 'folder' ||
-        overData?.type === 'folder-column' ||
-        overData?.type === 'sidebar-folder') &&
+      (overData?.type === 'folder' || overData?.type === 'sidebar-folder') &&
       overData.folderId
     ) {
       const nextFolderId = String(overData.folderId);
@@ -858,10 +879,7 @@ export function WorkspaceDndProvider({
       const overData = over?.data.current;
       const storeState = useLinkStore.getState();
 
-      if (
-        activeData?.type === 'folder-column' ||
-        activeData?.type === 'sidebar-folder'
-      ) {
+      if (activeData?.type === 'sidebar-folder') {
         const sourceFolderId = String(activeData.folderId || '');
         const targetFolderId = String(
           (pendingKeyboardTarget?.activeId === String(active.id)
@@ -887,9 +905,8 @@ export function WorkspaceDndProvider({
           );
           if (sourceIdx === -1 || targetIdx === -1) return;
           if (
-            activeData.type === 'sidebar-folder' &&
             (currentFolders[sourceIdx].parent_id ?? null) !==
-              (currentFolders[targetIdx].parent_id ?? null)
+            (currentFolders[targetIdx].parent_id ?? null)
           ) {
             return;
           }
@@ -975,6 +992,9 @@ export function WorkspaceDndProvider({
           return;
         }
         if (pendingKeyboardTarget.folderId === '__new_group__') {
+          const { moveLinkToNewDefaultGroup } = await import(
+            '@/lib/tab-group-drop'
+          );
           await moveLinkToNewDefaultGroup({
             linkId: draggedLink.id,
             defaultGroupName: t.board.defaultNewGroupName,
@@ -1016,6 +1036,9 @@ export function WorkspaceDndProvider({
       if (!over) return;
 
       if (overData?.type === 'new-group') {
+        const { moveLinkToNewDefaultGroup } = await import(
+          '@/lib/tab-group-drop'
+        );
         await moveLinkToNewDefaultGroup({
           linkId: draggedLink.id,
           defaultGroupName: t.board.defaultNewGroupName,
@@ -1037,9 +1060,7 @@ export function WorkspaceDndProvider({
       }
 
       if (
-        (overData?.type === 'folder' ||
-          overData?.type === 'folder-column' ||
-          overData?.type === 'sidebar-folder') &&
+        (overData?.type === 'folder' || overData?.type === 'sidebar-folder') &&
         overData.folderId
       ) {
         const rawFolderId = String(overData.folderId);
@@ -1106,11 +1127,7 @@ export function WorkspaceDndProvider({
         return title ? t.dnd.tabItem(title) : t.dnd.fallbackItem;
       }
 
-      if (
-        data?.type === 'folder' ||
-        data?.type === 'folder-column' ||
-        data?.type === 'sidebar-folder'
-      ) {
+      if (data?.type === 'folder' || data?.type === 'sidebar-folder') {
         const folderId = String(data.folderId ?? '');
         if (folderId === '__ungrouped__') {
           return t.dnd.groupItem(t.board.ungroupedGroupTitle);
@@ -1185,8 +1202,10 @@ export function WorkspaceDndProvider({
       return;
     }
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    prefersReducedMotionRef.current = mq.matches;
     setPrefersReducedMotion(mq.matches);
     const onChange = (event: MediaQueryListEvent) => {
+      prefersReducedMotionRef.current = event.matches;
       setPrefersReducedMotion(event.matches);
     };
     mq.addEventListener('change', onChange);
@@ -1209,92 +1228,100 @@ export function WorkspaceDndProvider({
       activeLink,
       activeFolder,
       overFolderId,
-      overLinkId,
-      overPosition,
-      isOverNewGroupZone,
+      overNewGroupId,
     }),
-    [
-      activeLink,
-      activeFolder,
-      overFolderId,
+    [activeLink, activeFolder, overFolderId, overNewGroupId]
+  );
+
+  const linkTargetContextValue = useMemo<WorkspaceDndLinkTargetContextValue>(
+    () => ({
       overLinkId,
       overPosition,
-      isOverNewGroupZone,
-    ]
+    }),
+    [overLinkId, overPosition]
   );
 
   return (
     <WorkspaceDndContext.Provider value={contextValue}>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={customCollisionDetection}
-        accessibility={accessibility}
-        onDragStart={handleDragStart}
-        onDragMove={handleDragMove}
-        onDragOver={handleDragOver}
-        onDragEnd={handleDragEnd}
-        onDragCancel={resetDragState}
-      >
-        {children}
+      <WorkspaceDndLinkTargetContext.Provider value={linkTargetContextValue}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={customCollisionDetection}
+          accessibility={accessibility}
+          onDragStart={handleDragStart}
+          onDragMove={handleDragMove}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+          onDragCancel={resetDragState}
+        >
+          {children}
 
-        <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
-          {activeLink ? (
-            <div
-              ref={overlayCardRef}
-              data-testid="dnd-kit-drag-overlay-card"
-              className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-3 tf-popover pointer-events-none select-none"
-            >
-              <div className="flex items-start gap-2.5">
-                <GripVertical
-                  className="w-4 h-4 mt-0.5 text-[var(--tf-accent)] shrink-0"
-                  aria-hidden="true"
-                />
-                <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
-                  {activeLink.favicon ? (
-                    <img
-                      src={formatFaviconUrl(activeLink.favicon)}
-                      alt=""
-                      width={16}
-                      height={16}
-                      loading="eager"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="w-4 h-4 object-contain"
-                    />
-                  ) : (
-                    <Globe
-                      className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
-                    {activeLink.title}
-                  </p>
-                  <p className="flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-muted)] truncate">
-                    <span className="truncate text-[var(--tf-text-secondary)]">
-                      {activeLink.domain}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate">
-                      {resolvedActiveFolderLabel}
-                    </span>
-                  </p>
+          <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
+            {activeLink ? (
+              <div
+                ref={overlayCardRef}
+                data-testid="dnd-kit-drag-overlay-card"
+                className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-3 tf-popover pointer-events-none select-none"
+              >
+                <div className="flex items-start gap-2.5">
+                  <GripVertical
+                    className="w-4 h-4 mt-0.5 text-[var(--tf-accent)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
+                    {activeOverlayFaviconUrl ? (
+                      <img
+                        src={activeOverlayFaviconUrl}
+                        alt=""
+                        width={16}
+                        height={16}
+                        loading="eager"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          setOverlayFaviconStage((prev) =>
+                            prev < activeLinkFaviconCandidates.length
+                              ? prev + 1
+                              : prev
+                          );
+                        }}
+                        className="w-4 h-4 object-contain"
+                      />
+                    ) : (
+                      <Globe
+                        className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
+                      {activeLink.title}
+                    </p>
+                    <p className="flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-muted)] truncate">
+                      <span className="truncate text-[var(--tf-text-secondary)]">
+                        {activeLink.domain}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">
+                        {resolvedActiveFolderLabel}
+                      </span>
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : activeFolder ? (
-            <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
-              <FolderIcon
-                className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-                aria-hidden="true"
-              />
-              <span>{activeFolder.name}</span>
-            </div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+            ) : activeFolder ? (
+              <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
+                <FolderIcon
+                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{activeFolder.name}</span>
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      </WorkspaceDndLinkTargetContext.Provider>
     </WorkspaceDndContext.Provider>
   );
 }

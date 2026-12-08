@@ -2,7 +2,10 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, FolderPlus, Image as ImageIcon } from 'lucide-react';
-import { getBackgroundPreset } from '@/lib/background-presets';
+import {
+  getBackgroundPreset,
+  getBackgroundPresetLabel,
+} from '@/lib/background-presets';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
@@ -96,11 +99,7 @@ export function HeaderToolsMenu({
     bgKind === 'none'
       ? t.background.presetNone
       : bgKind === 'preset'
-      ? bgPresetId === 'white-dragon'
-        ? t.background.presetWhiteDragon
-        : bgPresetId === 'shadow-dragon'
-        ? t.background.presetShadowDragon
-        : t.background.presetRainReflection
+      ? getBackgroundPresetLabel(bgPresetId, t.background)
       : t.header.backgroundCustomHint;
 
   const activePreset =

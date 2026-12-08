@@ -1,23 +1,28 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Globe, Play } from 'lucide-react';
 import type { TabSubGroup as TabSubGroupModel } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
-import { formatFaviconUrl } from '@/lib/tab-group-drop';
+import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
 import { TabCard, TabCardMetaPatch } from '@/components/kanban/TabCard';
 
 export interface TabSubGroupProps {
   subGroup: TabSubGroupModel;
   groupId: string;
   density: 'rich' | 'compact';
-  draggedLinkId: string | null;
   highlightedLinkId?: string | null;
+  selectedLinkIds?: ReadonlySet<string>;
+  isSelectionMode?: boolean;
   activeDropLinkId: string | null;
   activeDropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDelete: (linkId: string) => void;
-  onDragEnd: () => void;
+  onToggleSelectLink?: (
+    linkId: string,
+    opts: { shiftKey: boolean; groupId: string }
+  ) => void;
+  onEditLink?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -34,40 +39,30 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   subGroup,
   groupId,
   density,
-  draggedLinkId,
   highlightedLinkId,
+  selectedLinkIds,
+  isSelectionMode = false,
   activeDropLinkId,
   activeDropPosition,
   onUpdateLinkMeta,
   onDelete,
-  onDragEnd,
+  onToggleSelectLink,
+  onEditLink,
   onDragOverLink,
   onDropOnLink,
 }: TabSubGroupProps) {
-  // 0 = site favicon, 1 = google.com/s2/favicons fallback, 2 = Globe icon
-  const [iconStage, setIconStage] = useState<0 | 1 | 2>(0);
+  const [iconStage, setIconStage] = useState(0);
 
   useEffect(() => {
     setIconStage(0);
   }, [subGroup.favicon, subGroup.domain]);
 
-  const primaryIconUrl = subGroup.favicon
-    ? formatFaviconUrl(subGroup.favicon, subGroup.domain)
-    : '';
-  const googleFallbackUrl = subGroup.domain
-    ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
-        subGroup.domain
-      )}&sz=64`
-    : '';
-  const isPrimaryAlreadyGoogle = primaryIconUrl.includes(
-    'google.com/s2/favicons'
+  const firstLinkUrl = subGroup.links[0]?.url;
+  const iconCandidates = useMemo(
+    () => getFaviconCandidates(subGroup.favicon, subGroup.domain, firstLinkUrl),
+    [subGroup.favicon, subGroup.domain, firstLinkUrl]
   );
-  const activeIconUrl =
-    iconStage === 0
-      ? primaryIconUrl || googleFallbackUrl
-      : iconStage === 1 && !isPrimaryAlreadyGoogle
-      ? googleFallbackUrl
-      : '';
+  const activeIconUrl = iconCandidates[iconStage] ?? '';
 
   return (
     <div
@@ -93,18 +88,9 @@ export const TabSubGroup = React.memo(function TabSubGroup({
               draggable={false}
               referrerPolicy="no-referrer"
               onError={() => {
-                setIconStage((prev) => {
-                  if (
-                    prev === 0 &&
-                    primaryIconUrl &&
-                    !isPrimaryAlreadyGoogle &&
-                    googleFallbackUrl &&
-                    googleFallbackUrl !== primaryIconUrl
-                  ) {
-                    return 1;
-                  }
-                  return 2;
-                });
+                setIconStage((prev) =>
+                  prev < iconCandidates.length ? prev + 1 : prev
+                );
               }}
               className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain shrink-0"
             />
@@ -133,16 +119,16 @@ export const TabSubGroup = React.memo(function TabSubGroup({
             link={link}
             groupId={groupId}
             density={density}
-            isDragging={draggedLinkId === link.id}
             isHighlighted={highlightedLinkId === link.id}
+            isSelected={Boolean(selectedLinkIds?.has(link.id))}
+            isSelectionMode={isSelectionMode}
             dropPosition={
-              activeDropLinkId === link.id && draggedLinkId !== link.id
-                ? activeDropPosition
-                : null
+              activeDropLinkId === link.id ? activeDropPosition : null
             }
             onUpdateLinkMeta={onUpdateLinkMeta}
             onDelete={onDelete}
-            onDragEnd={onDragEnd}
+            onToggleSelect={onToggleSelectLink}
+            onEditLink={onEditLink}
             onDragOverLink={onDragOverLink}
             onDropOnLink={onDropOnLink}
           />

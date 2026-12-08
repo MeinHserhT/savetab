@@ -19,26 +19,24 @@ export async function POST(request: NextRequest) {
     const body = parsed.body;
     const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
     if (!rawUrl) {
-      return NextResponse.json(
-        { error: 'URL is required for metadata inspection.' },
-        { status: 400 }
-      );
+      return apiError(400, 'URL is required for metadata inspection.');
     }
     if (rawUrl.length > MAX_LINK_URL_LENGTH) {
-      return NextResponse.json({ error: 'URL is too long.' }, { status: 400 });
+      return apiError(400, 'URL is too long.');
     }
 
+    let normalizedUrl: URL;
     try {
-      validateAndNormalizeUrl(rawUrl);
+      normalizedUrl = validateAndNormalizeUrl(rawUrl);
     } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : 'Invalid URL format.' },
-        { status: 400 }
+      return apiError(
+        400,
+        err instanceof Error ? err.message : 'Invalid URL format.'
       );
     }
 
     const targetLang = normalizeTranslateTargetLang(body.targetLang);
-    const metadata = await scrapeUrlMetadata(rawUrl, { targetLang });
+    const metadata = await scrapeUrlMetadata(normalizedUrl, { targetLang });
     return NextResponse.json({ metadata });
   } catch (error) {
     return apiError(500, 'Scraper inspection failed.', error);

@@ -3,16 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle,
   Check,
-  ChevronRight,
   Download,
   FileCode2,
   FileJson2,
   Folder as FolderIcon,
   FolderPlus,
-  GripVertical,
-  MoreVertical,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -22,20 +18,17 @@ import {
 import { useDroppable } from '@dnd-kit/core';
 import {
   SortableContext,
-  useSortable,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
 import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
-import {
-  getTabGroupCssVars,
-  getTabGroupStyles,
-  TabGroupStyleEntry,
-} from '@/components/kanban/tab-group-styles';
+import { snapshotDataTransfer } from '@/components/kanban/board-drop-utils';
+import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
+import { SidebarFolderRow } from '@/components/sidebar/SidebarFolderRow';
+import { DeleteGroupConfirmModal } from '@/components/sidebar/DeleteGroupConfirmModal';
 import { Folder, LinkStatus, TabGroupColor } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import {
@@ -46,382 +39,19 @@ import {
   getFolderAncestors,
   sanitizeFolderNameInput,
 } from '@/lib/kanban-rules';
+import type { ParsedTabGroupDrop } from '@/lib/tab-group-drop';
 import {
-  createFoldersFromParsedDrop,
-  findDraggedInternalLink,
   getPreferredScrollBehavior,
-  moveLinkToNewDefaultGroup,
-  ParsedTabGroupDrop,
-  parseTabGroupFromDataTransferAsync,
   pickNextTabGroupColor,
   scrollToBoardColumn,
-} from '@/lib/tab-group-drop';
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+} from '@/lib/tab-ui-helpers';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
 export interface SidebarProps {
-  isMobileDrawerOpen?: boolean;
-  onMobileDrawerOpenChange?: (open: boolean) => void;
+  isMobileDrawerOpen: boolean;
+  onMobileDrawerOpenChange: (open: boolean) => void;
   mobileDrawerTriggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
-
-interface SidebarFolderRowProps {
-  folder: Folder;
-  style: TabGroupStyleEntry;
-  count: number;
-  depth?: number;
-  hasChildren?: boolean;
-  isTreeExpanded?: boolean;
-  isHiddenInCollapsedTree?: boolean;
-  isCollapsed: boolean;
-  isSelected: boolean;
-  isNativeDropTarget: boolean;
-  isEditing: boolean;
-  editingName: string;
-  isConfirmingDelete: boolean;
-  isRowMenuOpen: boolean;
-  canAddSubgroup: boolean;
-  collapsedTitle: string;
-  dragGroupTitle: string;
-  toggleTreeExpandAria: string;
-  editGroupNameAria: string;
-  editGroupNameTitle: string;
-  groupActionsAria: string;
-  deleteGroupAria: string;
-  deleteGroupTitle: string;
-  addSubfolderAria: string;
-  addSubfolderTitle: string;
-  maxDepthReachedTitle: string;
-  onToggleTreeExpand: (folderId: string) => void;
-  onToggleRowMenu: (folderId: string, triggerEl: HTMLButtonElement) => void;
-  onStartAddSubfolder: (parentFolderId: string) => void;
-  onFocusGroupOnBoard: (folderId: string) => void;
-  onStartEditing: (folder: Folder) => void;
-  onChangeEditingName: (val: string) => void;
-  onCommitEditing: (folderId: string) => void;
-  onCancelEditing: (folder: Folder) => void;
-  onRequestDelete: (folderId: string) => void;
-  onNativeDragOver: (e: React.DragEvent<HTMLElement>, folderId: string) => void;
-  onNativeDragLeave: (e: React.DragEvent<HTMLElement>) => void;
-  onNativeDrop: (e: React.DragEvent<HTMLElement>, folderId: string) => void;
-}
-
-const SidebarFolderRow = React.memo(function SidebarFolderRow({
-  folder,
-  style,
-  count,
-  depth = 0,
-  hasChildren = false,
-  isTreeExpanded = true,
-  isHiddenInCollapsedTree = false,
-  isCollapsed,
-  isSelected,
-  isNativeDropTarget,
-  isEditing,
-  editingName,
-  isConfirmingDelete,
-  isRowMenuOpen,
-  canAddSubgroup,
-  collapsedTitle,
-  dragGroupTitle,
-  toggleTreeExpandAria,
-  editGroupNameAria,
-  editGroupNameTitle,
-  groupActionsAria,
-  deleteGroupAria,
-  deleteGroupTitle,
-  addSubfolderAria,
-  addSubfolderTitle,
-  maxDepthReachedTitle,
-  onToggleTreeExpand,
-  onToggleRowMenu,
-  onStartAddSubfolder,
-  onFocusGroupOnBoard,
-  onStartEditing,
-  onChangeEditingName,
-  onCommitEditing,
-  onCancelEditing,
-  onRequestDelete,
-  onNativeDragOver,
-  onNativeDragLeave,
-  onNativeDrop,
-}: SidebarFolderRowProps) {
-  const { overFolderId, activeLink, activeFolder } = useWorkspaceDnd();
-  // Keep sidebar folder reordering within the same parent level so board order never scrambles.
-  const isIncompatibleFolderDrag =
-    activeFolder !== null &&
-    activeFolder.id !== folder.id &&
-    (activeFolder.parent_id ?? null) !== (folder.parent_id ?? null);
-
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-    isOver,
-  } = useSortable({
-    id: `sidebar-folder:${folder.id}`,
-    disabled:
-      isHiddenInCollapsedTree || isEditing
-        ? true
-        : isIncompatibleFolderDrag
-        ? { droppable: true }
-        : false,
-    transition: {
-      duration: 200,
-      easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
-    },
-    data: {
-      type: 'sidebar-folder',
-      folderId: folder.id,
-      folder,
-    },
-  });
-
-  const sortableStyle: React.CSSProperties = {
-    ...getTabGroupCssVars(style),
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
-
-  const isDndDropTarget =
-    Boolean(activeLink) && (overFolderId === folder.id || isOver);
-  const isDropTarget = isNativeDropTarget || isDndDropTarget;
-
-  if (isCollapsed) {
-    return (
-      <button
-        ref={setNodeRef}
-        style={sortableStyle}
-        id={`sidebar-folder-${folder.id}`}
-        type="button"
-        data-selected={isSelected && !isDropTarget ? 'true' : undefined}
-        onClick={() => onFocusGroupOnBoard(folder.id)}
-        onDragOver={(e) => onNativeDragOver(e, folder.id)}
-        onDragLeave={onNativeDragLeave}
-        onDrop={(e) => onNativeDrop(e, folder.id)}
-        title={collapsedTitle}
-        aria-label={collapsedTitle}
-        aria-current={isSelected ? 'page' : undefined}
-        className={`tf-sidebar-folder-collapsed w-full ${
-          depth > 0 ? 'h-[var(--tf-ctl-sm)]' : 'h-[var(--tf-ctl-lg)]'
-        } touch:min-w-[44px] touch:min-h-[44px] touch:h-11 flex items-center justify-center rounded-[var(--tf-radius-md)] transition-colors duration-150 border tf-press ${
-          isDropTarget
-            ? 'bg-[var(--tf-accent-soft)] border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
-            : isSelected
-            ? 'text-[var(--tf-text)]'
-            : 'border-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
-        }`}
-      >
-        <span
-          className={`inline-flex items-center justify-center ${
-            depth === 1 ? 'pl-2' : depth >= 2 ? 'pl-3.5' : ''
-          }`}
-        >
-          {depth > 0 && (
-            <span
-              aria-hidden="true"
-              className="w-1.5 h-px bg-[var(--tf-border-strong)] mr-1 shrink-0"
-            />
-          )}
-          <span
-            aria-hidden="true"
-            className={`${
-              depth > 0 ? 'w-2.5 h-2.5' : 'w-3 h-3'
-            } rounded-full shrink-0 ${style.dot}`}
-          />
-        </span>
-      </button>
-    );
-  }
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={sortableStyle}
-      id={`sidebar-folder-${folder.id}`}
-      data-selected={
-        isSelected && !isDragging && !isDropTarget ? 'true' : undefined
-      }
-      onDragOver={(e) => onNativeDragOver(e, folder.id)}
-      onDragLeave={onNativeDragLeave}
-      onDrop={(e) => onNativeDrop(e, folder.id)}
-      className={`tf-sidebar-folder group flex items-center justify-between rounded-[var(--tf-radius-md)] transition-colors duration-150 border-l-[3px] ${
-        isDragging
-          ? 'opacity-50 border-l-[var(--tf-accent)] bg-[var(--tf-card)]'
-          : isDropTarget
-          ? 'bg-[var(--tf-accent-soft)] border-l-[var(--tf-accent)] text-[var(--tf-text)] ring-1 ring-inset ring-[var(--tf-accent)]'
-          : isSelected
-          ? 'font-semibold'
-          : 'border-l-transparent text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] font-medium'
-      }`}
-    >
-      <div className="flex-1 flex items-center justify-between pl-1 pr-0.5 py-0.5 md:py-1 touch:py-0.5 tf-text-sm min-w-0">
-        <span className="flex items-center gap-1 min-w-0 flex-1">
-          <button
-            ref={setActivatorNodeRef}
-            type="button"
-            {...attributes}
-            {...listeners}
-            aria-label={`${dragGroupTitle}: ${folder.name}`}
-            title={dragGroupTitle}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              listeners?.onKeyDown?.(e);
-            }}
-            className="hidden md:inline-flex touch:hidden items-center justify-center p-0.5 rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card)] shrink-0 cursor-grab active:cursor-grabbing touch-none tf-press"
-          >
-            <GripVertical
-              className="w-3.5 h-3.5 text-[var(--tf-text-muted)] opacity-80 group-hover:opacity-100 transition-opacity duration-150"
-              aria-hidden="true"
-            />
-          </button>
-
-          {hasChildren ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleTreeExpand(folder.id);
-              }}
-              aria-expanded={isTreeExpanded}
-              aria-label={toggleTreeExpandAria}
-              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card)] transition-colors duration-150 tf-press shrink-0"
-            >
-              <ChevronRight
-                className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ui-ease ${
-                  isTreeExpanded ? 'rotate-90' : ''
-                }`}
-                aria-hidden="true"
-              />
-            </button>
-          ) : null}
-
-          <span
-            aria-hidden="true"
-            className={`w-2.5 h-2.5 rounded-full shrink-0 ml-1 md:ml-0 touch:ml-1 ${style.dot}`}
-          />
-          {isEditing ? (
-            <input
-              type="text"
-              autoFocus
-              maxLength={MAX_FOLDER_NAME_BYTES}
-              value={editingName}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => onChangeEditingName(e.target.value)}
-              onBlur={() => onCommitEditing(folder.id)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  e.currentTarget.blur();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onCancelEditing(folder);
-                  e.currentTarget.blur();
-                }
-              }}
-              aria-label={editGroupNameAria}
-              className="w-full min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] bg-[var(--tf-card)] tf-text-body font-medium text-[var(--tf-text)] truncate rounded-[var(--tf-radius-sm)] px-1.5 py-1 md:py-0.5 touch:py-1 border border-[var(--tf-accent)] transition-colors duration-150 cursor-text"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => onFocusGroupOnBoard(folder.id)}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                onStartEditing(folder);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'F2') {
-                  e.preventDefault();
-                  onStartEditing(folder);
-                }
-              }}
-              title={editGroupNameTitle}
-              aria-current={isSelected ? 'page' : undefined}
-              className="w-full min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] text-left bg-transparent tf-text-sm text-inherit truncate rounded-[var(--tf-radius-sm)] px-1.5 md:px-1 touch:px-1.5 py-2 md:py-1 touch:py-2 border border-transparent hover:border-[var(--tf-border)] transition-colors duration-150 tf-press"
-            >
-              {folder.name}
-            </button>
-          )}
-        </span>
-        <span
-          className={`tf-text-sm tf-tabular font-normal ml-1 shrink-0 ${
-            isSelected && !isDragging && !isDropTarget
-              ? 'text-current'
-              : 'text-[var(--tf-text-muted)]'
-          }`}
-        >
-          {count}
-        </span>
-      </div>
-
-      <div className="flex items-center shrink-0 pr-0.5">
-        <button
-          type="button"
-          data-testid={`sidebar-folder-actions-${folder.id}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleRowMenu(folder.id, e.currentTarget);
-          }}
-          aria-haspopup="menu"
-          aria-expanded={isRowMenuOpen}
-          aria-label={groupActionsAria}
-          title={groupActionsAria}
-          className={`inline-flex md:hidden touch:inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press shrink-0 ${
-            isConfirmingDelete
-              ? 'text-[var(--tf-danger)] bg-[var(--tf-danger-soft)]'
-              : isRowMenuOpen
-              ? 'text-[var(--tf-text)] bg-[var(--tf-card)]'
-              : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card)]'
-          }`}
-        >
-          <MoreVertical className="w-4 h-4 shrink-0" aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          disabled={!canAddSubgroup}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (canAddSubgroup) {
-              onStartAddSubfolder(folder.id);
-            }
-          }}
-          aria-label={canAddSubgroup ? addSubfolderAria : maxDepthReachedTitle}
-          title={canAddSubgroup ? addSubfolderTitle : maxDepthReachedTitle}
-          className="hidden md:inline-flex touch:hidden md:opacity-0 md:w-0 md:overflow-hidden md:group-hover:w-[var(--tf-ctl-sm)] md:group-hover:opacity-100 md:group-focus-within:w-[var(--tf-ctl-sm)] md:group-focus-within:opacity-100 md:focus-visible:w-[var(--tf-ctl-sm)] md:focus-visible:opacity-100 items-center justify-center md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-sm)] rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card)] disabled:opacity-50 transition-[opacity,color,background-color] duration-150 tf-press shrink-0"
-        >
-          <FolderPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRequestDelete(folder.id);
-          }}
-          aria-label={deleteGroupAria}
-          title={deleteGroupTitle}
-          className={`hidden md:inline-flex touch:hidden items-center justify-center md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press shrink-0 ${
-            isConfirmingDelete
-              ? 'text-[var(--tf-danger)] bg-[var(--tf-danger-soft)]'
-              : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-card)]'
-          }`}
-        >
-          <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        </button>
-      </div>
-    </div>
-  );
-});
 
 function SidebarSubtreeReveal({
   isOpen,
@@ -443,10 +73,10 @@ function SidebarSubtreeReveal({
 }
 
 export function Sidebar({
-  isMobileDrawerOpen: controlledMobileDrawerOpen,
+  isMobileDrawerOpen,
   onMobileDrawerOpenChange,
   mobileDrawerTriggerRef: externalMobileDrawerTriggerRef,
-}: SidebarProps = {}) {
+}: SidebarProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
   const isLoading = useLinkStore((s) => s.isLoading);
@@ -461,11 +91,10 @@ export function Sidebar({
   const reorderFolders = useLinkStore((s) => s.reorderFolders);
   const deleteFolder = useLinkStore((s) => s.deleteFolder);
   const addLink = useLinkStore((s) => s.addLink);
-  const reorderLink = useLinkStore((s) => s.reorderLink);
 
   const { mode } = useThemeStore();
   const { t } = useLanguageStore();
-  const { isOverNewGroupZone } = useWorkspaceDnd();
+  const { overNewGroupId } = useWorkspaceDnd();
   const { setNodeRef: setSidebarNewGroupNodeRef, isOver: isDndOverSidebarNew } =
     useDroppable({
       id: 'sidebar-new-group-drop',
@@ -474,21 +103,6 @@ export function Sidebar({
   const groupStyles = useMemo(() => getTabGroupStyles(mode), [mode]);
 
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
-  const [uncontrolledMobileDrawerOpen, setUncontrolledMobileDrawerOpen] =
-    useState(false);
-  const isMobileDrawerControlled = controlledMobileDrawerOpen !== undefined;
-  const isMobileDrawerOpen = isMobileDrawerControlled
-    ? controlledMobileDrawerOpen
-    : uncontrolledMobileDrawerOpen;
-  const setIsMobileDrawerOpen = useCallback(
-    (next: boolean) => {
-      if (!isMobileDrawerControlled) {
-        setUncontrolledMobileDrawerOpen(next);
-      }
-      onMobileDrawerOpenChange?.(next);
-    },
-    [isMobileDrawerControlled, onMobileDrawerOpenChange]
-  );
 
   const [isDrawerMounted, setIsDrawerMounted] = useState(isMobileDrawerOpen);
   const [isDrawerVisualOpen, setIsDrawerVisualOpen] = useState(false);
@@ -507,11 +121,6 @@ export function Sidebar({
   const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<
     string | null
   >(null);
-  const [deleteModalSnapshot, setDeleteModalSnapshot] = useState<{
-    folder: Folder;
-    subgroupCount: number;
-    tabCount: number;
-  } | null>(null);
   const [openRowMenuFolderId, setOpenRowMenuFolderId] = useState<string | null>(
     null
   );
@@ -546,11 +155,10 @@ export function Sidebar({
   const pendingMobileFocusRestoreRef = useRef(false);
   const newGroupTriggerRef = useRef<HTMLButtonElement | null>(null);
   const newGroupInputRef = useRef<HTMLInputElement | null>(null);
-  const deleteModalRef = useRef<HTMLDivElement | null>(null);
-  const deleteCancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const deleteModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   const rowMenuTriggerElRef = useRef<HTMLButtonElement | null>(null);
+  const openRowMenuFolderIdRef = useRef<string | null>(openRowMenuFolderId);
   const prevWindowWidthRef = useRef<number | null>(null);
   const isMobileDrawerOpenRef = useRef(isMobileDrawerOpen);
   const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -562,6 +170,10 @@ export function Sidebar({
   useEffect(() => {
     isMobileDrawerOpenRef.current = isMobileDrawerOpen;
   }, [isMobileDrawerOpen]);
+
+  useEffect(() => {
+    openRowMenuFolderIdRef.current = openRowMenuFolderId;
+  }, [openRowMenuFolderId]);
 
   const clearDrawerCloseTimer = useCallback(() => {
     if (drawerCloseTimerRef.current !== null && typeof window !== 'undefined') {
@@ -593,8 +205,8 @@ export function Sidebar({
   const hasExportableData = links.length > 0 || folders.length > 0;
 
   const openMobileDrawer = useCallback(() => {
-    setIsMobileDrawerOpen(true);
-  }, [setIsMobileDrawerOpen]);
+    onMobileDrawerOpenChange(true);
+  }, [onMobileDrawerOpenChange]);
 
   useEffect(() => {
     if (!isMobileDrawerOpen || !isDrawerVisualOpen) return;
@@ -657,7 +269,7 @@ export function Sidebar({
         (typeof window !== 'undefined' && window.innerWidth < 768);
       if (isMobile) {
         pendingMobileFocusRestoreRef.current = restoreFocus;
-        setIsMobileDrawerOpen(false);
+        onMobileDrawerOpenChange(false);
         return;
       }
       setIsDesktopCollapsed(true);
@@ -666,10 +278,11 @@ export function Sidebar({
         desktopExpandBtnRef.current?.focus();
       });
     },
-    [setIsMobileDrawerOpen]
+    [onMobileDrawerOpenChange]
   );
 
   const closeRowMenu = useCallback((restoreFocus = false) => {
+    openRowMenuFolderIdRef.current = null;
     setOpenRowMenuFolderId(null);
     if (restoreFocus) {
       const trigger = rowMenuTriggerElRef.current;
@@ -684,7 +297,8 @@ export function Sidebar({
   const handleToggleRowMenu = useCallback(
     (folderId: string, triggerEl: HTMLButtonElement) => {
       setIsExportMenuOpen(false);
-      if (openRowMenuFolderId === folderId) {
+      if (openRowMenuFolderIdRef.current === folderId) {
+        openRowMenuFolderIdRef.current = null;
         setOpenRowMenuFolderId(null);
         return;
       }
@@ -723,9 +337,10 @@ export function Sidebar({
         maxHeight,
         placeAbove,
       });
+      openRowMenuFolderIdRef.current = folderId;
       setOpenRowMenuFolderId(folderId);
     },
-    [openRowMenuFolderId]
+    []
   );
 
   const requestDeleteFolder = useCallback((folderId: string) => {
@@ -733,19 +348,6 @@ export function Sidebar({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    const latestState = useLinkStore.getState();
-    const targetFolder =
-      latestState.folders.find((f) => f.id === folderId) ?? null;
-    if (targetFolder) {
-      const ids = getDescendantFolderIds(latestState.folders, targetFolder.id);
-      setDeleteModalSnapshot({
-        folder: targetFolder,
-        subgroupCount: Math.max(0, ids.size - 1),
-        tabCount: latestState.links.filter(
-          (l) => l.folder_id && ids.has(l.folder_id)
-        ).length,
-      });
-    }
     setConfirmDeleteFolderId(folderId);
   }, []);
 
@@ -1110,15 +712,6 @@ export function Sidebar({
         .length
     : 0;
   const isDeleteModalOpen = Boolean(folderPendingDelete);
-  const deleteModalPresence = useAnimatedPresence(isDeleteModalOpen, 140);
-  const displayedDeleteFolder =
-    folderPendingDelete ?? deleteModalSnapshot?.folder ?? null;
-  const displayedDeleteSubgroupCount = folderPendingDelete
-    ? pendingDeleteSubgroupCount
-    : deleteModalSnapshot?.subgroupCount ?? 0;
-  const displayedDeleteTabCount = folderPendingDelete
-    ? pendingDeleteTabCount
-    : deleteModalSnapshot?.tabCount ?? 0;
 
   const {
     rootFolders,
@@ -1152,13 +745,13 @@ export function Sidebar({
     const parentPaths = new Map<string, string>();
     const parentOptions: { id: string; label: string }[] = [];
 
-    const visitNode = (node: Folder, ancestorPath: string) => {
+    const visitNode = (node: Folder, ancestorPath: string, depth: number) => {
       visited.add(node.id);
       if (ancestorPath) {
         parentPaths.set(node.id, ancestorPath);
       }
       const fullPath = ancestorPath ? `${ancestorPath} / ${node.name}` : node.name;
-      if (canSetFolderParent(folders, null, node.id, MAX_FOLDER_DEPTH)) {
+      if (depth + 1 < MAX_FOLDER_DEPTH) {
         parentOptions.push({ id: node.id, label: fullPath });
       }
       const rawChildren = rawChildMap.get(node.id) ?? [];
@@ -1166,7 +759,7 @@ export function Sidebar({
       for (const child of rawChildren) {
         if (visited.has(child.id)) continue;
         safeChildren.push(child);
-        visitNode(child, fullPath);
+        visitNode(child, fullPath, depth + 1);
       }
       if (safeChildren.length > 0) {
         safeChildMap.set(node.id, safeChildren);
@@ -1176,12 +769,12 @@ export function Sidebar({
     for (const root of rawRoots) {
       if (visited.has(root.id)) continue;
       safeRoots.push(root);
-      visitNode(root, '');
+      visitNode(root, '', 0);
     }
     for (const folder of folders) {
       if (visited.has(folder.id)) continue;
       safeRoots.push(folder);
-      visitNode(folder, '');
+      visitNode(folder, '', 0);
     }
 
     const sortableIds = new Map<string, string[]>();
@@ -1213,32 +806,47 @@ export function Sidebar({
       }
     }
     const totals = new Map<string, number>();
-    for (const folder of folders) {
-      const hasChildren = (childrenByParentId.get(folder.id)?.length ?? 0) > 0;
-      if (!hasChildren) {
-        totals.set(folder.id, direct.get(folder.id) ?? 0);
-      } else {
-        let sum = 0;
-        for (const id of getDescendantFolderIds(folders, folder.id)) {
-          sum += direct.get(id) ?? 0;
+    const computeTotal = (folderId: string): number => {
+      const cached = totals.get(folderId);
+      if (cached !== undefined) return cached;
+      totals.set(folderId, 0);
+      let sum = direct.get(folderId) ?? 0;
+      const kids = childrenByParentId.get(folderId);
+      if (kids) {
+        for (const child of kids) {
+          sum += computeTotal(child.id);
         }
-        totals.set(folder.id, sum);
+      }
+      totals.set(folderId, sum);
+      return sum;
+    };
+    for (const root of rootFolders) {
+      computeTotal(root.id);
+    }
+    for (const folder of folders) {
+      if (!totals.has(folder.id)) {
+        computeTotal(folder.id);
       }
     }
     return totals;
-  }, [folders, links, childrenByParentId]);
+  }, [folders, rootFolders, links, childrenByParentId]);
 
-  useEffect(() => {
-    if (!isDeleteModalOpen) return;
-    window.dispatchEvent(
-      new CustomEvent('tabflow:external-modal', { detail: { delta: 1 } })
-    );
-    return () => {
-      window.dispatchEvent(
-        new CustomEvent('tabflow:external-modal', { detail: { delta: -1 } })
-      );
-    };
-  }, [isDeleteModalOpen]);
+  const handleCloseDeleteModal = useCallback(() => {
+    closeDeleteModal(true);
+  }, [closeDeleteModal]);
+
+  const handleConfirmDeleteFolder = useCallback(
+    async (folderId: string) => {
+      closeDeleteModal(false);
+      await deleteFolder(folderId);
+      requestAnimationFrame(() => {
+        if (newGroupTriggerRef.current?.isConnected) {
+          newGroupTriggerRef.current.focus();
+        }
+      });
+    },
+    [closeDeleteModal, deleteFolder]
+  );
 
   useEffect(() => {
     if (!isMobileDrawerOpen) return;
@@ -1258,107 +866,31 @@ export function Sidebar({
     }
   }, [confirmDeleteFolderId, folderPendingDelete]);
 
-  useEffect(() => {
-    if (!isDeleteModalOpen) return;
-    const frame = requestAnimationFrame(() => {
-      deleteCancelBtnRef.current?.focus();
-    });
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeDeleteModal(true);
-        return;
-      }
-      if (e.key !== 'Tab' || !deleteModalRef.current) return;
-      const focusables = Array.from(
-        deleteModalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isDeleteModalOpen, closeDeleteModal]);
+  const handleDrawerEscape = useCallback(() => {
+    if (document.querySelector('[role="dialog"]:not(#sidebar-drawer)')) {
+      return;
+    }
+    if (isAddingGroup) {
+      setIsAddingGroup(false);
+      setNewGroupParentId(null);
+      setShowEmptyGroupNameError(false);
+      requestAnimationFrame(() => {
+        newGroupTriggerRef.current?.focus();
+      });
+      return;
+    }
+    closeSidebar(true);
+  }, [isAddingGroup, closeSidebar]);
 
-  useEffect(() => {
-    if (!isMobileDrawerOpen) return;
-    const handleDrawerKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (
-        isDeleteModalOpen ||
-        isExportMenuOpen ||
-        isRowMenuOpenAny ||
-        document.querySelector('[role="dialog"]:not(#sidebar-drawer)')
-      ) {
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        if (editingFolderId) return;
-        e.preventDefault();
-        if (isAddingGroup) {
-          setIsAddingGroup(false);
-          setNewGroupParentId(null);
-          setShowEmptyGroupNameError(false);
-          requestAnimationFrame(() => {
-            newGroupTriggerRef.current?.focus();
-          });
-          return;
-        }
-        closeSidebar(true);
-        return;
-      }
-
-      if (e.key !== 'Tab' || !drawerContainerRef.current) return;
-      const focusables = Array.from(
-        drawerContainerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleDrawerKeyDown);
-    return () => window.removeEventListener('keydown', handleDrawerKeyDown);
-  }, [
-    isMobileDrawerOpen,
-    isDeleteModalOpen,
-    isExportMenuOpen,
-    isRowMenuOpenAny,
-    editingFolderId,
-    isAddingGroup,
-    closeSidebar,
-  ]);
+  useModalFocusTrap({
+    isOpen:
+      isMobileDrawerOpen &&
+      !isDeleteModalOpen &&
+      !isExportMenuOpen &&
+      !isRowMenuOpenAny,
+    dialogRef: drawerContainerRef,
+    onClose: editingFolderId ? undefined : handleDrawerEscape,
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1373,12 +905,12 @@ export function Sidebar({
           (prevWidth >= 768 && nextWidth < 768)) &&
         isMobileDrawerOpenRef.current
       ) {
-        setIsMobileDrawerOpen(false);
+        onMobileDrawerOpenChange(false);
       }
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [setIsMobileDrawerOpen]);
+  }, [onMobileDrawerOpenChange]);
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1411,7 +943,7 @@ export function Sidebar({
       setIsAddingGroup(false);
       setActiveFolderId(created.id);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setIsMobileDrawerOpen(false);
+        onMobileDrawerOpenChange(false);
       } else {
         requestAnimationFrame(() => {
           const el = document.getElementById(`sidebar-folder-${created.id}`);
@@ -1486,14 +1018,18 @@ export function Sidebar({
   }, []);
 
   const createGroupsFromParsedDrop = useCallback(
-    (parsed: ParsedTabGroupDrop) =>
-      createFoldersFromParsedDrop({
+    async (parsed: ParsedTabGroupDrop) => {
+      const { createFoldersFromParsedDrop } = await import(
+        '@/lib/tab-group-drop'
+      );
+      return createFoldersFromParsedDrop({
         parsed,
         defaultGroupName: t.board.defaultNewGroupName,
         getFolderCount: () => useLinkStore.getState().folders.length,
         createFolderWithLinks,
         importWorkspaceBackup,
-      }),
+      });
+    },
     [t.board.defaultNewGroupName, createFolderWithLinks, importWorkspaceBackup]
   );
 
@@ -1567,17 +1103,13 @@ export function Sidebar({
         return;
       }
 
-      const latestLinks = useLinkStore.getState().links;
-      const matchedLink = findDraggedInternalLink(e.dataTransfer, latestLinks);
-
-      if (matchedLink) {
-        if (matchedLink.folder_id !== targetFolderId) {
-          await reorderLink(matchedLink.id, targetFolderId, null, 'after');
-        }
-        return;
-      }
-
-      const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
+      const dataTransferSnapshot = snapshotDataTransfer(e.dataTransfer);
+      const { parseTabGroupFromDataTransferAsync } = await import(
+        '@/lib/tab-group-drop'
+      );
+      const parsed = await parseTabGroupFromDataTransferAsync(
+        dataTransferSnapshot
+      );
       if (parsed.tabs.length > 0 || parsed.backup) {
         if (
           parsed.backup ||
@@ -1607,7 +1139,6 @@ export function Sidebar({
       createEmptyBookmarkGroupFromSidebar,
       createGroupsFromParsedDrop,
       reorderFolders,
-      reorderLink,
       updateFolder,
     ]
   );
@@ -1618,29 +1149,13 @@ export function Sidebar({
       e.stopPropagation();
       setDragOverFolderId(null);
 
-      const latestState = useLinkStore.getState();
-      const matchedLink = findDraggedInternalLink(
-        e.dataTransfer,
-        latestState.links
+      const dataTransferSnapshot = snapshotDataTransfer(e.dataTransfer);
+      const { parseTabGroupFromDataTransferAsync } = await import(
+        '@/lib/tab-group-drop'
       );
-
-      if (matchedLink) {
-        await moveLinkToNewDefaultGroup({
-          linkId: matchedLink.id,
-          defaultGroupName: t.board.defaultNewGroupName,
-          folderCount: latestState.folders.length,
-          createFolder,
-          reorderLink,
-          onCreatedGroup: (groupId) =>
-            useLinkStore.setState({
-              activeFolderId: null,
-              newlyCreatedGroupId: groupId,
-            }),
-        });
-        return;
-      }
-
-      const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
+      const parsed = await parseTabGroupFromDataTransferAsync(
+        dataTransferSnapshot
+      );
       if (parsed.tabs.length > 0 || parsed.backup) {
         await createGroupsFromParsedDrop(parsed);
         return;
@@ -1648,24 +1163,18 @@ export function Sidebar({
 
       await createEmptyBookmarkGroupFromSidebar(parsed.groupName);
     },
-    [
-      createEmptyBookmarkGroupFromSidebar,
-      createFolder,
-      createGroupsFromParsedDrop,
-      reorderLink,
-      t.board.defaultNewGroupName,
-    ]
+    [createEmptyBookmarkGroupFromSidebar, createGroupsFromParsedDrop]
   );
 
   const handleFocusGroupOnBoard = useCallback(
     (folderId: string) => {
       setActiveFolderId(folderId);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setIsMobileDrawerOpen(false);
+        onMobileDrawerOpenChange(false);
       }
       requestAnimationFrame(() => scrollToBoardColumn(folderId));
     },
-    [setActiveFolderId, setIsMobileDrawerOpen]
+    [setActiveFolderId, onMobileDrawerOpenChange]
   );
 
   const handleNativeDragOver = useCallback(
@@ -1794,7 +1303,7 @@ export function Sidebar({
   const isDropNewGroupActive =
     dragOverFolderId === '__sidebar_new_group__' ||
     isDndOverSidebarNew ||
-    isOverNewGroupZone;
+    overNewGroupId === 'sidebar-new-group-drop';
 
   const rootSortableIds = sortableIdsByParent.get('__root__') ?? [];
 
@@ -2006,7 +1515,7 @@ export function Sidebar({
             onClick={() => {
               setActiveFolderId(null);
               if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                setIsMobileDrawerOpen(false);
+                onMobileDrawerOpenChange(false);
               }
             }}
             title={t.sidebar.allSavedTabs}
@@ -2292,115 +1801,13 @@ export function Sidebar({
         </div>
       )}
 
-      {deleteModalPresence.shouldRender &&
-        displayedDeleteFolder &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            role={deleteModalPresence.isClosing ? undefined : 'dialog'}
-            aria-modal={deleteModalPresence.isClosing ? undefined : true}
-            aria-labelledby={
-              deleteModalPresence.isClosing
-                ? undefined
-                : 'confirm-delete-group-title'
-            }
-            aria-hidden={deleteModalPresence.isClosing || undefined}
-            inert={deleteModalPresence.isClosing}
-            data-state={deleteModalPresence.dataState}
-            onClick={(e) => {
-              if (deleteModalPresence.isClosing) return;
-              if (e.target === e.currentTarget) {
-                closeDeleteModal(true);
-              }
-            }}
-            className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] ${
-              deleteModalPresence.isClosing ? 'tf-fade-out' : 'tf-fade-in'
-            }`}
-          >
-            <div
-              ref={deleteModalRef}
-              data-state={deleteModalPresence.dataState}
-              onAnimationEnd={deleteModalPresence.handleAnimationEnd}
-              className={`w-full max-w-sm rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
-                deleteModalPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
-              }`}
-            >
-              <div className="px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
-                <h2
-                  id="confirm-delete-group-title"
-                  className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
-                >
-                  <AlertTriangle
-                    className="w-4 h-4 text-[var(--tf-danger)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{t.sidebar.confirmDeleteTitle}</span>
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => closeDeleteModal(true)}
-                  aria-label={t.sidebar.closeConfirmAria}
-                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="p-5 space-y-3.5">
-                <p className="tf-text-body text-[var(--tf-text-secondary)]">
-                  {t.sidebar.confirmDeletePromptPrefix}{' '}
-                  <span className="font-semibold text-[var(--tf-text)]">
-                    {`"${displayedDeleteFolder.name}"`}
-                  </span>
-                  ?
-                </p>
-
-                {displayedDeleteSubgroupCount > 0 ? (
-                  <p className="tf-text-sm text-[var(--tf-danger)]">
-                    {t.sidebar.deleteSubgroupsWarning(
-                      displayedDeleteSubgroupCount,
-                      displayedDeleteTabCount
-                    )}
-                  </p>
-                ) : displayedDeleteTabCount > 0 ? (
-                  <p className="tf-text-sm text-[var(--tf-danger)]">
-                    {t.sidebar.confirmDeleteWarning(displayedDeleteTabCount)}
-                  </p>
-                ) : null}
-
-                <div className="pt-1 flex items-center justify-end gap-2">
-                  <button
-                    ref={deleteCancelBtnRef}
-                    type="button"
-                    onClick={() => closeDeleteModal(true)}
-                    className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
-                  >
-                    {t.sidebar.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (deleteModalPresence.isClosing) return;
-                      const targetId = displayedDeleteFolder.id;
-                      closeDeleteModal(false);
-                      await deleteFolder(targetId);
-                      requestAnimationFrame(() => {
-                        if (newGroupTriggerRef.current?.isConnected) {
-                          newGroupTriggerRef.current.focus();
-                        }
-                      });
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity duration-150 tf-press"
-                  >
-                    <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{t.sidebar.confirmDeleteBtn}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+      <DeleteGroupConfirmModal
+        folder={folderPendingDelete}
+        subgroupCount={pendingDeleteSubgroupCount}
+        tabCount={pendingDeleteTabCount}
+        onCancel={handleCloseDeleteModal}
+        onConfirm={handleConfirmDeleteFolder}
+      />
 
       {rowMenuPresence.shouldRender &&
         displayedRowMenuFolder &&

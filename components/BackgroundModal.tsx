@@ -20,11 +20,13 @@ import {
   ACCEPTED_BG_INPUT_ACCEPT,
   BackgroundFit,
   BackgroundMediaType,
-  BackgroundPresetId,
+  buildBackgroundScrimStyle,
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_BLUR_PX,
   DEFAULT_DIM_OPACITY,
   DEFAULT_GROUP_TRANSPARENCY,
+  drawImageFirstFrameToCanvas,
+  getBackgroundPresetLabel,
   getLaneTransparencyCssVars,
   isDefaultBackgroundConfig,
   MAX_BLUR_PX,
@@ -41,7 +43,7 @@ import {
 import {
   prepareUploadedBackgroundFile,
   probeExternalMediaUrl,
-} from '@/lib/background-storage';
+} from '@/lib/background-media';
 import {
   getTabGroupCssVars,
   getTabGroupStyles,
@@ -55,10 +57,8 @@ import { useThemeStore } from '@/store/useThemeStore';
 import { CustomSlider } from '@/components/CustomSlider';
 import { IconSwap } from '@/components/IconSwap';
 import { useAnimatedPresence } from '@/lib/usePresence';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import type { TabGroupColor } from '@/lib/types';
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 const MAX_PREVIEW_CANVAS_EDGE = 1280;
 const PREVIEW_LANE_BLUR_SCALE = 0.75;
@@ -163,10 +163,9 @@ function configsEqual(
 
 function applyDimToScrimElement(el: HTMLElement | null, dimOpacity: number) {
   if (!el) return;
-  const dimAlpha = dimOpacity / 100;
-  const vignetteAlpha = Math.min(0.42, dimAlpha * 0.55 + 0.1);
-  el.style.backgroundColor = `rgb(var(--tf-bg-scrim-rgb) / ${dimAlpha.toFixed(2)})`;
-  el.style.backgroundImage = `radial-gradient(ellipse at 50% 42%, rgb(var(--tf-bg-scrim-rgb) / 0) 38%, rgb(var(--tf-bg-scrim-rgb) / ${vignetteAlpha.toFixed(2)}) 100%)`;
+  const scrim = buildBackgroundScrimStyle(dimOpacity);
+  el.style.backgroundColor = scrim.backgroundColor;
+  el.style.backgroundImage = scrim.backgroundImage;
 }
 
 function applyBlurToMediaElements(
@@ -243,36 +242,16 @@ function FreezablePreviewImage({
 
   const drawFirstFrame = useCallback(
     (img: HTMLImageElement, targetSrc: string) => {
-      const canvas = canvasRef.current;
-      if (
-        !canvas ||
-        !img.complete ||
-        img.naturalWidth <= 0 ||
-        img.naturalHeight <= 0
-      ) {
-        return;
-      }
-      try {
-        const scale = Math.min(
-          1,
-          maxCanvasEdge / Math.max(img.naturalWidth, img.naturalHeight)
-        );
-        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
-        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          setFreezeFailedSrc(targetSrc);
-          return;
-        }
-        ctx.clearRect(0, 0, targetW, targetH);
-        ctx.drawImage(img, 0, 0, targetW, targetH);
+      const result = drawImageFirstFrameToCanvas(
+        img,
+        canvasRef.current,
+        maxCanvasEdge
+      );
+      if (result === 'not-ready') return;
+      if (result === 'drawn') {
         setFreezeFailedSrc((prev) => (prev === targetSrc ? null : prev));
         setFrozenSrc(targetSrc);
-      } catch {
+      } else {
         setFrozenSrc((prev) => (prev === targetSrc ? null : prev));
         setFreezeFailedSrc(targetSrc);
       }
@@ -513,15 +492,6 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     showPreviewWallpaperRef.current = showPreviewWallpaper;
   }, [showPreviewWallpaper]);
 
-  const presetLabel = useCallback(
-    (id: BackgroundPresetId): string => {
-      if (id === 'white-dragon') return t.background.presetWhiteDragon;
-      if (id === 'shadow-dragon') return t.background.presetShadowDragon;
-      return t.background.presetRainReflection;
-    },
-    [t.background]
-  );
-
   const cancelPendingUrlCheck = useCallback(() => {
     urlRequestIdRef.current += 1;
     setIsCheckingUrl(false);
@@ -596,6 +566,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   useEffect(() => {
     if (!isOpen) return;
     const latest = useBackgroundStore.getState();
+    void latest.ensureStoredUploadLoaded();
     revokePendingUploadUrl();
     setDraftConfig({ ...latest.config });
     setDraftMotionPaused(latest.motionPaused);
@@ -614,17 +585,9 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   useEffect(() => {
     if (!isOpen) return;
-    const reduceMotionQuery =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)')
-        : null;
 
     const syncVideoPlayback = () => {
-      const paused =
-        document.hidden ||
-        draftMotionPaused ||
-        prefersReducedMotion ||
-        Boolean(reduceMotionQuery?.matches);
+      const paused = document.hidden || shouldPauseMotion;
       const videos = [previewVideoRef.current, uploadThumbVideoRef.current];
       for (const video of videos) {
         if (!video) continue;
@@ -639,15 +602,12 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
     syncVideoPlayback();
     document.addEventListener('visibilitychange', syncVideoPlayback);
-    reduceMotionQuery?.addEventListener?.('change', syncVideoPlayback);
     return () => {
       document.removeEventListener('visibilitychange', syncVideoPlayback);
-      reduceMotionQuery?.removeEventListener?.('change', syncVideoPlayback);
     };
   }, [
     isOpen,
-    draftMotionPaused,
-    prefersReducedMotion,
+    shouldPauseMotion,
     draftConfig.kind,
     draftConfig.mediaType,
     draftConfig.customUrl,
@@ -656,39 +616,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     showPreviewWallpaper,
   ]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        handleClose();
-        return;
-      }
-      if (e.key !== 'Tab' || !dialogRef.current) return;
-      const focusables = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, handleClose]);
+  useModalFocusTrap({ isOpen, dialogRef, onClose: handleClose });
 
   const handleUploadFile = useCallback(
     async (file: File | null | undefined) => {
@@ -784,14 +712,14 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   if (!shouldRender) return null;
 
   const isDraftAtDefault =
-    isDefaultBackgroundConfig(draftConfig) && !effectiveUploadedUrl;
+    isDefaultBackgroundConfig(draftConfig) &&
+    !effectiveUploadedUrl &&
+    !draftMotionPaused;
   const hasUnsavedChanges =
     !configsEqual(draftConfig, config) ||
     draftMotionPaused !== motionPaused ||
     pendingUpload !== null ||
     pendingRemoveUpload;
-  const dimAlpha = draftConfig.dimOpacity / 100;
-  const vignetteAlpha = Math.min(0.42, dimAlpha * 0.55 + 0.1);
   const previewTransparencyVars = getLaneTransparencyCssVars(
     draftConfig.groupTransparency,
     showPreviewWallpaper,
@@ -928,10 +856,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                   data-bg-scrim="true"
                   aria-hidden="true"
                   className="absolute inset-0"
-                  style={{
-                    backgroundColor: `rgb(var(--tf-bg-scrim-rgb) / ${dimAlpha.toFixed(2)})`,
-                    backgroundImage: `radial-gradient(ellipse at 50% 42%, rgb(var(--tf-bg-scrim-rgb) / 0) 38%, rgb(var(--tf-bg-scrim-rgb) / ${vignetteAlpha.toFixed(2)}) 100%)`,
-                  }}
+                  style={buildBackgroundScrimStyle(draftConfig.dimOpacity)}
                 />
               </>
             ) : (
@@ -1213,7 +1138,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 const isSelected =
                   draftConfig.kind === 'preset' &&
                   draftConfig.presetId === preset.id;
-                const label = presetLabel(preset.id);
+                const label = getBackgroundPresetLabel(preset.id, t.background);
                 return (
                   <button
                     key={preset.id}
@@ -1595,6 +1520,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               setPendingUpload(null);
               setPendingRemoveUpload(Boolean(uploadedObjectUrl));
               setDraftConfig({ ...DEFAULT_BACKGROUND_CONFIG });
+              setDraftMotionPaused(false);
             }}
             className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] enabled:hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-50"
           >

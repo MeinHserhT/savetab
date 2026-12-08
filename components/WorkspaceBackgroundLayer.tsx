@@ -2,6 +2,10 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  buildBackgroundScrimStyle,
+  drawImageFirstFrameToCanvas,
+} from '@/lib/background-presets';
+import {
   resolveActiveBackgroundSrc,
   useBackgroundStore,
 } from '@/store/useBackgroundStore';
@@ -59,36 +63,16 @@ export function WorkspaceBackgroundLayer() {
 
   const drawFirstFrameToCanvas = useCallback(
     (img: HTMLImageElement, src: string) => {
-      const canvas = canvasRef.current;
-      if (
-        !canvas ||
-        !img.complete ||
-        img.naturalWidth <= 0 ||
-        img.naturalHeight <= 0
-      ) {
-        return;
-      }
-      try {
-        const scale = Math.min(
-          1,
-          MAX_FROZEN_CANVAS_EDGE / Math.max(img.naturalWidth, img.naturalHeight)
-        );
-        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
-        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          setFreezeFailedSrc(src);
-          return;
-        }
-        ctx.clearRect(0, 0, targetW, targetH);
-        ctx.drawImage(img, 0, 0, targetW, targetH);
+      const result = drawImageFirstFrameToCanvas(
+        img,
+        canvasRef.current,
+        MAX_FROZEN_CANVAS_EDGE
+      );
+      if (result === 'not-ready') return;
+      if (result === 'drawn') {
         setFreezeFailedSrc((prev) => (prev === src ? null : prev));
         setFrozenSrc(src);
-      } catch {
+      } else {
         setFrozenSrc((prev) => (prev === src ? null : prev));
         setFreezeFailedSrc(src);
       }
@@ -101,19 +85,9 @@ export function WorkspaceBackgroundLayer() {
     const video = videoRef.current;
     if (!video) return;
 
-    const reduceMotionQuery =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)')
-        : null;
-
     const syncPlayback = () => {
       video.muted = true;
-      if (
-        document.hidden ||
-        motionPaused ||
-        prefersReducedMotion ||
-        reduceMotionQuery?.matches
-      ) {
+      if (document.hidden || shouldPauseMotion) {
         video.pause();
       } else {
         void video.play().catch(() => {});
@@ -122,12 +96,10 @@ export function WorkspaceBackgroundLayer() {
 
     syncPlayback();
     document.addEventListener('visibilitychange', syncPlayback);
-    reduceMotionQuery?.addEventListener?.('change', syncPlayback);
     return () => {
       document.removeEventListener('visibilitychange', syncPlayback);
-      reduceMotionQuery?.removeEventListener?.('change', syncPlayback);
     };
-  }, [isVideo, activeSrc, motionPaused, prefersReducedMotion]);
+  }, [isVideo, activeSrc, shouldPauseMotion]);
 
   useEffect(() => {
     if (!shouldFreezeImage || !activeSrc) {
@@ -147,8 +119,6 @@ export function WorkspaceBackgroundLayer() {
     return null;
   }
 
-  const dimAlpha = dimOpacity / 100;
-  const vignetteAlpha = Math.min(0.42, dimAlpha * 0.55 + 0.1);
   const fitClass = fit === 'contain' ? 'object-contain' : 'object-cover';
   const mediaStyle: React.CSSProperties =
     blurPx > 0
@@ -247,10 +217,7 @@ export function WorkspaceBackgroundLayer() {
       <div
         data-bg-scrim="true"
         className="absolute inset-0 transition-opacity duration-200 ease-out"
-        style={{
-          backgroundColor: `rgb(var(--tf-bg-scrim-rgb) / ${dimAlpha.toFixed(2)})`,
-          backgroundImage: `radial-gradient(ellipse at 50% 42%, rgb(var(--tf-bg-scrim-rgb) / 0) 38%, rgb(var(--tf-bg-scrim-rgb) / ${vignetteAlpha.toFixed(2)}) 100%)`,
-        }}
+        style={buildBackgroundScrimStyle(dimOpacity)}
       />
     </div>
   );

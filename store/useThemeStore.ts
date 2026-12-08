@@ -43,7 +43,6 @@ interface ThemeState {
   mode: ThemeMode;
   initTheme: () => void;
   setMode: (mode: ThemeMode) => void;
-  toggleMode: () => void;
 }
 
 function readStoredThemeMode(): ThemeMode {
@@ -89,10 +88,5 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     }
     applyThemeToDocument(mode);
     set({ mode });
-  },
-
-  toggleMode: () => {
-    const nextMode: ThemeMode = get().mode === 'dark' ? 'light' : 'dark';
-    get().setMode(nextMode);
   },
 }));

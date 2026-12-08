@@ -22,9 +22,9 @@ import {
   toAuthUserSummary,
 } from '@/lib/auth-helpers';
 import {
-  type FirebaseModule,
-  getLoadedFirebase,
-  loadFirebase,
+  type FirebaseAuthModule,
+  getLoadedFirebaseAuth,
+  loadFirebaseAuth,
 } from '@/lib/firebase-loader';
 import {
   createRetryableModal,
@@ -95,7 +95,7 @@ export function AuthControl() {
   const guestSubmittingRef = useRef(false);
   const signingOutRef = useRef(false);
   const authUnsubRef = useRef<(() => void) | null>(null);
-  const subscribePromiseRef = useRef<Promise<FirebaseModule> | null>(null);
+  const subscribePromiseRef = useRef<Promise<FirebaseAuthModule> | null>(null);
   const chunkRetryTimerRef = useRef<number | null>(null);
   const pendingRegistrationNameRef = useRef<{
     email: string;
@@ -125,9 +125,9 @@ export function AuthControl() {
     []
   );
 
-  const ensureAuthSubscribed = useCallback((): Promise<FirebaseModule> => {
+  const ensureAuthSubscribed = useCallback((): Promise<FirebaseAuthModule> => {
     if (authUnsubRef.current) {
-      const cached = getLoadedFirebase();
+      const cached = getLoadedFirebaseAuth();
       if (cached) {
         return Promise.resolve(cached);
       }
@@ -135,12 +135,12 @@ export function AuthControl() {
     if (!subscribePromiseRef.current) {
       // Retry once on transient chunk fetch errors before surfacing a failure.
       const loadWithRetry = () =>
-        loadFirebase().catch((err) => {
+        loadFirebaseAuth().catch((err) => {
           if (!isChunkLoadError(err)) throw err;
-          return new Promise<FirebaseModule>((resolve, reject) => {
+          return new Promise<FirebaseAuthModule>((resolve, reject) => {
             chunkRetryTimerRef.current = window.setTimeout(() => {
               chunkRetryTimerRef.current = null;
-              loadFirebase().then(resolve, reject);
+              loadFirebaseAuth().then(resolve, reject);
             }, 200);
           });
         });
@@ -257,7 +257,7 @@ export function AuthControl() {
         event.key === null
       ) {
         if (!useLinkStore.getState().authUser) return;
-        const loadedFb = getLoadedFirebase();
+        const loadedFb = getLoadedFirebaseAuth();
         if (loadedFb?.auth.currentUser) {
           void loadedFb.signOut(loadedFb.auth).catch(() => {
             void syncAuthUser(null);

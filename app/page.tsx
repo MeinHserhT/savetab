@@ -16,7 +16,7 @@ import {
   createRetryableModal,
   ModalErrorBoundary,
 } from '@/components/ModalErrorBoundary';
-import { LinkStatus } from '@/lib/types';
+import { LinkItem, LinkStatus } from '@/lib/types';
 import {
   formatShortcutCopy,
   getModKey,
@@ -26,6 +26,12 @@ import {
 const AddLinkModal = createRetryableModal(
   async () => ({
     default: (await import('@/components/AddLinkModal')).AddLinkModal,
+  }),
+  { variant: 'modal' }
+);
+const EditLinkModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/EditLinkModal')).EditLinkModal,
   }),
   { variant: 'modal' }
 );
@@ -49,6 +55,50 @@ const BackgroundModal = createRetryableModal(
   { variant: 'modal' }
 );
 
+function usePageModal(
+  fallbackReturnFocusRef?: React.RefObject<HTMLElement | null>
+) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+
+  const open = useCallback(() => {
+    // Capture before React applies inert to <header>/<main> (which blurs activeElement).
+    const active = document.activeElement;
+    if (fallbackReturnFocusRef) {
+      if (active instanceof HTMLElement && !active.closest('[role="dialog"]')) {
+        returnFocusRef.current = active;
+      } else if (fallbackReturnFocusRef.current) {
+        returnFocusRef.current = fallbackReturnFocusRef.current;
+      }
+    } else {
+      returnFocusRef.current = active instanceof HTMLElement ? active : null;
+    }
+    setHasOpened(true);
+    setIsOpen(true);
+  }, [fallbackReturnFocusRef]);
+
+  const close = useCallback((restoreFocus = true) => {
+    setIsOpen(false);
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (restoreFocus && target) {
+      requestAnimationFrame(() => {
+        if (target.isConnected) {
+          target.focus();
+        }
+      });
+    }
+  }, []);
+
+  const abort = useCallback(() => {
+    setHasOpened(false);
+    close(true);
+  }, [close]);
+
+  return { isOpen, hasOpened, open, close, abort, returnFocusRef };
+}
+
 export default function HomePage() {
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
   const fetchInitialData = useLinkStore((s) => s.fetchInitialData);
@@ -56,16 +106,11 @@ export default function HomePage() {
   const initTheme = useThemeStore((s) => s.initTheme);
   const { t, initLanguage } = useLanguageStore();
   const isMac = useIsMacPlatform();
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [hasOpenedAddModal, setHasOpenedAddModal] = useState(false);
-  const [isImportGroupModalOpen, setIsImportGroupModalOpen] = useState(false);
-  const [hasOpenedImportGroupModal, setHasOpenedImportGroupModal] =
-    useState(false);
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-  const [hasOpenedCommandPalette, setHasOpenedCommandPalette] = useState(false);
-  const [isBackgroundModalOpen, setIsBackgroundModalOpen] = useState(false);
-  const [hasOpenedBackgroundModal, setHasOpenedBackgroundModal] =
-    useState(false);
+  const addModal = usePageModal();
+  const editModal = usePageModal();
+  const importModal = usePageModal();
+  const commandPalette = usePageModal();
+  const backgroundModal = usePageModal(commandPalette.returnFocusRef);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [externalModalCount, setExternalModalCount] = useState(0);
   const [modalDefaultStatus, setModalDefaultStatus] = useState<LinkStatus>(
@@ -74,11 +119,16 @@ export default function HomePage() {
   const [modalDefaultFolderId, setModalDefaultFolderId] = useState<
     string | null
   >(null);
+  const [editingLink, setEditingLink] = useState<LinkItem | null>(null);
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const paletteReturnFocusRef = useRef<HTMLElement | null>(null);
-  const addModalReturnFocusRef = useRef<HTMLElement | null>(null);
-  const importModalReturnFocusRef = useRef<HTMLElement | null>(null);
-  const backgroundModalReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  const {
+    isOpen: isCommandPaletteOpen,
+    open: openCommandPalette,
+    close: handleCloseCommandPalette,
+  } = commandPalette;
+  const { open: openAddModal } = addModal;
+  const { open: openEditModal } = editModal;
 
   const shortcutHint = `${getModKey(isMac)}+K`;
 
@@ -97,32 +147,6 @@ export default function HomePage() {
   const handleOpenMobileDrawer = useCallback(() => {
     setIsMobileDrawerOpen(true);
   }, []);
-
-  const openCommandPalette = useCallback(() => {
-    // Capture before React applies inert to <header>/<main> (which blurs activeElement).
-    paletteReturnFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setHasOpenedCommandPalette(true);
-    setIsCommandPaletteOpen(true);
-  }, []);
-
-  const handleCloseCommandPalette = useCallback((restoreFocus = true) => {
-    setIsCommandPaletteOpen(false);
-    const target = paletteReturnFocusRef.current;
-    paletteReturnFocusRef.current = null;
-    if (restoreFocus && target) {
-      requestAnimationFrame(() => {
-        if (target.isConnected) {
-          target.focus();
-        }
-      });
-    }
-  }, []);
-
-  const handleAbortCommandPalette = useCallback(() => {
-    setHasOpenedCommandPalette(false);
-    handleCloseCommandPalette(true);
-  }, [handleCloseCommandPalette]);
 
   useEffect(() => {
     initTheme();
@@ -167,100 +191,27 @@ export default function HomePage() {
       defaultStatus: LinkStatus = LinkStatus.UNREAD,
       defaultFolderId?: string
     ) => {
-      addModalReturnFocusRef.current =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
       setModalDefaultStatus(defaultStatus);
       setModalDefaultFolderId(defaultFolderId ?? null);
-      setHasOpenedAddModal(true);
-      setIsAddModalOpen(true);
+      openAddModal();
     },
-    []
+    [openAddModal]
   );
 
-  const handleCloseAddModal = useCallback(() => {
-    setIsAddModalOpen(false);
-    const target = addModalReturnFocusRef.current;
-    addModalReturnFocusRef.current = null;
-    if (target) {
-      requestAnimationFrame(() => {
-        if (target.isConnected) {
-          target.focus();
-        }
-      });
-    }
-  }, []);
-
-  const handleAbortAddModal = useCallback(() => {
-    setHasOpenedAddModal(false);
-    handleCloseAddModal();
-  }, [handleCloseAddModal]);
-
-  const handleOpenImportModal = useCallback(() => {
-    importModalReturnFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    setHasOpenedImportGroupModal(true);
-    setIsImportGroupModalOpen(true);
-  }, []);
-
-  const handleCloseImportModal = useCallback(() => {
-    setIsImportGroupModalOpen(false);
-    const target = importModalReturnFocusRef.current;
-    importModalReturnFocusRef.current = null;
-    if (target) {
-      requestAnimationFrame(() => {
-        if (target.isConnected) {
-          target.focus();
-        }
-      });
-    }
-  }, []);
-
-  const handleAbortImportModal = useCallback(() => {
-    setHasOpenedImportGroupModal(false);
-    handleCloseImportModal();
-  }, [handleCloseImportModal]);
-
-  const handleOpenBackgroundModal = useCallback(() => {
-    const active = document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      !active.closest('[role="dialog"]')
-    ) {
-      backgroundModalReturnFocusRef.current = active;
-    } else if (paletteReturnFocusRef.current) {
-      backgroundModalReturnFocusRef.current = paletteReturnFocusRef.current;
-    }
-    setHasOpenedBackgroundModal(true);
-    setIsBackgroundModalOpen(true);
-  }, []);
-
-  const handleCloseBackgroundModal = useCallback(() => {
-    setIsBackgroundModalOpen(false);
-    const target = backgroundModalReturnFocusRef.current;
-    backgroundModalReturnFocusRef.current = null;
-    if (target) {
-      requestAnimationFrame(() => {
-        if (target.isConnected) {
-          target.focus();
-        }
-      });
-    }
-  }, []);
-
-  const handleAbortBackgroundModal = useCallback(() => {
-    setHasOpenedBackgroundModal(false);
-    handleCloseBackgroundModal();
-  }, [handleCloseBackgroundModal]);
+  const handleOpenEditModal = useCallback(
+    (link: LinkItem) => {
+      setEditingLink(link);
+      openEditModal();
+    },
+    [openEditModal]
+  );
 
   const isPageModalOpen =
-    isAddModalOpen ||
-    isImportGroupModalOpen ||
-    isCommandPaletteOpen ||
-    isBackgroundModalOpen;
+    addModal.isOpen ||
+    editModal.isOpen ||
+    importModal.isOpen ||
+    commandPalette.isOpen ||
+    backgroundModal.isOpen;
   const isAnyModalOpen = isPageModalOpen || externalModalCount > 0;
 
   return (
@@ -288,7 +239,6 @@ export default function HomePage() {
               width={28}
               height={28}
               priority
-              fetchPriority="high"
               sizes="28px"
               referrerPolicy="no-referrer"
               className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 object-contain"
@@ -331,8 +281,8 @@ export default function HomePage() {
         <div className="order-2 sm:order-4 flex items-center gap-1.5 sm:gap-2 shrink-0">
           <AuthControl />
           <HeaderToolsMenu
-            onOpenImportModal={handleOpenImportModal}
-            onOpenBackgroundModal={handleOpenBackgroundModal}
+            onOpenImportModal={importModal.open}
+            onOpenBackgroundModal={backgroundModal.open}
             onPreloadImportModal={preloadImportModal}
             onPreloadBackgroundModal={preloadBackgroundModal}
           />
@@ -353,7 +303,8 @@ export default function HomePage() {
           />
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
-            onOpenImportModal={handleOpenImportModal}
+            onEditLink={handleOpenEditModal}
+            onOpenImportModal={importModal.open}
             isMobileDrawerOpen={isMobileDrawerOpen}
             onOpenMobileDrawer={handleOpenMobileDrawer}
             mobileDrawerTriggerRef={mobileDrawerTriggerRef}
@@ -361,41 +312,51 @@ export default function HomePage() {
         </main>
       </WorkspaceDndProvider>
 
-      {hasOpenedAddModal && (
-        <ModalErrorBoundary onClose={handleAbortAddModal}>
+      {addModal.hasOpened && (
+        <ModalErrorBoundary onClose={addModal.abort}>
           <AddLinkModal
-            isOpen={isAddModalOpen}
+            isOpen={addModal.isOpen}
             defaultStatus={modalDefaultStatus}
             defaultFolderId={modalDefaultFolderId}
-            onClose={handleCloseAddModal}
+            onClose={addModal.close}
           />
         </ModalErrorBoundary>
       )}
 
-      {hasOpenedImportGroupModal && (
-        <ModalErrorBoundary onClose={handleAbortImportModal}>
+      {editModal.hasOpened && (
+        <ModalErrorBoundary onClose={editModal.abort}>
+          <EditLinkModal
+            isOpen={editModal.isOpen}
+            link={editingLink}
+            onClose={editModal.close}
+          />
+        </ModalErrorBoundary>
+      )}
+
+      {importModal.hasOpened && (
+        <ModalErrorBoundary onClose={importModal.abort}>
           <ChromeTabGroupModal
-            isOpen={isImportGroupModalOpen}
-            onClose={handleCloseImportModal}
+            isOpen={importModal.isOpen}
+            onClose={importModal.close}
           />
         </ModalErrorBoundary>
       )}
 
-      {hasOpenedCommandPalette && (
-        <ModalErrorBoundary onClose={handleAbortCommandPalette}>
+      {commandPalette.hasOpened && (
+        <ModalErrorBoundary onClose={commandPalette.abort}>
           <CommandPalette
             isOpen={isCommandPaletteOpen}
             onClose={handleCloseCommandPalette}
-            onOpenBackgroundModal={handleOpenBackgroundModal}
+            onOpenBackgroundModal={backgroundModal.open}
           />
         </ModalErrorBoundary>
       )}
 
-      {hasOpenedBackgroundModal && (
-        <ModalErrorBoundary onClose={handleAbortBackgroundModal}>
+      {backgroundModal.hasOpened && (
+        <ModalErrorBoundary onClose={backgroundModal.abort}>
           <BackgroundModal
-            isOpen={isBackgroundModalOpen}
-            onClose={handleCloseBackgroundModal}
+            isOpen={backgroundModal.isOpen}
+            onClose={backgroundModal.close}
           />
         </ModalErrorBoundary>
       )}

@@ -13,8 +13,6 @@ export interface ColorSwatchPickerProps {
   groupAriaLabel: string;
   ringOffsetClass?: string;
   columnsClass?: string;
-  buttonTestIdPrefix?: string;
-  disabled?: boolean;
   className?: string;
 }
 
@@ -25,8 +23,6 @@ export function ColorSwatchPicker({
   groupAriaLabel,
   ringOffsetClass = 'ring-offset-[var(--tf-elevated)]',
   columnsClass = 'grid-cols-6 gap-0.5 md:gap-1 touch:gap-0.5',
-  buttonTestIdPrefix,
-  disabled = false,
   className = '',
 }: ColorSwatchPickerProps) {
   const mode = useThemeStore((s) => s.mode);
@@ -46,18 +42,14 @@ export function ColorSwatchPicker({
           <button
             key={cKey}
             type="button"
-            disabled={disabled}
             title={colorName}
             aria-label={setColorAria(colorName)}
             aria-pressed={isSelected}
-            data-testid={
-              buttonTestIdPrefix ? `${buttonTestIdPrefix}-${cKey}` : undefined
-            }
             onClick={(e) => {
               e.stopPropagation();
               onSelect(cKey);
             }}
-            className="group w-11 h-11 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-full inline-flex items-center justify-center hover:bg-[var(--tf-card-hover)] transition-colors tf-press disabled:opacity-50 disabled:pointer-events-none"
+            className="group w-11 h-11 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-full inline-flex items-center justify-center hover:bg-[var(--tf-card-hover)] transition-colors tf-press"
           >
             <span
               aria-hidden="true"

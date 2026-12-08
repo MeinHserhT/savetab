@@ -28,19 +28,18 @@ import {
   toAuthUserSummary,
 } from '@/lib/auth-helpers';
 import {
-  type FirebaseModule,
-  getLoadedFirebase,
+  type FirebaseAuthModule,
+  getLoadedFirebaseAuth,
+  loadFirebase,
 } from '@/lib/firebase-loader';
 import { IconSwap } from '@/components/IconSwap';
 import { useAnimatedPresence } from '@/lib/usePresence';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import {
   type AuthUserSummary,
   useLinkStore,
 } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 export interface AuthDialogModalProps {
   isOpen: boolean;
@@ -48,7 +47,7 @@ export interface AuthDialogModalProps {
   initialError: string | null;
   isGuestSubmitting: boolean;
   isAuthSubscribed: () => boolean;
-  ensureAuthSubscribed: () => Promise<FirebaseModule>;
+  ensureAuthSubscribed: () => Promise<FirebaseAuthModule>;
   syncAuthUser: (user: AuthUserSummary | null) => Promise<void>;
   onGuestSignIn: () => Promise<void>;
   onPendingRegistrationNameChange: (
@@ -125,52 +124,12 @@ export function AuthDialogModal({
     setAuthError(initialError);
   }, [isOpen, initialError]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    window.dispatchEvent(
-      new CustomEvent('tabflow:external-modal', { detail: { delta: 1 } })
-    );
-    return () => {
-      window.dispatchEvent(
-        new CustomEvent('tabflow:external-modal', { detail: { delta: -1 } })
-      );
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closedRef.current = true;
-        onClose(true);
-        return;
-      }
-      if (e.key !== 'Tab' || !modalDialogRef.current) return;
-      const focusables = Array.from(
-        modalDialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useModalFocusTrap({
+    isOpen,
+    dialogRef: modalDialogRef,
+    onClose: () => requestClose(true),
+    emitExternalModal: true,
+  });
 
   const resetForm = (nextMode: AuthMode = 'login') => {
     setAuthMode(nextMode);
@@ -187,7 +146,7 @@ export function AuthDialogModal({
     setAuthSuccess(null);
     try {
       // Invoke popup synchronously when Firebase is already ready so popup blockers never trigger.
-      const cachedFb = isAuthSubscribed() ? getLoadedFirebase() : null;
+      const cachedFb = isAuthSubscribed() ? getLoadedFirebaseAuth() : null;
       const fb = cachedFb ?? (await ensureAuthSubscribed());
       const current = fb.auth.currentUser;
       if (current?.isAnonymous) {
@@ -337,8 +296,10 @@ export function AuthDialogModal({
           displayName: trimmedName || cred.user.displayName,
         };
         await syncAuthUser(registeredSummary);
-        await fb
-          .upsertUserProfileInFirestore(registeredSummary)
+        await loadFirebase()
+          .then((cloudFb) =>
+            cloudFb.upsertUserProfileInFirestore(registeredSummary)
+          )
           .catch((profileErr) => {
             console.warn('Registered profile save skipped:', profileErr);
           });
@@ -787,55 +748,18 @@ export function GuestSignOutConfirmModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    window.dispatchEvent(
-      new CustomEvent('tabflow:external-modal', { detail: { delta: 1 } })
-    );
-    return () => {
-      window.dispatchEvent(
-        new CustomEvent('tabflow:external-modal', { detail: { delta: -1 } })
-      );
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
     const frame = requestAnimationFrame(() => {
       cancelBtnRef.current?.focus();
     });
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose(true);
-        return;
-      }
-      if (e.key !== 'Tab' || !dialogRef.current) return;
-      const focusables = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen]);
+
+  useModalFocusTrap({
+    isOpen,
+    dialogRef,
+    onClose: () => onClose(true),
+    emitExternalModal: true,
+  });
 
   if (!shouldRender || typeof document === 'undefined') return null;
 
@@ -941,7 +865,7 @@ export interface AuthAccountMenuProps {
   isSigningOut?: boolean;
   userLabel: string;
   menuRef: React.RefObject<HTMLDivElement | null>;
-  ensureAuthSubscribed: () => Promise<FirebaseModule>;
+  ensureAuthSubscribed: () => Promise<FirebaseAuthModule>;
   reconnectCloudSync: () => Promise<void>;
   onCloseMenu: (restoreFocus?: boolean) => void;
   onOpenSwitchAccount: () => void;
@@ -997,10 +921,12 @@ export function AuthAccountMenu({
 
   useEffect(() => {
     if (!isOpen) return;
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onCloseMenu(false);
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && menuRef.current?.contains(target)) {
+        return;
       }
+      onCloseMenu(false);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
@@ -1022,11 +948,19 @@ export function AuthAccountMenu({
         onCloseMenu(true);
       }
     };
-    document.addEventListener('mousedown', handleOutsideClick);
+    const handleExternalModal = (e: Event) => {
+      const delta = (e as CustomEvent<{ delta?: number }>).detail?.delta;
+      if (typeof delta === 'number' && delta > 0) {
+        onCloseMenu(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('tabflow:external-modal', handleExternalModal);
     return () => {
-      document.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('tabflow:external-modal', handleExternalModal);
     };
   }, [isOpen, menuRef, isSetPasswordOpen, onCloseMenu]);
 

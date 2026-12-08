@@ -24,7 +24,7 @@ function createGroupStyle(
 }
 
 // Dark editorial pigment palette calibrated against espresso charcoal surfaces (#13110F..#2A2520).
-export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
+const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   crimson: createGroupStyle('#E05F70', '#FCD2D7', 'bg-[#E05F70]'),
   red: createGroupStyle('#F07265', '#FDD6D1', 'bg-[#F07265]'),
   coral: createGroupStyle('#F28D68', '#FDDDCE', 'bg-[#F28D68]'),
@@ -55,7 +55,7 @@ export const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
 };
 
 // Light editorial print-ink palette calibrated against warm cotton paper surfaces (#EFEAE0..#FCFBF8).
-export const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
+const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
   crimson: createGroupStyle('#8F1D2C', '#61101C', 'bg-[#8F1D2C]'),
   red: createGroupStyle('#C22F28', '#7D1B16', 'bg-[#C22F28]'),
   coral: createGroupStyle('#CC4E31', '#7F2B17', 'bg-[#CC4E31]'),

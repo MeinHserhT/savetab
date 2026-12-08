@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ExternalLink, MoreVertical, Plus } from 'lucide-react';
+import { CheckSquare, ExternalLink, MoreVertical, Plus } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -113,8 +113,9 @@ export interface LaneColumnProps {
   isEditingName: boolean;
   isColorPickerOpen: boolean;
   isActionsMenuOpen: boolean;
-  laneDraggedLinkId: string | null;
   laneHighlightedLinkId: string | null;
+  selectedLinkIds: ReadonlySet<string>;
+  isSelectionMode: boolean;
   activeGroupDropLinkId: string | null;
   activeGroupDropPosition: 'before' | 'after' | null;
   onFocusGroup: (groupId: string) => void;
@@ -136,7 +137,12 @@ export interface LaneColumnProps {
   onQuickSaveUrl: (url: string, folderId: string) => Promise<boolean>;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDeleteLink: (linkId: string) => void;
-  onLinkDragEnd: () => void;
+  onToggleSelectLink: (
+    linkId: string,
+    opts: { shiftKey: boolean; groupId: string }
+  ) => void;
+  onToggleSelectGroup: (groupId: string, groupLinks: LinkItem[]) => void;
+  onEditLink?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -165,8 +171,9 @@ export const LaneColumn = React.memo(function LaneColumn({
   isEditingName,
   isColorPickerOpen,
   isActionsMenuOpen,
-  laneDraggedLinkId,
   laneHighlightedLinkId,
+  selectedLinkIds,
+  isSelectionMode,
   activeGroupDropLinkId,
   activeGroupDropPosition,
   onFocusGroup,
@@ -188,7 +195,9 @@ export const LaneColumn = React.memo(function LaneColumn({
   onQuickSaveUrl,
   onUpdateLinkMeta,
   onDeleteLink,
-  onLinkDragEnd,
+  onToggleSelectLink,
+  onToggleSelectGroup,
+  onEditLink,
   onDragOverLink,
   onDropOnLink,
 }: LaneColumnProps) {
@@ -727,6 +736,25 @@ export const LaneColumn = React.memo(function LaneColumn({
                       {t.board.openAllCount(groupLinks.length)}
                     </span>
                   </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid={`lane-select-tabs-btn-${group.id}`}
+                    disabled={groupLinks.length === 0}
+                    onClick={() => {
+                      onClosePopovers();
+                      onToggleSelectGroup(group.id, groupLinks);
+                    }}
+                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-50 rounded-[var(--tf-radius-md)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isSelectionMode
+                        ? t.bulk.selectAllInGroup
+                        : t.bulk.selectTabsMenu}
+                    </span>
+                  </button>
                 </div>,
                 document.body
               )}
@@ -784,11 +812,6 @@ export const LaneColumn = React.memo(function LaneColumn({
           >
             {clusteredItems.map((entry) => {
               if (entry.type === 'subgroup') {
-                const subDraggedLinkId =
-                  laneDraggedLinkId !== null &&
-                  entry.subGroup.links.some((l) => l.id === laneDraggedLinkId)
-                    ? laneDraggedLinkId
-                    : null;
                 const subHighlightedLinkId =
                   laneHighlightedLinkId !== null &&
                   entry.subGroup.links.some((l) => l.id === laneHighlightedLinkId)
@@ -804,13 +827,15 @@ export const LaneColumn = React.memo(function LaneColumn({
                     subGroup={entry.subGroup}
                     groupId={group.id}
                     density={cardDensity}
-                    draggedLinkId={subDraggedLinkId}
                     highlightedLinkId={subHighlightedLinkId}
+                    selectedLinkIds={selectedLinkIds}
+                    isSelectionMode={isSelectionMode}
                     activeDropLinkId={subHasDrop ? activeGroupDropLinkId : null}
                     activeDropPosition={subHasDrop ? activeGroupDropPosition : null}
                     onUpdateLinkMeta={onUpdateLinkMeta}
                     onDelete={onDeleteLink}
-                    onDragEnd={onLinkDragEnd}
+                    onToggleSelectLink={onToggleSelectLink}
+                    onEditLink={onEditLink}
                     onDragOverLink={onDragOverLink}
                     onDropOnLink={onDropOnLink}
                   />
@@ -823,17 +848,18 @@ export const LaneColumn = React.memo(function LaneColumn({
                   link={entry.link}
                   groupId={group.id}
                   density={cardDensity}
-                  isDragging={laneDraggedLinkId === entry.link.id}
                   isHighlighted={laneHighlightedLinkId === entry.link.id}
+                  isSelected={selectedLinkIds.has(entry.link.id)}
+                  isSelectionMode={isSelectionMode}
                   dropPosition={
-                    activeGroupDropLinkId === entry.link.id &&
-                    laneDraggedLinkId !== entry.link.id
+                    activeGroupDropLinkId === entry.link.id
                       ? activeGroupDropPosition
                       : null
                   }
                   onUpdateLinkMeta={onUpdateLinkMeta}
                   onDelete={onDeleteLink}
-                  onDragEnd={onLinkDragEnd}
+                  onToggleSelect={onToggleSelectLink}
+                  onEditLink={onEditLink}
                   onDragOverLink={onDragOverLink}
                   onDropOnLink={onDropOnLink}
                 />

@@ -8,3 +8,4 @@ coverage/
 !.env.example
 tsconfig.tsbuildinfo
 .agents/
+.test-dist/

@@ -28,9 +28,7 @@ import {
 } from '@/lib/tab-group-drop';
 import { TabGroupColor } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
 interface ChromeTabGroupModalProps {
   isOpen: boolean;
@@ -64,7 +62,6 @@ export function ChromeTabGroupModal({
   const groupNameInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
   const justPastedHtmlRef = useRef(false);
   const isOpenRef = useRef(isOpen);
   const importRunIdRef = useRef(0);
@@ -75,16 +72,7 @@ export function ChromeTabGroupModal({
     clearError();
     setLocalError(null);
     setShake(false);
-    const target = returnFocusRef.current;
-    returnFocusRef.current = null;
     onClose();
-    if (target) {
-      requestAnimationFrame(() => {
-        if (target.isConnected) {
-          target.focus();
-        }
-      });
-    }
   }, [cancelActiveImport, clearError, onClose]);
 
   useEffect(() => {
@@ -92,13 +80,6 @@ export function ChromeTabGroupModal({
     if (!isOpen) {
       importRunIdRef.current += 1;
       return;
-    }
-    if (
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body &&
-      !dialogRef.current?.contains(document.activeElement)
-    ) {
-      returnFocusRef.current = document.activeElement;
     }
     clearError();
     setLocalError(null);
@@ -112,39 +93,11 @@ export function ChromeTabGroupModal({
     };
   }, [isOpen, clearError]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        handleClose();
-        return;
-      }
-      if (e.key !== 'Tab' || !dialogRef.current) return;
-      const focusables = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, handleClose]);
+  useModalFocusTrap({
+    isOpen,
+    dialogRef,
+    onClose: handleClose,
+  });
 
   const parsedPayload = useMemo(
     () => parseTabGroupFromTextOrHtml(rawInput, rawHtml),

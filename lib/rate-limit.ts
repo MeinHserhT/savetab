@@ -25,12 +25,17 @@ export function createTokenBucket({ capacity, refillPerSecond, maxKeys = 5000 }:
   };
 }
 
-const TRUSTED_PLATFORM_IP_HEADERS = [
-  'x-vercel-forwarded-for',
-  'cf-connecting-ip',
-  'fly-client-ip',
-  'x-real-ip',
-] as const;
+const PLATFORM_IP_HEADERS: ReadonlyArray<{
+  header: string;
+  isTrusted: () => boolean;
+}> = [
+  { header: 'x-vercel-forwarded-for', isTrusted: () => Boolean(process.env.VERCEL) },
+  { header: 'fly-client-ip', isTrusted: () => Boolean(process.env.FLY_APP_NAME) },
+  {
+    header: 'cf-connecting-ip',
+    isTrusted: () => Boolean(process.env.CF_PAGES || process.env.TRUST_CF_CONNECTING_IP),
+  },
+];
 
 function extractLastHeaderValue(raw: string | null): string | null {
   if (!raw) return null;
@@ -42,15 +47,20 @@ function extractLastHeaderValue(raw: string | null): string | null {
 }
 
 /**
- * Extracts client IP for rate limiting only (never auth), preferring single-value platform headers
- * over `x-forwarded-for` so multi-hop proxies do not collapse all callers into one edge bucket.
+ * Extracts client IP for rate limiting only (never auth). Only trusts platform-specific edge headers
+ * when running on that platform so callers cannot spoof them on generic proxy/Docker deployments.
  */
 export function clientIpFromHeaders(headers: Headers): string {
-  for (const name of TRUSTED_PLATFORM_IP_HEADERS) {
-    const value = extractLastHeaderValue(headers.get(name));
+  for (const { header, isTrusted } of PLATFORM_IP_HEADERS) {
+    if (!isTrusted()) continue;
+    const value = extractLastHeaderValue(headers.get(header));
     if (value) return value;
   }
-  return extractLastHeaderValue(headers.get('x-forwarded-for')) ?? 'unknown';
+  return (
+    extractLastHeaderValue(headers.get('x-forwarded-for')) ??
+    extractLastHeaderValue(headers.get('x-real-ip')) ??
+    'unknown'
+  );
 }
 
 export function tooManyRequests(): NextResponse {

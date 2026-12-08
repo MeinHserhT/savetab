@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Check,
   Clock,
   Globe,
   GripVertical,
+  Pencil,
   X,
 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
@@ -18,7 +20,11 @@ import {
   toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
-import { formatFaviconUrl } from '@/lib/tab-group-drop';
+import {
+  getFaviconCandidates,
+  isGoogleFaviconProxyUrl,
+  resolveOriginFaviconUrl,
+} from '@/lib/tab-ui-helpers';
 import { shouldTranslateCJKTitle } from '@/lib/cjk-translate';
 import { useAnimatedPresence } from '@/lib/usePresence';
 
@@ -28,7 +34,9 @@ export type TabCardMetaPatch = Partial<
     | 'title'
     | 'description'
     | 'image_url'
+    | 'favicon'
     | 'reading_minutes'
+    | 'scrape_status'
     | 'video_duration'
     | 'channel_name'
   >
@@ -38,12 +46,17 @@ export interface TabCardProps {
   link: LinkItem;
   groupId: string;
   density: 'rich' | 'compact';
-  isDragging: boolean;
   isHighlighted?: boolean;
+  isSelected?: boolean;
+  isSelectionMode?: boolean;
   dropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDelete: (linkId: string) => void;
-  onDragEnd: () => void;
+  onToggleSelect?: (
+    linkId: string,
+    opts: { shiftKey: boolean; groupId: string }
+  ) => void;
+  onEditLink?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -246,17 +259,18 @@ export const TabCard = React.memo(function TabCard({
   link,
   groupId,
   density,
-  isDragging,
   isHighlighted,
+  isSelected = false,
+  isSelectionMode = false,
   dropPosition,
   onUpdateLinkMeta,
   onDelete,
-  onDragEnd,
+  onToggleSelect,
+  onEditLink,
   onDragOverLink,
   onDropOnLink,
 }: TabCardProps) {
-  // 0 = site favicon, 1 = google.com/s2/favicons fallback, 2 = Globe icon
-  const [faviconStage, setFaviconStage] = useState<0 | 1 | 2>(0);
+  const [faviconStage, setFaviconStage] = useState(0);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   const [coverScrapeRequested, setCoverScrapeRequested] = useState(false);
   const [resolvedDuration, setResolvedDuration] = useState<string | null>(
@@ -273,7 +287,7 @@ export const TabCard = React.memo(function TabCard({
     listeners,
     setNodeRef,
     setActivatorNodeRef,
-    isDragging: isDndDragging,
+    isDragging: effectiveIsDragging,
   } = useSortable({
     id: link.id,
     data: {
@@ -283,7 +297,7 @@ export const TabCard = React.memo(function TabCard({
     },
   });
 
-  const effectiveIsDragging = isDragging || isDndDragging;
+  const effectiveDropPosition = effectiveIsDragging ? null : dropPosition;
 
   const rowRef = useRef<HTMLElement | null>(null);
   const setLinkWrapperRef = useCallback(
@@ -297,6 +311,7 @@ export const TabCard = React.memo(function TabCard({
   const longPressTimerRef = useRef<number | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const pointerDownOnCardRef = useRef(false);
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
   const suppressNextClickRef = useRef(false);
   const openedByTouchRef = useRef(false);
   const [hoverState, setHoverState] = useState<{
@@ -337,12 +352,28 @@ export const TabCard = React.memo(function TabCard({
     return () => {
       clearHoverTimer();
       clearLongPressTimer();
+      pointerCleanupRef.current?.();
+      pointerCleanupRef.current = null;
     };
   }, [clearHoverTimer, clearLongPressTimer]);
 
   const sortableStyle: React.CSSProperties = {
     touchAction: 'manipulation',
   };
+
+  const faviconCandidates = useMemo(
+    () => getFaviconCandidates(link.favicon, link.domain, link.url),
+    [link.favicon, link.domain, link.url]
+  );
+  const originFaviconUrl = useMemo(
+    () => resolveOriginFaviconUrl(link.url, link.domain),
+    [link.url, link.domain]
+  );
+  const activeFaviconUrl = faviconCandidates[faviconStage] ?? '';
+  const faviconFellBackToGoogle =
+    faviconStage > 0 &&
+    Boolean(activeFaviconUrl) &&
+    isGoogleFaviconProxyUrl(activeFaviconUrl);
 
   const effectiveVideoDuration = link.video_duration || resolvedDuration;
   const effectiveChannelName =
@@ -352,7 +383,14 @@ export const TabCard = React.memo(function TabCard({
     () => extractYouTubeVideoIdFromUrl(link.url),
     [link.url]
   );
-  const needsTitle = isYt && isPlaceholderLikeTitle(link.title, link.domain);
+  const needsTitle = isPlaceholderLikeTitle(link.title, link.domain);
+  const needsFavicon =
+    !isYt &&
+    faviconFellBackToGoogle &&
+    (link.scrape_status !== 'ok' ||
+      !link.favicon ||
+      isGoogleFaviconProxyUrl(link.favicon) ||
+      (Boolean(originFaviconUrl) && link.favicon !== originFaviconUrl));
   const needsVideoDuration =
     isVideoUrl(link.url, ytVideoId) && !effectiveVideoDuration;
   const needsYouTubeChannel = Boolean(ytVideoId) && !effectiveChannelName;
@@ -363,10 +401,16 @@ export const TabCard = React.memo(function TabCard({
     coverScrapeRequested && !link.image_url && !ytVideoId;
   const wantsScrape =
     needsTitle ||
+    needsFavicon ||
     needsVideoDuration ||
     needsYouTubeChannel ||
     wantsCoverScrape;
   const wantsTranslate = !needsTitle && shouldTranslateCJKTitle(link.title);
+
+  const faviconStageRef = useRef(faviconStage);
+  useEffect(() => {
+    faviconStageRef.current = faviconStage;
+  }, [faviconStage]);
 
   useEffect(() => {
     setFaviconStage(0);
@@ -397,12 +441,17 @@ export const TabCard = React.memo(function TabCard({
 
     const controller = new AbortController();
     const { signal } = controller;
+    let scrapeStarted = false;
+    let scrapeFinished = false;
+    let activeTranslateKey: string | null = null;
+    let translateFinished = false;
 
     // Sequence metadata scrape before CJK translation to avoid concurrent title overwrites.
     const cancelQueue = enqueueBackgroundTask(async () => {
       let currentTitle = link.title;
 
       if (shouldRunScrape && !hasAttemptedKey(attemptedScrapeKeys, scrapeKey)) {
+        scrapeStarted = true;
         markAttemptedKey(attemptedScrapeKeys, scrapeKey);
         try {
           const res = await postJsonWithBackoff(
@@ -414,6 +463,7 @@ export const TabCard = React.memo(function TabCard({
             attemptedScrapeKeys.delete(scrapeKey);
             return;
           }
+          scrapeFinished = true;
           if (res?.ok) {
             const data = await res.json();
             if (signal.aborted) return;
@@ -424,13 +474,42 @@ export const TabCard = React.memo(function TabCard({
                 data.metadata.title
               ) {
                 const resolvedTitle = String(data.metadata.title).trim();
-                if (resolvedTitle && resolvedTitle !== currentTitle) {
+                if (
+                  resolvedTitle &&
+                  resolvedTitle !== currentTitle &&
+                  (!isPlaceholderLikeTitle(resolvedTitle, link.domain) ||
+                    !isPlaceholderLikeTitle(currentTitle, link.domain))
+                ) {
                   patch.title = resolvedTitle;
                   currentTitle = resolvedTitle;
                 }
               }
+              const scrapedFavicon =
+                typeof data.metadata.favicon === 'string'
+                  ? data.metadata.favicon.trim()
+                  : '';
+              if (
+                scrapedFavicon &&
+                !isGoogleFaviconProxyUrl(scrapedFavicon) &&
+                scrapedFavicon !== link.favicon &&
+                (!link.favicon ||
+                  isGoogleFaviconProxyUrl(link.favicon) ||
+                  faviconStageRef.current > 0 ||
+                  link.scrape_status !== 'ok')
+              ) {
+                patch.favicon = scrapedFavicon;
+              }
               if (!link.image_url && data.metadata.image_url) {
                 patch.image_url = String(data.metadata.image_url);
+              }
+              if (
+                typeof data.metadata.description === 'string' &&
+                data.metadata.description.trim() &&
+                link.scrape_status !== 'ok' &&
+                data.metadata.scrape_status === 'ok' &&
+                data.metadata.description !== link.description
+              ) {
+                patch.description = data.metadata.description;
               }
               if (data.metadata.video_duration) {
                 const dur = String(data.metadata.video_duration);
@@ -439,6 +518,20 @@ export const TabCard = React.memo(function TabCard({
                 if (typeof data.metadata.reading_minutes === 'number') {
                   patch.reading_minutes = data.metadata.reading_minutes;
                 }
+              } else if (
+                link.scrape_status !== 'ok' &&
+                data.metadata.scrape_status === 'ok' &&
+                typeof data.metadata.reading_minutes === 'number' &&
+                data.metadata.reading_minutes > 0 &&
+                link.reading_minutes <= 0
+              ) {
+                patch.reading_minutes = data.metadata.reading_minutes;
+              }
+              if (
+                link.scrape_status !== 'ok' &&
+                data.metadata.scrape_status === 'ok'
+              ) {
+                patch.scrape_status = 'ok';
               }
               if (ytVideoId) {
                 const scrapedChannel =
@@ -475,6 +568,7 @@ export const TabCard = React.memo(function TabCard({
             attemptedScrapeKeys.delete(scrapeKey);
             return;
           }
+          scrapeFinished = true;
         }
       }
 
@@ -486,6 +580,7 @@ export const TabCard = React.memo(function TabCard({
         shouldTranslateCJKTitle(currentTitle) &&
         !hasAttemptedKey(attemptedTranslateKeys, nextTranslateKey)
       ) {
+        activeTranslateKey = nextTranslateKey;
         markAttemptedKey(attemptedTranslateKeys, nextTranslateKey);
         try {
           const res = await postJsonWithBackoff(
@@ -497,6 +592,7 @@ export const TabCard = React.memo(function TabCard({
             attemptedTranslateKeys.delete(nextTranslateKey);
             return;
           }
+          translateFinished = true;
           if (!res?.ok) return;
           const data = await res.json();
           if (signal.aborted || !data?.translatedTitle) return;
@@ -513,7 +609,9 @@ export const TabCard = React.memo(function TabCard({
         } catch (err) {
           if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
             attemptedTranslateKeys.delete(nextTranslateKey);
+            return;
           }
+          translateFinished = true;
         }
       }
     });
@@ -521,15 +619,24 @@ export const TabCard = React.memo(function TabCard({
     return () => {
       controller.abort();
       cancelQueue();
+      if (scrapeStarted && !scrapeFinished) {
+        attemptedScrapeKeys.delete(scrapeKey);
+      }
+      if (activeTranslateKey && !translateFinished) {
+        attemptedTranslateKeys.delete(activeTranslateKey);
+      }
     };
   }, [
     link.id,
     link.url,
     link.domain,
     link.title,
+    link.favicon,
     link.image_url,
     link.channel_name,
     link.description,
+    link.reading_minutes,
+    link.scrape_status,
     lang,
     ytVideoId,
     needsTitle,
@@ -537,31 +644,6 @@ export const TabCard = React.memo(function TabCard({
     wantsTranslate,
     onUpdateLinkMeta,
   ]);
-
-  const primaryFaviconUrl = formatFaviconUrl(link.favicon, link.domain);
-  const googleFallbackFaviconUrl = useMemo(() => {
-    let host = (link.domain || '').trim();
-    if (!host) {
-      try {
-        host = new URL(link.url).hostname;
-      } catch {
-        host = '';
-      }
-    }
-    if (!host) return '';
-    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
-      host
-    )}&sz=64`;
-  }, [link.domain, link.url]);
-  const isPrimaryAlreadyGoogle = primaryFaviconUrl.includes(
-    'google.com/s2/favicons'
-  );
-  const activeFaviconUrl =
-    faviconStage === 0
-      ? primaryFaviconUrl || googleFallbackFaviconUrl
-      : faviconStage === 1 && !isPrimaryAlreadyGoogle
-      ? googleFallbackFaviconUrl
-      : '';
 
   const safeHref = useMemo(() => toHttpUrlOrEmpty(link.url), [link.url]);
 
@@ -727,9 +809,19 @@ export const TabCard = React.memo(function TabCard({
         e.preventDefault();
         e.stopPropagation();
         suppressNextClickRef.current = false;
+        return;
+      }
+      if (
+        onToggleSelect &&
+        (isSelectionMode || e.ctrlKey || e.metaKey || e.shiftKey)
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        dismissHoverPreview();
+        onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
       }
     },
-    []
+    [onToggleSelect, isSelectionMode, dismissHoverPreview, link.id, groupId]
   );
 
   const handleLinkContextMenu = useCallback(
@@ -800,10 +892,16 @@ export const TabCard = React.memo(function TabCard({
     : null;
   const activePreviewImageUrl =
     primaryImageUrl && !coverImageFailed ? primaryImageUrl : null;
+  const contentVisibilityClass =
+    !effectiveIsDragging && !isHighlighted && !isPreviewOpen
+      ? density === 'compact'
+        ? 'tf-card-cv-compact'
+        : 'tf-card-cv'
+      : '';
 
   return (
-    <div style={sortableStyle} className="relative">
-      {dropPosition === 'before' && (
+    <div style={sortableStyle} className={`relative ${contentVisibilityClass}`}>
+      {effectiveDropPosition === 'before' && (
         <div
           aria-hidden="true"
           data-testid={`link-drop-indicator-before-${link.id}`}
@@ -822,13 +920,31 @@ export const TabCard = React.memo(function TabCard({
         onPointerDown={(e) => {
           pointerDownOnCardRef.current = true;
           if (typeof window !== 'undefined') {
+            pointerCleanupRef.current?.();
+            let rafId: number | null = null;
             const resetPointerDown = () => {
               window.removeEventListener('pointerup', resetPointerDown);
               window.removeEventListener('pointercancel', resetPointerDown);
-              requestAnimationFrame(() => {
+              rafId = window.requestAnimationFrame(() => {
+                rafId = null;
                 pointerDownOnCardRef.current = false;
+                if (pointerCleanupRef.current === cleanup) {
+                  pointerCleanupRef.current = null;
+                }
               });
             };
+            const cleanup = () => {
+              window.removeEventListener('pointerup', resetPointerDown);
+              window.removeEventListener('pointercancel', resetPointerDown);
+              if (rafId !== null) {
+                window.cancelAnimationFrame(rafId);
+                rafId = null;
+              }
+              if (pointerCleanupRef.current === cleanup) {
+                pointerCleanupRef.current = null;
+              }
+            };
+            pointerCleanupRef.current = cleanup;
             window.addEventListener('pointerup', resetPointerDown);
             window.addEventListener('pointercancel', resetPointerDown);
           }
@@ -842,29 +958,48 @@ export const TabCard = React.memo(function TabCard({
           }
           dismissHoverPreview();
           if (e.button !== 0) return;
+          if (isSelectionMode || e.ctrlKey || e.metaKey || e.shiftKey) return;
           const target = e.target as HTMLElement | null;
           if (target?.closest('button')) return;
           listeners?.onMouseDown?.(e);
         }}
+        onClick={(e) => {
+          if (!onToggleSelect) return;
+          if (!(isSelectionMode || e.ctrlKey || e.metaKey || e.shiftKey)) {
+            return;
+          }
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button, a')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          dismissHoverPreview();
+          onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
+        }}
         data-testid={`tab-link-card-${link.id}`}
         data-dnd-link-wrapper={link.id}
         data-highlighted={isHighlighted ? 'true' : undefined}
+        data-selected={isSelected ? 'true' : undefined}
         onDragStart={(e) => {
           e.preventDefault();
           clearLongPressTimer();
           dismissHoverPreview();
         }}
-        onDragEnd={onDragEnd}
         onDragOver={(e) => onDragOverLink(e, link, groupId)}
         onDrop={(e) => onDropOnLink(e, link, groupId)}
         onMouseEnter={scheduleHoverOpen}
         onMouseLeave={handleMouseLeaveCard}
-        className={`group relative select-none rounded-[var(--tf-radius-sm)] border transition-[background-color,border-color,opacity] duration-[180ms] ease-out md:cursor-grab md:active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
+        className={`group relative select-none rounded-[var(--tf-radius-sm)] border transition-[background-color,border-color,opacity] duration-[180ms] ease-out ${
+          isSelectionMode
+            ? 'cursor-pointer'
+            : 'md:cursor-grab md:active:cursor-grabbing'
+        } focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
           effectiveIsDragging
             ? 'opacity-40 scale-[0.98] border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
             : isHighlighted
             ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] z-10'
-            : dropPosition
+            : isSelected
+            ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)]/40'
+            : effectiveDropPosition
             ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
             : 'border-[var(--tf-lane-card-border,transparent)] tf-lane-card'
         }`}
@@ -883,32 +1018,64 @@ export const TabCard = React.memo(function TabCard({
                 : 'flex items-start justify-between gap-1 md:gap-1.5'
             }
           >
-            <button
-              ref={setActivatorNodeRef}
-              type="button"
-              {...attributes}
-              {...listeners}
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                dismissHoverPreview();
-                listeners?.onMouseDown?.(e);
-              }}
-              onTouchStart={(e) => {
-                clearLongPressTimer();
-                dismissHoverPreview();
-                listeners?.onTouchStart?.(e);
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                listeners?.onKeyDown?.(e);
-              }}
-              aria-label={t.board.dragLinkAria(link.title)}
-              className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
-                density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
-              } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] touch-none text-[var(--tf-text-muted)] opacity-80 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 transition-opacity duration-150 ease-out shrink-0 cursor-grab active:cursor-grabbing`}
-            >
-              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
+            {isSelectionMode && onToggleSelect ? (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={isSelected}
+                aria-label={t.bulk.selectCardAria(link.title)}
+                data-testid={`select-link-checkbox-${link.id}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dismissHoverPreview();
+                  onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
+                }}
+                className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
+                  density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
+                } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 tf-press`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`w-4 h-4 rounded-[var(--tf-radius-xs)] border inline-flex items-center justify-center transition-colors duration-150 ${
+                    isSelected
+                      ? 'bg-[var(--tf-accent)] border-[var(--tf-accent)] text-[var(--tf-accent-fg)]'
+                      : 'border-[var(--tf-border-strong)] bg-[var(--tf-card)] text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[2.75]" />
+                </span>
+              </button>
+            ) : (
+              <button
+                ref={setActivatorNodeRef}
+                type="button"
+                {...attributes}
+                {...listeners}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  dismissHoverPreview();
+                  listeners?.onMouseDown?.(e);
+                }}
+                onTouchStart={(e) => {
+                  clearLongPressTimer();
+                  dismissHoverPreview();
+                  listeners?.onTouchStart?.(e);
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  listeners?.onKeyDown?.(e);
+                }}
+                aria-label={t.board.dragLinkAria(link.title)}
+                className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
+                  density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
+                } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] touch-none text-[var(--tf-text-muted)] opacity-80 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 transition-opacity duration-150 ease-out shrink-0 cursor-grab active:cursor-grabbing`}
+              >
+                <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
 
             <a
               href={safeHref || undefined}
@@ -950,18 +1117,9 @@ export const TabCard = React.memo(function TabCard({
                     draggable={false}
                     referrerPolicy="no-referrer"
                     onError={() => {
-                      setFaviconStage((prev) => {
-                        if (
-                          prev === 0 &&
-                          primaryFaviconUrl &&
-                          !isPrimaryAlreadyGoogle &&
-                          googleFallbackFaviconUrl &&
-                          googleFallbackFaviconUrl !== primaryFaviconUrl
-                        ) {
-                          return 1;
-                        }
-                        return 2;
-                      });
+                      setFaviconStage((prev) =>
+                        prev < faviconCandidates.length ? prev + 1 : prev
+                      );
                     }}
                     className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain"
                   />
@@ -987,6 +1145,37 @@ export const TabCard = React.memo(function TabCard({
             </a>
 
             <div className="flex items-center shrink-0">
+              {onEditLink && (
+                <button
+                  type="button"
+                  data-testid={`edit-link-btn-${link.id}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseEnter={(e) => {
+                    e.stopPropagation();
+                    dismissHoverPreview();
+                  }}
+                  onMouseLeave={(e) => {
+                    if (
+                      e.relatedTarget instanceof Node &&
+                      rowRef.current?.contains(e.relatedTarget)
+                    ) {
+                      scheduleHoverOpen();
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dismissHoverPreview();
+                    onEditLink(link);
+                  }}
+                  aria-label={t.editModal.editLinkAria(link.title)}
+                  title={t.editModal.editLinkTitle}
+                  className="min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 touch:opacity-100 transition-[color,background-color,opacity] duration-150 ease-out tf-press"
+                >
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -1004,7 +1193,10 @@ export const TabCard = React.memo(function TabCard({
                     scheduleHoverOpen();
                   }
                 }}
-                onClick={() => onDelete(link.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(link.id);
+                }}
                 aria-label={t.board.deleteLinkAria(link.title)}
                 className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:-mr-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-mr-2 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
               >
@@ -1037,7 +1229,7 @@ export const TabCard = React.memo(function TabCard({
         </div>
       </article>
 
-      {dropPosition === 'after' && (
+      {effectiveDropPosition === 'after' && (
         <div
           aria-hidden="true"
           data-testid={`link-drop-indicator-after-${link.id}`}

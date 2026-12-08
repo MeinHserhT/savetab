@@ -1,7 +1,26 @@
 import { Folder, LinkItem, LinkStatus, MAX_LINK_URL_LENGTH } from './types';
+import { isGoogleFaviconProxyUrl } from './tab-ui-helpers';
+
+export { isGoogleFaviconProxyUrl };
 
 export const MAX_FOLDER_DEPTH = 3;
 export const MAX_FOLDER_NAME_BYTES = 120;
+
+const URL_SCHEME_PREFIX_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+// `scheme:` not followed by a digit is an opaque URL (e.g. `mailto:`), not `host:port`.
+const OPAQUE_SCHEME_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/;
+
+function hasUrlScheme(value: string): boolean {
+  return URL_SCHEME_PREFIX_REGEX.test(value);
+}
+
+function isOpaqueUrlScheme(value: string): boolean {
+  return !hasUrlScheme(value) && OPAQUE_SCHEME_REGEX.test(value);
+}
+
+function getFolderLaneKey(folderId: string | null | undefined): string {
+  return folderId && folderId.trim() ? folderId.trim() : '__ungrouped__';
+}
 
 const HTML_NAMED_ENTITIES: Record<string, string> = {
   amp: '&',
@@ -345,9 +364,8 @@ export function isYouTubeLink(url: string, domain?: string): boolean {
   const trimmedUrl = (url || '').trim();
   if (trimmedUrl) {
     try {
-      const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmedUrl);
-      const isOpaque = !hasScheme && /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmedUrl);
-      if (!isOpaque) {
+      const hasScheme = hasUrlScheme(trimmedUrl);
+      if (!isOpaqueUrlScheme(trimmedUrl)) {
         const parsed = new URL(hasScheme ? trimmedUrl : `https://${trimmedUrl}`);
         return isYouTubeHost(parsed.hostname);
       }
@@ -490,9 +508,8 @@ export function extractYouTubeVideoIdFromUrl(rawUrl: string): string | null {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return null;
   try {
-    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
-    const isOpaque = !hasScheme && /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed);
-    if (isOpaque) return null;
+    const hasScheme = hasUrlScheme(trimmed);
+    if (isOpaqueUrlScheme(trimmed)) return null;
     const candidate = hasScheme ? trimmed : `https://${trimmed}`;
     const parsed = new URL(candidate);
     const host = parsed.hostname
@@ -521,9 +538,8 @@ export function parseHttpUrl(rawInput: string): URL {
   if (!trimmed) {
     throw new Error('URL cannot be empty.');
   }
-  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
-  // `scheme:` not followed by a digit is an opaque URL, not `host:port`.
-  const isOpaque = !hasScheme && /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed);
+  const hasScheme = hasUrlScheme(trimmed);
+  const isOpaque = isOpaqueUrlScheme(trimmed);
   const parsed = isOpaque
     ? new URL(trimmed)
     : new URL(hasScheme ? trimmed : `https://${trimmed}`);
@@ -538,7 +554,7 @@ export function parseHttpUrl(rawInput: string): URL {
 
 export type UserUrlValidationResult =
   | { ok: true; url: string }
-  | { ok: false; reason: 'empty' | 'invalid' };
+  | { ok: false; reason: 'empty' | 'invalid' | 'too-long' };
 
 const IPV4_LITERAL_REGEX = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -571,7 +587,7 @@ function isValidDomainHostname(host: string): boolean {
 
 /**
  * Strictly validates user-entered URLs before saving: rejects empty input, internal whitespace,
- * non-http(s) schemes, and bare dotless hostnames unless `localhost` or a valid IPv4/IPv6 literal.
+ * non-http(s) schemes, oversized URLs, and bare dotless hostnames unless `localhost` or a valid IPv4/IPv6 literal.
  */
 export function validateUserUrlInput(raw: string): UserUrlValidationResult {
   const trimmed = (raw || '').trim();
@@ -581,8 +597,11 @@ export function validateUserUrlInput(raw: string): UserUrlValidationResult {
   if (/\s/.test(trimmed)) {
     return { ok: false, reason: 'invalid' };
   }
+  if (trimmed.length > MAX_LINK_URL_LENGTH * 4) {
+    return { ok: false, reason: 'too-long' };
+  }
 
-  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  const hasScheme = hasUrlScheme(trimmed);
   if (hasScheme) {
     if (!/^https?:\/\//i.test(trimmed) || /^https?:\/\/\//i.test(trimmed)) {
       return { ok: false, reason: 'invalid' };
@@ -591,7 +610,7 @@ export function validateUserUrlInput(raw: string): UserUrlValidationResult {
     if (trimmed.startsWith('/')) {
       return { ok: false, reason: 'invalid' };
     }
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed)) {
+    if (OPAQUE_SCHEME_REGEX.test(trimmed)) {
       return { ok: false, reason: 'invalid' };
     }
   }
@@ -606,6 +625,11 @@ export function validateUserUrlInput(raw: string): UserUrlValidationResult {
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { ok: false, reason: 'invalid' };
+  }
+
+  const normalizedUrl = parsed.toString();
+  if (normalizedUrl.length > MAX_LINK_URL_LENGTH) {
+    return { ok: false, reason: 'too-long' };
   }
 
   const host = parsed.hostname.toLowerCase();
@@ -624,22 +648,22 @@ export function validateUserUrlInput(raw: string): UserUrlValidationResult {
     : hostPort.split(':', 1)[0] ?? '';
 
   if (host === 'localhost') {
-    return { ok: true, url: parsed.toString() };
+    return { ok: true, url: normalizedUrl };
   }
 
   if (host.startsWith('[') && host.endsWith(']')) {
-    return { ok: true, url: parsed.toString() };
+    return { ok: true, url: normalizedUrl };
   }
 
   if (isValidIpv4Literal(host)) {
     if (!isValidIpv4Literal(rawHost)) {
       return { ok: false, reason: 'invalid' };
     }
-    return { ok: true, url: parsed.toString() };
+    return { ok: true, url: normalizedUrl };
   }
 
   if (isValidDomainHostname(host)) {
-    return { ok: true, url: parsed.toString() };
+    return { ok: true, url: normalizedUrl };
   }
 
   return { ok: false, reason: 'invalid' };
@@ -666,9 +690,23 @@ export function isLinkStatus(value: unknown): value is LinkStatus {
 
 /** Validates a link patch (`folder_id` null = ungrouped); returns an error code or null if valid. */
 export function validateLinkPatch(
-  patch: { folder_id?: string | null; status?: unknown; title?: unknown; image_url?: unknown },
+  patch: {
+    folder_id?: string | null;
+    status?: unknown;
+    title?: unknown;
+    image_url?: unknown;
+    favicon?: unknown;
+    scrape_status?: unknown;
+  },
   folders: readonly Folder[]
-): 'unknown-folder' | 'invalid-status' | 'invalid-title' | 'invalid-image-url' | null {
+):
+  | 'unknown-folder'
+  | 'invalid-status'
+  | 'invalid-title'
+  | 'invalid-image-url'
+  | 'invalid-favicon'
+  | 'invalid-scrape-status'
+  | null {
   if (
     patch.folder_id !== undefined &&
     patch.folder_id !== null &&
@@ -686,6 +724,26 @@ export function validateLinkPatch(
   ) {
     return 'invalid-image-url';
   }
+  if (patch.favicon !== undefined) {
+    if (typeof patch.favicon !== 'string') return 'invalid-favicon';
+    const trimmedFavicon = patch.favicon.trim();
+    if (trimmedFavicon !== '') {
+      const isRelativePath =
+        /^\/(?!\/)\S*$/.test(trimmedFavicon) &&
+        trimmedFavicon.length <= MAX_LINK_URL_LENGTH;
+      if (!isRelativePath && !toHttpUrlOrEmpty(trimmedFavicon)) {
+        return 'invalid-favicon';
+      }
+    }
+  }
+  if (
+    patch.scrape_status !== undefined &&
+    patch.scrape_status !== 'ok' &&
+    patch.scrape_status !== 'degraded' &&
+    patch.scrape_status !== 'manual'
+  ) {
+    return 'invalid-scrape-status';
+  }
   return null;
 }
 
@@ -697,10 +755,10 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return '';
   try {
-    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+    const hasScheme = hasUrlScheme(trimmed);
     // Opaque URLs (`mailto:`, `tel:`, …) have no host: the whole address is the
     // identity. A digit after the colon means `host:port` (e.g. `localhost:3000`).
-    if (!hasScheme && /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed)) {
+    if (isOpaqueUrlScheme(trimmed)) {
       const colon = trimmed.indexOf(':');
       return `${trimmed.slice(0, colon).toLowerCase()}${trimmed.slice(colon)}`;
     }
@@ -741,7 +799,7 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
     return `${userInfo}${host}${port}${path}${queryString}${parsed.hash}`;
   } catch {
     return trimmed
-      .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '')
+      .replace(URL_SCHEME_PREFIX_REGEX, '')
       .replace(/^(www|m|mobile)\./i, '')
       .replace(/\/+$/, '');
   }
@@ -885,7 +943,14 @@ function mergeDuplicateLinkMetadata(kept: LinkItem, duplicate: LinkItem): {
     changed = true;
   }
 
-  if (!kept.favicon && duplicate.favicon) {
+  if (
+    (!kept.favicon || isGoogleFaviconProxyUrl(kept.favicon)) &&
+    duplicate.favicon &&
+    !isGoogleFaviconProxyUrl(duplicate.favicon)
+  ) {
+    next.favicon = duplicate.favicon;
+    changed = true;
+  } else if (!kept.favicon && duplicate.favicon) {
     next.favicon = duplicate.favicon;
     changed = true;
   }
@@ -999,9 +1064,6 @@ export function deduplicateLinks(
   for (const item of keptByUrlKey.values()) {
     keptById.set(item.id, item);
   }
-
-  const getFolderLaneKey = (folderId: string | null | undefined): string =>
-    folderId && folderId.trim() ? folderId.trim() : '__ungrouped__';
 
   const laneKeys: string[] = [];
   const laneMap = new Map<string, LinkItem[]>();
@@ -1170,9 +1232,6 @@ export function moveAndReorderGroupLinks(
     return allLinks;
   }
 
-  const getFolderLaneKey = (folderId: string | null | undefined): string =>
-    folderId && folderId.trim() ? folderId.trim() : '__ungrouped__';
-
   const targetLaneKey = getFolderLaneKey(options.targetFolderId);
   const resolvedTargetFolderId =
     targetLaneKey === '__ungrouped__' ? null : targetLaneKey;
@@ -1226,10 +1285,10 @@ export function moveAndReorderGroupLinks(
   } else if (typeof options.targetIndex === 'number') {
     insertIndex = Math.max(0, Math.min(destList.length, options.targetIndex));
   } else if (isCrossFolderMove && destList.length > 0) {
-    const movingBucketKey = describeLinkSourceBucket(movingLink).bucketKey;
+    const movingBucketKey = getLinkSourceBucketKey(movingLink);
     let lastSameSourceIdx = -1;
     for (let i = destList.length - 1; i >= 0; i--) {
-      if (describeLinkSourceBucket(destList[i]).bucketKey === movingBucketKey) {
+      if (getLinkSourceBucketKey(destList[i]) === movingBucketKey) {
         lastSameSourceIdx = i;
         break;
       }
@@ -1375,7 +1434,13 @@ export function clusterGroupLinksBySource(
     const prevRun = runs[runs.length - 1];
     if (prevRun && prevRun.bucketKey === meta.bucketKey) {
       prevRun.links.push(link);
-      if (!prevRun.favicon && meta.favicon) {
+      if (
+        (!prevRun.favicon || isGoogleFaviconProxyUrl(prevRun.favicon)) &&
+        meta.favicon &&
+        !isGoogleFaviconProxyUrl(meta.favicon)
+      ) {
+        prevRun.favicon = meta.favicon;
+      } else if (!prevRun.favicon && meta.favicon) {
         prevRun.favicon = meta.favicon;
       }
     } else {

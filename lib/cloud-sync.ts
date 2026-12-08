@@ -146,15 +146,14 @@ export function clampOrderIndex(value: unknown, fallback: number): number {
 }
 
 /** Every folder document field `buildCloudFolderFields` writes (firestore.rules `folderKeys()` minus timestamps). */
-export const CLOUD_FOLDER_KEYS = [
-  'id',
-  'user_id',
-  'name',
-  'parent_id',
-  'color',
-  'collapsed',
-  'order_index',
-] as const;
+export type CloudFolderFieldKey =
+  | 'id'
+  | 'user_id'
+  | 'name'
+  | 'parent_id'
+  | 'color'
+  | 'collapsed'
+  | 'order_index';
 
 const ALLOWED_FOLDER_COLORS = new Set<string>(TAB_GROUP_COLORS);
 
@@ -162,7 +161,7 @@ const ALLOWED_FOLDER_COLORS = new Set<string>(TAB_GROUP_COLORS);
 export function buildCloudFolderFields(
   folder: Pick<Folder, 'name' | 'parent_id' | 'color' | 'collapsed' | 'order_index'>,
   ids: { id: string; userId: string; parentId?: string | null }
-): Record<(typeof CLOUD_FOLDER_KEYS)[number], unknown> {
+): Record<CloudFolderFieldKey, unknown> {
   const rawParent =
     ids.parentId !== undefined ? ids.parentId : (folder.parent_id ?? null);
   const trimmedParent =
@@ -193,27 +192,59 @@ export function buildCloudFolderFields(
 }
 
 /** Every link document field `buildCloudLinkFields` writes (firestore.rules `linkKeys()` minus timestamps). */
-export const CLOUD_LINK_KEYS = [
-  'id',
-  'user_id',
-  'folder_id',
-  'url',
-  'domain',
-  'title',
-  'description',
-  'image_url',
-  'favicon',
-  'status',
-  'order_index',
-  'reading_minutes',
-  'scrape_status',
-  'channel_name',
-  'video_duration',
-  'tags',
-] as const;
+export type CloudLinkFieldKey =
+  | 'id'
+  | 'user_id'
+  | 'folder_id'
+  | 'url'
+  | 'domain'
+  | 'title'
+  | 'description'
+  | 'image_url'
+  | 'favicon'
+  | 'status'
+  | 'order_index'
+  | 'reading_minutes'
+  | 'scrape_status'
+  | 'channel_name'
+  | 'video_duration'
+  | 'tags';
 
 const optionalText = (value: unknown, maxLength: number): string | null =>
   typeof value === 'string' && value.trim() ? value.trim().slice(0, maxLength) : null;
+
+/** Clamps a numeric reading_minutes value into `[0, 1000]`, falling back to `0`. */
+export function clampReadingMinutes(value: unknown): number {
+  const numeric =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+      ? Number(value)
+      : Number.NaN;
+  return Number.isFinite(numeric)
+    ? Math.max(0, Math.min(1000, Math.round(numeric)))
+    : 0;
+}
+
+/** Validates a favicon as a safe root-relative path (non-protocol-relative) or http(s) URL. */
+export function sanitizeFavicon(value: unknown, fallback = ''): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return fallback;
+  if (/^\/(?!\/)\S*$/.test(raw) && raw.length <= 2048) {
+    return raw;
+  }
+  return toHttpUrlOrEmpty(raw) || fallback;
+}
+
+/** Trims, caps, and limits link tags to match `firestore.rules`. */
+export function sanitizeTags(tags: unknown): string[] {
+  return Array.isArray(tags)
+    ? tags
+        .filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
+        .map((tag) => tag.trim().slice(0, MAX_TAG_LENGTH))
+        .slice(0, MAX_LINK_TAGS)
+    : [];
+}
 
 /**
  * Builds a Firestore link payload (without timestamps) conforming to `firestore.rules`.
@@ -222,17 +253,8 @@ const optionalText = (value: unknown, maxLength: number): string | null =>
 export function buildCloudLinkFields(
   link: LinkItem,
   ids: { id: string; userId: string; folderId: string }
-): Record<(typeof CLOUD_LINK_KEYS)[number], unknown> {
+): Record<CloudLinkFieldKey, unknown> {
   const domain = (link.domain || '').trim().slice(0, MAX_LINK_DOMAIN_LENGTH) || 'example.com';
-  const rawFavicon = typeof link.favicon === 'string' ? link.favicon.trim() : '';
-  const favicon =
-    /^\/\S*$/.test(rawFavicon) && rawFavicon.length <= 2048
-      ? rawFavicon
-      : toHttpUrlOrEmpty(rawFavicon) || '/favicon.ico';
-  const rawReadingMinutes = Number(link.reading_minutes);
-  const readingMinutes = Number.isFinite(rawReadingMinutes)
-    ? Math.max(0, Math.min(1000, Math.round(rawReadingMinutes)))
-    : 0;
   return {
     id: ids.id,
     user_id: ids.userId,
@@ -242,22 +264,17 @@ export function buildCloudLinkFields(
     title: (link.title || '').trim().slice(0, MAX_LINK_TITLE_LENGTH) || domain,
     description: (link.description || '').slice(0, MAX_LINK_DESCRIPTION_LENGTH),
     image_url: toHttpUrlOrEmpty(link.image_url),
-    favicon,
+    favicon: sanitizeFavicon(link.favicon, '/favicon.ico'),
     status: isLinkStatus(link.status) ? link.status : LinkStatus.UNREAD,
     order_index: clampOrderIndex(link.order_index, 0),
-    reading_minutes: readingMinutes,
+    reading_minutes: clampReadingMinutes(link.reading_minutes),
     scrape_status:
       link.scrape_status === 'degraded' || link.scrape_status === 'manual'
         ? link.scrape_status
         : 'ok',
     channel_name: optionalText(link.channel_name, MAX_CHANNEL_NAME_LENGTH),
     video_duration: optionalText(link.video_duration, MAX_VIDEO_DURATION_LENGTH),
-    tags: Array.isArray(link.tags)
-      ? link.tags
-          .filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
-          .map((tag) => tag.trim().slice(0, MAX_TAG_LENGTH))
-          .slice(0, MAX_LINK_TAGS)
-      : [],
+    tags: sanitizeTags(link.tags),
   };
 }
 
@@ -385,14 +402,16 @@ export function planWorkspaceSeed(
     );
 
   // Keep parents ahead of children when both are newly seeded so batch order is hierarchical.
-  const plannedSet = new Set(orderedPlanned.map((entry) => entry.folder.id));
+  const plannedById = new Map(
+    orderedPlanned.map((entry) => [entry.folder.id, entry])
+  );
   const sortedHierarchical: typeof orderedPlanned = [];
   const emitted = new Set<string>();
   const emitEntry = (entry: (typeof orderedPlanned)[number]) => {
     if (emitted.has(entry.folder.id)) return;
     const parentId = entry.folder.parent_id;
-    if (parentId && plannedSet.has(parentId) && !emitted.has(parentId)) {
-      const parentEntry = orderedPlanned.find((e) => e.folder.id === parentId);
+    if (parentId && !emitted.has(parentId)) {
+      const parentEntry = plannedById.get(parentId);
       if (parentEntry) emitEntry(parentEntry);
     }
     emitted.add(entry.folder.id);

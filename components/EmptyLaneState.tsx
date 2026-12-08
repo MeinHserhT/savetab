@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { Folder } from '@/lib/types';
 import { useLanguageStore } from '@/store/useLanguageStore';
-import { parseTabGroupFromTextOrHtml } from '@/lib/tab-group-drop';
 import { IconSwap } from '@/components/IconSwap';
 
 interface EmptyLaneStateProps {
@@ -46,7 +45,9 @@ export function EmptyLaneState({
         const clipText = await navigator.clipboard.readText();
         const trimmed = clipText?.trim() ?? '';
         const parsedTabs = trimmed
-          ? parseTabGroupFromTextOrHtml(trimmed).tabs
+          ? (await import('@/lib/tab-group-drop')).parseTabGroupFromTextOrHtml(
+              trimmed
+            ).tabs
           : [];
         const firstValidUrl = parsedTabs[0]?.url;
         if (firstValidUrl && parsedTabs.length === 1) {
@@ -79,12 +80,15 @@ export function EmptyLaneState({
       setShake(true);
       return;
     }
-    const extractedUrl = parseTabGroupFromTextOrHtml(candidate).tabs[0]?.url;
-    const urlToSave = extractedUrl || candidate;
     setFeedbackError(null);
     setSavingSource('inline');
     let ok = false;
     try {
+      const { parseTabGroupFromTextOrHtml } = await import(
+        '@/lib/tab-group-drop'
+      );
+      const extractedUrl = parseTabGroupFromTextOrHtml(candidate).tabs[0]?.url;
+      const urlToSave = extractedUrl || candidate;
       ok = await onQuickSaveUrl(urlToSave, group.id);
     } finally {
       setSavingSource(null);
