@@ -12,10 +12,17 @@ export interface TabSubGroupProps {
   groupId: string;
   density: 'rich' | 'compact';
   highlightedLinkId?: string | null;
+  selectedLinkIds?: ReadonlySet<string>;
+  isSelectionMode?: boolean;
   activeDropLinkId: string | null;
   activeDropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDelete: (linkId: string) => void;
+  onToggleSelectLink?: (
+    linkId: string,
+    opts: { shiftKey: boolean; groupId: string }
+  ) => void;
+  onEditLink?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -33,10 +40,14 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   groupId,
   density,
   highlightedLinkId,
+  selectedLinkIds,
+  isSelectionMode = false,
   activeDropLinkId,
   activeDropPosition,
   onUpdateLinkMeta,
   onDelete,
+  onToggleSelectLink,
+  onEditLink,
   onDragOverLink,
   onDropOnLink,
 }: TabSubGroupProps) {
@@ -109,11 +120,15 @@ export const TabSubGroup = React.memo(function TabSubGroup({
             groupId={groupId}
             density={density}
             isHighlighted={highlightedLinkId === link.id}
+            isSelected={Boolean(selectedLinkIds?.has(link.id))}
+            isSelectionMode={isSelectionMode}
             dropPosition={
               activeDropLinkId === link.id ? activeDropPosition : null
             }
             onUpdateLinkMeta={onUpdateLinkMeta}
             onDelete={onDelete}
+            onToggleSelect={onToggleSelectLink}
+            onEditLink={onEditLink}
             onDragOverLink={onDragOverLink}
             onDropOnLink={onDropOnLink}
           />

@@ -12,12 +12,33 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Loader2, RefreshCw, X } from 'lucide-react';
-import { getTranslations } from '@/lib/i18n';
+import { getTranslations, loadTranslations, type Translations } from '@/lib/i18n';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
 const ModalCloseContext = createContext<(() => void) | undefined>(undefined);
 const ModalRetryContext = createContext<number>(0);
+
+function useModalTranslations(): Translations {
+  const lang = useLanguageStore((s) => s.lang);
+  const storeT = useLanguageStore((s) => s.t);
+  const [loadedEn, setLoadedEn] = useState<Translations | null>(null);
+
+  useEffect(() => {
+    if (lang !== 'en') return;
+    let cancelled = false;
+    void loadTranslations('en').then((translations) => {
+      if (!cancelled) {
+        setLoadedEn(translations);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [lang]);
+
+  return lang === 'en' ? (loadedEn ?? getTranslations('en')) : storeT;
+}
 
 export type ModalFallbackVariant = 'modal' | 'palette' | 'popover';
 
@@ -34,8 +55,7 @@ export function ModalLoadingFallback({
 }: ModalLoadingFallbackProps) {
   const inheritedOnClose = useContext(ModalCloseContext);
   const resolvedOnClose = onClose ?? inheritedOnClose;
-  const lang = useLanguageStore((s) => s.lang);
-  const t = getTranslations(lang);
+  const t = useModalTranslations();
   const resolvedLabel = label ?? t.errors.modalLoadingStatus;
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -171,8 +191,7 @@ interface ModalErrorDialogProps {
 }
 
 function ModalErrorDialog({ onClose, onRetry }: ModalErrorDialogProps) {
-  const lang = useLanguageStore((s) => s.lang);
-  const t = getTranslations(lang);
+  const t = useModalTranslations();
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);

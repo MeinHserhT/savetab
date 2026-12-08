@@ -16,7 +16,7 @@ import {
   createRetryableModal,
   ModalErrorBoundary,
 } from '@/components/ModalErrorBoundary';
-import { LinkStatus } from '@/lib/types';
+import { LinkItem, LinkStatus } from '@/lib/types';
 import {
   formatShortcutCopy,
   getModKey,
@@ -26,6 +26,12 @@ import {
 const AddLinkModal = createRetryableModal(
   async () => ({
     default: (await import('@/components/AddLinkModal')).AddLinkModal,
+  }),
+  { variant: 'modal' }
+);
+const EditLinkModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/EditLinkModal')).EditLinkModal,
   }),
   { variant: 'modal' }
 );
@@ -101,6 +107,7 @@ export default function HomePage() {
   const { t, initLanguage } = useLanguageStore();
   const isMac = useIsMacPlatform();
   const addModal = usePageModal();
+  const editModal = usePageModal();
   const importModal = usePageModal();
   const commandPalette = usePageModal();
   const backgroundModal = usePageModal(commandPalette.returnFocusRef);
@@ -112,6 +119,7 @@ export default function HomePage() {
   const [modalDefaultFolderId, setModalDefaultFolderId] = useState<
     string | null
   >(null);
+  const [editingLink, setEditingLink] = useState<LinkItem | null>(null);
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const {
@@ -120,6 +128,7 @@ export default function HomePage() {
     close: handleCloseCommandPalette,
   } = commandPalette;
   const { open: openAddModal } = addModal;
+  const { open: openEditModal } = editModal;
 
   const shortcutHint = `${getModKey(isMac)}+K`;
 
@@ -189,8 +198,17 @@ export default function HomePage() {
     [openAddModal]
   );
 
+  const handleOpenEditModal = useCallback(
+    (link: LinkItem) => {
+      setEditingLink(link);
+      openEditModal();
+    },
+    [openEditModal]
+  );
+
   const isPageModalOpen =
     addModal.isOpen ||
+    editModal.isOpen ||
     importModal.isOpen ||
     commandPalette.isOpen ||
     backgroundModal.isOpen;
@@ -285,6 +303,7 @@ export default function HomePage() {
           />
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
+            onEditLink={handleOpenEditModal}
             onOpenImportModal={importModal.open}
             isMobileDrawerOpen={isMobileDrawerOpen}
             onOpenMobileDrawer={handleOpenMobileDrawer}
@@ -300,6 +319,16 @@ export default function HomePage() {
             defaultStatus={modalDefaultStatus}
             defaultFolderId={modalDefaultFolderId}
             onClose={addModal.close}
+          />
+        </ModalErrorBoundary>
+      )}
+
+      {editModal.hasOpened && (
+        <ModalErrorBoundary onClose={editModal.abort}>
+          <EditLinkModal
+            isOpen={editModal.isOpen}
+            link={editingLink}
+            onClose={editModal.close}
           />
         </ModalErrorBoundary>
       )}

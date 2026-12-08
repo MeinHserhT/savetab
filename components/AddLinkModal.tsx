@@ -9,58 +9,7 @@ import { LinkStatus } from '@/lib/types';
 import { validateUserUrlInput } from '@/lib/kanban-rules';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
-
-function snapshotDataTransfer(dt: DataTransfer): DataTransfer {
-  const types = Array.from(dt.types ?? []);
-  const dataByType = new Map<string, string>();
-  const knownTypes = [
-    'application/x-tabflow-tabgroup',
-    'text/html',
-    'text/uri-list',
-    'URL',
-    'text/plain',
-    'text/x-moz-url',
-    ...types,
-  ];
-  for (const type of knownTypes) {
-    if (dataByType.has(type) || type === 'Files') continue;
-    try {
-      dataByType.set(type, dt.getData(type));
-    } catch {
-      // Ignore inaccessible MIME types.
-    }
-  }
-  const items: Array<{
-    kind: string;
-    webkitGetAsEntry?: () => FileSystemEntry | null;
-  }> = [];
-  if (dt.items) {
-    for (let i = 0; i < dt.items.length; i++) {
-      const item = dt.items[i];
-      if (
-        item &&
-        item.kind === 'file' &&
-        typeof item.webkitGetAsEntry === 'function'
-      ) {
-        try {
-          const entry = item.webkitGetAsEntry();
-          if (entry) {
-            items.push({ kind: 'file', webkitGetAsEntry: () => entry });
-          }
-        } catch {
-          // Ignore entry extraction errors.
-        }
-      }
-    }
-  }
-  const files = Array.from(dt.files ?? []);
-  return {
-    types,
-    getData: (type: string) => dataByType.get(type) ?? '',
-    items,
-    files,
-  } as unknown as DataTransfer;
-}
+import { snapshotDataTransfer } from '@/components/kanban/board-drop-utils';
 
 interface AddLinkModalProps {
   isOpen: boolean;

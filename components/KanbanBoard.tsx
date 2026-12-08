@@ -1,18 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
   ClipboardPaste,
-  ExternalLink,
   FolderPlus,
   Globe,
   Info,
   Loader2,
-  PanelLeftOpen,
   Plus,
   RefreshCw,
   Upload,
@@ -50,87 +45,53 @@ import {
   scrollContainerBy,
   scrollToBoardColumn,
 } from '@/lib/tab-ui-helpers';
-import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { IconSwap } from '@/components/IconSwap';
 import {
   formatShortcutCopy,
   useIsMacPlatform,
 } from '@/lib/platform';
 import { useAnimatedPresence } from '@/lib/usePresence';
-import {
-  getTabGroupCssVars,
-  getTabGroupStyles,
-  TabGroupStyleEntry,
-} from '@/components/kanban/tab-group-styles';
+import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
 import {
   LaneClusterEntry,
   LaneColumn,
 } from '@/components/kanban/LaneColumn';
+import { BoardBottomNav } from '@/components/kanban/BoardBottomNav';
+import { BulkActionBar } from '@/components/kanban/BulkActionBar';
+import {
+  OpenAllConfirmModal,
+  PendingOpenAllState,
+} from '@/components/kanban/OpenAllConfirmModal';
+import { snapshotDataTransfer } from '@/components/kanban/board-drop-utils';
 
 export interface KanbanBoardProps {
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
+  onEditLink?: (link: LinkItem) => void;
   onOpenImportModal?: () => void;
   isMobileDrawerOpen?: boolean;
   onOpenMobileDrawer?: () => void;
   mobileDrawerTriggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
+type BulkNotice =
+  | {
+      id: string;
+      kind: 'bulk-moved';
+      count: number;
+      groupId: string;
+      groupName: string;
+    }
+  | {
+      id: string;
+      kind: 'bulk-deleted';
+      deletedLinks: LinkItem[];
+    };
+
 const EMPTY_LINKS: LinkItem[] = [];
 const EMPTY_IDS: string[] = [];
 const EMPTY_CLUSTER_ITEMS: LaneClusterEntry['items'] = [];
+const EMPTY_SELECTED_IDS: ReadonlySet<string> = new Set();
 const OPEN_ALL_CONFIRM_THRESHOLD = 10;
-
-function snapshotDataTransfer(dt: DataTransfer): DataTransfer {
-  const types = Array.from(dt.types ?? []);
-  const dataByType = new Map<string, string>();
-  const knownTypes = [
-    'application/x-tabflow-tabgroup',
-    'text/html',
-    'text/uri-list',
-    'URL',
-    'text/plain',
-    'text/x-moz-url',
-    ...types,
-  ];
-  for (const mimeType of knownTypes) {
-    if (mimeType === 'Files' || dataByType.has(mimeType)) continue;
-    try {
-      dataByType.set(mimeType, dt.getData(mimeType));
-    } catch {
-      // Ignore inaccessible MIME types
-    }
-  }
-  const capturedItems: Array<{
-    kind: string;
-    webkitGetAsEntry?: () => FileSystemEntry | null;
-  }> = [];
-  if (dt.items) {
-    for (let i = 0; i < dt.items.length; i++) {
-      const item = dt.items[i];
-      if (
-        item &&
-        item.kind === 'file' &&
-        typeof item.webkitGetAsEntry === 'function'
-      ) {
-        try {
-          const entry = item.webkitGetAsEntry();
-          if (entry) {
-            capturedItems.push({ kind: 'file', webkitGetAsEntry: () => entry });
-          }
-        } catch {
-          // Ignore entry extraction errors
-        }
-      }
-    }
-  }
-  const files = Array.from(dt.files ?? []);
-  return {
-    types,
-    getData: (format: string) => dataByType.get(format) ?? '',
-    items: capturedItems as unknown as DataTransferItemList,
-    files: files as unknown as FileList,
-  } as unknown as DataTransfer;
-}
 
 function resolveEventTargetElement(target: EventTarget | null): Element | null {
   if (target instanceof Element) return target;
@@ -200,93 +161,9 @@ function createLaneClusterMemoizer() {
   };
 }
 
-const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
-  group,
-  parentPath,
-  style,
-  count,
-  countTooltip,
-  isSelected,
-  isNativeDropTarget,
-  onSelectGroup,
-  onDragOverGroup,
-  onDragLeaveGroup,
-  onDropOnGroup,
-}: {
-  group: Folder;
-  parentPath?: string | null;
-  style: TabGroupStyleEntry;
-  count: number;
-  countTooltip: string;
-  isSelected: boolean;
-  isNativeDropTarget: boolean;
-  onSelectGroup: (group: Folder) => void;
-  onDragOverGroup: (e: React.DragEvent<HTMLElement>, groupId: string) => void;
-  onDragLeaveGroup: (e: React.DragEvent<HTMLElement>, groupId: string) => void;
-  onDropOnGroup: (e: React.DragEvent<HTMLElement>, groupId: string) => void;
-}) {
-  const { activeLink, overFolderId } = useWorkspaceDnd();
-  const { setNodeRef, isOver } = useDroppable({
-    id: `bottom-folder:${group.id}`,
-    data: { type: 'folder', folderId: group.id, folder: group },
-  });
-
-  const isDropTarget =
-    isNativeDropTarget ||
-    (Boolean(activeLink) && (isOver || overFolderId === group.id));
-  const fullLabel = parentPath ? `${parentPath} / ${group.name}` : group.name;
-
-  return (
-    <button
-      ref={setNodeRef}
-      type="button"
-      style={getTabGroupCssVars(style)}
-      data-selected={isSelected && !isDropTarget ? 'true' : undefined}
-      aria-pressed={isSelected}
-      title={`${fullLabel} (${countTooltip})`}
-      onClick={() => onSelectGroup(group)}
-      onDragOver={(e) => onDragOverGroup(e, group.id)}
-      onDragLeave={(e) => onDragLeaveGroup(e, group.id)}
-      onDrop={(e) => onDropOnGroup(e, group.id)}
-      className={`tf-bottom-nav-group inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] tf-text-sm tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
-        isDropTarget
-          ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] font-medium scale-[1.02] ring-1 ring-[var(--tf-accent)]'
-          : isSelected
-          ? 'font-semibold'
-          : 'font-medium text-[var(--tf-text-secondary)]'
-      }`}
-    >
-      <span
-        aria-hidden="true"
-        className={`w-2.5 h-2.5 rounded-full shrink-0 ${style.dot}`}
-      />
-      <span
-        className={
-          parentPath
-            ? 'max-w-[164px] sm:max-w-[200px] truncate'
-            : 'max-w-[120px] sm:max-w-[148px] truncate'
-        }
-      >
-        {parentPath && (
-          <span
-            className={
-              isSelected && !isDropTarget
-                ? 'text-current font-normal'
-                : 'text-[var(--tf-text-muted)] font-normal'
-            }
-          >
-            {parentPath} /{' '}
-          </span>
-        )}
-        <span>{group.name}</span>
-      </span>
-      <span className="tf-tabular">{count}</span>
-    </button>
-  );
-});
-
 export function KanbanBoard({
   onOpenAddModal,
+  onEditLink,
   onOpenImportModal,
   isMobileDrawerOpen = false,
   onOpenMobileDrawer,
@@ -320,6 +197,9 @@ export function KanbanBoard({
   const deleteLink = useLinkStore((s) => s.deleteLink);
   const restoreDeletedLink = useLinkStore((s) => s.restoreDeletedLink);
   const undoLastDelete = useLinkStore((s) => s.undoLastDelete);
+  const bulkMoveLinks = useLinkStore((s) => s.bulkMoveLinks);
+  const bulkDeleteLinks = useLinkStore((s) => s.bulkDeleteLinks);
+  const restoreDeletedLinks = useLinkStore((s) => s.restoreDeletedLinks);
   const createFolder = useLinkStore((s) => s.createFolder);
   const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
   const importWorkspaceBackup = useLinkStore((s) => s.importWorkspaceBackup);
@@ -393,17 +273,23 @@ export function KanbanBoard({
     folderName: string;
   } | null>(null);
   const [isExternalBoardDragOver, setIsExternalBoardDragOver] = useState(false);
-  const [pendingOpenAll, setPendingOpenAll] = useState<{
-    links: LinkItem[];
-    groupName: string;
-  } | null>(null);
+  const [pendingOpenAll, setPendingOpenAll] =
+    useState<PendingOpenAllState | null>(null);
+  const [selectedLinkIds, setSelectedLinkIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [isBulkMutating, setIsBulkMutating] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState<BulkNotice | null>(null);
 
   const boardScrollRef = useRef<HTMLDivElement | null>(null);
   const bottomNavListRef = useRef<HTMLDivElement | null>(null);
   const boardBookmarkFileInputRef = useRef<HTMLInputElement | null>(null);
-  const openAllModalRef = useRef<HTMLDivElement | null>(null);
-  const openAllCancelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const openAllReturnFocusRef = useRef<HTMLElement | null>(null);
+  const lastSelectedAnchorRef = useRef<{
+    linkId: string;
+    groupId: string;
+  } | null>(null);
+  const groupedClusterMapRef = useRef<Map<string, LaneClusterEntry>>(new Map());
+  const bulkNoticeRef = useRef<BulkNotice | null>(null);
 
   // Refs keep drag/edit callbacks referentially stable so React.memo on LaneColumn,
   // TabSubGroup, TabCard, and BottomNavFolderButton holds across drag/hover/edit updates.
@@ -444,6 +330,10 @@ export function KanbanBoard({
   useEffect(() => {
     editingGroupIdRef.current = editingGroupId;
   }, [editingGroupId]);
+
+  useEffect(() => {
+    bulkNoticeRef.current = bulkNotice;
+  }, [bulkNotice]);
 
   const setDraggedFolderIdSync = useCallback((next: string | null) => {
     draggedFolderIdRef.current = next;
@@ -503,42 +393,57 @@ export function KanbanBoard({
     []
   );
 
-  const isOpenAllModalOpen = Boolean(pendingOpenAll);
-
-  const closeOpenAllModal = useCallback((restoreFocus = true) => {
+  const handleCloseOpenAllModal = useCallback(() => {
     setPendingOpenAll(null);
-    const target = openAllReturnFocusRef.current;
-    openAllReturnFocusRef.current = null;
-    if (restoreFocus && target) {
-      // Wait two frames so app/page.tsx processes delta:-1 and clears inert on <main> before focusing.
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (target.isConnected) {
-            target.focus();
-          }
-        });
-      });
-    }
   }, []);
 
-  const handleCloseOpenAllModal = useCallback(() => {
-    closeOpenAllModal(true);
-  }, [closeOpenAllModal]);
-
-  useModalFocusTrap({
-    isOpen: isOpenAllModalOpen,
-    dialogRef: openAllModalRef,
-    onClose: handleCloseOpenAllModal,
-    emitExternalModal: true,
-  });
+  const handleClearSelection = useCallback(() => {
+    setSelectedLinkIds((prev) => (prev.size === 0 ? prev : new Set()));
+    lastSelectedAnchorRef.current = null;
+  }, []);
 
   useEffect(() => {
-    if (!isOpenAllModalOpen) return;
-    const frame = requestAnimationFrame(() => {
-      openAllCancelBtnRef.current?.focus();
+    setSelectedLinkIds((prev) => {
+      if (prev.size === 0) return prev;
+      const existingIds = new Set(links.map((l) => l.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (existingIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      if (next.size === 0) {
+        lastSelectedAnchorRef.current = null;
+      }
+      return next;
     });
-    return () => cancelAnimationFrame(frame);
-  }, [isOpenAllModalOpen]);
+  }, [links]);
+
+  useEffect(() => {
+    if (selectedLinkIds.size === 0) return;
+    const handleEscapeClear = (e: KeyboardEvent) => {
+      if (e.isComposing || e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const targetEl = resolveEventTargetElement(e.target);
+      if (
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.tagName === 'SELECT' ||
+          (targetEl as HTMLElement).isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      handleClearSelection();
+    };
+    window.addEventListener('keydown', handleEscapeClear);
+    return () => window.removeEventListener('keydown', handleEscapeClear);
+  }, [selectedLinkIds.size, handleClearSelection]);
 
   useEffect(() => {
     const clearExternalDrag = () => setIsExternalBoardDragOver(false);
@@ -575,11 +480,20 @@ export function KanbanBoard({
 
   useEffect(() => {
     if (!workspaceNotice?.id) return;
+    setBulkNotice(null);
     const timer = window.setTimeout(() => {
       clearNotice();
     }, 9000);
     return () => window.clearTimeout(timer);
   }, [workspaceNotice, clearNotice]);
+
+  useEffect(() => {
+    if (!bulkNotice?.id) return;
+    const timer = window.setTimeout(() => {
+      setBulkNotice((prev) => (prev?.id === bulkNotice.id ? null : prev));
+    }, 9000);
+    return () => window.clearTimeout(timer);
+  }, [bulkNotice]);
 
   useEffect(() => {
     const handleUndoKeyDown = (e: KeyboardEvent) => {
@@ -598,11 +512,17 @@ export function KanbanBoard({
         return;
       }
       e.preventDefault();
+      const activeBulkNotice = bulkNoticeRef.current;
+      if (activeBulkNotice?.kind === 'bulk-deleted') {
+        setBulkNotice(null);
+        void restoreDeletedLinks(activeBulkNotice.deletedLinks);
+        return;
+      }
       void undoLastDelete();
     };
     window.addEventListener('keydown', handleUndoKeyDown);
     return () => window.removeEventListener('keydown', handleUndoKeyDown);
-  }, [undoLastDelete]);
+  }, [undoLastDelete, restoreDeletedLinks]);
 
   useEffect(() => {
     if (!highlightedLinkId) return;
@@ -972,6 +892,30 @@ export function KanbanBoard({
     () => computeGroupedClusters(visibleGroups, links, folderIdSet),
     [computeGroupedClusters, visibleGroups, links, folderIdSet]
   );
+
+  useEffect(() => {
+    groupedClusterMapRef.current = groupedClusterMap;
+  }, [groupedClusterMap]);
+
+  const isSelectionMode = selectedLinkIds.size > 0;
+
+  const laneSelectedIdMap = useMemo(() => {
+    const map = new Map<string, ReadonlySet<string>>();
+    if (selectedLinkIds.size === 0) return map;
+    for (const [gid, entry] of groupedClusterMap.entries()) {
+      let laneSet: Set<string> | null = null;
+      for (const id of entry.itemIds) {
+        if (selectedLinkIds.has(id)) {
+          if (!laneSet) laneSet = new Set<string>();
+          laneSet.add(id);
+        }
+      }
+      if (laneSet) {
+        map.set(gid, laneSet);
+      }
+    }
+    return map;
+  }, [selectedLinkIds, groupedClusterMap]);
 
   const effectiveLinkDropTarget = useMemo(() => {
     if (linkDropTarget) return linkDropTarget;
@@ -1606,17 +1550,144 @@ export function KanbanBoard({
       );
       if (validLinks.length === 0) return;
       if (validLinks.length > OPEN_ALL_CONFIRM_THRESHOLD) {
-        openAllReturnFocusRef.current =
+        const returnFocusEl =
           document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null;
-        setPendingOpenAll({ links: validLinks, groupName });
+        setPendingOpenAll({ links: validLinks, groupName, returnFocusEl });
         return;
       }
       executeOpenAllLinks(validLinks);
     },
     [executeOpenAllLinks]
   );
+
+  const handleToggleSelectLink = useCallback(
+    (linkId: string, opts: { shiftKey: boolean; groupId: string }) => {
+      setSelectedLinkIds((prev) => {
+        const next = new Set(prev);
+        const anchor = lastSelectedAnchorRef.current;
+        if (opts.shiftKey && anchor && anchor.groupId === opts.groupId) {
+          const laneIds =
+            groupedClusterMapRef.current.get(opts.groupId)?.itemIds ?? [];
+          const anchorIdx = laneIds.indexOf(anchor.linkId);
+          const targetIdx = laneIds.indexOf(linkId);
+          if (anchorIdx !== -1 && targetIdx !== -1) {
+            const start = Math.min(anchorIdx, targetIdx);
+            const end = Math.max(anchorIdx, targetIdx);
+            for (let i = start; i <= end; i++) {
+              next.add(laneIds[i]);
+            }
+            lastSelectedAnchorRef.current = { linkId, groupId: opts.groupId };
+            return next;
+          }
+        }
+        if (next.has(linkId)) {
+          next.delete(linkId);
+        } else {
+          next.add(linkId);
+        }
+        lastSelectedAnchorRef.current =
+          next.size === 0 ? null : { linkId, groupId: opts.groupId };
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleToggleSelectGroup = useCallback(
+    (groupId: string, groupLinks: LinkItem[]) => {
+      if (groupLinks.length === 0) return;
+      setSelectedLinkIds((prev) => {
+        const allSelected = groupLinks.every((l) => prev.has(l.id));
+        const next = new Set(prev);
+        if (allSelected) {
+          for (const l of groupLinks) {
+            next.delete(l.id);
+          }
+          if (next.size === 0) {
+            lastSelectedAnchorRef.current = null;
+          }
+        } else {
+          for (const l of groupLinks) {
+            next.add(l.id);
+          }
+          lastSelectedAnchorRef.current = {
+            linkId: groupLinks[groupLinks.length - 1].id,
+            groupId,
+          };
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleBulkMove = useCallback(
+    async (targetFolderId: string) => {
+      const ids = Array.from(selectedLinkIds);
+      if (ids.length === 0 || isBulkMutating) return;
+      setIsBulkMutating(true);
+      try {
+        const movedCount = await bulkMoveLinks(ids, targetFolderId);
+        handleClearSelection();
+        if (movedCount > 0) {
+          const targetFolder = useLinkStore
+            .getState()
+            .folders.find((f) => f.id === targetFolderId);
+          clearNotice();
+          setBulkNotice({
+            id: `bulk-move-${Date.now()}`,
+            kind: 'bulk-moved',
+            count: movedCount,
+            groupId: targetFolderId,
+            groupName: targetFolder?.name ?? t.board.defaultSavedGroupName,
+          });
+        }
+      } finally {
+        setIsBulkMutating(false);
+      }
+    },
+    [
+      selectedLinkIds,
+      isBulkMutating,
+      bulkMoveLinks,
+      handleClearSelection,
+      clearNotice,
+      t.board.defaultSavedGroupName,
+    ]
+  );
+
+  const handleBulkDelete = useCallback(async () => {
+    const ids = Array.from(selectedLinkIds);
+    if (ids.length === 0 || isBulkMutating) return;
+    setIsBulkMutating(true);
+    try {
+      const deleted = await bulkDeleteLinks(ids);
+      handleClearSelection();
+      if (deleted.length > 0) {
+        clearNotice();
+        setBulkNotice({
+          id: `bulk-delete-${Date.now()}`,
+          kind: 'bulk-deleted',
+          deletedLinks: deleted,
+        });
+      }
+    } finally {
+      setIsBulkMutating(false);
+    }
+  }, [
+    selectedLinkIds,
+    isBulkMutating,
+    bulkDeleteLinks,
+    handleClearSelection,
+    clearNotice,
+  ]);
+
+  const handleDismissNotice = useCallback(() => {
+    setBulkNotice(null);
+    clearNotice();
+  }, [clearNotice]);
 
   const handleSelectBottomTab = useCallback(
     (groupId: string) => {
@@ -1692,8 +1763,13 @@ export function KanbanBoard({
     }
   };
 
+  const currentNoticePayload = bulkNotice ?? workspaceNotice;
   const noticeMessage =
-    workspaceNotice?.kind === 'link-deleted'
+    bulkNotice?.kind === 'bulk-moved'
+      ? t.bulk.movedNotice(bulkNotice.count, bulkNotice.groupName)
+      : bulkNotice?.kind === 'bulk-deleted'
+      ? t.bulk.deletedNotice(bulkNotice.deletedLinks.length)
+      : workspaceNotice?.kind === 'link-deleted'
       ? t.board.linkDeletedNotice(workspaceNotice.linkTitle)
       : workspaceNotice?.kind === 'link-restored-fallback'
       ? t.board.linkRestoredFallbackNotice(
@@ -1717,49 +1793,39 @@ export function KanbanBoard({
       : '';
 
   const noticeViewGroupId =
-    workspaceNotice &&
-    (workspaceNotice.kind === 'link-restored-fallback' ||
-      workspaceNotice.kind === 'bulk-import-summary') &&
-    workspaceNotice.folderId
+    bulkNotice?.kind === 'bulk-moved'
+      ? bulkNotice.groupId
+      : workspaceNotice &&
+        (workspaceNotice.kind === 'link-restored-fallback' ||
+          workspaceNotice.kind === 'bulk-import-summary') &&
+        workspaceNotice.folderId
       ? workspaceNotice.folderId
       : null;
 
-  const hasActiveNotice = Boolean(workspaceNotice && noticeMessage);
+  const hasActiveNotice = Boolean(currentNoticePayload && noticeMessage);
   const [renderedNotice, setRenderedNotice] = useState<{
-    notice: NonNullable<typeof workspaceNotice>;
+    notice: NonNullable<typeof currentNoticePayload>;
     message: string;
     viewGroupId: string | null;
   } | null>(null);
   useEffect(() => {
-    if (workspaceNotice && noticeMessage) {
+    if (currentNoticePayload && noticeMessage) {
       setRenderedNotice({
-        notice: workspaceNotice,
+        notice: currentNoticePayload,
         message: noticeMessage,
         viewGroupId: noticeViewGroupId,
       });
     }
-  }, [workspaceNotice, noticeMessage, noticeViewGroupId]);
+  }, [currentNoticePayload, noticeMessage, noticeViewGroupId]);
   const noticePresence = useAnimatedPresence(hasActiveNotice, 140);
   const activeNotice =
-    hasActiveNotice && workspaceNotice
+    hasActiveNotice && currentNoticePayload
       ? {
-          notice: workspaceNotice,
+          notice: currentNoticePayload,
           message: noticeMessage,
           viewGroupId: noticeViewGroupId,
         }
       : renderedNotice;
-
-  const [renderedOpenAll, setRenderedOpenAll] = useState<{
-    links: LinkItem[];
-    groupName: string;
-  } | null>(null);
-  useEffect(() => {
-    if (pendingOpenAll) {
-      setRenderedOpenAll(pendingOpenAll);
-    }
-  }, [pendingOpenAll]);
-  const openAllModalPresence = useAnimatedPresence(isOpenAllModalOpen, 140);
-  const activeOpenAll = pendingOpenAll ?? renderedOpenAll;
 
   const formattedUndoShortcutHint = formatShortcutCopy(
     t.board.undoShortcutHint,
@@ -2221,6 +2287,10 @@ export function KanbanBoard({
               isColorPickerOpen={openColorPickerId === group.id}
               isActionsMenuOpen={openActionsMenuId === group.id}
               laneHighlightedLinkId={laneHighlightedLinkId}
+              selectedLinkIds={
+                laneSelectedIdMap.get(group.id) ?? EMPTY_SELECTED_IDS
+              }
+              isSelectionMode={isSelectionMode}
               activeGroupDropLinkId={activeGroupDropLinkId}
               activeGroupDropPosition={activeGroupDropPosition}
               onFocusGroup={handleFocusGroup}
@@ -2242,6 +2312,9 @@ export function KanbanBoard({
               onQuickSaveUrl={handleQuickSaveUrl}
               onUpdateLinkMeta={updateLink}
               onDeleteLink={handleDeleteLink}
+              onToggleSelectLink={handleToggleSelectLink}
+              onToggleSelectGroup={handleToggleSelectGroup}
+              onEditLink={onEditLink}
               onDragOverLink={handleDragOverLink}
               onDropOnLink={handleDropOnLink}
             />
@@ -2325,7 +2398,7 @@ export function KanbanBoard({
       {noticePresence.shouldRender && activeNotice && (
         <div
           className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 sm:px-4 ${
-            folders.length > 0
+            folders.length > 0 || isSelectionMode
               ? 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
               : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]'
           }`}
@@ -2386,9 +2459,33 @@ export function KanbanBoard({
                   </span>
                 </button>
               )}
+              {activeNotice.notice.kind === 'bulk-deleted' && (
+                <button
+                  type="button"
+                  data-testid="undo-bulk-delete-btn"
+                  title={formattedUndoShortcutHint}
+                  onClick={() => {
+                    if (
+                      noticePresence.isClosing ||
+                      activeNotice.notice.kind !== 'bulk-deleted'
+                    ) {
+                      return;
+                    }
+                    const linksToRestore = activeNotice.notice.deletedLinks;
+                    setBulkNotice(null);
+                    void restoreDeletedLinks(linksToRestore);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
+                >
+                  <span>{t.bulk.undoDelete}</span>
+                  <span className="hidden sm:inline font-normal text-[var(--tf-text-muted)]">
+                    {formattedUndoShortcutHint}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={clearNotice}
+                onClick={handleDismissNotice}
                 aria-label={t.board.dismissNoticeAria}
                 className="min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 md:mr-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-2 touch:-mr-2 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press"
               >
@@ -2399,199 +2496,43 @@ export function KanbanBoard({
         </div>
       )}
 
-      {folders.length > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] sm:bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 flex justify-center px-3 sm:px-4">
-          <nav
-            aria-label={t.board.bottomNavAria}
-            onWheel={handleBottomNavWheel}
-            className="pointer-events-auto flex items-center gap-1 p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover max-w-[min(100%,calc(100vw-1.5rem))]"
-          >
-            {onOpenMobileDrawer && (
-              <button
-                ref={mobileDrawerTriggerRef}
-                type="button"
-                data-testid="mobile-sidebar-trigger"
-                aria-expanded={Boolean(isMobileDrawerOpen)}
-                aria-controls="sidebar-drawer"
-                aria-label={`${t.sidebar.expandSidebar} (${t.commandPalette.sectionGroups}: ${folders.length})`}
-                title={t.sidebar.expandSidebar}
-                onClick={onOpenMobileDrawer}
-                className="md:hidden min-w-[44px] min-h-[44px] px-2.5 inline-flex items-center justify-center gap-1.5 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium transition-colors duration-150 ease-out tf-press shrink-0"
-              >
-                <PanelLeftOpen
-                  className={`w-4 h-4 shrink-0 ${
-                    isMobileDrawerOpen
-                      ? 'text-[var(--tf-accent)]'
-                      : 'text-[var(--tf-text-secondary)]'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="tf-tabular text-[var(--tf-text-secondary)]">
-                  {folders.length}
-                </span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => handleScrollBoardBy(-320)}
-              aria-label={t.board.scrollLeftAria}
-              title={t.board.scrollLeftTitle}
-              className={`${
-                onOpenMobileDrawer ? 'hidden md:inline-flex' : 'inline-flex'
-              } min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0`}
-            >
-              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-            </button>
-
-            <span
-              aria-hidden="true"
-              className="w-px h-5 bg-[var(--tf-border)] shrink-0"
-            />
-
-            <div
-              ref={bottomNavListRef}
-              className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
-            >
-              {folders.map((group) => {
-                const colorKey: TabGroupColor = group.color ?? 'blue';
-                const style = groupStyles[colorKey] ?? groupStyles.blue;
-                const count =
-                  groupedClusterMap.get(group.id)?.groupLinks.length ?? 0;
-
-                return (
-                  <BottomNavFolderButton
-                    key={group.id}
-                    group={group}
-                    parentPath={folderParentPathMap.get(group.id) ?? null}
-                    style={style}
-                    count={count}
-                    countTooltip={t.sidebar.formatTabCount(count)}
-                    isSelected={activeFolderId === group.id}
-                    isNativeDropTarget={dragOverGroupId === group.id}
-                    onSelectGroup={handleSelectBottomGroup}
-                    onDragOverGroup={handleBottomNavDragOver}
-                    onDragLeaveGroup={handleBottomNavDragLeave}
-                    onDropOnGroup={handleDropOnGroup}
-                  />
-                );
-              })}
-            </div>
-
-            <span
-              aria-hidden="true"
-              className="w-px h-5 bg-[var(--tf-border)] shrink-0"
-            />
-
-            <button
-              type="button"
-              onClick={() => handleScrollBoardBy(320)}
-              aria-label={t.board.scrollRightAria}
-              title={t.board.scrollRightTitle}
-              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
-            >
-              <ChevronRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </nav>
-        </div>
+      {isSelectionMode ? (
+        <BulkActionBar
+          selectedCount={selectedLinkIds.size}
+          folders={folders}
+          folderParentPathMap={folderParentPathMap}
+          groupStyles={groupStyles}
+          isBusy={isBulkMutating}
+          onMoveSelected={handleBulkMove}
+          onDeleteSelected={handleBulkDelete}
+          onClearSelection={handleClearSelection}
+        />
+      ) : (
+        <BoardBottomNav
+          folders={folders}
+          activeFolderId={activeFolderId}
+          dragOverGroupId={dragOverGroupId}
+          groupStyles={groupStyles}
+          groupedClusterMap={groupedClusterMap}
+          folderParentPathMap={folderParentPathMap}
+          bottomNavListRef={bottomNavListRef}
+          isMobileDrawerOpen={isMobileDrawerOpen}
+          onOpenMobileDrawer={onOpenMobileDrawer}
+          mobileDrawerTriggerRef={mobileDrawerTriggerRef}
+          onWheel={handleBottomNavWheel}
+          onScrollBoardBy={handleScrollBoardBy}
+          onSelectGroup={handleSelectBottomGroup}
+          onDragOverGroup={handleBottomNavDragOver}
+          onDragLeaveGroup={handleBottomNavDragLeave}
+          onDropOnGroup={handleDropOnGroup}
+        />
       )}
 
-      {openAllModalPresence.shouldRender &&
-        activeOpenAll &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            role={openAllModalPresence.isClosing ? undefined : 'dialog'}
-            aria-modal={openAllModalPresence.isClosing ? undefined : 'true'}
-            aria-hidden={openAllModalPresence.isClosing || undefined}
-            aria-labelledby="confirm-open-all-title"
-            aria-describedby="confirm-open-all-desc"
-            data-testid="confirm-open-all-modal"
-            data-state={openAllModalPresence.dataState}
-            onClick={(e) => {
-              if (!openAllModalPresence.isClosing && e.target === e.currentTarget) {
-                closeOpenAllModal(true);
-              }
-            }}
-            className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] ${
-              openAllModalPresence.isClosing
-                ? 'tf-fade-out pointer-events-none'
-                : 'tf-fade-in'
-            }`}
-          >
-            <div
-              ref={openAllModalRef}
-              onAnimationEnd={openAllModalPresence.handleAnimationEnd}
-              className={`w-full max-w-sm rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
-                openAllModalPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
-              }`}
-            >
-              <div className="px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
-                <h2
-                  id="confirm-open-all-title"
-                  className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
-                >
-                  <ExternalLink
-                    className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{t.board.confirmOpenAllTitle}</span>
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => closeOpenAllModal(true)}
-                  aria-label={t.sidebar.closeConfirmAria}
-                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="p-5 space-y-4">
-                <p
-                  id="confirm-open-all-desc"
-                  className="tf-text-body text-[var(--tf-text-secondary)] leading-relaxed"
-                >
-                  {t.board.confirmOpenAllBody(
-                    activeOpenAll.links.length,
-                    activeOpenAll.groupName
-                  )}
-                </p>
-
-                <div className="pt-1 flex items-center justify-end gap-2">
-                  <button
-                    ref={openAllCancelBtnRef}
-                    type="button"
-                    onClick={() => closeOpenAllModal(true)}
-                    className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 ease-out tf-press"
-                  >
-                    {t.sidebar.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="confirm-open-all-submit-btn"
-                    onClick={() => {
-                      if (openAllModalPresence.isClosing) return;
-                      const linksToOpen = activeOpenAll.links;
-                      executeOpenAllLinks(linksToOpen);
-                      closeOpenAllModal(true);
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] transition-opacity duration-150 ease-out tf-press"
-                  >
-                    <ExternalLink
-                      className="w-4 h-4 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="tf-tabular">
-                      {t.board.confirmOpenAllBtn(activeOpenAll.links.length)}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+      <OpenAllConfirmModal
+        pendingOpenAll={pendingOpenAll}
+        onClose={handleCloseOpenAllModal}
+        onConfirm={executeOpenAllLinks}
+      />
     </div>
   );
 }

@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "predeploy:check": "npm run typecheck && npm run lint && npm run build",
+    "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node --test .test-dist/tests/*.test.js && rm -rf .test-dist",
+    "predeploy:check": "npm run typecheck && npm run lint && npm test && npm run build",
     "clean": "next clean"
   },
   "dependencies": {

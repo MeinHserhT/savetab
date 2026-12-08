@@ -1,0 +1,187 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createWorkspaceSearchIndex,
+  filterVisibleTags,
+  searchWorkspace,
+  searchWorkspaceWithIndex,
+  type SearchWorkspaceOptions,
+} from '../lib/workspace-search';
+import { Folder, LinkItem, LinkStatus } from '../lib/types';
+
+function makeFolder(overrides: Partial<Folder> & { id: string; name: string }): Folder {
+  return {
+    user_id: 'u1',
+    parent_id: null,
+    order_index: 0,
+    color: 'blue',
+    ...overrides,
+  };
+}
+
+function makeLink(overrides: Partial<LinkItem> & { id: string; url: string; title: string }): LinkItem {
+  return {
+    user_id: 'u1',
+    folder_id: null,
+    domain: 'example.com',
+    description: '',
+    image_url: null,
+    favicon: 'https://example.com/favicon.ico',
+    status: LinkStatus.UNREAD,
+    order_index: 0,
+    reading_minutes: 4,
+    tags: [],
+    scrape_status: 'ok',
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+const FOLDERS: Folder[] = [
+  makeFolder({ id: 'f-root', name: 'Engineering', parent_id: null, order_index: 0, color: 'blue' }),
+  makeFolder({ id: 'f-mid', name: 'Frontend', parent_id: 'f-root', order_index: 1, color: 'emerald' }),
+  makeFolder({ id: 'f-leaf', name: 'React Patterns', parent_id: 'f-mid', order_index: 2, color: 'violet' }),
+  makeFolder({ id: 'f-vi', name: 'Cờ Tướng & Đọc Sau', parent_id: null, order_index: 3, color: 'amber' }),
+];
+
+const LINKS: LinkItem[] = [
+  makeLink({
+    id: 'l-root',
+    folder_id: 'f-root',
+    url: 'https://engineering.example.com/rfc',
+    domain: 'engineering.example.com',
+    title: 'Architecture RFC',
+    tags: ['saved-tab', 'architecture'],
+    updated_at: '2026-02-01T10:00:00.000Z',
+  }),
+  makeLink({
+    id: 'l-mid',
+    folder_id: 'f-mid',
+    url: 'https://css.example.com/grid',
+    domain: 'css.example.com',
+    title: 'CSS Subgrid Guide',
+    tags: ['css', 'layout'],
+    updated_at: '2026-02-03T10:00:00.000Z',
+  }),
+  makeLink({
+    id: 'l-leaf',
+    folder_id: 'f-leaf',
+    url: 'https://react.dev/learn',
+    domain: 'react.dev',
+    title: 'Hooks Deep Dive',
+    tags: ['saved-tab', 'react', 'TypeScript'],
+    updated_at: '2026-02-05T10:00:00.000Z',
+  }),
+  makeLink({
+    id: 'l-vi',
+    folder_id: 'f-vi',
+    url: 'https://cotuong.vn/khai-cuoc',
+    domain: 'cotuong.vn',
+    title: 'Chiến thuật Cờ Tướng khai cuộc đỉnh cao',
+    description: 'Hướng dẫn đọc thế cờ',
+    tags: ['co-tuong', 'chiến-thuật'],
+    updated_at: '2026-02-04T10:00:00.000Z',
+  }),
+];
+
+describe('workspace search parity (createWorkspaceSearchIndex + searchWorkspaceWithIndex vs searchWorkspace)', () => {
+  const index = createWorkspaceSearchIndex(LINKS, FOLDERS);
+
+  function assertExactParity(query: string, options?: SearchWorkspaceOptions) {
+    const direct = searchWorkspace(query, LINKS, FOLDERS, options);
+    const indexed = searchWorkspaceWithIndex(index, query, options);
+    assert.deepEqual(indexed, direct, `parity mismatch for query "${query}"`);
+    return indexed;
+  }
+
+  it('matches exactly on empty and whitespace queries ordered by recency', () => {
+    const res = assertExactParity('');
+    assertExactParity('   ');
+    assert.equal(res.folders.length, 0);
+    assert.equal(res.totalMatchedFolders, 0);
+    assert.deepEqual(
+      res.links.map((hit) => hit.link.id),
+      ['l-leaf', 'l-vi', 'l-mid', 'l-root']
+    );
+
+    const limited = assertExactParity('', { maxLinks: 2 });
+    assert.equal(limited.links.length, 2);
+    assert.equal(limited.totalMatchedLinks, 4);
+  });
+
+  it('matches Vietnamese diacritics and đ/Đ identically with and without accents', () => {
+    const asciiRes = assertExactParity('co tuong');
+    const accentedRes = assertExactParity('Cờ Tướng');
+    assert.deepEqual(
+      asciiRes.links.map((h) => h.link.id),
+      ['l-vi']
+    );
+    assert.deepEqual(
+      accentedRes.links.map((h) => h.link.id),
+      ['l-vi']
+    );
+    assert.deepEqual(
+      asciiRes.folders.map((h) => h.folder.id),
+      ['f-vi']
+    );
+    assert.deepEqual(accentedRes, asciiRes);
+
+    const dStrokeRes = assertExactParity('doc sau');
+    assert.deepEqual(
+      dStrokeRes.folders.map((h) => h.folder.id),
+      ['f-vi']
+    );
+  });
+
+  it('computes 3-level nested folder rollups and breadcrumb paths identically', () => {
+    const engRes = assertExactParity('Engineering');
+    const rootHit = engRes.folders.find((h) => h.folder.id === 'f-root');
+    const midHit = engRes.folders.find((h) => h.folder.id === 'f-mid');
+    const leafHit = engRes.folders.find((h) => h.folder.id === 'f-leaf');
+
+    assert.ok(rootHit && midHit && leafHit);
+    assert.equal(rootHit.directLinkCount, 1);
+    assert.equal(rootHit.linkCount, 3);
+    assert.equal(rootHit.childFolderCount, 2);
+    assert.equal(rootHit.parentPath, null);
+
+    assert.equal(midHit.directLinkCount, 1);
+    assert.equal(midHit.linkCount, 2);
+    assert.equal(midHit.childFolderCount, 1);
+    assert.equal(midHit.parentPath, 'Engineering');
+
+    assert.equal(leafHit.directLinkCount, 1);
+    assert.equal(leafHit.linkCount, 1);
+    assert.equal(leafHit.childFolderCount, 0);
+    assert.equal(leafHit.parentPath, 'Engineering / Frontend');
+
+    // Link inside grandchild folder carries full 3-level breadcrumb and matches ancestor query
+    const leafLinkHit = engRes.links.find((h) => h.link.id === 'l-leaf');
+    assert.ok(leafLinkHit);
+    assert.equal(leafLinkHit.folderPath, 'Engineering / Frontend / React Patterns');
+  });
+
+  it('filters by explicit #tags and excludes internal default saved-tab tag', () => {
+    assert.deepEqual(filterVisibleTags(['saved-tab', '#saved-tab', 'react', '']), ['react']);
+
+    const tagHit = assertExactParity('#react');
+    assert.deepEqual(
+      tagHit.links.map((h) => h.link.id),
+      ['l-leaf']
+    );
+    assert.equal(tagHit.links[0].matchedTag, 'react');
+
+    const tsHit = assertExactParity('#typescript');
+    assert.deepEqual(
+      tsHit.links.map((h) => h.link.id),
+      ['l-leaf']
+    );
+    assert.equal(tsHit.links[0].matchedTag, 'TypeScript');
+
+    // Internal default tag must never match
+    const internalHit = assertExactParity('saved-tab');
+    assert.equal(internalHit.links.length, 0);
+    assert.equal(internalHit.folders.length, 0);
+  });
+});

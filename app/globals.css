@@ -542,6 +542,17 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     --tf-lane-card-border: var(--tf-lane-card-hover-border, var(--tf-border-control));
   }
 
+  /* Skip off-screen card layout/paint in tall lanes; toggled off by TabCard while dragging, highlighted, or previewing. */
+  .tf-card-cv {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 74px;
+  }
+
+  .tf-card-cv-compact {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 38px;
+  }
+
   .tf-lane-subgroup {
     background-color: color-mix(in srgb, var(--tf-canvas) 60%, transparent);
   }
@@ -1363,6 +1374,11 @@ html[data-bg-scrubbing="true"] .tf-lane-card,
 html[data-bg-scrubbing="true"] .tf-workspace-bg-img,
 html[data-bg-scrubbing="true"] [data-bg-scrim] {
   transition: none !important;
+}
+
+html[data-bg-scrubbing="true"] .tf-lane {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 html[data-theme-switching="reveal"]::view-transition-old(root),

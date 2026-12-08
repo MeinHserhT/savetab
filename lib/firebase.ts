@@ -1761,3 +1761,183 @@ export async function deleteLinkInFirestore(linkId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+/**
+ * Moves and re-indexes multiple links in Firestore in ≤500-op batches.
+ * Ensures referenced target folders exist before committing updates.
+ */
+export async function batchMoveLinksInFirestore(
+  uid: string,
+  movedLinks: LinkItem[],
+  allFolders: Folder[],
+  defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
+): Promise<void> {
+  if (!canSyncWithFirestore() || movedLinks.length === 0) {
+    return;
+  }
+  const safeUid = sanitizeId(uid, 'usr');
+
+  const pendingCreates: Promise<unknown>[] = [];
+  for (const item of movedLinks) {
+    const docId = cloudDocIdByLinkId.get(item.id) ?? sanitizeId(item.id, 'lnk');
+    const pending = inFlightLinkCreates.get(createKey(safeUid, docId));
+    if (pending) pendingCreates.push(pending.catch(() => {}));
+  }
+  if (pendingCreates.length > 0) {
+    await Promise.all(pendingCreates);
+  }
+
+  const folderById = new Map(allFolders.map((f) => [f.id, f]));
+  const defaultFolderId = allFolders[0]?.id || defaultSeedFolderId(safeUid);
+
+  const ensuredFolderIds = new Set<string>();
+  const resolvedOpsByDocId = new Map<
+    string,
+    { docId: string; rawId: string; folderId: string; orderIndex: number }
+  >();
+
+  for (const item of movedLinks) {
+    const docId = cloudDocIdByLinkId.get(item.id) ?? sanitizeId(item.id, 'lnk');
+    if (hasLoadedCloudLinks && !knownCloudLinkIds.has(docId)) continue;
+
+    const rawFid =
+      !item.folder_id || item.folder_id === '__ungrouped__'
+        ? defaultFolderId
+        : item.folder_id;
+    const safeFolderId = sanitizeId(rawFid, 'fld');
+
+    if (!ensuredFolderIds.has(safeFolderId)) {
+      ensuredFolderIds.add(safeFolderId);
+      if (!knownCloudFolderIds.has(safeFolderId)) {
+        const folderMeta =
+          folderById.get(rawFid) ?? folderById.get(safeFolderId);
+        await createFolderInFirestore(safeUid, {
+          id: safeFolderId,
+          user_id: safeUid,
+          name: folderMeta?.name || defaultFolderName,
+          parent_id: folderMeta?.parent_id ?? null,
+          order_index: folderMeta?.order_index ?? 0,
+          color: folderMeta?.color ?? 'blue',
+          collapsed: Boolean(folderMeta?.collapsed),
+        });
+      }
+    }
+
+    resolvedOpsByDocId.set(docId, {
+      docId,
+      rawId: item.id,
+      folderId: safeFolderId,
+      orderIndex: clampOrderIndex(item.order_index, 0),
+    });
+  }
+
+  const ops = Array.from(resolvedOpsByDocId.values());
+  if (ops.length === 0) return;
+
+  for (const chunk of chunkWrites(ops)) {
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      batch.update(doc(db, 'users', safeUid, 'links', op.docId), {
+        folder_id: op.folderId,
+        order_index: op.orderIndex,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (batchError) {
+      if (extractErrorCode(batchError) === 'not-found') {
+        for (const op of chunk) {
+          try {
+            await updateDoc(doc(db, 'users', safeUid, 'links', op.docId), {
+              folder_id: op.folderId,
+              order_index: op.orderIndex,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (singleError) {
+            if (extractErrorCode(singleError) === 'not-found') {
+              knownCloudLinkIds.delete(op.docId);
+              knownCloudLinkIds.delete(op.rawId);
+              cloudDocIdByLinkId.delete(op.rawId);
+              cloudDocIdByLinkId.delete(op.docId);
+              continue;
+            }
+            handleFirestoreError(
+              singleError,
+              OperationType.UPDATE,
+              `users/${safeUid}/links/${op.docId}`
+            );
+          }
+        }
+      } else {
+        handleFirestoreError(
+          batchError,
+          OperationType.UPDATE,
+          `users/${safeUid}/links`
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Deletes multiple links in Firestore in ≤500-op batches.
+ * Waits for in-flight creates and removes IDs from local cloud caches only after each batch commits.
+ */
+export async function batchDeleteLinksInFirestore(
+  uid: string,
+  linkIds: string[]
+): Promise<void> {
+  if (!canSyncWithFirestore() || linkIds.length === 0) {
+    return;
+  }
+  const safeUid = sanitizeId(uid, 'usr');
+
+  const pendingCreates: Promise<unknown>[] = [];
+  for (const linkId of linkIds) {
+    if (!linkId) continue;
+    const docId = cloudDocIdByLinkId.get(linkId) ?? sanitizeId(linkId, 'lnk');
+    const pending = inFlightLinkCreates.get(createKey(safeUid, docId));
+    if (pending) pendingCreates.push(pending.catch(() => {}));
+  }
+  if (pendingCreates.length > 0) {
+    await Promise.all(pendingCreates);
+  }
+
+  const ops: Array<{ docId: string; rawIds: string[] }> = [];
+  const opByDocId = new Map<string, { docId: string; rawIds: string[] }>();
+  for (const linkId of linkIds) {
+    if (!linkId) continue;
+    const docId = cloudDocIdByLinkId.get(linkId) ?? sanitizeId(linkId, 'lnk');
+    if (hasLoadedCloudLinks && !knownCloudLinkIds.has(docId)) continue;
+    const existing = opByDocId.get(docId);
+    if (existing) {
+      existing.rawIds.push(linkId);
+    } else {
+      const entry = { docId, rawIds: [linkId] };
+      opByDocId.set(docId, entry);
+      ops.push(entry);
+    }
+  }
+  if (ops.length === 0) return;
+
+  try {
+    for (const chunk of chunkWrites(ops)) {
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        batch.delete(doc(db, 'users', safeUid, 'links', op.docId));
+      }
+      await batch.commit();
+      for (const op of chunk) {
+        knownCloudLinkIds.delete(op.docId);
+        cloudDocIdByLinkId.delete(op.docId);
+        for (const rawId of op.rawIds) {
+          knownCloudLinkIds.delete(rawId);
+          cloudDocIdByLinkId.delete(rawId);
+        }
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${safeUid}/links`);
+  }
+}

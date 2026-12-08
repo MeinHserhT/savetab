@@ -1,14 +1,22 @@
 'use client';
 
 import { create } from 'zustand';
-import { getTranslations, LanguageCode, TRANSLATIONS, Translations } from '@/lib/i18n';
+import {
+  getTranslations,
+  LanguageCode,
+  loadTranslations,
+  Translations,
+  VI_TRANSLATIONS,
+} from '@/lib/i18n';
 
 const STORAGE_LANG_KEY = 'tabflow_language';
 
-function applyLangToDocument(lang: LanguageCode) {
+let languageRequestToken = 0;
+
+function applyLangToDocument(lang: LanguageCode, translations: Translations) {
   if (typeof document === 'undefined') return;
   document.documentElement.lang = lang;
-  document.title = getTranslations(lang).meta.title;
+  document.title = translations.meta.title;
 }
 
 interface LanguageState {
@@ -38,35 +46,72 @@ function readStoredLanguage(): LanguageCode {
   return 'vi';
 }
 
-export const useLanguageStore = create<LanguageState>((set, get) => ({
-  // Keep SSR-safe initial value; initLanguage() syncs from storage/pre-paint DOM after hydration.
-  lang: 'vi',
-  t: TRANSLATIONS.vi,
+export const useLanguageStore = create<LanguageState>((set, get) => {
+  const applyLanguage = (targetLang: LanguageCode) => {
+    const requestToken = ++languageRequestToken;
 
-  initLanguage: () => {
-    if (typeof window === 'undefined') return;
-    const validLang = readStoredLanguage();
-    applyLangToDocument(validLang);
-    if (get().lang !== validLang) {
-      set({
-        lang: validLang,
-        t: TRANSLATIONS[validLang],
-      });
-    }
-  },
-
-  setLanguage: (lang) => {
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(STORAGE_LANG_KEY, lang);
-      } catch {
-        // Storage full or blocked: still switch language live for this session.
+    if (targetLang === 'vi') {
+      applyLangToDocument('vi', VI_TRANSLATIONS);
+      if (get().lang !== 'vi' || get().t !== VI_TRANSLATIONS) {
+        set({
+          lang: 'vi',
+          t: VI_TRANSLATIONS,
+        });
       }
+      return;
     }
-    applyLangToDocument(lang);
-    set({
-      lang,
-      t: TRANSLATIONS[lang],
+
+    const cachedEn = getTranslations('en');
+    if (cachedEn !== VI_TRANSLATIONS) {
+      applyLangToDocument('en', cachedEn);
+      if (get().lang !== 'en' || get().t !== cachedEn) {
+        set({
+          lang: 'en',
+          t: cachedEn,
+        });
+      }
+      return;
+    }
+
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = 'en';
+    }
+    if (get().lang !== 'en') {
+      set({ lang: 'en' });
+    }
+
+    void loadTranslations('en').then((translations) => {
+      if (requestToken !== languageRequestToken) {
+        return;
+      }
+      applyLangToDocument('en', translations);
+      set({
+        lang: 'en',
+        t: translations,
+      });
     });
-  },
-}));
+  };
+
+  return {
+    // Keep SSR-safe initial value; initLanguage() syncs from storage/pre-paint DOM after hydration.
+    lang: 'vi',
+    t: VI_TRANSLATIONS,
+
+    initLanguage: () => {
+      if (typeof window === 'undefined') return;
+      const validLang = readStoredLanguage();
+      applyLanguage(validLang);
+    },
+
+    setLanguage: (lang) => {
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(STORAGE_LANG_KEY, lang);
+        } catch {
+          // Storage full or blocked: still switch language live for this session.
+        }
+      }
+      applyLanguage(lang);
+    },
+  };
+});

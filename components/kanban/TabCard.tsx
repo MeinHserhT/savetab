@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Check,
   Clock,
   Globe,
   GripVertical,
+  Pencil,
   X,
 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
@@ -45,9 +47,16 @@ export interface TabCardProps {
   groupId: string;
   density: 'rich' | 'compact';
   isHighlighted?: boolean;
+  isSelected?: boolean;
+  isSelectionMode?: boolean;
   dropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDelete: (linkId: string) => void;
+  onToggleSelect?: (
+    linkId: string,
+    opts: { shiftKey: boolean; groupId: string }
+  ) => void;
+  onEditLink?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -251,9 +260,13 @@ export const TabCard = React.memo(function TabCard({
   groupId,
   density,
   isHighlighted,
+  isSelected = false,
+  isSelectionMode = false,
   dropPosition,
   onUpdateLinkMeta,
   onDelete,
+  onToggleSelect,
+  onEditLink,
   onDragOverLink,
   onDropOnLink,
 }: TabCardProps) {
@@ -796,9 +809,19 @@ export const TabCard = React.memo(function TabCard({
         e.preventDefault();
         e.stopPropagation();
         suppressNextClickRef.current = false;
+        return;
+      }
+      if (
+        onToggleSelect &&
+        (isSelectionMode || e.ctrlKey || e.metaKey || e.shiftKey)
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        dismissHoverPreview();
+        onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
       }
     },
-    []
+    [onToggleSelect, isSelectionMode, dismissHoverPreview, link.id, groupId]
   );
 
   const handleLinkContextMenu = useCallback(
@@ -869,9 +892,15 @@ export const TabCard = React.memo(function TabCard({
     : null;
   const activePreviewImageUrl =
     primaryImageUrl && !coverImageFailed ? primaryImageUrl : null;
+  const contentVisibilityClass =
+    !effectiveIsDragging && !isHighlighted && !isPreviewOpen
+      ? density === 'compact'
+        ? 'tf-card-cv-compact'
+        : 'tf-card-cv'
+      : '';
 
   return (
-    <div style={sortableStyle} className="relative">
+    <div style={sortableStyle} className={`relative ${contentVisibilityClass}`}>
       {effectiveDropPosition === 'before' && (
         <div
           aria-hidden="true"
@@ -929,13 +958,27 @@ export const TabCard = React.memo(function TabCard({
           }
           dismissHoverPreview();
           if (e.button !== 0) return;
+          if (isSelectionMode || e.ctrlKey || e.metaKey || e.shiftKey) return;
           const target = e.target as HTMLElement | null;
           if (target?.closest('button')) return;
           listeners?.onMouseDown?.(e);
         }}
+        onClick={(e) => {
+          if (!onToggleSelect) return;
+          if (!(isSelectionMode || e.ctrlKey || e.metaKey || e.shiftKey)) {
+            return;
+          }
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button, a')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          dismissHoverPreview();
+          onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
+        }}
         data-testid={`tab-link-card-${link.id}`}
         data-dnd-link-wrapper={link.id}
         data-highlighted={isHighlighted ? 'true' : undefined}
+        data-selected={isSelected ? 'true' : undefined}
         onDragStart={(e) => {
           e.preventDefault();
           clearLongPressTimer();
@@ -945,11 +988,17 @@ export const TabCard = React.memo(function TabCard({
         onDrop={(e) => onDropOnLink(e, link, groupId)}
         onMouseEnter={scheduleHoverOpen}
         onMouseLeave={handleMouseLeaveCard}
-        className={`group relative select-none rounded-[var(--tf-radius-sm)] border transition-[background-color,border-color,opacity] duration-[180ms] ease-out md:cursor-grab md:active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
+        className={`group relative select-none rounded-[var(--tf-radius-sm)] border transition-[background-color,border-color,opacity] duration-[180ms] ease-out ${
+          isSelectionMode
+            ? 'cursor-pointer'
+            : 'md:cursor-grab md:active:cursor-grabbing'
+        } focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
           effectiveIsDragging
             ? 'opacity-40 scale-[0.98] border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
             : isHighlighted
             ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] z-10'
+            : isSelected
+            ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] ring-1 ring-[var(--tf-accent)]/40'
             : effectiveDropPosition
             ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
             : 'border-[var(--tf-lane-card-border,transparent)] tf-lane-card'
@@ -969,32 +1018,64 @@ export const TabCard = React.memo(function TabCard({
                 : 'flex items-start justify-between gap-1 md:gap-1.5'
             }
           >
-            <button
-              ref={setActivatorNodeRef}
-              type="button"
-              {...attributes}
-              {...listeners}
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                dismissHoverPreview();
-                listeners?.onMouseDown?.(e);
-              }}
-              onTouchStart={(e) => {
-                clearLongPressTimer();
-                dismissHoverPreview();
-                listeners?.onTouchStart?.(e);
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                listeners?.onKeyDown?.(e);
-              }}
-              aria-label={t.board.dragLinkAria(link.title)}
-              className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
-                density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
-              } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] touch-none text-[var(--tf-text-muted)] opacity-80 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 transition-opacity duration-150 ease-out shrink-0 cursor-grab active:cursor-grabbing`}
-            >
-              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
+            {isSelectionMode && onToggleSelect ? (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={isSelected}
+                aria-label={t.bulk.selectCardAria(link.title)}
+                data-testid={`select-link-checkbox-${link.id}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dismissHoverPreview();
+                  onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
+                }}
+                className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
+                  density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
+                } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 tf-press`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`w-4 h-4 rounded-[var(--tf-radius-xs)] border inline-flex items-center justify-center transition-colors duration-150 ${
+                    isSelected
+                      ? 'bg-[var(--tf-accent)] border-[var(--tf-accent)] text-[var(--tf-accent-fg)]'
+                      : 'border-[var(--tf-border-strong)] bg-[var(--tf-card)] text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[2.75]" />
+                </span>
+              </button>
+            ) : (
+              <button
+                ref={setActivatorNodeRef}
+                type="button"
+                {...attributes}
+                {...listeners}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  dismissHoverPreview();
+                  listeners?.onMouseDown?.(e);
+                }}
+                onTouchStart={(e) => {
+                  clearLongPressTimer();
+                  dismissHoverPreview();
+                  listeners?.onTouchStart?.(e);
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  listeners?.onKeyDown?.(e);
+                }}
+                aria-label={t.board.dragLinkAria(link.title)}
+                className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
+                  density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
+                } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] touch-none text-[var(--tf-text-muted)] opacity-80 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 transition-opacity duration-150 ease-out shrink-0 cursor-grab active:cursor-grabbing`}
+              >
+                <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
 
             <a
               href={safeHref || undefined}
@@ -1064,6 +1145,37 @@ export const TabCard = React.memo(function TabCard({
             </a>
 
             <div className="flex items-center shrink-0">
+              {onEditLink && (
+                <button
+                  type="button"
+                  data-testid={`edit-link-btn-${link.id}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseEnter={(e) => {
+                    e.stopPropagation();
+                    dismissHoverPreview();
+                  }}
+                  onMouseLeave={(e) => {
+                    if (
+                      e.relatedTarget instanceof Node &&
+                      rowRef.current?.contains(e.relatedTarget)
+                    ) {
+                      scheduleHoverOpen();
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dismissHoverPreview();
+                    onEditLink(link);
+                  }}
+                  aria-label={t.editModal.editLinkAria(link.title)}
+                  title={t.editModal.editLinkTitle}
+                  className="min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 touch:opacity-100 transition-[color,background-color,opacity] duration-150 ease-out tf-press"
+                >
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -1081,7 +1193,10 @@ export const TabCard = React.memo(function TabCard({
                     scheduleHoverOpen();
                   }
                 }}
-                onClick={() => onDelete(link.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(link.id);
+                }}
                 aria-label={t.board.deleteLinkAria(link.title)}
                 className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:-mr-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-mr-2 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
               >

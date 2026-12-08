@@ -2,7 +2,12 @@
 
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowLeft, RefreshCw } from 'lucide-react';
-import { getTranslations, LanguageCode } from '@/lib/i18n';
+import {
+  getTranslations,
+  LanguageCode,
+  loadTranslations,
+  type Translations,
+} from '@/lib/i18n';
 import { ThemeMode } from '@/lib/types';
 
 interface GlobalErrorProps {
@@ -146,14 +151,17 @@ html, body {
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
   const [lang, setLang] = useState<LanguageCode>('vi');
   const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [loadedEn, setLoadedEn] = useState<Translations | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    let resolvedLang: LanguageCode = 'vi';
     try {
       const savedLang = window.localStorage.getItem('tabflow_language');
       if (savedLang === 'en' || savedLang === 'vi') {
-        setLang(savedLang);
+        resolvedLang = savedLang;
       } else if (document.documentElement.lang === 'en') {
-        setLang('en');
+        resolvedLang = 'en';
       }
       const savedTheme = window.localStorage.getItem('tabflow_theme_mode');
       if (savedTheme === 'light' || savedTheme === 'dark') {
@@ -163,14 +171,30 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
       }
     } catch {
       // Storage blocked: keep default dark theme and Vietnamese fallback.
+      if (document.documentElement.lang === 'en') {
+        resolvedLang = 'en';
+      }
     }
+
+    setLang(resolvedLang);
+    if (resolvedLang === 'en') {
+      void loadTranslations('en').then((translations) => {
+        if (!cancelled) {
+          setLoadedEn(translations);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     console.error('TabFlow global error boundary:', error);
   }, [error]);
 
-  const t = getTranslations(lang);
+  const t = lang === 'en' ? (loadedEn ?? getTranslations('en')) : getTranslations('vi');
 
   return (
     <html lang={lang} data-theme={theme} className={theme}>
