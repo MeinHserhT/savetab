@@ -1,23 +1,21 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Globe, Play } from 'lucide-react';
 import type { TabSubGroup as TabSubGroupModel } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
-import { getFaviconCandidates } from '@/lib/tab-group-drop';
+import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
 import { TabCard, TabCardMetaPatch } from '@/components/kanban/TabCard';
 
 export interface TabSubGroupProps {
   subGroup: TabSubGroupModel;
   groupId: string;
   density: 'rich' | 'compact';
-  draggedLinkId: string | null;
   highlightedLinkId?: string | null;
   activeDropLinkId: string | null;
   activeDropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDelete: (linkId: string) => void;
-  onDragEnd: () => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -34,13 +32,11 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   subGroup,
   groupId,
   density,
-  draggedLinkId,
   highlightedLinkId,
   activeDropLinkId,
   activeDropPosition,
   onUpdateLinkMeta,
   onDelete,
-  onDragEnd,
   onDragOverLink,
   onDropOnLink,
 }: TabSubGroupProps) {
@@ -50,10 +46,10 @@ export const TabSubGroup = React.memo(function TabSubGroup({
     setIconStage(0);
   }, [subGroup.favicon, subGroup.domain]);
 
-  const iconCandidates = getFaviconCandidates(
-    subGroup.favicon,
-    subGroup.domain,
-    subGroup.links[0]?.url
+  const firstLinkUrl = subGroup.links[0]?.url;
+  const iconCandidates = useMemo(
+    () => getFaviconCandidates(subGroup.favicon, subGroup.domain, firstLinkUrl),
+    [subGroup.favicon, subGroup.domain, firstLinkUrl]
   );
   const activeIconUrl = iconCandidates[iconStage] ?? '';
 
@@ -112,16 +108,12 @@ export const TabSubGroup = React.memo(function TabSubGroup({
             link={link}
             groupId={groupId}
             density={density}
-            isDragging={draggedLinkId === link.id}
             isHighlighted={highlightedLinkId === link.id}
             dropPosition={
-              activeDropLinkId === link.id && draggedLinkId !== link.id
-                ? activeDropPosition
-                : null
+              activeDropLinkId === link.id ? activeDropPosition : null
             }
             onUpdateLinkMeta={onUpdateLinkMeta}
             onDelete={onDelete}
-            onDragEnd={onDragEnd}
             onDragOverLink={onDragOverLink}
             onDropOnLink={onDropOnLink}
           />

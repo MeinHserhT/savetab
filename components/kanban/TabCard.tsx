@@ -22,7 +22,7 @@ import {
   getFaviconCandidates,
   isGoogleFaviconProxyUrl,
   resolveOriginFaviconUrl,
-} from '@/lib/tab-group-drop';
+} from '@/lib/tab-ui-helpers';
 import { shouldTranslateCJKTitle } from '@/lib/cjk-translate';
 import { useAnimatedPresence } from '@/lib/usePresence';
 
@@ -44,12 +44,10 @@ export interface TabCardProps {
   link: LinkItem;
   groupId: string;
   density: 'rich' | 'compact';
-  isDragging: boolean;
   isHighlighted?: boolean;
   dropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDelete: (linkId: string) => void;
-  onDragEnd: () => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -252,12 +250,10 @@ export const TabCard = React.memo(function TabCard({
   link,
   groupId,
   density,
-  isDragging,
   isHighlighted,
   dropPosition,
   onUpdateLinkMeta,
   onDelete,
-  onDragEnd,
   onDragOverLink,
   onDropOnLink,
 }: TabCardProps) {
@@ -278,7 +274,7 @@ export const TabCard = React.memo(function TabCard({
     listeners,
     setNodeRef,
     setActivatorNodeRef,
-    isDragging: isDndDragging,
+    isDragging: effectiveIsDragging,
   } = useSortable({
     id: link.id,
     data: {
@@ -288,7 +284,7 @@ export const TabCard = React.memo(function TabCard({
     },
   });
 
-  const effectiveIsDragging = isDragging || isDndDragging;
+  const effectiveDropPosition = effectiveIsDragging ? null : dropPosition;
 
   const rowRef = useRef<HTMLElement | null>(null);
   const setLinkWrapperRef = useCallback(
@@ -302,6 +298,7 @@ export const TabCard = React.memo(function TabCard({
   const longPressTimerRef = useRef<number | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const pointerDownOnCardRef = useRef(false);
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
   const suppressNextClickRef = useRef(false);
   const openedByTouchRef = useRef(false);
   const [hoverState, setHoverState] = useState<{
@@ -342,6 +339,8 @@ export const TabCard = React.memo(function TabCard({
     return () => {
       clearHoverTimer();
       clearLongPressTimer();
+      pointerCleanupRef.current?.();
+      pointerCleanupRef.current = null;
     };
   }, [clearHoverTimer, clearLongPressTimer]);
 
@@ -396,7 +395,9 @@ export const TabCard = React.memo(function TabCard({
   const wantsTranslate = !needsTitle && shouldTranslateCJKTitle(link.title);
 
   const faviconStageRef = useRef(faviconStage);
-  faviconStageRef.current = faviconStage;
+  useEffect(() => {
+    faviconStageRef.current = faviconStage;
+  }, [faviconStage]);
 
   useEffect(() => {
     setFaviconStage(0);
@@ -871,7 +872,7 @@ export const TabCard = React.memo(function TabCard({
 
   return (
     <div style={sortableStyle} className="relative">
-      {dropPosition === 'before' && (
+      {effectiveDropPosition === 'before' && (
         <div
           aria-hidden="true"
           data-testid={`link-drop-indicator-before-${link.id}`}
@@ -890,13 +891,31 @@ export const TabCard = React.memo(function TabCard({
         onPointerDown={(e) => {
           pointerDownOnCardRef.current = true;
           if (typeof window !== 'undefined') {
+            pointerCleanupRef.current?.();
+            let rafId: number | null = null;
             const resetPointerDown = () => {
               window.removeEventListener('pointerup', resetPointerDown);
               window.removeEventListener('pointercancel', resetPointerDown);
-              requestAnimationFrame(() => {
+              rafId = window.requestAnimationFrame(() => {
+                rafId = null;
                 pointerDownOnCardRef.current = false;
+                if (pointerCleanupRef.current === cleanup) {
+                  pointerCleanupRef.current = null;
+                }
               });
             };
+            const cleanup = () => {
+              window.removeEventListener('pointerup', resetPointerDown);
+              window.removeEventListener('pointercancel', resetPointerDown);
+              if (rafId !== null) {
+                window.cancelAnimationFrame(rafId);
+                rafId = null;
+              }
+              if (pointerCleanupRef.current === cleanup) {
+                pointerCleanupRef.current = null;
+              }
+            };
+            pointerCleanupRef.current = cleanup;
             window.addEventListener('pointerup', resetPointerDown);
             window.addEventListener('pointercancel', resetPointerDown);
           }
@@ -922,7 +941,6 @@ export const TabCard = React.memo(function TabCard({
           clearLongPressTimer();
           dismissHoverPreview();
         }}
-        onDragEnd={onDragEnd}
         onDragOver={(e) => onDragOverLink(e, link, groupId)}
         onDrop={(e) => onDropOnLink(e, link, groupId)}
         onMouseEnter={scheduleHoverOpen}
@@ -932,7 +950,7 @@ export const TabCard = React.memo(function TabCard({
             ? 'opacity-40 scale-[0.98] border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
             : isHighlighted
             ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)] z-10'
-            : dropPosition
+            : effectiveDropPosition
             ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-card-hover)]'
             : 'border-[var(--tf-lane-card-border,transparent)] tf-lane-card'
         }`}
@@ -1096,7 +1114,7 @@ export const TabCard = React.memo(function TabCard({
         </div>
       </article>
 
-      {dropPosition === 'after' && (
+      {effectiveDropPosition === 'after' && (
         <div
           aria-hidden="true"
           data-testid={`link-drop-indicator-after-${link.id}`}

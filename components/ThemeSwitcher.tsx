@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { ThemeMode } from '@/lib/types';
 import { useThemeStore } from '@/store/useThemeStore';
@@ -46,13 +46,9 @@ function readRevealTiming(root: HTMLElement): {
 }
 
 export function ThemeSwitcher() {
-  const { mode, setMode, initTheme } = useThemeStore();
+  const { mode, setMode } = useThemeStore();
   const { t } = useLanguageStore();
   const activeTransition = useRef<ViewTransition | null>(null);
-
-  useEffect(() => {
-    initTheme();
-  }, [initTheme]);
 
   // Grow the new theme from the clicked toggle; fall back to a single-frame swap when unsupported or reduced motion is preferred.
   const handleToggle = (triggerEl: HTMLElement) => {

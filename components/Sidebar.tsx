@@ -46,23 +46,69 @@ import {
   getFolderAncestors,
   sanitizeFolderNameInput,
 } from '@/lib/kanban-rules';
+import type { ParsedTabGroupDrop } from '@/lib/tab-group-drop';
 import {
-  createFoldersFromParsedDrop,
-  findDraggedInternalLink,
   getPreferredScrollBehavior,
-  moveLinkToNewDefaultGroup,
-  ParsedTabGroupDrop,
-  parseTabGroupFromDataTransferAsync,
   pickNextTabGroupColor,
   scrollToBoardColumn,
-} from '@/lib/tab-group-drop';
+} from '@/lib/tab-ui-helpers';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+function snapshotDataTransfer(dt: DataTransfer): DataTransfer {
+  const types = Array.from(dt.types ?? []);
+  const dataByType = new Map<string, string>();
+  const knownTypes = [
+    'application/x-tabflow-tabgroup',
+    'text/html',
+    'text/uri-list',
+    'URL',
+    'text/plain',
+    'text/x-moz-url',
+    ...types,
+  ];
+  for (const mimeType of knownTypes) {
+    if (mimeType === 'Files' || dataByType.has(mimeType)) continue;
+    try {
+      dataByType.set(mimeType, dt.getData(mimeType));
+    } catch {
+      // Ignore inaccessible MIME types
+    }
+  }
+  const capturedItems: Array<{
+    kind: string;
+    webkitGetAsEntry?: () => FileSystemEntry | null;
+  }> = [];
+  if (dt.items) {
+    for (let i = 0; i < dt.items.length; i++) {
+      const item = dt.items[i];
+      if (
+        item &&
+        item.kind === 'file' &&
+        typeof item.webkitGetAsEntry === 'function'
+      ) {
+        try {
+          const entry = item.webkitGetAsEntry();
+          if (entry) {
+            capturedItems.push({ kind: 'file', webkitGetAsEntry: () => entry });
+          }
+        } catch {
+          // Ignore entry extraction errors
+        }
+      }
+    }
+  }
+  const files = Array.from(dt.files ?? []);
+  return {
+    types,
+    getData: (format: string) => dataByType.get(format) ?? '',
+    items: capturedItems as unknown as DataTransferItemList,
+    files: files as unknown as FileList,
+  } as unknown as DataTransfer;
+}
 
 export interface SidebarProps {
-  isMobileDrawerOpen?: boolean;
-  onMobileDrawerOpenChange?: (open: boolean) => void;
+  isMobileDrawerOpen: boolean;
+  onMobileDrawerOpenChange: (open: boolean) => void;
   mobileDrawerTriggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
@@ -443,10 +489,10 @@ function SidebarSubtreeReveal({
 }
 
 export function Sidebar({
-  isMobileDrawerOpen: controlledMobileDrawerOpen,
+  isMobileDrawerOpen,
   onMobileDrawerOpenChange,
   mobileDrawerTriggerRef: externalMobileDrawerTriggerRef,
-}: SidebarProps = {}) {
+}: SidebarProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
   const isLoading = useLinkStore((s) => s.isLoading);
@@ -461,11 +507,10 @@ export function Sidebar({
   const reorderFolders = useLinkStore((s) => s.reorderFolders);
   const deleteFolder = useLinkStore((s) => s.deleteFolder);
   const addLink = useLinkStore((s) => s.addLink);
-  const reorderLink = useLinkStore((s) => s.reorderLink);
 
   const { mode } = useThemeStore();
   const { t } = useLanguageStore();
-  const { isOverNewGroupZone } = useWorkspaceDnd();
+  const { overNewGroupId } = useWorkspaceDnd();
   const { setNodeRef: setSidebarNewGroupNodeRef, isOver: isDndOverSidebarNew } =
     useDroppable({
       id: 'sidebar-new-group-drop',
@@ -474,21 +519,6 @@ export function Sidebar({
   const groupStyles = useMemo(() => getTabGroupStyles(mode), [mode]);
 
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
-  const [uncontrolledMobileDrawerOpen, setUncontrolledMobileDrawerOpen] =
-    useState(false);
-  const isMobileDrawerControlled = controlledMobileDrawerOpen !== undefined;
-  const isMobileDrawerOpen = isMobileDrawerControlled
-    ? controlledMobileDrawerOpen
-    : uncontrolledMobileDrawerOpen;
-  const setIsMobileDrawerOpen = useCallback(
-    (next: boolean) => {
-      if (!isMobileDrawerControlled) {
-        setUncontrolledMobileDrawerOpen(next);
-      }
-      onMobileDrawerOpenChange?.(next);
-    },
-    [isMobileDrawerControlled, onMobileDrawerOpenChange]
-  );
 
   const [isDrawerMounted, setIsDrawerMounted] = useState(isMobileDrawerOpen);
   const [isDrawerVisualOpen, setIsDrawerVisualOpen] = useState(false);
@@ -551,6 +581,7 @@ export function Sidebar({
   const deleteModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   const rowMenuTriggerElRef = useRef<HTMLButtonElement | null>(null);
+  const openRowMenuFolderIdRef = useRef<string | null>(openRowMenuFolderId);
   const prevWindowWidthRef = useRef<number | null>(null);
   const isMobileDrawerOpenRef = useRef(isMobileDrawerOpen);
   const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -562,6 +593,10 @@ export function Sidebar({
   useEffect(() => {
     isMobileDrawerOpenRef.current = isMobileDrawerOpen;
   }, [isMobileDrawerOpen]);
+
+  useEffect(() => {
+    openRowMenuFolderIdRef.current = openRowMenuFolderId;
+  }, [openRowMenuFolderId]);
 
   const clearDrawerCloseTimer = useCallback(() => {
     if (drawerCloseTimerRef.current !== null && typeof window !== 'undefined') {
@@ -593,8 +628,8 @@ export function Sidebar({
   const hasExportableData = links.length > 0 || folders.length > 0;
 
   const openMobileDrawer = useCallback(() => {
-    setIsMobileDrawerOpen(true);
-  }, [setIsMobileDrawerOpen]);
+    onMobileDrawerOpenChange(true);
+  }, [onMobileDrawerOpenChange]);
 
   useEffect(() => {
     if (!isMobileDrawerOpen || !isDrawerVisualOpen) return;
@@ -657,7 +692,7 @@ export function Sidebar({
         (typeof window !== 'undefined' && window.innerWidth < 768);
       if (isMobile) {
         pendingMobileFocusRestoreRef.current = restoreFocus;
-        setIsMobileDrawerOpen(false);
+        onMobileDrawerOpenChange(false);
         return;
       }
       setIsDesktopCollapsed(true);
@@ -666,10 +701,11 @@ export function Sidebar({
         desktopExpandBtnRef.current?.focus();
       });
     },
-    [setIsMobileDrawerOpen]
+    [onMobileDrawerOpenChange]
   );
 
   const closeRowMenu = useCallback((restoreFocus = false) => {
+    openRowMenuFolderIdRef.current = null;
     setOpenRowMenuFolderId(null);
     if (restoreFocus) {
       const trigger = rowMenuTriggerElRef.current;
@@ -684,7 +720,8 @@ export function Sidebar({
   const handleToggleRowMenu = useCallback(
     (folderId: string, triggerEl: HTMLButtonElement) => {
       setIsExportMenuOpen(false);
-      if (openRowMenuFolderId === folderId) {
+      if (openRowMenuFolderIdRef.current === folderId) {
+        openRowMenuFolderIdRef.current = null;
         setOpenRowMenuFolderId(null);
         return;
       }
@@ -723,9 +760,10 @@ export function Sidebar({
         maxHeight,
         placeAbove,
       });
+      openRowMenuFolderIdRef.current = folderId;
       setOpenRowMenuFolderId(folderId);
     },
-    [openRowMenuFolderId]
+    []
   );
 
   const requestDeleteFolder = useCallback((folderId: string) => {
@@ -1152,13 +1190,13 @@ export function Sidebar({
     const parentPaths = new Map<string, string>();
     const parentOptions: { id: string; label: string }[] = [];
 
-    const visitNode = (node: Folder, ancestorPath: string) => {
+    const visitNode = (node: Folder, ancestorPath: string, depth: number) => {
       visited.add(node.id);
       if (ancestorPath) {
         parentPaths.set(node.id, ancestorPath);
       }
       const fullPath = ancestorPath ? `${ancestorPath} / ${node.name}` : node.name;
-      if (canSetFolderParent(folders, null, node.id, MAX_FOLDER_DEPTH)) {
+      if (depth + 1 < MAX_FOLDER_DEPTH) {
         parentOptions.push({ id: node.id, label: fullPath });
       }
       const rawChildren = rawChildMap.get(node.id) ?? [];
@@ -1166,7 +1204,7 @@ export function Sidebar({
       for (const child of rawChildren) {
         if (visited.has(child.id)) continue;
         safeChildren.push(child);
-        visitNode(child, fullPath);
+        visitNode(child, fullPath, depth + 1);
       }
       if (safeChildren.length > 0) {
         safeChildMap.set(node.id, safeChildren);
@@ -1176,12 +1214,12 @@ export function Sidebar({
     for (const root of rawRoots) {
       if (visited.has(root.id)) continue;
       safeRoots.push(root);
-      visitNode(root, '');
+      visitNode(root, '', 0);
     }
     for (const folder of folders) {
       if (visited.has(folder.id)) continue;
       safeRoots.push(folder);
-      visitNode(folder, '');
+      visitNode(folder, '', 0);
     }
 
     const sortableIds = new Map<string, string[]>();
@@ -1213,31 +1251,48 @@ export function Sidebar({
       }
     }
     const totals = new Map<string, number>();
-    for (const folder of folders) {
-      const hasChildren = (childrenByParentId.get(folder.id)?.length ?? 0) > 0;
-      if (!hasChildren) {
-        totals.set(folder.id, direct.get(folder.id) ?? 0);
-      } else {
-        let sum = 0;
-        for (const id of getDescendantFolderIds(folders, folder.id)) {
-          sum += direct.get(id) ?? 0;
+    const computeTotal = (folderId: string): number => {
+      const cached = totals.get(folderId);
+      if (cached !== undefined) return cached;
+      totals.set(folderId, 0);
+      let sum = direct.get(folderId) ?? 0;
+      const kids = childrenByParentId.get(folderId);
+      if (kids) {
+        for (const child of kids) {
+          sum += computeTotal(child.id);
         }
-        totals.set(folder.id, sum);
+      }
+      totals.set(folderId, sum);
+      return sum;
+    };
+    for (const root of rootFolders) {
+      computeTotal(root.id);
+    }
+    for (const folder of folders) {
+      if (!totals.has(folder.id)) {
+        computeTotal(folder.id);
       }
     }
     return totals;
-  }, [folders, links, childrenByParentId]);
+  }, [folders, rootFolders, links, childrenByParentId]);
+
+  const handleCloseDeleteModal = useCallback(() => {
+    closeDeleteModal(true);
+  }, [closeDeleteModal]);
+
+  useModalFocusTrap({
+    isOpen: isDeleteModalOpen,
+    dialogRef: deleteModalRef,
+    onClose: handleCloseDeleteModal,
+    emitExternalModal: true,
+  });
 
   useEffect(() => {
     if (!isDeleteModalOpen) return;
-    window.dispatchEvent(
-      new CustomEvent('tabflow:external-modal', { detail: { delta: 1 } })
-    );
-    return () => {
-      window.dispatchEvent(
-        new CustomEvent('tabflow:external-modal', { detail: { delta: -1 } })
-      );
-    };
+    const frame = requestAnimationFrame(() => {
+      deleteCancelBtnRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [isDeleteModalOpen]);
 
   useEffect(() => {
@@ -1258,107 +1313,31 @@ export function Sidebar({
     }
   }, [confirmDeleteFolderId, folderPendingDelete]);
 
-  useEffect(() => {
-    if (!isDeleteModalOpen) return;
-    const frame = requestAnimationFrame(() => {
-      deleteCancelBtnRef.current?.focus();
-    });
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeDeleteModal(true);
-        return;
-      }
-      if (e.key !== 'Tab' || !deleteModalRef.current) return;
-      const focusables = Array.from(
-        deleteModalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isDeleteModalOpen, closeDeleteModal]);
+  const handleDrawerEscape = useCallback(() => {
+    if (document.querySelector('[role="dialog"]:not(#sidebar-drawer)')) {
+      return;
+    }
+    if (isAddingGroup) {
+      setIsAddingGroup(false);
+      setNewGroupParentId(null);
+      setShowEmptyGroupNameError(false);
+      requestAnimationFrame(() => {
+        newGroupTriggerRef.current?.focus();
+      });
+      return;
+    }
+    closeSidebar(true);
+  }, [isAddingGroup, closeSidebar]);
 
-  useEffect(() => {
-    if (!isMobileDrawerOpen) return;
-    const handleDrawerKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (
-        isDeleteModalOpen ||
-        isExportMenuOpen ||
-        isRowMenuOpenAny ||
-        document.querySelector('[role="dialog"]:not(#sidebar-drawer)')
-      ) {
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        if (editingFolderId) return;
-        e.preventDefault();
-        if (isAddingGroup) {
-          setIsAddingGroup(false);
-          setNewGroupParentId(null);
-          setShowEmptyGroupNameError(false);
-          requestAnimationFrame(() => {
-            newGroupTriggerRef.current?.focus();
-          });
-          return;
-        }
-        closeSidebar(true);
-        return;
-      }
-
-      if (e.key !== 'Tab' || !drawerContainerRef.current) return;
-      const focusables = Array.from(
-        drawerContainerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleDrawerKeyDown);
-    return () => window.removeEventListener('keydown', handleDrawerKeyDown);
-  }, [
-    isMobileDrawerOpen,
-    isDeleteModalOpen,
-    isExportMenuOpen,
-    isRowMenuOpenAny,
-    editingFolderId,
-    isAddingGroup,
-    closeSidebar,
-  ]);
+  useModalFocusTrap({
+    isOpen:
+      isMobileDrawerOpen &&
+      !isDeleteModalOpen &&
+      !isExportMenuOpen &&
+      !isRowMenuOpenAny,
+    dialogRef: drawerContainerRef,
+    onClose: editingFolderId ? undefined : handleDrawerEscape,
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1373,12 +1352,12 @@ export function Sidebar({
           (prevWidth >= 768 && nextWidth < 768)) &&
         isMobileDrawerOpenRef.current
       ) {
-        setIsMobileDrawerOpen(false);
+        onMobileDrawerOpenChange(false);
       }
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [setIsMobileDrawerOpen]);
+  }, [onMobileDrawerOpenChange]);
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1411,7 +1390,7 @@ export function Sidebar({
       setIsAddingGroup(false);
       setActiveFolderId(created.id);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setIsMobileDrawerOpen(false);
+        onMobileDrawerOpenChange(false);
       } else {
         requestAnimationFrame(() => {
           const el = document.getElementById(`sidebar-folder-${created.id}`);
@@ -1486,14 +1465,18 @@ export function Sidebar({
   }, []);
 
   const createGroupsFromParsedDrop = useCallback(
-    (parsed: ParsedTabGroupDrop) =>
-      createFoldersFromParsedDrop({
+    async (parsed: ParsedTabGroupDrop) => {
+      const { createFoldersFromParsedDrop } = await import(
+        '@/lib/tab-group-drop'
+      );
+      return createFoldersFromParsedDrop({
         parsed,
         defaultGroupName: t.board.defaultNewGroupName,
         getFolderCount: () => useLinkStore.getState().folders.length,
         createFolderWithLinks,
         importWorkspaceBackup,
-      }),
+      });
+    },
     [t.board.defaultNewGroupName, createFolderWithLinks, importWorkspaceBackup]
   );
 
@@ -1567,17 +1550,13 @@ export function Sidebar({
         return;
       }
 
-      const latestLinks = useLinkStore.getState().links;
-      const matchedLink = findDraggedInternalLink(e.dataTransfer, latestLinks);
-
-      if (matchedLink) {
-        if (matchedLink.folder_id !== targetFolderId) {
-          await reorderLink(matchedLink.id, targetFolderId, null, 'after');
-        }
-        return;
-      }
-
-      const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
+      const dataTransferSnapshot = snapshotDataTransfer(e.dataTransfer);
+      const { parseTabGroupFromDataTransferAsync } = await import(
+        '@/lib/tab-group-drop'
+      );
+      const parsed = await parseTabGroupFromDataTransferAsync(
+        dataTransferSnapshot
+      );
       if (parsed.tabs.length > 0 || parsed.backup) {
         if (
           parsed.backup ||
@@ -1607,7 +1586,6 @@ export function Sidebar({
       createEmptyBookmarkGroupFromSidebar,
       createGroupsFromParsedDrop,
       reorderFolders,
-      reorderLink,
       updateFolder,
     ]
   );
@@ -1618,29 +1596,13 @@ export function Sidebar({
       e.stopPropagation();
       setDragOverFolderId(null);
 
-      const latestState = useLinkStore.getState();
-      const matchedLink = findDraggedInternalLink(
-        e.dataTransfer,
-        latestState.links
+      const dataTransferSnapshot = snapshotDataTransfer(e.dataTransfer);
+      const { parseTabGroupFromDataTransferAsync } = await import(
+        '@/lib/tab-group-drop'
       );
-
-      if (matchedLink) {
-        await moveLinkToNewDefaultGroup({
-          linkId: matchedLink.id,
-          defaultGroupName: t.board.defaultNewGroupName,
-          folderCount: latestState.folders.length,
-          createFolder,
-          reorderLink,
-          onCreatedGroup: (groupId) =>
-            useLinkStore.setState({
-              activeFolderId: null,
-              newlyCreatedGroupId: groupId,
-            }),
-        });
-        return;
-      }
-
-      const parsed = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
+      const parsed = await parseTabGroupFromDataTransferAsync(
+        dataTransferSnapshot
+      );
       if (parsed.tabs.length > 0 || parsed.backup) {
         await createGroupsFromParsedDrop(parsed);
         return;
@@ -1648,24 +1610,18 @@ export function Sidebar({
 
       await createEmptyBookmarkGroupFromSidebar(parsed.groupName);
     },
-    [
-      createEmptyBookmarkGroupFromSidebar,
-      createFolder,
-      createGroupsFromParsedDrop,
-      reorderLink,
-      t.board.defaultNewGroupName,
-    ]
+    [createEmptyBookmarkGroupFromSidebar, createGroupsFromParsedDrop]
   );
 
   const handleFocusGroupOnBoard = useCallback(
     (folderId: string) => {
       setActiveFolderId(folderId);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setIsMobileDrawerOpen(false);
+        onMobileDrawerOpenChange(false);
       }
       requestAnimationFrame(() => scrollToBoardColumn(folderId));
     },
-    [setActiveFolderId, setIsMobileDrawerOpen]
+    [setActiveFolderId, onMobileDrawerOpenChange]
   );
 
   const handleNativeDragOver = useCallback(
@@ -1794,7 +1750,7 @@ export function Sidebar({
   const isDropNewGroupActive =
     dragOverFolderId === '__sidebar_new_group__' ||
     isDndOverSidebarNew ||
-    isOverNewGroupZone;
+    overNewGroupId === 'sidebar-new-group-drop';
 
   const rootSortableIds = sortableIdsByParent.get('__root__') ?? [];
 
@@ -2006,7 +1962,7 @@ export function Sidebar({
             onClick={() => {
               setActiveFolderId(null);
               if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                setIsMobileDrawerOpen(false);
+                onMobileDrawerOpenChange(false);
               }
             }}
             title={t.sidebar.allSavedTabs}

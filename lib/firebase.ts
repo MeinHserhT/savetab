@@ -1,27 +1,5 @@
 'use client';
 
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import {
-  initializeAuth,
-  getAuth,
-  indexedDBLocalPersistence,
-  browserLocalPersistence,
-  browserPopupRedirectResolver,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInAnonymously,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  updateProfile,
-  updatePassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signOut,
-  linkWithPopup,
-  signInWithCredential,
-  type Auth,
-} from 'firebase/auth';
 import {
   getFirestore,
   doc,
@@ -39,7 +17,11 @@ import {
   writeBatch,
   type DocumentData,
 } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import {
+  firebaseApp,
+  firestoreDatabaseId,
+  auth,
+} from './firebase-auth';
 import {
   Folder,
   LinkItem,
@@ -47,9 +29,7 @@ import {
   MAX_CHANNEL_NAME_LENGTH,
   MAX_DISPLAY_NAME_LENGTH,
   MAX_LINK_DESCRIPTION_LENGTH,
-  MAX_LINK_TAGS,
   MAX_LINK_TITLE_LENGTH,
-  MAX_TAG_LENGTH,
   MAX_VIDEO_DURATION_LENGTH,
   TAB_GROUP_COLORS,
   TabGroupColor,
@@ -68,81 +48,18 @@ import {
   cascadeLinkIds,
   chunkWrites,
   clampOrderIndex,
+  clampReadingMinutes,
   defaultSeedFolderId,
   planWorkspaceSeed,
+  sanitizeFavicon,
+  sanitizeTags,
 } from './cloud-sync';
 
-function resolveFirebaseRuntimeConfig() {
-  const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim() || firebaseConfig.apiKey;
-  const authDomain =
-    process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim() || firebaseConfig.authDomain;
-  const projectId =
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId;
-  const storageBucket =
-    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET?.trim() || firebaseConfig.storageBucket;
-  const messagingSenderId =
-    process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID?.trim() ||
-    firebaseConfig.messagingSenderId;
-  const appId = process.env.NEXT_PUBLIC_FIREBASE_APP_ID?.trim() || firebaseConfig.appId;
+export * from './firebase-auth';
 
-  const hasCustomProjectEnv = Boolean(process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim());
-  const rawDatabaseId =
-    process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID?.trim() ??
-    (hasCustomProjectEnv ? '(default)' : firebaseConfig.firestoreDatabaseId);
-  const databaseId =
-    rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : undefined;
-
-  return {
-    config: {
-      apiKey,
-      authDomain,
-      projectId,
-      storageBucket,
-      messagingSenderId,
-      appId,
-    },
-    databaseId,
-  };
-}
-
-const runtimeFirebase = resolveFirebaseRuntimeConfig();
-const app = getApps().length > 0 ? getApp() : initializeApp(runtimeFirebase.config);
-export const db = runtimeFirebase.databaseId
-  ? getFirestore(app, runtimeFirebase.databaseId)
-  : getFirestore(app);
-
-function initClientAuth(): Auth {
-  if (typeof window === 'undefined') {
-    return getAuth(app);
-  }
-  try {
-    return initializeAuth(app, {
-      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
-    });
-  } catch {
-    return getAuth(app);
-  }
-}
-
-export const auth = initClientAuth();
-export {
-  browserPopupRedirectResolver,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInAnonymously,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  updateProfile,
-  updatePassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signOut,
-  linkWithPopup,
-  signInWithCredential,
-};
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+export const db = firestoreDatabaseId
+  ? getFirestore(firebaseApp, firestoreDatabaseId)
+  : getFirestore(firebaseApp);
 
 // Validation constants synced with firebase-blueprint.json and firestore.rules (link/profile caps live in ./types).
 export const BLUEPRINT_ID_PATTERN = '^[a-zA-Z0-9_\\-]+$';
@@ -269,13 +186,10 @@ function timestampToIso(val: unknown): string {
   return new Date().toISOString();
 }
 
-export function canSyncWithFirestore(user?: {
-  uid?: string | null;
-  emailVerified?: boolean;
-  isAnonymous?: boolean;
-} | null): boolean {
-  const target = user ?? auth.currentUser;
-  return Boolean(target);
+export function canSyncWithFirestore(
+  user: { uid?: string | null } | null = auth.currentUser
+): boolean {
+  return Boolean(user?.uid);
 }
 
 export async function upsertUserProfileInFirestore(user: {
@@ -377,6 +291,29 @@ function resolveCurrentSafeUid(explicitUid?: string): string | null {
   return sanitizeId(raw, 'usr');
 }
 
+const LEGACY_MIGRATED_KEY_PREFIX = 'tabflow_legacy_migrated_';
+
+function hasPersistedLegacyMigration(safeUid: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.localStorage.getItem(`${LEGACY_MIGRATED_KEY_PREFIX}${safeUid}`) ===
+      '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function persistLegacyMigrationDone(safeUid: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${LEGACY_MIGRATED_KEY_PREFIX}${safeUid}`, '1');
+  } catch {
+    // Ignore storage quota/security errors
+  }
+}
+
 /**
  * Migrates legacy root `/folders` and `/links` docs owned by `safeUid` into `/users/{safeUid}/...`
  * and deletes the migrated root documents. Retries on transient failures.
@@ -385,12 +322,16 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
   uid: string,
   defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser)) return;
+  if (!canSyncWithFirestore()) return;
   const safeUid = sanitizeId(uid, 'usr');
   const resolvedDefaultFolderName =
     sanitizeFolderNameInput(defaultFolderName, MAX_FOLDER_NAME_LENGTH) ||
     FALLBACK_SAVED_GROUP_NAME;
   if (migratedUserIds.has(safeUid)) return;
+  if (hasPersistedLegacyMigration(safeUid)) {
+    migratedUserIds.add(safeUid);
+    return;
+  }
   const existingMigration = inFlightMigrations.get(safeUid);
   if (existingMigration) {
     return existingMigration;
@@ -409,9 +350,11 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
 
       if (legacyFoldersSnap.empty && legacyLinksSnap.empty) {
         migratedUserIds.add(safeUid);
+        persistLegacyMigrationDone(safeUid);
         return;
       }
 
+      let hasRemainingLegacyDocs = false;
       const validSubFolderIds = new Set<string>();
 
       for (let i = 0; i < legacyFoldersSnap.docs.length; i++) {
@@ -429,7 +372,9 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
         };
 
         if (isLegacySeedFolder(folderObj) && legacyLinksSnap.empty) {
-          await deleteDoc(doc(db, 'folders', docSnap.id)).catch(() => {});
+          await deleteDoc(doc(db, 'folders', docSnap.id)).catch(() => {
+            hasRemainingLegacyDocs = true;
+          });
           continue;
         }
 
@@ -453,7 +398,7 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
 
       let fallbackFolderId = Array.from(validSubFolderIds)[0] || '';
       if (!legacyLinksSnap.empty && !fallbackFolderId) {
-        fallbackFolderId = sanitizeId(`fld-${safeUid.slice(0, 8)}-default`, 'fld');
+        fallbackFolderId = sanitizeId(defaultSeedFolderId(safeUid), 'fld');
         const fallbackRef = doc(db, 'users', safeUid, 'folders', fallbackFolderId);
         const fallbackSnap = await getDoc(fallbackRef);
         if (!fallbackSnap.exists()) {
@@ -481,13 +426,18 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
         const d = docSnap.data();
 
         if (isLegacyMockLink(d)) {
-          await deleteDoc(doc(db, 'links', docSnap.id)).catch(() => {});
+          await deleteDoc(doc(db, 'links', docSnap.id)).catch(() => {
+            hasRemainingLegacyDocs = true;
+          });
           continue;
         }
 
         const linkId = sanitizeId(String(d.id || docSnap.id), 'lnk');
         // The rules accept only http(s) URLs: keep such a legacy doc (never deleted) and go on.
-        if (!toHttpUrlOrEmpty(d.url)) continue;
+        if (!toHttpUrlOrEmpty(d.url)) {
+          hasRemainingLegacyDocs = true;
+          continue;
+        }
         const candidateFolderId = d.folder_id
           ? sanitizeId(String(d.folder_id), 'fld')
           : fallbackFolderId;
@@ -508,7 +458,7 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
             if (!checkFolderSnap.exists()) {
               resolvedFolderId =
                 fallbackFolderId ||
-                sanitizeId(`fld-${safeUid.slice(0, 8)}-default`, 'fld');
+                sanitizeId(defaultSeedFolderId(safeUid), 'fld');
               const ensureRef = doc(
                 db,
                 'users',
@@ -554,17 +504,25 @@ export async function migrateLegacyRootWorkspaceIfNeeded(
           knownCloudLinkIds.add(linkId);
         } catch (error) {
           console.warn('Legacy link migration skipped:', docSnap.id, error);
+          hasRemainingLegacyDocs = true;
           continue;
         }
 
-        await deleteDoc(doc(db, 'links', docSnap.id)).catch(() => {});
+        await deleteDoc(doc(db, 'links', docSnap.id)).catch(() => {
+          hasRemainingLegacyDocs = true;
+        });
       }
 
       for (const docSnap of legacyFoldersSnap.docs) {
-        await deleteDoc(doc(db, 'folders', docSnap.id)).catch(() => {});
+        await deleteDoc(doc(db, 'folders', docSnap.id)).catch(() => {
+          hasRemainingLegacyDocs = true;
+        });
       }
 
       migratedUserIds.add(safeUid);
+      if (!hasRemainingLegacyDocs) {
+        persistLegacyMigrationDone(safeUid);
+      }
     } catch (error) {
       console.warn('Legacy root workspace migration warning:', error);
     }
@@ -630,6 +588,147 @@ function mapLinkDoc(docId: string, d: DocumentData, safeUid: string): LinkItem {
   };
 }
 
+interface WorkspaceBatchWriteOp {
+  kind: 'folder' | 'link';
+  id: string;
+  rawId: string;
+  data: Record<string, unknown>;
+}
+
+function buildWorkspaceBatchWriteOps(
+  safeUid: string,
+  folders: Folder[],
+  links: LinkItem[]
+): WorkspaceBatchWriteOp[] {
+  const folderIdMap = new Map<string, string>();
+  for (const f of folders) {
+    folderIdMap.set(f.id, sanitizeId(f.id, 'fld'));
+  }
+
+  const ops: WorkspaceBatchWriteOp[] = [];
+
+  for (const f of folders) {
+    const safeFolderId = folderIdMap.get(f.id)!;
+    const mappedParent = f.parent_id
+      ? folderIdMap.get(f.parent_id) ??
+        sanitizeOptionalParentId(f.parent_id, safeFolderId)
+      : null;
+    ops.push({
+      kind: 'folder',
+      id: safeFolderId,
+      rawId: f.id,
+      data: {
+        ...buildCloudFolderFields(f, {
+          id: safeFolderId,
+          userId: safeUid,
+          parentId: mappedParent === safeFolderId ? null : mappedParent,
+        }),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    });
+  }
+
+  const fallbackFolderId =
+    (folders[0] ? folderIdMap.get(folders[0].id) : undefined) ??
+    defaultSeedFolderId(safeUid);
+
+  for (const l of links) {
+    if (!toHttpUrlOrEmpty(l.url)) continue;
+    const mappedFolderId = l.folder_id
+      ? folderIdMap.get(l.folder_id) ?? sanitizeId(l.folder_id, 'fld')
+      : fallbackFolderId;
+    const safeLinkId = sanitizeId(l.id, 'lnk');
+    ops.push({
+      kind: 'link',
+      id: safeLinkId,
+      rawId: l.id,
+      data: {
+        ...buildCloudLinkFields(l, {
+          id: safeLinkId,
+          userId: safeUid,
+          folderId: mappedFolderId,
+        }),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    });
+  }
+
+  return ops;
+}
+
+async function commitWorkspaceBatchWrites(
+  safeUid: string,
+  folders: Folder[],
+  links: LinkItem[],
+  options?: { trackInFlight?: boolean }
+): Promise<void> {
+  const ops = buildWorkspaceBatchWriteOps(safeUid, folders, links);
+  if (ops.length === 0) return;
+
+  const trackInFlight = Boolean(options?.trackInFlight);
+  const folderKeys: string[] = [];
+  const linkKeys: string[] = [];
+  let resolveBatch: (() => void) | undefined;
+  let rejectBatch: ((error: unknown) => void) | undefined;
+
+  if (trackInFlight) {
+    const batchPromise = new Promise<void>((resolve, reject) => {
+      resolveBatch = resolve;
+      rejectBatch = reject;
+    });
+    // Prevent unhandled rejection if no caller awaits an individual per-ID wrapper.
+    batchPromise.catch(() => {});
+
+    for (const op of ops) {
+      const key = createKey(safeUid, op.id);
+      if (op.kind === 'folder') {
+        folderKeys.push(key);
+        inFlightFolderCreates.set(
+          key,
+          batchPromise.then(() => op.id)
+        );
+      } else {
+        linkKeys.push(key);
+        inFlightLinkCreates.set(key, batchPromise);
+      }
+    }
+  }
+
+  try {
+    for (const chunk of chunkWrites(ops)) {
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        const collectionName = op.kind === 'folder' ? 'folders' : 'links';
+        batch.set(doc(db, 'users', safeUid, collectionName, op.id), op.data);
+      }
+      await batch.commit();
+      for (const op of chunk) {
+        if (op.kind === 'folder') {
+          knownCloudFolderIds.add(op.id);
+        } else {
+          knownCloudLinkIds.add(op.id);
+          knownCloudLinkIds.add(op.rawId);
+          cloudDocIdByLinkId.set(op.rawId, op.id);
+          cloudDocIdByLinkId.set(op.id, op.id);
+        }
+      }
+    }
+    resolveBatch?.();
+  } catch (error) {
+    rejectBatch?.(error);
+    handleFirestoreError(error, OperationType.WRITE, `users/${safeUid}`);
+  } finally {
+    for (const key of folderKeys) {
+      inFlightFolderCreates.delete(key);
+    }
+    for (const key of linkKeys) {
+      inFlightLinkCreates.delete(key);
+    }
+  }
+}
+
 /**
  * Merges guest workspace data into Firestore in ≤500-op batches (folders before links); throws on failure.
  * Returns false only if no matching signed-in user exists, signaling callers not to record seeded ids.
@@ -641,10 +740,7 @@ export async function ensureUserWorkspaceSeededInFirestore(
   alreadySeededIds: ReadonlySet<string> = new Set(),
   defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<boolean> {
-  if (
-    !canSyncWithFirestore(auth.currentUser) ||
-    auth.currentUser?.uid !== uid
-  ) {
+  if (!canSyncWithFirestore() || auth.currentUser?.uid !== uid) {
     return false;
   }
   const safeUid = sanitizeId(uid, 'usr');
@@ -704,77 +800,33 @@ export async function ensureUserWorkspaceSeededInFirestore(
   );
   if (plan.folders.length === 0 && plan.links.length === 0) return true;
 
-  const folderIdMap = new Map<string, string>();
-  for (const f of plan.folders) {
-    folderIdMap.set(f.id, sanitizeId(f.id, 'fld'));
-  }
-
-  const ops: Array<{
-    kind: 'folder' | 'link';
-    id: string;
-    data: Record<string, unknown>;
-  }> = [];
-
-  for (const f of plan.folders) {
-    const newFolderId = folderIdMap.get(f.id)!;
-    const mappedParentId = f.parent_id
-      ? folderIdMap.get(f.parent_id) ?? sanitizeOptionalParentId(f.parent_id, newFolderId)
-      : null;
-    ops.push({
-      kind: 'folder',
-      id: newFolderId,
-      data: {
-        ...buildCloudFolderFields(f, {
-          id: newFolderId,
-          userId: safeUid,
-          parentId: mappedParentId === newFolderId ? null : mappedParentId,
-        }),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-  }
-
-  for (const l of plan.links) {
-    const mappedFolderId =
-      folderIdMap.get(l.folder_id ?? '') ?? sanitizeId(l.folder_id ?? '', 'fld');
-    const newLinkId = sanitizeId(l.id, 'lnk');
-    ops.push({
-      kind: 'link',
-      id: newLinkId,
-      data: {
-        ...buildCloudLinkFields(l, {
-          id: newLinkId,
-          userId: safeUid,
-          folderId: mappedFolderId,
-        }),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-  }
-
-  try {
-    for (const chunk of chunkWrites(ops)) {
-      const batch = writeBatch(db);
-      for (const op of chunk) {
-        const collectionName = op.kind === 'folder' ? 'folders' : 'links';
-        batch.set(doc(db, 'users', safeUid, collectionName, op.id), op.data);
-      }
-      await batch.commit();
-      for (const op of chunk) {
-        (op.kind === 'folder' ? knownCloudFolderIds : knownCloudLinkIds).add(op.id);
-      }
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${safeUid}`);
-  }
+  await commitWorkspaceBatchWrites(safeUid, plan.folders, plan.links);
   return true;
 }
 
 export interface FirestoreSnapshotMeta {
   hasPendingWrites: boolean;
   fromCache: boolean;
+}
+
+function areFolderListsEqual(a: Folder[] | null, b: Folder[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const fa = a[i];
+    const fb = b[i];
+    if (
+      fa.id !== fb.id ||
+      fa.name !== fb.name ||
+      fa.parent_id !== fb.parent_id ||
+      fa.order_index !== fb.order_index ||
+      fa.color !== fb.color ||
+      fa.collapsed !== fb.collapsed ||
+      fa.user_id !== fb.user_id
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -816,43 +868,47 @@ export function subscribeToUserWorkspace(
   let latestRealLinks: LinkItem[] = [];
   let hasLoadedFolders = false;
   let hasLoadedLinks = false;
+  let lastEmittedFolders: Folder[] | null = null;
   const deletedFolderDocIds = new Set<string>();
   const deletedLinkDocIds = new Set<string>();
 
-  const emitCleanedFolders = () => {
+  const emitCleanedFolders = (onlyIfChanged = false) => {
     if (!hasLoadedFolders) return;
+    let nextFolders: Folder[];
     if (!hasLoadedLinks) {
-      const nonSeedFolders = latestRawFolders
+      nextFolders = latestRawFolders
         .filter((entry) => !isLegacySeedFolder(entry.folder))
         .map((entry) => entry.folder);
-      onFoldersChange(nonSeedFolders, latestFoldersMeta);
-      return;
-    }
+    } else {
+      const usedFolderIds = new Set(
+        latestRealLinks.map((l) => l.folder_id).filter(Boolean)
+      );
 
-    const usedFolderIds = new Set(
-      latestRealLinks.map((l) => l.folder_id).filter(Boolean)
-    );
+      nextFolders = [];
+      for (const entry of latestRawFolders) {
+        const isLegacyEmptySeed =
+          isLegacySeedFolder(entry.folder) &&
+          !usedFolderIds.has(entry.folder.id);
 
-    const activeFolders: Folder[] = [];
-    for (const entry of latestRawFolders) {
-      const isLegacyEmptySeed =
-        isLegacySeedFolder(entry.folder) &&
-        !usedFolderIds.has(entry.folder.id);
-
-      if (isLegacyEmptySeed) {
-        if (!deletedFolderDocIds.has(entry.docId)) {
-          deletedFolderDocIds.add(entry.docId);
-          knownCloudFolderIds.delete(entry.docId);
-          void deleteDoc(
-            doc(db, 'users', safeUid, 'folders', entry.docId)
-          ).catch(() => {});
+        if (isLegacyEmptySeed) {
+          if (!deletedFolderDocIds.has(entry.docId)) {
+            deletedFolderDocIds.add(entry.docId);
+            knownCloudFolderIds.delete(entry.docId);
+            void deleteDoc(
+              doc(db, 'users', safeUid, 'folders', entry.docId)
+            ).catch(() => {});
+          }
+        } else {
+          nextFolders.push(entry.folder);
         }
-      } else {
-        activeFolders.push(entry.folder);
       }
     }
 
-    onFoldersChange(activeFolders, latestFoldersMeta);
+    if (onlyIfChanged && areFolderListsEqual(lastEmittedFolders, nextFolders)) {
+      return;
+    }
+    lastEmittedFolders = nextFolders;
+    onFoldersChange(nextFolders, latestFoldersMeta);
   };
 
   const unsubFolders = onSnapshot(
@@ -874,7 +930,7 @@ export function subscribeToUserWorkspace(
       };
       hasLoadedFolders = true;
       hasLoadedCloudFolders = true;
-      emitCleanedFolders();
+      emitCleanedFolders(false);
     },
     (error) => {
       console.error('Firestore listener error', `users/${safeUid}/folders`, error);
@@ -915,7 +971,7 @@ export function subscribeToUserWorkspace(
         hasPendingWrites: snapshot.metadata.hasPendingWrites,
         fromCache: snapshot.metadata.fromCache,
       });
-      emitCleanedFolders();
+      emitCleanedFolders(true);
     },
     (error) => {
       console.error('Firestore listener error', `users/${safeUid}/links`, error);
@@ -939,11 +995,11 @@ export async function createFolderInFirestore(
   uid: string,
   folder: Folder
 ): Promise<string> {
-  if (!canSyncWithFirestore(auth.currentUser)) return folder.id;
+  if (!canSyncWithFirestore()) return folder.id;
   const safeUid = sanitizeId(uid, 'usr');
   const rawFolderId =
     !folder.id || folder.id === '__ungrouped__'
-      ? `fld-${safeUid.slice(0, 8)}-default`
+      ? defaultSeedFolderId(safeUid)
       : folder.id;
   const folderId = sanitizeId(rawFolderId, 'fld');
 
@@ -1001,7 +1057,7 @@ export async function updateFolderInFirestore(
     Pick<Folder, 'name' | 'parent_id' | 'color' | 'collapsed' | 'order_index'>
   >
 ): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser)) return;
+  if (!canSyncWithFirestore()) return;
   const safeUid = resolveCurrentSafeUid();
   if (!safeUid) return;
   const safeId = sanitizeId(folderId, 'fld');
@@ -1011,14 +1067,19 @@ export async function updateFolderInFirestore(
     await pendingCreate.catch(() => {});
   }
 
+  const path = `users/${safeUid}/folders/${safeId}`;
   if (hasLoadedCloudFolders && !knownCloudFolderIds.has(safeId)) {
-    const exists = await readDocExists(
-      doc(db, 'users', safeUid, 'folders', safeId)
-    );
-    if (exists !== true) return;
+    let existingSnap;
+    try {
+      existingSnap = await getDoc(
+        doc(db, 'users', safeUid, 'folders', safeId)
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+    if (!existingSnap.exists()) return;
     knownCloudFolderIds.add(safeId);
   }
-  const path = `users/${safeUid}/folders/${safeId}`;
   const updatePayload: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
   };
@@ -1060,7 +1121,7 @@ export async function syncReorderedFoldersInFirestore(
     Pick<Folder, 'id' | 'order_index'> & { parent_id?: string | null }
   >
 ): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser) || changedFolders.length === 0) {
+  if (!canSyncWithFirestore() || changedFolders.length === 0) {
     return;
   }
   const safeUid = sanitizeId(uid, 'usr');
@@ -1112,128 +1173,12 @@ export async function batchCreateWorkspaceItemsInFirestore(
   folders: Folder[],
   links: LinkItem[]
 ): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser)) return;
+  if (!canSyncWithFirestore()) return;
   if (folders.length === 0 && links.length === 0) return;
   const safeUid = sanitizeId(uid, 'usr');
-
-  const folderIdMap = new Map<string, string>();
-  for (const f of folders) {
-    folderIdMap.set(f.id, sanitizeId(f.id, 'fld'));
-  }
-
-  const ops: Array<{
-    kind: 'folder' | 'link';
-    id: string;
-    rawId: string;
-    data: Record<string, unknown>;
-  }> = [];
-
-  for (const f of folders) {
-    const safeFolderId = folderIdMap.get(f.id)!;
-    const mappedParent = f.parent_id
-      ? folderIdMap.get(f.parent_id) ??
-        sanitizeOptionalParentId(f.parent_id, safeFolderId)
-      : null;
-    ops.push({
-      kind: 'folder',
-      id: safeFolderId,
-      rawId: f.id,
-      data: {
-        ...buildCloudFolderFields(f, {
-          id: safeFolderId,
-          userId: safeUid,
-          parentId: mappedParent === safeFolderId ? null : mappedParent,
-        }),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-  }
-
-  const fallbackFolderId =
-    (folders[0] ? folderIdMap.get(folders[0].id) : undefined) ??
-    defaultSeedFolderId(safeUid);
-
-  for (const l of links) {
-    if (!toHttpUrlOrEmpty(l.url)) continue;
-    const mappedFolderId = l.folder_id
-      ? folderIdMap.get(l.folder_id) ?? sanitizeId(l.folder_id, 'fld')
-      : fallbackFolderId;
-    const safeLinkId = sanitizeId(l.id, 'lnk');
-    ops.push({
-      kind: 'link',
-      id: safeLinkId,
-      rawId: l.id,
-      data: {
-        ...buildCloudLinkFields(l, {
-          id: safeLinkId,
-          userId: safeUid,
-          folderId: mappedFolderId,
-        }),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-  }
-
-  if (ops.length === 0) return;
-
-  const folderKeys: string[] = [];
-  const linkKeys: string[] = [];
-  let resolveBatch!: () => void;
-  let rejectBatch!: (error: unknown) => void;
-  const batchPromise = new Promise<void>((resolve, reject) => {
-    resolveBatch = resolve;
-    rejectBatch = reject;
+  await commitWorkspaceBatchWrites(safeUid, folders, links, {
+    trackInFlight: true,
   });
-  // Prevent unhandled rejection if no caller awaits an individual per-ID wrapper.
-  batchPromise.catch(() => {});
-
-  for (const op of ops) {
-    const key = createKey(safeUid, op.id);
-    if (op.kind === 'folder') {
-      folderKeys.push(key);
-      inFlightFolderCreates.set(
-        key,
-        batchPromise.then(() => op.id)
-      );
-    } else {
-      linkKeys.push(key);
-      inFlightLinkCreates.set(key, batchPromise);
-    }
-  }
-
-  try {
-    for (const chunk of chunkWrites(ops)) {
-      const batch = writeBatch(db);
-      for (const op of chunk) {
-        const collectionName = op.kind === 'folder' ? 'folders' : 'links';
-        batch.set(doc(db, 'users', safeUid, collectionName, op.id), op.data);
-      }
-      await batch.commit();
-      for (const op of chunk) {
-        if (op.kind === 'folder') {
-          knownCloudFolderIds.add(op.id);
-        } else {
-          knownCloudLinkIds.add(op.id);
-          knownCloudLinkIds.add(op.rawId);
-          cloudDocIdByLinkId.set(op.rawId, op.id);
-          cloudDocIdByLinkId.set(op.id, op.id);
-        }
-      }
-    }
-    resolveBatch();
-  } catch (error) {
-    rejectBatch(error);
-    handleFirestoreError(error, OperationType.WRITE, `users/${safeUid}`);
-  } finally {
-    for (const key of folderKeys) {
-      inFlightFolderCreates.delete(key);
-    }
-    for (const key of linkKeys) {
-      inFlightLinkCreates.delete(key);
-    }
-  }
 }
 
 /**
@@ -1244,7 +1189,7 @@ export async function deleteFoldersInFirestore(
   folderIds: string[],
   visibleLinks: LinkItem[]
 ): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser)) return;
+  if (!canSyncWithFirestore()) return;
   const safeUid = resolveCurrentSafeUid();
   if (!safeUid) return;
   const safeFolderIds = folderIds.map((id) => sanitizeId(id, 'fld'));
@@ -1384,23 +1329,20 @@ async function applyLinkUpdateDoc(
   if (patch.favicon !== undefined) {
     const rawFavicon =
       typeof patch.favicon === 'string' ? patch.favicon.trim() : '';
-    if (
-      rawFavicon === '' ||
-      (/^\/\S*$/.test(rawFavicon) && rawFavicon.length <= 2048)
-    ) {
-      updatePayload.favicon = rawFavicon;
+    if (rawFavicon === '') {
+      updatePayload.favicon = '';
     } else {
-      const safeFavicon = toHttpUrlOrEmpty(rawFavicon);
+      const safeFavicon = sanitizeFavicon(rawFavicon);
       if (safeFavicon) {
         updatePayload.favicon = safeFavicon;
       }
     }
   }
-  if (patch.reading_minutes !== undefined) {
-    const rounded = Math.round(Number(patch.reading_minutes));
-    if (Number.isFinite(rounded)) {
-      updatePayload.reading_minutes = Math.max(0, Math.min(1000, rounded));
-    }
+  if (
+    typeof patch.reading_minutes === 'number' &&
+    Number.isFinite(patch.reading_minutes)
+  ) {
+    updatePayload.reading_minutes = clampReadingMinutes(patch.reading_minutes);
   }
   if (
     patch.scrape_status === 'ok' ||
@@ -1410,12 +1352,7 @@ async function applyLinkUpdateDoc(
     updatePayload.scrape_status = patch.scrape_status;
   }
   if (patch.tags !== undefined) {
-    updatePayload.tags = Array.isArray(patch.tags)
-      ? patch.tags
-          .filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
-          .map((tag) => tag.trim().slice(0, MAX_TAG_LENGTH))
-          .slice(0, MAX_LINK_TAGS)
-      : [];
+    updatePayload.tags = sanitizeTags(patch.tags);
   }
 
   // Only write to Firestore if at least one Firestore-governed field changed
@@ -1437,7 +1374,7 @@ export async function createLinkInFirestore(
   fallbackFolder?: Partial<Folder>,
   defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser)) return;
+  if (!canSyncWithFirestore()) return;
   const safeUid = sanitizeId(uid, 'usr');
   const linkId = cloudDocIdByLinkId.get(link.id) ?? sanitizeId(link.id, 'lnk');
 
@@ -1451,7 +1388,7 @@ export async function createLinkInFirestore(
     const rawTargetFolderId =
       !link.folder_id || link.folder_id === '__ungrouped__'
         ? !fallbackFolderId || fallbackFolderId === '__ungrouped__'
-          ? `fld-${safeUid.slice(0, 8)}-default`
+          ? defaultSeedFolderId(safeUid)
           : fallbackFolderId
         : link.folder_id;
 
@@ -1473,7 +1410,9 @@ export async function createLinkInFirestore(
       status: link.status,
       order_index: link.order_index,
       image_url: link.image_url,
+      favicon: link.favicon,
       reading_minutes: link.reading_minutes,
+      scrape_status: link.scrape_status,
       tags: link.tags,
       channel_name: link.channel_name,
       video_duration: link.video_duration,
@@ -1541,7 +1480,7 @@ export async function updateLinkInFirestore(
   fallbackFolder?: Partial<Folder>,
   defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser)) return;
+  if (!canSyncWithFirestore()) return;
   const safeUid = resolveCurrentSafeUid();
   if (!safeUid) return;
   const safeId = cloudDocIdByLinkId.get(linkId) ?? sanitizeId(linkId, 'lnk');
@@ -1553,16 +1492,18 @@ export async function updateLinkInFirestore(
 
   if (hasLoadedCloudLinks && !knownCloudLinkIds.has(safeId)) {
     const linkRef = doc(db, 'users', safeUid, 'links', safeId);
+    const path = `users/${safeUid}/links/${safeId}`;
+    let existingSnap;
     try {
-      const existingSnap = await getDoc(linkRef);
-      if (!existingSnap.exists()) {
-        return;
-      }
-      knownCloudLinkIds.add(safeId);
-      cloudDocIdByLinkId.set(linkId, safeId);
-    } catch {
+      existingSnap = await getDoc(linkRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+    if (!existingSnap.exists()) {
       return;
     }
+    knownCloudLinkIds.add(safeId);
+    cloudDocIdByLinkId.set(linkId, safeId);
   }
 
   await applyLinkUpdateDoc(
@@ -1598,7 +1539,7 @@ export async function syncReorderedLinksInFirestore(
   mayCreateMovedLink: boolean,
   defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): Promise<boolean> {
-  if (!canSyncWithFirestore(auth.currentUser) || changedLinks.length === 0) {
+  if (!canSyncWithFirestore() || changedLinks.length === 0) {
     return true;
   }
   const safeUid = sanitizeId(uid, 'usr');
@@ -1796,7 +1737,7 @@ export async function syncReorderedLinksInFirestore(
 }
 
 export async function deleteLinkInFirestore(linkId: string): Promise<void> {
-  if (!canSyncWithFirestore(auth.currentUser)) return;
+  if (!canSyncWithFirestore()) return;
   const safeUid = resolveCurrentSafeUid();
   if (!safeUid) return;
   const safeId = cloudDocIdByLinkId.get(linkId) ?? sanitizeId(linkId, 'lnk');
@@ -1809,12 +1750,13 @@ export async function deleteLinkInFirestore(linkId: string): Promise<void> {
   if (hasLoadedCloudLinks && !knownCloudLinkIds.has(safeId)) {
     return;
   }
-  knownCloudLinkIds.delete(safeId);
-  knownCloudLinkIds.delete(linkId);
-  cloudDocIdByLinkId.delete(linkId);
   const path = `users/${safeUid}/links/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', safeUid, 'links', safeId));
+    knownCloudLinkIds.delete(safeId);
+    knownCloudLinkIds.delete(linkId);
+    cloudDocIdByLinkId.delete(linkId);
+    cloudDocIdByLinkId.delete(safeId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

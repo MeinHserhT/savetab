@@ -13,10 +13,8 @@ import React, {
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Loader2, RefreshCw, X } from 'lucide-react';
 import { getTranslations } from '@/lib/i18n';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { useLanguageStore } from '@/store/useLanguageStore';
-
-const FOCUSABLE_SELECTOR =
-  'a[href]:not([tabindex="-1"]), button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 const ModalCloseContext = createContext<(() => void) | undefined>(undefined);
 const ModalRetryContext = createContext<number>(0);
@@ -184,40 +182,14 @@ function ModalErrorDialog({ onClose, onRetry }: ModalErrorDialogProps) {
     const frame = requestAnimationFrame(() => {
       retryBtnRef.current?.focus();
     });
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape' && onClose) {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      if (e.key !== 'Tab' || !dialogRef.current) return;
-      const focusables = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInside =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInside) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [onClose]);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useModalFocusTrap({
+    isOpen: true,
+    dialogRef,
+    onClose,
+  });
 
   const content = (
     <div
@@ -302,8 +274,6 @@ function ModalErrorDialog({ onClose, onRetry }: ModalErrorDialogProps) {
 
 export interface ModalErrorBoundaryProps {
   onClose?: () => void;
-  onRetry?: () => void;
-  resetKey?: string | number | boolean;
   children: React.ReactNode;
 }
 
@@ -329,14 +299,7 @@ export class ModalErrorBoundary extends Component<
     console.error('Modal error boundary caught error:', error, errorInfo);
   }
 
-  componentDidUpdate(prevProps: ModalErrorBoundaryProps): void {
-    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false });
-    }
-  }
-
   private handleRetry = (): void => {
-    this.props.onRetry?.();
     this.setState((prev) => ({
       hasError: false,
       retryAttempt: prev.retryAttempt + 1,

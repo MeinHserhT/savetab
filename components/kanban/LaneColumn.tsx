@@ -113,7 +113,6 @@ export interface LaneColumnProps {
   isEditingName: boolean;
   isColorPickerOpen: boolean;
   isActionsMenuOpen: boolean;
-  laneDraggedLinkId: string | null;
   laneHighlightedLinkId: string | null;
   activeGroupDropLinkId: string | null;
   activeGroupDropPosition: 'before' | 'after' | null;
@@ -136,7 +135,6 @@ export interface LaneColumnProps {
   onQuickSaveUrl: (url: string, folderId: string) => Promise<boolean>;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDeleteLink: (linkId: string) => void;
-  onLinkDragEnd: () => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -165,7 +163,6 @@ export const LaneColumn = React.memo(function LaneColumn({
   isEditingName,
   isColorPickerOpen,
   isActionsMenuOpen,
-  laneDraggedLinkId,
   laneHighlightedLinkId,
   activeGroupDropLinkId,
   activeGroupDropPosition,
@@ -188,7 +185,6 @@ export const LaneColumn = React.memo(function LaneColumn({
   onQuickSaveUrl,
   onUpdateLinkMeta,
   onDeleteLink,
-  onLinkDragEnd,
   onDragOverLink,
   onDropOnLink,
 }: LaneColumnProps) {
@@ -784,11 +780,6 @@ export const LaneColumn = React.memo(function LaneColumn({
           >
             {clusteredItems.map((entry) => {
               if (entry.type === 'subgroup') {
-                const subDraggedLinkId =
-                  laneDraggedLinkId !== null &&
-                  entry.subGroup.links.some((l) => l.id === laneDraggedLinkId)
-                    ? laneDraggedLinkId
-                    : null;
                 const subHighlightedLinkId =
                   laneHighlightedLinkId !== null &&
                   entry.subGroup.links.some((l) => l.id === laneHighlightedLinkId)
@@ -804,13 +795,11 @@ export const LaneColumn = React.memo(function LaneColumn({
                     subGroup={entry.subGroup}
                     groupId={group.id}
                     density={cardDensity}
-                    draggedLinkId={subDraggedLinkId}
                     highlightedLinkId={subHighlightedLinkId}
                     activeDropLinkId={subHasDrop ? activeGroupDropLinkId : null}
                     activeDropPosition={subHasDrop ? activeGroupDropPosition : null}
                     onUpdateLinkMeta={onUpdateLinkMeta}
                     onDelete={onDeleteLink}
-                    onDragEnd={onLinkDragEnd}
                     onDragOverLink={onDragOverLink}
                     onDropOnLink={onDropOnLink}
                   />
@@ -823,17 +812,14 @@ export const LaneColumn = React.memo(function LaneColumn({
                   link={entry.link}
                   groupId={group.id}
                   density={cardDensity}
-                  isDragging={laneDraggedLinkId === entry.link.id}
                   isHighlighted={laneHighlightedLinkId === entry.link.id}
                   dropPosition={
-                    activeGroupDropLinkId === entry.link.id &&
-                    laneDraggedLinkId !== entry.link.id
+                    activeGroupDropLinkId === entry.link.id
                       ? activeGroupDropPosition
                       : null
                   }
                   onUpdateLinkMeta={onUpdateLinkMeta}
                   onDelete={onDeleteLink}
-                  onDragEnd={onLinkDragEnd}
                   onDragOverLink={onDragOverLink}
                   onDropOnLink={onDropOnLink}
                 />

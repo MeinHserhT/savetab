@@ -15,7 +15,6 @@ export interface Translations {
     langEnTitle: string;
     importTabGroupBtn: string;
     importTabGroupTitle: string;
-    densityCompactLabel: string;
     densitySwitchToCompactTitle: string;
     densitySwitchToComfortableTitle: string;
     cardDensityAria: string;
@@ -24,13 +23,8 @@ export interface Translations {
     backgroundBtn: string;
     backgroundTitle: string;
     backgroundCustomHint: string;
-    toolsMenuBtn: string;
     toolsMenuAria: string;
-    toolsMenuSectionWorkspace: string;
     toolsMenuSectionAppearance: string;
-    densityMenuLabel: string;
-    densityOnState: string;
-    densityOffState: string;
     languageLabel: string;
   };
   theme: {
@@ -58,8 +52,6 @@ export interface Translations {
     confirmDeleteTitle: string;
     closeConfirmAria: string;
     confirmDeletePromptPrefix: string;
-    tabUnitSingular: string;
-    tabUnit: string;
     formatTabCount: (count: number) => string;
     confirmDeleteWarning: (count: number) => string;
     deleteSubgroupsWarning: (subgroupCount: number, totalTabCount: number) => string;
@@ -74,7 +66,6 @@ export interface Translations {
     addSubfolderAria: (parentName: string) => string;
     expandGroupAria: (name: string) => string;
     collapseGroupAria: (name: string) => string;
-    addingGroup: string;
     parentGroupLabel: string;
     topLevelGroupOption: string;
   };
@@ -86,7 +77,6 @@ export interface Translations {
     changeColorAria: (name: string) => string;
     changeColorTitle: string;
     setColorAria: (colorLabel: string) => string;
-    openAll: string;
     openAllCount: (count: number) => string;
     confirmOpenAllTitle: string;
     confirmOpenAllBody: (count: number, groupName: string) => string;
@@ -95,8 +85,6 @@ export interface Translations {
     addLinkToGroupTitle: (name: string) => string;
     groupActionsAria: (name: string) => string;
     dropToAdd: (name: string) => string;
-    previewLinkAria: (title: string) => string;
-    previewLinkTitle: string;
     deleteLinkAria: (title: string) => string;
     dragLinkAria: (title: string) => string;
     bottomNavAria: string;
@@ -203,7 +191,6 @@ export interface Translations {
     userFallback: string;
     accountSyncTitle: string;
     onlineSyncStatus: string;
-    accountSavedStatus: string;
     syncPausedStatus: string;
     retrySyncBtn: string;
     signOut: string;
@@ -263,9 +250,6 @@ export interface Translations {
     passwordUpdatedSuccess: string;
     errRequiresRecentLogin: string;
     errUnauthorizedDomain: (domain: string) => string;
-    copyDomainBtn: string;
-    domainCopiedBtn: string;
-    errCopyDomainFailed: string;
     errSessionResumeFailed: string;
     errSignOutFailed: string;
     syncConnectingStatus: string;
@@ -275,7 +259,6 @@ export interface Translations {
     creatingAccount: string;
     signingOut: string;
     savingPasswordBtn: string;
-    openFirebaseDomainsLink: string;
   };
   storeErrors: {
     invalidUrl: string;
@@ -370,7 +353,6 @@ export interface Translations {
     resetBtn: string;
     cancelBtn: string;
     saveBtn: string;
-    doneBtn: string;
     commandLabel: string;
     commandDesc: string;
     errInvalidFileType: string;
@@ -430,7 +412,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       importTabGroupBtn: 'Nhập nhóm tab',
       importTabGroupTitle:
         'Kéo thả tab, thư mục dấu trang hoặc dán nhiều URL để tạo nhóm tab',
-      densityCompactLabel: 'Gọn',
       densitySwitchToCompactTitle: 'Chuyển sang thẻ gọn',
       densitySwitchToComfortableTitle: 'Chuyển sang thẻ đầy đủ',
       cardDensityAria: 'Chế độ thẻ',
@@ -439,13 +420,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       backgroundBtn: 'Hình nền',
       backgroundTitle: 'Tùy chỉnh hình nền bảng làm việc',
       backgroundCustomHint: 'Tùy chỉnh',
-      toolsMenuBtn: 'Tùy chỉnh',
       toolsMenuAria: 'Tùy chọn bảng làm việc',
-      toolsMenuSectionWorkspace: 'Công cụ bảng',
       toolsMenuSectionAppearance: 'Giao diện',
-      densityMenuLabel: 'Chế độ thẻ gọn',
-      densityOnState: 'Bật',
-      densityOffState: 'Tắt',
       languageLabel: 'Ngôn ngữ',
     },
     theme: {
@@ -473,8 +449,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       confirmDeleteTitle: 'Xóa nhóm',
       closeConfirmAria: 'Đóng hộp thoại xác nhận',
       confirmDeletePromptPrefix: 'Xóa nhóm',
-      tabUnitSingular: 'tab',
-      tabUnit: 'tab',
       formatTabCount: (count) => `${count} tab`,
       confirmDeleteWarning: (count) =>
         `Toàn bộ ${count} tab trong nhóm này sẽ bị xóa vĩnh viễn.`,
@@ -494,7 +468,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       addSubfolderAria: (parentName) => `Tạo nhóm con trong ${parentName}`,
       expandGroupAria: (name) => `Mở rộng nhóm ${name}`,
       collapseGroupAria: (name) => `Thu gọn nhóm ${name}`,
-      addingGroup: 'Đang thêm...',
       parentGroupLabel: 'Thuộc nhóm',
       topLevelGroupOption: 'Không (cấp cao nhất)',
     },
@@ -506,7 +479,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       changeColorAria: (name) => `Đổi màu cho nhóm ${name}`,
       changeColorTitle: 'Đổi màu nhóm',
       setColorAria: (colorLabel) => `Chọn màu ${colorLabel}`,
-      openAll: 'Mở tất cả',
       openAllCount: (count) => `Mở tất cả (${count})`,
       confirmOpenAllTitle: 'Mở nhiều tab cùng lúc?',
       confirmOpenAllBody: (count, groupName) =>
@@ -516,8 +488,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       addLinkToGroupTitle: (name) => `Thêm tab vào ${name}`,
       groupActionsAria: (name) => `Tùy chọn cho nhóm ${name}`,
       dropToAdd: (name) => `Thả tab hoặc URL để thêm vào ${name}`,
-      previewLinkAria: (title) => `Xem trước ${title}`,
-      previewLinkTitle: 'Bật/tắt khung xem trước nhanh',
       deleteLinkAria: (title) => `Xóa ${title}`,
       dragLinkAria: (title) => `Kéo để sắp xếp ${title}`,
       bottomNavAria: 'Thanh chọn nhanh nhóm tab',
@@ -667,7 +637,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       userFallback: 'Người dùng TabFlow',
       accountSyncTitle: 'Tài khoản và đồng bộ nhóm tab',
       onlineSyncStatus: 'Đang đồng bộ trực tuyến',
-      accountSavedStatus: 'Đã lưu theo tài khoản',
       syncPausedStatus: 'Đồng bộ đang tạm dừng',
       retrySyncBtn: 'Thử đồng bộ lại',
       signOut: 'Đăng xuất',
@@ -741,10 +710,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'Phiên đăng nhập đã lâu. Bấm "Gửi liên kết đặt mật khẩu qua email" bên dưới hoặc đăng nhập lại bằng Google để đổi mật khẩu trực tiếp.',
       errUnauthorizedDomain: () =>
         'Cách đăng nhập này tạm thời chưa dùng được trên trang này. Hãy thử cách khác hoặc quay lại sau.',
-      copyDomainBtn: 'Sao chép tên miền',
-      domainCopiedBtn: 'Đã sao chép',
-      errCopyDomainFailed:
-        'Không thể sao chép tự động. Hãy chọn và sao chép tên miền thủ công.',
       errSessionResumeFailed:
         'Không thể khôi phục phiên đăng nhập trước đó. Đang mở các tab lưu trên trình duyệt này.',
       errSignOutFailed: 'Không thể đăng xuất lúc này. Thử lại.',
@@ -755,7 +720,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       creatingAccount: 'Đang tạo tài khoản...',
       signingOut: 'Đang đăng xuất...',
       savingPasswordBtn: 'Đang lưu...',
-      openFirebaseDomainsLink: 'Mở Firebase Authorized Domains',
     },
     storeErrors: {
       invalidUrl: 'URL không hợp lệ. Kiểm tra lại và thử lại.',
@@ -860,7 +824,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       resetBtn: 'Khôi phục mặc định',
       cancelBtn: 'Hủy',
       saveBtn: 'Lưu',
-      doneBtn: 'Xong',
       commandLabel: 'Tùy chỉnh hình nền',
       commandDesc: 'Chọn hình nền có sẵn, tải ảnh/video từ máy hoặc dán URL',
       errInvalidFileType:
@@ -937,7 +900,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       importTabGroupBtn: 'Import tab group',
       importTabGroupTitle:
         'Drop tabs or bookmark folders, or paste several URLs, to create a tab group',
-      densityCompactLabel: 'Compact',
       densitySwitchToCompactTitle: 'Switch to compact cards',
       densitySwitchToComfortableTitle: 'Switch to full cards',
       cardDensityAria: 'Card density',
@@ -946,13 +908,8 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       backgroundBtn: 'Background',
       backgroundTitle: 'Customize workspace background',
       backgroundCustomHint: 'Custom',
-      toolsMenuBtn: 'Options',
       toolsMenuAria: 'Workspace options',
-      toolsMenuSectionWorkspace: 'Workspace',
       toolsMenuSectionAppearance: 'Appearance',
-      densityMenuLabel: 'Compact cards',
-      densityOnState: 'On',
-      densityOffState: 'Off',
       languageLabel: 'Language',
     },
     theme: {
@@ -980,8 +937,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       confirmDeleteTitle: 'Delete group',
       closeConfirmAria: 'Close confirmation dialog',
       confirmDeletePromptPrefix: 'Delete',
-      tabUnitSingular: 'tab',
-      tabUnit: 'tabs',
       formatTabCount: (count) => `${count} ${count === 1 ? 'tab' : 'tabs'}`,
       confirmDeleteWarning: (count) =>
         `Its ${count} saved tab${count === 1 ? '' : 's'} will be deleted too. This cannot be undone.`,
@@ -1001,7 +956,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       addSubfolderAria: (parentName) => `Add subgroup inside ${parentName}`,
       expandGroupAria: (name) => `Expand ${name}`,
       collapseGroupAria: (name) => `Collapse ${name}`,
-      addingGroup: 'Adding...',
       parentGroupLabel: 'Inside group',
       topLevelGroupOption: 'None (top level)',
     },
@@ -1013,7 +967,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       changeColorAria: (name) => `Change color for ${name}`,
       changeColorTitle: 'Change color',
       setColorAria: (colorLabel) => `Set group color ${colorLabel}`,
-      openAll: 'Open all',
       openAllCount: (count) => `Open all (${count})`,
       confirmOpenAllTitle: 'Open multiple tabs?',
       confirmOpenAllBody: (count, groupName) =>
@@ -1023,8 +976,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       addLinkToGroupTitle: (name) => `Add tab to ${name}`,
       groupActionsAria: (name) => `Actions for ${name}`,
       dropToAdd: (name) => `Drop to add to ${name}`,
-      previewLinkAria: (title) => `Preview ${title}`,
-      previewLinkTitle: 'Show preview',
       deleteLinkAria: (title) => `Delete ${title}`,
       dragLinkAria: (title) => `Drag to reorder ${title}`,
       bottomNavAria: 'Jump to tab group',
@@ -1175,7 +1126,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       userFallback: 'TabFlow user',
       accountSyncTitle: 'Account and sync',
       onlineSyncStatus: 'Synced to the cloud',
-      accountSavedStatus: 'Saved to your account',
       syncPausedStatus: 'Sync paused',
       retrySyncBtn: 'Retry sync',
       signOut: 'Sign out',
@@ -1248,10 +1198,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
         'For security, sign in again before changing the password, or click "Email me a password link" below.',
       errUnauthorizedDomain: () =>
         'This sign-in method is temporarily unavailable on this site. Try another method or come back later.',
-      copyDomainBtn: 'Copy domain',
-      domainCopiedBtn: 'Copied',
-      errCopyDomainFailed:
-        'Could not copy automatically. Select and copy the domain manually.',
       errSessionResumeFailed:
         'Could not restore your previous sign-in session. Opened the tabs saved in this browser instead.',
       errSignOutFailed: 'Could not sign out right now. Please try again.',
@@ -1262,7 +1208,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       creatingAccount: 'Creating account...',
       signingOut: 'Signing out...',
       savingPasswordBtn: 'Saving...',
-      openFirebaseDomainsLink: 'Open Firebase Authorized Domains',
     },
     storeErrors: {
       invalidUrl: 'Invalid URL. Check the address and try again.',
@@ -1369,7 +1314,6 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
       resetBtn: 'Reset to default',
       cancelBtn: 'Cancel',
       saveBtn: 'Save',
-      doneBtn: 'Done',
       commandLabel: 'Customize background',
       commandDesc: 'Switch presets, upload an image or video, or paste a URL',
       errInvalidFileType:

@@ -16,24 +16,17 @@ import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
 import { toHttpUrlOrEmpty } from '@/lib/kanban-rules';
-import { getFaviconCandidates, scrollToBoardColumn } from '@/lib/tab-group-drop';
+import { getFaviconCandidates, scrollToBoardColumn } from '@/lib/tab-ui-helpers';
 import {
+  createWorkspaceSearchIndex,
   filterVisibleTags,
   normalizeSearchText,
   SearchFolderHit,
   SearchLinkHit,
-  searchWorkspace,
+  searchWorkspaceWithIndex,
 } from '@/lib/workspace-search';
 import { useAnimatedPresence } from '@/lib/usePresence';
-import {
-  buildExportFilename,
-  serializeWorkspaceToBookmarksHtml,
-  serializeWorkspaceToJson,
-  triggerBrowserDownload,
-} from '@/lib/workspace-export';
-
-const FOCUSABLE_SELECTOR =
-  'a[href]:not([tabindex="-1"]), button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -92,51 +85,39 @@ export function CommandPalette({
     return () => cancelAnimationFrame(frame);
   }, [isOpen]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeAndRestoreFocus();
-        return;
-      }
-      if (e.key !== 'Tab' || !dialogRef.current) return;
-      const focusables = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [isOpen, closeAndRestoreFocus]);
+  useModalFocusTrap({
+    isOpen,
+    dialogRef,
+    onClose: closeAndRestoreFocus,
+  });
 
   const hasWorkspaceData = links.length > 0 || folders.length > 0;
 
+  const searchIndex = useMemo(
+    () => createWorkspaceSearchIndex(links, folders),
+    [links, folders]
+  );
+
   const searchResult = useMemo(
     () =>
-      searchWorkspace(query, links, folders, {
+      searchWorkspaceWithIndex(searchIndex, query, {
         maxLinks: 50,
         maxFolders: 8,
         colorLabels: t.board.colors,
       }),
-    [query, links, folders, t.board.colors]
+    [searchIndex, query, t.board.colors]
   );
+
+  const faviconCandidatesByLinkId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const hit of searchResult.links) {
+      map.set(
+        hit.link.id,
+        getFaviconCandidates(hit.link.favicon, hit.link.domain, hit.link.url)
+      );
+    }
+    return map;
+  }, [searchResult.links]);
 
   const exportActions = useMemo<PaletteActionItem[]>(() => {
     const allActions: PaletteActionItem[] = [];
@@ -221,19 +202,30 @@ export function CommandPalette({
   }, [isOpen, activeOptionId, clampedActiveIndex]);
 
   const runExport = useCallback(
-    (kind: 'export-bookmarks' | 'export-json') => {
-      const ok =
-        kind === 'export-bookmarks'
-          ? triggerBrowserDownload(
-              serializeWorkspaceToBookmarksHtml(folders, links),
-              buildExportFilename('bookmarks'),
-              'text/html;charset=utf-8'
-            )
-          : triggerBrowserDownload(
-              serializeWorkspaceToJson(folders, links),
-              buildExportFilename('json'),
-              'application/json;charset=utf-8'
-            );
+    async (kind: 'export-bookmarks' | 'export-json') => {
+      let ok = false;
+      try {
+        const {
+          buildExportFilename,
+          serializeWorkspaceToBookmarksHtml,
+          serializeWorkspaceToJson,
+          triggerBrowserDownload,
+        } = await import('@/lib/workspace-export');
+        ok =
+          kind === 'export-bookmarks'
+            ? triggerBrowserDownload(
+                serializeWorkspaceToBookmarksHtml(folders, links),
+                buildExportFilename('bookmarks'),
+                'text/html;charset=utf-8'
+              )
+            : triggerBrowserDownload(
+                serializeWorkspaceToJson(folders, links),
+                buildExportFilename('json'),
+                'application/json;charset=utf-8'
+              );
+      } catch {
+        ok = false;
+      }
       if (!ok) {
         useLinkStore.setState({ errorMessage: t.exportWorkspace.exportFailed });
       }
@@ -285,7 +277,7 @@ export function CommandPalette({
         return;
       }
 
-      runExport(item.id);
+      void runExport(item.id);
     },
     [
       closeAndRestoreFocus,
@@ -641,11 +633,8 @@ export function CommandPalette({
                         const optionId = getOptionId(hit);
                         const displayTitle =
                           hit.link.title?.trim() || hit.cleanDomain || hit.link.url;
-                        const faviconCandidates = getFaviconCandidates(
-                          hit.link.favicon,
-                          hit.link.domain,
-                          hit.link.url
-                        );
+                        const faviconCandidates =
+                          faviconCandidatesByLinkId.get(hit.link.id) ?? [];
                         const faviconStageKey = `${hit.link.id}:${hit.link.favicon || ''}`;
                         const faviconStage =
                           faviconStages[faviconStageKey] ?? 0;

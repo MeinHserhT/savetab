@@ -7,14 +7,60 @@ import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { LinkStatus } from '@/lib/types';
 import { validateUserUrlInput } from '@/lib/kanban-rules';
-import {
-  parseTabGroupFromDataTransferAsync,
-  parseTabGroupFromTextOrHtml,
-} from '@/lib/tab-group-drop';
 import { useAnimatedPresence } from '@/lib/usePresence';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+function snapshotDataTransfer(dt: DataTransfer): DataTransfer {
+  const types = Array.from(dt.types ?? []);
+  const dataByType = new Map<string, string>();
+  const knownTypes = [
+    'application/x-tabflow-tabgroup',
+    'text/html',
+    'text/uri-list',
+    'URL',
+    'text/plain',
+    'text/x-moz-url',
+    ...types,
+  ];
+  for (const type of knownTypes) {
+    if (dataByType.has(type) || type === 'Files') continue;
+    try {
+      dataByType.set(type, dt.getData(type));
+    } catch {
+      // Ignore inaccessible MIME types.
+    }
+  }
+  const items: Array<{
+    kind: string;
+    webkitGetAsEntry?: () => FileSystemEntry | null;
+  }> = [];
+  if (dt.items) {
+    for (let i = 0; i < dt.items.length; i++) {
+      const item = dt.items[i];
+      if (
+        item &&
+        item.kind === 'file' &&
+        typeof item.webkitGetAsEntry === 'function'
+      ) {
+        try {
+          const entry = item.webkitGetAsEntry();
+          if (entry) {
+            items.push({ kind: 'file', webkitGetAsEntry: () => entry });
+          }
+        } catch {
+          // Ignore entry extraction errors.
+        }
+      }
+    }
+  }
+  const files = Array.from(dt.files ?? []);
+  return {
+    types,
+    getData: (type: string) => dataByType.get(type) ?? '',
+    items,
+    files,
+  } as unknown as DataTransfer;
+}
 
 interface AddLinkModalProps {
   isOpen: boolean;
@@ -45,7 +91,6 @@ export function AddLinkModal({
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const isOpenRef = useRef(isOpen);
 
@@ -61,16 +106,7 @@ export function AddLinkModal({
     clearError();
     setValidationError(null);
     setShake(false);
-    const target = returnFocusRef.current;
-    returnFocusRef.current = null;
     onClose();
-    if (target) {
-      requestAnimationFrame(() => {
-        if (target.isConnected) {
-          target.focus();
-        }
-      });
-    }
   }, [cancelActiveScrape, clearError, onClose]);
 
   useEffect(() => {
@@ -81,13 +117,6 @@ export function AddLinkModal({
         abortControllerRef.current = null;
       }
       return;
-    }
-    if (
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body &&
-      !dialogRef.current?.contains(document.activeElement)
-    ) {
-      returnFocusRef.current = document.activeElement;
     }
     clearError();
     const frame = requestAnimationFrame(() => {
@@ -102,39 +131,11 @@ export function AddLinkModal({
     };
   }, [isOpen, clearError]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        handleClose();
-        return;
-      }
-      if (e.key !== 'Tab' || !dialogRef.current) return;
-      const focusables = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = document.activeElement;
-      const isInsideFocusable =
-        activeEl instanceof HTMLElement && focusables.includes(activeEl);
-      if (!isInsideFocusable) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && activeEl === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, handleClose]);
+  useModalFocusTrap({
+    isOpen,
+    dialogRef,
+    onClose: handleClose,
+  });
 
   const { shouldRender, isClosing, dataState, handleAnimationEnd } =
     useAnimatedPresence(isOpen, 140);
@@ -153,6 +154,10 @@ export function AddLinkModal({
     let urlToSave = trimmed;
     let titleToSave = providedTitle;
     if (/\s/.test(trimmed)) {
+      const { parseTabGroupFromTextOrHtml } = await import(
+        '@/lib/tab-group-drop'
+      );
+      if (!isOpenRef.current) return;
       const parsed = parseTabGroupFromTextOrHtml(trimmed).tabs[0];
       if (parsed?.url) {
         urlToSave = parsed.url;
@@ -167,6 +172,8 @@ export function AddLinkModal({
       setValidationError(
         validated.reason === 'empty'
           ? t.addModal.errEmptyUrl
+          : validated.reason === 'too-long'
+          ? t.storeErrors.urlTooLong
           : t.storeErrors.invalidUrl
       );
       setShake(true);
@@ -215,7 +222,15 @@ export function AddLinkModal({
     e.stopPropagation();
     setIsDragOver(false);
 
-    const dropped = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
+    // Snapshot DataTransfer synchronously before awaiting the dynamic import (browsers clear it after the event turn).
+    const dataTransferSnapshot = snapshotDataTransfer(e.dataTransfer);
+    const { parseTabGroupFromDataTransferAsync } = await import(
+      '@/lib/tab-group-drop'
+    );
+    if (!isOpenRef.current) return;
+    const dropped =
+      await parseTabGroupFromDataTransferAsync(dataTransferSnapshot);
+    if (!isOpenRef.current) return;
     const droppedTab = dropped.tabs[0];
     if (!droppedTab?.url) {
       setValidationError(t.addModal.errInvalidDrop);

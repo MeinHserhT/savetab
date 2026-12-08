@@ -128,28 +128,111 @@ export function getBackgroundPreset(
   );
 }
 
-export function clampDimOpacity(value: unknown): number {
+function clampNumber(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number
+): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return DEFAULT_DIM_OPACITY;
+    return fallback;
   }
-  return Math.min(MAX_DIM_OPACITY, Math.max(MIN_DIM_OPACITY, Math.round(value)));
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+export function clampDimOpacity(value: unknown): number {
+  return clampNumber(
+    value,
+    MIN_DIM_OPACITY,
+    MAX_DIM_OPACITY,
+    DEFAULT_DIM_OPACITY
+  );
 }
 
 export function clampBlurPx(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return DEFAULT_BLUR_PX;
-  }
-  return Math.min(MAX_BLUR_PX, Math.max(MIN_BLUR_PX, Math.round(value)));
+  return clampNumber(value, MIN_BLUR_PX, MAX_BLUR_PX, DEFAULT_BLUR_PX);
 }
 
 export function clampGroupTransparency(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return DEFAULT_GROUP_TRANSPARENCY;
-  }
-  return Math.min(
+  return clampNumber(
+    value,
+    MIN_GROUP_TRANSPARENCY,
     MAX_GROUP_TRANSPARENCY,
-    Math.max(MIN_GROUP_TRANSPARENCY, Math.round(value))
+    DEFAULT_GROUP_TRANSPARENCY
   );
+}
+
+export interface BackgroundPresetLabelCopy {
+  presetWhiteDragon: string;
+  presetShadowDragon: string;
+  presetRainReflection: string;
+}
+
+export function getBackgroundPresetLabel(
+  presetId: BackgroundPresetId,
+  bgCopy: BackgroundPresetLabelCopy
+): string {
+  if (presetId === 'white-dragon') return bgCopy.presetWhiteDragon;
+  if (presetId === 'shadow-dragon') return bgCopy.presetShadowDragon;
+  return bgCopy.presetRainReflection;
+}
+
+export interface BackgroundScrimStyle {
+  backgroundColor: string;
+  backgroundImage: string;
+}
+
+export function buildBackgroundScrimStyle(
+  dimOpacity: number
+): BackgroundScrimStyle {
+  const dimAlpha = dimOpacity / 100;
+  const vignetteAlpha = Math.min(0.42, dimAlpha * 0.55 + 0.1);
+  return {
+    backgroundColor: `rgb(var(--tf-bg-scrim-rgb) / ${dimAlpha.toFixed(2)})`,
+    backgroundImage: `radial-gradient(ellipse at 50% 42%, rgb(var(--tf-bg-scrim-rgb) / 0) 38%, rgb(var(--tf-bg-scrim-rgb) / ${vignetteAlpha.toFixed(2)}) 100%)`,
+  };
+}
+
+export type FreezeCanvasResult = 'drawn' | 'not-ready' | 'failed';
+
+/**
+ * Draws the current decoded frame of an image onto a canvas scaled to `maxEdge`
+ * so animated GIF/WebP backgrounds can be frozen when motion is paused.
+ */
+export function drawImageFirstFrameToCanvas(
+  img: HTMLImageElement,
+  canvas: HTMLCanvasElement | null,
+  maxEdge: number
+): FreezeCanvasResult {
+  if (
+    !canvas ||
+    !img.complete ||
+    img.naturalWidth <= 0 ||
+    img.naturalHeight <= 0
+  ) {
+    return 'not-ready';
+  }
+  try {
+    const scale = Math.min(
+      1,
+      maxEdge / Math.max(img.naturalWidth, img.naturalHeight)
+    );
+    const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+    const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return 'failed';
+    }
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    return 'drawn';
+  } catch {
+    return 'failed';
+  }
 }
 
 export interface LaneTransparencyStyleValues {

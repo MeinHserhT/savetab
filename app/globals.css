@@ -14,9 +14,6 @@
   --default-transition-timing-function: var(--ease-out);
 }
 
-/* `dark:` follows the in-app theme (html.dark), not the OS preference. */
-@custom-variant dark (&:where(.dark, .dark *));
-
 /* `touch:` preserves 44px tap targets on coarse-pointer devices >= 768px without changing fine-pointer desktop. */
 @custom-variant touch (@media (pointer: coarse));
 
@@ -39,8 +36,6 @@
 
   /* Motion tokens (M§6.4). */
   --ease-out-smooth: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-out: var(--ease-out-smooth);
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-fast: 150ms;
   --dur-base: 240ms;
   --dur-slow: 380ms;
@@ -511,8 +506,7 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
   }
 
   .tf-bottom-nav-group[data-selected="true"],
-  .tf-bottom-nav-group[aria-pressed="true"],
-  .tf-bottom-nav-group.tf-bottom-nav-group-active {
+  .tf-bottom-nav-group[aria-pressed="true"] {
     background-color: color-mix(in srgb, var(--tf-group-color) 24%, var(--tf-elevated));
     border-color: var(--tf-group-color);
     color: var(--tf-group-ink);
@@ -520,10 +514,8 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
 
   [data-theme="light"] .tf-bottom-nav-group[data-selected="true"],
   [data-theme="light"] .tf-bottom-nav-group[aria-pressed="true"],
-  [data-theme="light"] .tf-bottom-nav-group.tf-bottom-nav-group-active,
   [data-theme="light"] .tf-bottom-nav-group[data-selected="true"]:hover,
-  [data-theme="light"] .tf-bottom-nav-group[aria-pressed="true"]:hover,
-  [data-theme="light"] .tf-bottom-nav-group.tf-bottom-nav-group-active:hover {
+  [data-theme="light"] .tf-bottom-nav-group[aria-pressed="true"]:hover {
     background-color: color-mix(in srgb, var(--tf-group-color) 18%, var(--tf-elevated));
     border-color: var(--tf-group-color);
   }

@@ -8,9 +8,7 @@ import {
   LinkStatus,
   MAX_LINK_DESCRIPTION_LENGTH,
   MAX_LINK_DOMAIN_LENGTH,
-  MAX_LINK_TAGS,
   MAX_LINK_TITLE_LENGTH,
-  MAX_TAG_LENGTH,
   ScrapedMetadata,
   TabGroupColor,
 } from '@/lib/types';
@@ -37,12 +35,12 @@ import {
   validateLinkPatch,
   validateUserUrlInput,
 } from '@/lib/kanban-rules';
+import type { ParsedTabFlowBackup } from '@/lib/tab-group-drop';
 import {
-  ParsedTabFlowBackup,
   isGoogleFaviconProxyUrl,
   pickNextTabGroupColor,
   resolveOriginFaviconUrl,
-} from '@/lib/tab-group-drop';
+} from '@/lib/tab-ui-helpers';
 import {
   GUEST_WORKSPACE_KEY,
   KeyValueStorage,
@@ -60,9 +58,11 @@ import { loadFirebase } from '@/lib/firebase-loader';
 import {
   canCreateUnconfirmedLink,
   clampOrderIndex,
+  clampReadingMinutes,
   defaultSeedFolderId,
   mergeCloudSnapshotLinks,
   runCloudSyncSetup,
+  sanitizeTags,
 } from '@/lib/cloud-sync';
 import {
   detectSavedAuthSession,
@@ -86,13 +86,6 @@ export interface AuthUserSummary {
 }
 
 export type WorkspaceNotice =
-  | {
-      id: string;
-      kind: 'same-website-grouped';
-      sourceLabel: string;
-      groupName: string;
-      folderId?: string | null;
-    }
   | {
       id: string;
       kind: 'link-deleted';
@@ -296,6 +289,61 @@ let hiddenGuestDuplicates: LinkItem[] = [];
 let guestStorageBlocked = false;
 let lastGuestRaw: string | null = null;
 let guestSaveFailed = false;
+let lastSignedInCacheUid: string | null = null;
+let lastSignedInRaw: string | null = null;
+const PERSIST_DEBOUNCE_MS = 200;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let hasPendingPersist = false;
+
+function cancelPendingPersist(): void {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  hasPendingPersist = false;
+}
+
+function flushPendingPersist(): void {
+  if (!hasPendingPersist && persistTimer === null) return;
+  cancelPendingPersist();
+  const state = useLinkStore.getState();
+  if (state.isLoading || state.cloudLoadFailed) return;
+  const storage = getBrowserStorage();
+  if (!storage) return;
+
+  if (state.authUser) {
+    const uid = state.authUser.uid;
+    const payload = { folders: state.folders, links: state.links };
+    const raw = serializeWorkspaceData(payload);
+    if (lastSignedInCacheUid === uid && raw === lastSignedInRaw) return;
+    // Signed-in snapshot is only a fast-start cache for Firestore data; failures are ignored.
+    if (saveWorkspace(storage, signedInCacheKey(uid), payload, raw)) {
+      lastSignedInCacheUid = uid;
+      lastSignedInRaw = raw;
+    }
+    return;
+  }
+
+  if (guestStorageBlocked) return;
+  const payload = guestPersistPayload(state.folders, state.links);
+  const raw = serializeWorkspaceData(payload);
+  if (raw === lastGuestRaw) return;
+  if (saveWorkspace(storage, GUEST_WORKSPACE_KEY, payload, raw)) {
+    lastGuestRaw = raw;
+    guestSaveFailed = false;
+  } else if (!guestSaveFailed) {
+    guestSaveFailed = true;
+    useLinkStore.setState({ errorMessage: storeErr().guestSaveFailed });
+  }
+}
+
+function scheduleWorkspacePersist(): void {
+  hasPendingPersist = true;
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+  }
+  persistTimer = setTimeout(flushPendingPersist, PERSIST_DEBOUNCE_MS);
+}
 
 function mergeHiddenGuestDuplicates(removed: LinkItem[]): void {
   if (removed.length === 0) return;
@@ -471,22 +519,32 @@ interface CachedVideoMeta {
   channel_name?: string;
 }
 
+let videoMetaMemoryCache: Record<string, CachedVideoMeta> | null = null;
+
 function readVideoMetaCache(): Record<string, CachedVideoMeta> {
   if (typeof window === 'undefined') return {};
+  if (videoMetaMemoryCache !== null) return videoMetaMemoryCache;
   try {
     const raw = window.localStorage.getItem(VIDEO_META_STORAGE_KEY);
-    if (!raw) return {};
+    if (!raw) {
+      videoMetaMemoryCache = {};
+      return videoMetaMemoryCache;
+    }
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, CachedVideoMeta>)
-      : {};
+    videoMetaMemoryCache =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, CachedVideoMeta>)
+        : {};
+    return videoMetaMemoryCache;
   } catch {
-    return {};
+    videoMetaMemoryCache = {};
+    return videoMetaMemoryCache;
   }
 }
 
 function persistVideoMetaCache(cache: Record<string, CachedVideoMeta>): void {
   if (typeof window === 'undefined') return;
+  videoMetaMemoryCache = cache;
   try {
     const keys = Object.keys(cache);
     if (keys.length > MAX_VIDEO_META_ENTRIES) {
@@ -502,6 +560,7 @@ function persistVideoMetaCache(cache: Record<string, CachedVideoMeta>): void {
 }
 
 function clearVideoMetaCache(): void {
+  videoMetaMemoryCache = {};
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(VIDEO_META_STORAGE_KEY);
@@ -712,15 +771,17 @@ async function persistConsolidatedState(
   const byId = new Map(consolidatedLinks.map((item) => [item.id, item]));
   const idsToUpdate = new Set<string>(updatedKeptLinks.map((u) => u.id));
 
+  const foldersById = new Map(
+    useLinkStore.getState().folders.map((f) => [f.id, f])
+  );
+
   await Promise.all(
     Array.from(idsToUpdate).map(async (linkId) => {
       const updatedItem = byId.get(linkId);
       if (!updatedItem || !updatedItem.folder_id) return;
       if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
 
-      const targetFolder = useLinkStore
-        .getState()
-        .folders.find((f) => f.id === updatedItem.folder_id);
+      const targetFolder = foldersById.get(updatedItem.folder_id);
       try {
         await fb.updateLinkInFirestore(
           linkId,
@@ -730,7 +791,9 @@ async function persistConsolidatedState(
             folder_id: updatedItem.folder_id,
             order_index: updatedItem.order_index,
             image_url: updatedItem.image_url,
+            favicon: updatedItem.favicon,
             reading_minutes: updatedItem.reading_minutes,
+            scrape_status: updatedItem.scrape_status,
             tags: updatedItem.tags,
             channel_name: updatedItem.channel_name,
             video_duration: updatedItem.video_duration,
@@ -750,7 +813,6 @@ function makeUniqueId(prefix: string, index = 0): string {
 }
 
 function buildImmediateLinkItem(
-  rawUrl: string,
   parsedUrl: URL,
   folderId: string,
   userId: string,
@@ -796,7 +858,6 @@ function buildImmediateLinkItem(
 interface LinkStoreState {
   authUser: AuthUserSummary | null;
   isAuthReady: boolean;
-  isCloudSynced: boolean;
   cloudSyncStatus: CloudSyncStatus;
   cloudLoadFailed: boolean;
   links: LinkItem[];
@@ -1003,11 +1064,18 @@ async function startCloudSyncForUser(options: {
                 ? null
                 : currentActiveFolderId;
 
-            const consolidated = consolidateLinksAcrossGroups(
-              get().links,
-              effectiveFolders,
-              activePinnedIds()
-            );
+            const currentLinks = get().links;
+            const prevFolderIds = new Set(currentFolders.map((f) => f.id));
+            const folderIdsChanged =
+              currentFolders.length !== effectiveFolders.length ||
+              effectiveFolders.some((f) => !prevFolderIds.has(f.id));
+            const nextLinks = folderIdsChanged
+              ? consolidateLinksAcrossGroups(
+                  currentLinks,
+                  effectiveFolders,
+                  activePinnedIds()
+                ).links
+              : currentLinks;
             const isSynced =
               hasConfirmedServerFoldersSnapshot ||
               hasConfirmedServerLinksSnapshot ||
@@ -1019,9 +1087,8 @@ async function startCloudSyncForUser(options: {
               : 'connecting';
             set({
               folders: effectiveFolders,
-              links: consolidated.links,
+              links: nextLinks,
               activeFolderId: nextActiveFolderId,
-              isCloudSynced: nextCloudSyncStatus === 'synced',
               cloudSyncStatus: nextCloudSyncStatus,
               ...(isSynced ? { cloudLoadFailed: false } : {}),
             });
@@ -1194,7 +1261,6 @@ async function startCloudSyncForUser(options: {
             );
             set({
               links: consolidated.links,
-              isCloudSynced: true,
               cloudSyncStatus: 'synced',
               cloudLoadFailed: false,
               isLoading: false,
@@ -1212,7 +1278,6 @@ async function startCloudSyncForUser(options: {
               !hasConfirmedServerLinksSnapshot &&
               !hasVisibleWorkspaceData;
             set({
-              isCloudSynced: false,
               cloudSyncStatus: 'paused',
               cloudLoadFailed: noCloudDataLoaded,
               isLoading: false,
@@ -1238,7 +1303,6 @@ async function startCloudSyncForUser(options: {
       !hasConfirmedServerLinksSnapshot &&
       !hasVisibleWorkspaceData;
     set({
-      isCloudSynced: false,
       cloudSyncStatus: 'paused',
       cloudLoadFailed: noCloudDataLoaded,
       isLoading: false,
@@ -1265,7 +1329,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
   return {
     authUser: null,
     isAuthReady: false,
-    isCloudSynced: false,
     cloudSyncStatus: 'idle',
     cloudLoadFailed: false,
     links: [],
@@ -1296,7 +1359,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       set({
         folders: guest.folders,
         links: guest.links,
-        isCloudSynced: false,
         cloudSyncStatus: 'idle',
         cloudLoadFailed: false,
         isLoading: false,
@@ -1339,7 +1401,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             folders: guest.folders,
             links: guest.links,
             isAuthReady: true,
-            isCloudSynced: false,
             cloudSyncStatus: 'idle',
             cloudLoadFailed: false,
             isLoading: false,
@@ -1348,12 +1409,20 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         } else {
           set({
             isAuthReady: true,
-            isCloudSynced: false,
             cloudSyncStatus: 'idle',
             cloudLoadFailed: false,
           });
         }
         return;
+      }
+
+      if (!prevUser) {
+        // Flush any debounced guest edit before reading guest storage to seed the cloud.
+        flushPendingPersist();
+      } else {
+        cancelPendingPersist();
+        lastSignedInCacheUid = null;
+        lastSignedInRaw = null;
       }
 
       const session = ++authSessionToken;
@@ -1374,7 +1443,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         set({
           authUser: null,
           isAuthReady: true,
-          isCloudSynced: false,
           cloudSyncStatus: 'idle',
           cloudLoadFailed: false,
           isScraping: false,
@@ -1419,11 +1487,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         : null;
       const hasCachedUserSnapshot =
         cachedUserSnapshot?.status === 'ok' && cachedUserSnapshot.raw !== null;
+      lastSignedInCacheUid = user.uid;
+      lastSignedInRaw = hasCachedUserSnapshot ? cachedUserSnapshot.raw : null;
       hiddenGuestDuplicates = [];
       set({
         authUser: user,
         isAuthReady: true,
-        isCloudSynced: false,
         cloudSyncStatus: 'connecting',
         cloudLoadFailed: false,
         isScraping: false,
@@ -1460,7 +1529,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       hasConfirmedServerFoldersSnapshot = false;
       const hasLocalData = get().folders.length > 0 || get().links.length > 0;
       set({
-        isCloudSynced: false,
         cloudSyncStatus: 'connecting',
         cloudLoadFailed: false,
         isLoading: !hasLocalData,
@@ -1562,7 +1630,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       }
       const validation = validateUserUrlInput(payload.url);
       if (!validation.ok) {
-        set({ errorMessage: storeErr().invalidUrl });
+        set({
+          errorMessage:
+            validation.reason === 'too-long'
+              ? storeErr().urlTooLong
+              : storeErr().invalidUrl,
+        });
         return null;
       }
       let parsedUrl: URL;
@@ -1726,11 +1799,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               ? trimmedPayloadTitle
               : metadata?.title || fallbackDomain;
 
-          const resolvedReadingMinutes =
-            typeof metadata?.reading_minutes === 'number' &&
-            Number.isFinite(metadata.reading_minutes)
-              ? Math.max(0, Math.round(metadata.reading_minutes))
-              : 0;
+          const resolvedReadingMinutes = clampReadingMinutes(
+            metadata?.reading_minutes
+          );
 
           const createdLink: LinkItem = {
             id: makeUniqueId('lnk'),
@@ -2093,47 +2164,57 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         item.id === id ? { ...item, ...effectivePatch } : item
       );
 
-      if (
-        patch.folder_id !== undefined &&
-        patch.folder_id !== targetLink.folder_id
-      ) {
-        nextLinks = moveAndReorderGroupLinks(nextLinks, {
-          linkId: id,
-          targetFolderId: patch.folder_id,
-          position: 'after',
-        });
-      }
-
-      const consolidated = consolidateLinksAcrossGroups(
-        nextLinks,
-        currentFolders,
-        activePinnedIds()
-      );
-      nextLinks = consolidated.links;
-
-      const updatedItemAfterConsolidation = nextLinks.find(
-        (item) => item.id === id
-      );
-      if (
-        updatedItemAfterConsolidation &&
-        updatedItemAfterConsolidation.folder_id !== targetLink.folder_id
-      ) {
-        effectivePatch.folder_id = updatedItemAfterConsolidation.folder_id;
-        effectivePatch.order_index = updatedItemAfterConsolidation.order_index;
-      }
+      const folderChanged =
+        effectivePatch.folder_id !== undefined &&
+        effectivePatch.folder_id !== targetLink.folder_id;
 
       const authUser = get().authUser;
       const sessionToken = authSessionToken;
-      if (!authUser) {
-        mergeHiddenGuestDuplicates(consolidated.removedDuplicateLinks);
+      let consolidated: ConsolidateLinksResult | null = null;
+
+      if (folderChanged) {
+        if (
+          patch.folder_id !== undefined &&
+          patch.folder_id !== targetLink.folder_id
+        ) {
+          nextLinks = moveAndReorderGroupLinks(nextLinks, {
+            linkId: id,
+            targetFolderId: patch.folder_id,
+            position: 'after',
+          });
+        }
+
+        consolidated = consolidateLinksAcrossGroups(
+          nextLinks,
+          currentFolders,
+          activePinnedIds()
+        );
+        nextLinks = consolidated.links;
+
+        const updatedItemAfterConsolidation = nextLinks.find(
+          (item) => item.id === id
+        );
+        if (
+          updatedItemAfterConsolidation &&
+          updatedItemAfterConsolidation.folder_id !== targetLink.folder_id
+        ) {
+          effectivePatch.folder_id = updatedItemAfterConsolidation.folder_id;
+          effectivePatch.order_index = updatedItemAfterConsolidation.order_index;
+        }
+
+        if (!authUser) {
+          mergeHiddenGuestDuplicates(consolidated.removedDuplicateLinks);
+        }
       }
 
       set({ links: nextLinks });
 
-      void persistConsolidatedState(consolidated, authUser, sessionToken);
+      if (consolidated) {
+        void persistConsolidatedState(consolidated, authUser, sessionToken);
 
-      if (consolidated.removedDuplicateLinks.some((d) => d.id === id)) {
-        return;
+        if (consolidated.removedDuplicateLinks.some((d) => d.id === id)) {
+          return;
+        }
       }
 
       const hasFirestoreFields =
@@ -2168,35 +2249,39 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       } catch (error) {
         console.warn('Cloud link update failed:', error);
         if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
-        if (patch.folder_id !== undefined || patch.status !== undefined) {
-          // Targeted entity rollback: restore only the patched fields of `id` without clobbering other edits.
-          const revertedFields: Partial<LinkItem> = {};
-          if (patch.title !== undefined) revertedFields.title = targetLink.title;
-          if (patch.description !== undefined)
-            revertedFields.description = targetLink.description;
-          if (patch.folder_id !== undefined)
-            revertedFields.folder_id = targetLink.folder_id;
-          if (patch.status !== undefined)
-            revertedFields.status = targetLink.status;
-          if (patch.order_index !== undefined)
-            revertedFields.order_index = targetLink.order_index;
-          if (patch.image_url !== undefined)
-            revertedFields.image_url = targetLink.image_url;
-          if (patch.favicon !== undefined)
-            revertedFields.favicon = targetLink.favicon;
-          if (patch.reading_minutes !== undefined)
-            revertedFields.reading_minutes = targetLink.reading_minutes;
-          if (patch.scrape_status !== undefined)
-            revertedFields.scrape_status = targetLink.scrape_status;
-          if (patch.tags !== undefined) revertedFields.tags = targetLink.tags;
-
-          set({
-            links: get().links.map((item) =>
-              item.id === id ? { ...item, ...revertedFields } : item
-            ),
-            errorMessage: storeErr().cloudSaveFailed,
-          });
+        // Targeted entity rollback: restore only the patched fields of `id` without clobbering other edits.
+        const revertedFields: Partial<LinkItem> = {};
+        if (patch.title !== undefined) revertedFields.title = targetLink.title;
+        if (patch.description !== undefined)
+          revertedFields.description = targetLink.description;
+        if (patch.folder_id !== undefined) {
+          revertedFields.folder_id = targetLink.folder_id;
+          revertedFields.order_index = targetLink.order_index;
         }
+        if (patch.status !== undefined)
+          revertedFields.status = targetLink.status;
+        if (patch.order_index !== undefined)
+          revertedFields.order_index = targetLink.order_index;
+        if (patch.image_url !== undefined)
+          revertedFields.image_url = targetLink.image_url;
+        if (patch.favicon !== undefined)
+          revertedFields.favicon = targetLink.favicon;
+        if (patch.reading_minutes !== undefined)
+          revertedFields.reading_minutes = targetLink.reading_minutes;
+        if (patch.scrape_status !== undefined)
+          revertedFields.scrape_status = targetLink.scrape_status;
+        if (patch.video_duration !== undefined)
+          revertedFields.video_duration = targetLink.video_duration;
+        if (patch.channel_name !== undefined)
+          revertedFields.channel_name = targetLink.channel_name;
+        if (patch.tags !== undefined) revertedFields.tags = targetLink.tags;
+
+        set({
+          links: get().links.map((item) =>
+            item.id === id ? { ...item, ...revertedFields } : item
+          ),
+          errorMessage: storeErr().cloudSaveFailed,
+        });
       }
     },
 
@@ -2723,7 +2808,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
 
           newLinks.push(
             buildImmediateLinkItem(
-              tab.url,
               parsedUrl,
               folderWithOrder.id,
               authUser?.uid || 'usr-local',
@@ -2791,13 +2875,43 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           errorMessage: null,
         });
 
+        const createdLinkIds = new Set(newLinks.map((l) => l.id));
+        const rollbackOptimisticImport = (showError: boolean) => {
+          for (const linkId of createdLinkIds) {
+            pendingLocalCreateIds.delete(linkId);
+          }
+          if (isActiveWorkspace(authUser?.uid, sessionToken)) {
+            set((curr) => ({
+              folders: curr.folders.filter(
+                (f) => f.id !== folderWithOrder.id
+              ),
+              links: curr.links.filter((l) => !createdLinkIds.has(l.id)),
+              newlyCreatedGroupId:
+                curr.newlyCreatedGroupId === folderWithOrder.id
+                  ? null
+                  : curr.newlyCreatedGroupId,
+              workspaceNotice:
+                nextNotice && curr.workspaceNotice?.id === nextNotice.id
+                  ? null
+                  : curr.workspaceNotice,
+              ...(showError
+                ? { errorMessage: storeErr().importGroupFailed }
+                : {}),
+            }));
+          }
+        };
+
         if (authUser) {
           try {
             const fb = await loadFirebase();
-            if (
-              importToken !== activeImportToken ||
-              !isActiveWorkspace(authUser.uid, sessionToken)
-            ) {
+            if (!isActiveWorkspace(authUser.uid, sessionToken)) {
+              for (const linkId of createdLinkIds) {
+                pendingLocalCreateIds.delete(linkId);
+              }
+              return null;
+            }
+            if (importToken !== activeImportToken) {
+              rollbackOptimisticImport(false);
               return null;
             }
             await fb.batchCreateWorkspaceItemsInFirestore(
@@ -2807,26 +2921,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             );
           } catch (cloudErr) {
             console.warn('Cloud bulk import failed:', cloudErr);
-            const createdLinkIds = new Set(newLinks.map((l) => l.id));
-            for (const linkId of createdLinkIds) {
-              pendingLocalCreateIds.delete(linkId);
-            }
-            if (isActiveWorkspace(authUser.uid, sessionToken)) {
-              set((curr) => ({
-                folders: curr.folders.filter(
-                  (f) => f.id !== folderWithOrder.id
-                ),
-                links: curr.links.filter((l) => !createdLinkIds.has(l.id)),
-                newlyCreatedGroupId:
-                  curr.newlyCreatedGroupId === folderWithOrder.id
-                    ? null
-                    : curr.newlyCreatedGroupId,
-                errorMessage:
-                  importToken === activeImportToken
-                    ? storeErr().importGroupFailed
-                    : curr.errorMessage,
-              }));
-            }
+            rollbackOptimisticImport(importToken === activeImportToken);
             return null;
           }
         }
@@ -2909,6 +3004,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           });
 
         const newFolders = sanitizeFolderHierarchy(rawNewFolders);
+        const newFolderIds = new Set(newFolders.map((f) => f.id));
 
         const existingUrlKeys = new Set<string>();
         for (const existing of currentLinks) {
@@ -2970,6 +3066,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                 collapsed: false,
               };
               newFolders.push(createdDefault);
+              newFolderIds.add(createdDefault.id);
               fallbackFolderId = createdDefault.id;
             }
             mappedFolderId = fallbackFolderId;
@@ -2980,17 +3077,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           const fk = mappedFolderId ?? '__ungrouped__';
           const nextOrder = (nextOrderByFolder.get(fk) ?? -1) + 1;
           const resolvedOrder =
-            mappedFolderId && newFolders.some((f) => f.id === mappedFolderId)
+            mappedFolderId && newFolderIds.has(mappedFolderId)
               ? clampOrderIndex(bl.order_index, nextOrder)
               : nextOrder;
           nextOrderByFolder.set(fk, Math.max(nextOrder, resolvedOrder));
-
-          const cleanTags = Array.isArray(bl.tags)
-            ? bl.tags
-                .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
-                .map((t) => t.trim().slice(0, MAX_TAG_LENGTH))
-                .slice(0, MAX_LINK_TAGS)
-            : [];
 
           newLinks.push({
             id: makeUniqueId('lnk', i),
@@ -3021,14 +3111,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                   `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
             status: isLinkStatus(bl.status) ? bl.status : LinkStatus.UNREAD,
             order_index: resolvedOrder,
-            reading_minutes:
-              typeof bl.reading_minutes === 'number' &&
-              Number.isFinite(bl.reading_minutes)
-                ? Math.max(0, Math.min(1000, Math.round(bl.reading_minutes)))
-                : 0,
+            reading_minutes: clampReadingMinutes(bl.reading_minutes),
             video_duration: bl.video_duration ?? null,
             channel_name: bl.channel_name ?? null,
-            tags: cleanTags,
+            tags: sanitizeTags(bl.tags),
             scrape_status: bl.scrape_status ?? 'ok',
             created_at: bl.created_at || nowIso,
             updated_at: bl.updated_at || nowIso,
@@ -3046,28 +3132,54 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           currentLinks
         );
 
+        const backupNotice: WorkspaceNotice = {
+          id: `backup-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'backup-imported',
+          addedFolders: newFolders.length,
+          addedLinks: newLinks.length,
+          skippedCount: skippedDuplicates,
+        };
+
         set({
           folders: [...currentFolders, ...newFolders],
           links: mergedLinks,
           activeFolderId: null,
           isImportingGroup: false,
           errorMessage: null,
-          workspaceNotice: {
-            id: `backup-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            kind: 'backup-imported',
-            addedFolders: newFolders.length,
-            addedLinks: newLinks.length,
-            skippedCount: skippedDuplicates,
-          },
+          workspaceNotice: backupNotice,
         });
+
+        const createdLinkIds = new Set(newLinks.map((l) => l.id));
+        const rollbackOptimisticBackup = (showError: boolean) => {
+          for (const linkId of createdLinkIds) {
+            pendingLocalCreateIds.delete(linkId);
+          }
+          if (isActiveWorkspace(authUser?.uid, sessionToken)) {
+            set((curr) => ({
+              folders: curr.folders.filter((f) => !newFolderIds.has(f.id)),
+              links: curr.links.filter((l) => !createdLinkIds.has(l.id)),
+              workspaceNotice:
+                curr.workspaceNotice?.id === backupNotice.id
+                  ? null
+                  : curr.workspaceNotice,
+              ...(showError
+                ? { errorMessage: storeErr().backupImportFailed }
+                : {}),
+            }));
+          }
+        };
 
         if (authUser && (newFolders.length > 0 || newLinks.length > 0)) {
           try {
             const fb = await loadFirebase();
-            if (
-              importToken !== activeImportToken ||
-              !isActiveWorkspace(authUser.uid, sessionToken)
-            ) {
+            if (!isActiveWorkspace(authUser.uid, sessionToken)) {
+              for (const linkId of createdLinkIds) {
+                pendingLocalCreateIds.delete(linkId);
+              }
+              return null;
+            }
+            if (importToken !== activeImportToken) {
+              rollbackOptimisticBackup(false);
               return null;
             }
             await fb.batchCreateWorkspaceItemsInFirestore(
@@ -3077,24 +3189,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             );
           } catch (cloudErr) {
             console.warn('Cloud backup import failed:', cloudErr);
-            const createdFolderIds = new Set(newFolders.map((f) => f.id));
-            const createdLinkIds = new Set(newLinks.map((l) => l.id));
-            for (const linkId of createdLinkIds) {
-              pendingLocalCreateIds.delete(linkId);
-            }
-            if (isActiveWorkspace(authUser.uid, sessionToken)) {
-              set((curr) => ({
-                folders: curr.folders.filter(
-                  (f) => !createdFolderIds.has(f.id)
-                ),
-                links: curr.links.filter((l) => !createdLinkIds.has(l.id)),
-                workspaceNotice: null,
-                errorMessage:
-                  importToken === activeImportToken
-                    ? storeErr().backupImportFailed
-                    : curr.errorMessage,
-              }));
-            }
+            rollbackOptimisticBackup(importToken === activeImportToken);
             return null;
           }
         }
@@ -3376,34 +3471,18 @@ if (typeof window !== 'undefined') {
     }
     prevFoldersRef = state.folders;
     prevLinksRef = state.links;
-    const storage = getBrowserStorage();
-    if (!storage) return;
-
-    if (state.authUser) {
-      // Signed-in snapshot is only a fast-start cache for Firestore data; failures are ignored.
-      saveWorkspace(storage, signedInCacheKey(state.authUser.uid), {
-        folders: state.folders,
-        links: state.links,
-      });
-      return;
-    }
-
-    if (guestStorageBlocked) return;
-    const payload = guestPersistPayload(state.folders, state.links);
-    const raw = serializeWorkspaceData(payload);
-    if (raw === lastGuestRaw) return;
-    if (saveWorkspace(storage, GUEST_WORKSPACE_KEY, payload, raw)) {
-      lastGuestRaw = raw;
-      guestSaveFailed = false;
-    } else if (!guestSaveFailed) {
-      guestSaveFailed = true;
-      useLinkStore.setState({ errorMessage: storeErr().guestSaveFailed });
-    }
+    scheduleWorkspacePersist();
   });
+
+  window.addEventListener('beforeunload', flushPendingPersist);
+  window.addEventListener('pagehide', flushPendingPersist);
 
   // Another tab changed the guest workspace: reload it so this tab never overwrites it with stale data.
   // `key === null` means localStorage.clear(): reload too, so stale memory is not written back.
   window.addEventListener('storage', (event) => {
+    if (event.key === VIDEO_META_STORAGE_KEY || event.key === null) {
+      videoMetaMemoryCache = null;
+    }
     const state = useLinkStore.getState();
     if (
       !isGuestWorkspaceStorageKey(event.key) ||
@@ -3412,6 +3491,7 @@ if (typeof window !== 'undefined') {
     ) {
       return;
     }
+    cancelPendingPersist();
     const guest = readGuestWorkspace();
     const nextActiveFolderId =
       state.activeFolderId &&

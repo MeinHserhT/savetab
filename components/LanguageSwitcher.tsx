@@ -1,14 +1,10 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React from 'react';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
 export function LanguageSwitcher() {
-  const { lang, t, setLanguage, initLanguage } = useLanguageStore();
-
-  useEffect(() => {
-    initLanguage();
-  }, [initLanguage]);
+  const { lang, t, setLanguage } = useLanguageStore();
 
   return (
     <div

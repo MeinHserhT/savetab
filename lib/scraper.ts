@@ -24,8 +24,6 @@ import {
   type SafeFetchDeps,
 } from './safe-fetch';
 
-export { decodeHtmlEntities };
-
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const HTML_CONTENT_TYPES = ['text/html', 'application/xhtml+xml'];
@@ -66,11 +64,9 @@ export function validateAndNormalizeUrl(rawInput: string): URL {
   return parsed;
 }
 
-export function extractMetaContent(html: string, keys: string[]): string | null {
-  if (!html || keys.length === 0) return null;
-  const targetKeys = new Set(keys.map((k) => k.toLowerCase()));
+function collectMetaTags(html: string): Map<string, string> {
   const found = new Map<string, string>();
-
+  if (!html) return found;
   META_TAG_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = META_TAG_REGEX.exec(html)) !== null) {
@@ -79,20 +75,31 @@ export function extractMetaContent(html: string, keys: string[]): string | null 
     if (!rawContent || !rawContent.trim()) continue;
     for (const attrName of ['property', 'name', 'itemprop'] as const) {
       const key = attrs.get(attrName)?.trim().toLowerCase();
-      if (key && targetKeys.has(key) && !found.has(key)) {
+      if (key && !found.has(key)) {
         found.set(key, rawContent);
       }
     }
   }
+  return found;
+}
 
+function pickMetaContent(
+  metaTags: ReadonlyMap<string, string>,
+  keys: readonly string[]
+): string | null {
   for (const key of keys) {
-    const raw = found.get(key.toLowerCase());
+    const raw = metaTags.get(key.toLowerCase());
     if (raw) {
       const decoded = decodeHtmlEntities(raw);
       if (decoded) return decoded;
     }
   }
   return null;
+}
+
+export function extractMetaContent(html: string, keys: string[]): string | null {
+  if (!html || keys.length === 0) return null;
+  return pickMetaContent(collectMetaTags(html), keys);
 }
 
 export function resolveAbsoluteUrl(candidate: string | null | undefined, baseUrl: URL): string | null {
@@ -143,11 +150,7 @@ export function resolveFaviconUrl(html: string, baseUrl: URL): string {
   return primaryIcon ?? touchIcon ?? `${baseUrl.origin}/favicon.ico`;
 }
 
-export function estimateReadingMinutes(
-  htmlOrText: string,
-  _description = ''
-): number {
-  void _description;
+export function estimateReadingMinutes(htmlOrText: string): number {
   const strippedBody = htmlOrText
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -176,16 +179,7 @@ export function cleanScrapedTitle(rawTitle: string | null | undefined): string |
 }
 
 export function extractYouTubeVideoId(url: URL): string | null {
-  const candidate = extractYouTubeVideoIdFromUrl(url.toString());
-  if (!candidate || !YOUTUBE_VIDEO_ID_REGEX.test(candidate)) return null;
-  // "videoseries" is 11 ASCII chars; reject playlist embed paths explicitly.
-  if (
-    candidate.toLowerCase() === 'videoseries' &&
-    /^\/embed\/videoseries(?:\/|$)/i.test(url.pathname)
-  ) {
-    return null;
-  }
-  return candidate;
+  return extractYouTubeVideoIdFromUrl(url.toString());
 }
 
 function safeDecodePathSegment(segment: string): string {
@@ -270,7 +264,10 @@ export function parseIso8601DurationToSeconds(raw: string): number | null {
   return total > 0 ? total : null;
 }
 
-export function extractVideoDurationSeconds(html: string): number | null {
+export function extractVideoDurationSeconds(
+  html: string,
+  metaTags?: ReadonlyMap<string, string>
+): number | null {
   const lengthSecMatches = [
     html.match(/"lengthSeconds"\s*:\s*"(\d+)"/i),
     html.match(/\\"lengthSeconds\\"\s*:\s*\\"(\d+)\\"/i),
@@ -291,12 +288,15 @@ export function extractVideoDurationSeconds(html: string): number | null {
     if (Number.isFinite(sec) && sec > 0) return sec;
   }
 
-  const rawMetaDuration = extractMetaContent(html, [
+  const durationKeys = [
     'og:video:duration',
     'video:duration',
     'duration',
     'music:duration',
-  ]);
+  ];
+  const rawMetaDuration = metaTags
+    ? pickMetaContent(metaTags, durationKeys)
+    : extractMetaContent(html, durationKeys);
   if (rawMetaDuration) {
     if (/^\d+(\.\d+)?$/.test(rawMetaDuration.trim())) {
       const sec = Math.round(Number(rawMetaDuration.trim()));
@@ -512,11 +512,12 @@ async function fetchYouTubeWatchHtmlDetails(
     );
     if (response.ok) {
       const html = response.body;
-      const durationSec = extractVideoDurationSeconds(html);
+      const metaTags = collectMetaTags(html);
+      const durationSec = extractVideoDurationSeconds(html, metaTags);
       const title =
-        cleanScrapedTitle(extractMetaContent(html, ['og:title', 'twitter:title', 'title'])) ||
+        cleanScrapedTitle(pickMetaContent(metaTags, ['og:title', 'twitter:title', 'title'])) ||
         extractYouTubePlayerTitle(html);
-      const author = extractYouTubeAuthorFromHtml(html);
+      const author = extractYouTubeAuthorFromHtml(html, metaTags);
       return {
         durationSeconds: durationSec && durationSec > 0 ? durationSec : null,
         title,
@@ -545,7 +546,10 @@ function extractItempropNameFromLinks(fragment: string): string | null {
   return null;
 }
 
-function extractYouTubeAuthorFromHtml(html: string): string | null {
+function extractYouTubeAuthorFromHtml(
+  html: string,
+  metaTags?: ReadonlyMap<string, string>
+): string | null {
   const jsonPatterns = [
     /"videoDetails"\s*:\s*\{[\s\S]{0,1200}?"author"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/i,
     /"ownerChannelName"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/i,
@@ -578,7 +582,9 @@ function extractYouTubeAuthorFromHtml(html: string): string | null {
   const linkAuthor = extractItempropNameFromLinks(html);
   if (linkAuthor) return linkAuthor;
 
-  const metaAuthor = extractMetaContent(html, ['author']);
+  const metaAuthor = metaTags
+    ? pickMetaContent(metaTags, ['author'])
+    : extractMetaContent(html, ['author']);
   if (metaAuthor && metaAuthor.trim().toLowerCase() !== 'youtube') {
     return clampText(metaAuthor, MAX_CHANNEL_NAME_LENGTH);
   }
@@ -589,26 +595,30 @@ function extractYouTubeAuthorFromHtml(html: string): string | null {
 export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata {
   const parsedUrl = validateAndNormalizeUrl(rawUrl);
   const domain = parsedUrl.hostname.replace(/^www\./i, '');
+  const metaTags = collectMetaTags(html);
 
-  const ogTitle = extractMetaContent(html, ['og:title', 'twitter:title', 'title']);
-  const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const fallbackTagTitle = titleTagMatch?.[1] ? decodeHtmlEntities(titleTagMatch[1]) : null;
-  const ytPlayerTitle = extractYouTubePlayerTitle(html);
+  const ogTitle = pickMetaContent(metaTags, ['og:title', 'twitter:title', 'title']);
+  let cleanedTitle = cleanScrapedTitle(ogTitle);
+  if (!cleanedTitle) {
+    const ytPlayerTitle = extractYouTubePlayerTitle(html);
+    if (ytPlayerTitle) {
+      cleanedTitle = ytPlayerTitle;
+    } else {
+      const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const fallbackTagTitle = titleTagMatch?.[1] ? decodeHtmlEntities(titleTagMatch[1]) : null;
+      cleanedTitle = cleanScrapedTitle(fallbackTagTitle);
+    }
+  }
 
-  const cleanedTitle =
-    cleanScrapedTitle(ogTitle) ||
-    ytPlayerTitle ||
-    cleanScrapedTitle(fallbackTagTitle);
-
-  const ogDescription = extractMetaContent(html, [
+  const ogDescription = pickMetaContent(metaTags, [
     'og:description',
     'twitter:description',
     'description',
   ]);
 
   const ytVideoId = extractYouTubeVideoId(parsedUrl);
-  const ytChannelName = ytVideoId ? extractYouTubeAuthorFromHtml(html) : null;
-  const rawImage = extractMetaContent(html, ['og:image', 'twitter:image', 'twitter:image:src']);
+  const ytChannelName = ytVideoId ? extractYouTubeAuthorFromHtml(html, metaTags) : null;
+  const rawImage = pickMetaContent(metaTags, ['og:image', 'twitter:image', 'twitter:image:src']);
   const resolvedImage =
     resolveAbsoluteUrl(rawImage, parsedUrl) ||
     (ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null);
@@ -629,7 +639,7 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
     MAX_LINK_DESCRIPTION_LENGTH
   );
 
-  const durationSeconds = extractVideoDurationSeconds(html);
+  const durationSeconds = extractVideoDurationSeconds(html, metaTags);
   const video_duration =
     durationSeconds && durationSeconds > 0
       ? formatVideoDuration(durationSeconds)
@@ -637,7 +647,7 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
   const reading_minutes =
     durationSeconds && durationSeconds > 0
       ? Math.max(1, Math.round(durationSeconds / 60))
-      : estimateReadingMinutes(html, description);
+      : estimateReadingMinutes(html);
   const scrape_status = hasValidTitle ? 'ok' : 'degraded';
 
   return {
@@ -834,7 +844,7 @@ async function resolveYouTubeMetadataSequentially(
 }
 
 export async function scrapeUrlMetadata(
-  rawUrl: string,
+  rawUrl: string | URL,
   timeoutOrOptions: number | ScrapeUrlOptions = 4500,
   targetLangArg?: TranslateTargetLang
 ): Promise<ScrapedMetadata> {
@@ -847,11 +857,14 @@ export async function scrapeUrlMetadata(
   const fetchDeps = opts.fetchDeps;
   const translateFn = opts.translateTitle ?? translateCJKTitleIfNeeded;
 
-  const parsedUrl = validateAndNormalizeUrl(rawUrl);
+  const parsedUrl = rawUrl instanceof URL ? rawUrl : validateAndNormalizeUrl(rawUrl);
   const domain = parsedUrl.hostname.replace(/^www\./i, '');
   const ytVideoId = extractYouTubeVideoId(parsedUrl);
   const deadlineMs = Date.now() + timeoutMs;
 
+  // Blocked address, timeout, redirect cap, wrong content type, non-2xx and network errors all
+  // produce the same degraded result so the response is not an internal-network probe oracle.
+  let failure: string;
   if (ytVideoId) {
     const ytMetadata = await resolveYouTubeMetadataSequentially(
       parsedUrl,
@@ -864,41 +877,61 @@ export async function scrapeUrlMetadata(
     if (ytMetadata) {
       return ytMetadata;
     }
-  }
-
-  // Blocked address, timeout, redirect cap, wrong content type, non-2xx and network errors all
-  // produce the same degraded result so the response is not an internal-network probe oracle.
-  let failure: string;
-  try {
-    const remaining = Math.max(400, deadlineMs - Date.now());
-    const response = await safeFetch(
-      parsedUrl,
-      {
-        method: 'GET',
-        headers: {
-          'User-Agent': BROWSER_USER_AGENT,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9',
+    failure = 'youtube_resolvers_exhausted';
+  } else {
+    try {
+      const remaining = Math.max(400, deadlineMs - Date.now());
+      const response = await safeFetch(
+        parsedUrl,
+        {
+          method: 'GET',
+          headers: {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          timeoutMs: remaining,
+          allowedContentTypes: HTML_CONTENT_TYPES,
         },
-        timeoutMs: remaining,
-        allowedContentTypes: HTML_CONTENT_TYPES,
-      },
-      fetchDeps
-    );
+        fetchDeps
+      );
 
-    const finalUrl = response.url;
-    const redirectedYtVideoId = !ytVideoId ? extractYouTubeVideoId(finalUrl) : null;
+      const finalUrl = response.url;
+      const redirectedYtVideoId = extractYouTubeVideoId(finalUrl);
 
-    if (response.ok) {
-      const parsedMeta = parseHtmlMetadata(response.body, finalUrl.toString());
+      if (response.ok) {
+        const parsedMeta = parseHtmlMetadata(response.body, finalUrl.toString());
 
-      // Shortlink redirected to a YouTube video whose shell HTML lacked full metadata or duration.
-      if (
-        redirectedYtVideoId &&
-        (parsedMeta.scrape_status !== 'ok' ||
-          !parsedMeta.video_duration ||
-          !parsedMeta.channel_name)
-      ) {
+        // Shortlink redirected to a YouTube video whose shell HTML lacked full metadata or duration.
+        if (
+          redirectedYtVideoId &&
+          (parsedMeta.scrape_status !== 'ok' ||
+            !parsedMeta.video_duration ||
+            !parsedMeta.channel_name)
+        ) {
+          const ytMeta = await resolveYouTubeMetadataSequentially(
+            finalUrl,
+            redirectedYtVideoId,
+            deadlineMs,
+            targetLang,
+            translateFn,
+            fetchDeps
+          );
+          if (ytMeta) {
+            return ytMeta;
+          }
+        }
+
+        if (shouldTranslateCJKTitle(parsedMeta.title)) {
+          parsedMeta.title = clampText(
+            await translateFn(parsedMeta.title, targetLang),
+            MAX_LINK_TITLE_LENGTH
+          );
+        }
+        return parsedMeta;
+      }
+
+      if (redirectedYtVideoId) {
         const ytMeta = await resolveYouTubeMetadataSequentially(
           finalUrl,
           redirectedYtVideoId,
@@ -912,32 +945,10 @@ export async function scrapeUrlMetadata(
         }
       }
 
-      if (shouldTranslateCJKTitle(parsedMeta.title)) {
-        parsedMeta.title = clampText(
-          await translateFn(parsedMeta.title, targetLang),
-          MAX_LINK_TITLE_LENGTH
-        );
-      }
-      return parsedMeta;
+      failure = `status ${response.status}`;
+    } catch (error) {
+      failure = error instanceof SafeFetchError ? error.code : 'error';
     }
-
-    if (redirectedYtVideoId) {
-      const ytMeta = await resolveYouTubeMetadataSequentially(
-        finalUrl,
-        redirectedYtVideoId,
-        deadlineMs,
-        targetLang,
-        translateFn,
-        fetchDeps
-      );
-      if (ytMeta) {
-        return ytMeta;
-      }
-    }
-
-    failure = `status ${response.status}`;
-  } catch (error) {
-    failure = error instanceof SafeFetchError ? error.code : 'error';
   }
 
   console.warn('[scrape] live metadata unavailable', domain, failure);
