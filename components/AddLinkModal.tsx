@@ -27,14 +27,13 @@ export function AddLinkModal({
   const folders = useLinkStore((s) => s.folders);
   const activeFolderId = useLinkStore((s) => s.activeFolderId);
   const addLink = useLinkStore((s) => s.addLink);
-  const isScraping = useLinkStore((s) => s.isScraping);
   const errorMessage = useLinkStore((s) => s.errorMessage);
   const clearError = useLinkStore((s) => s.clearError);
-  const cancelActiveScrape = useLinkStore((s) => s.cancelActiveScrape);
   const { t } = useLanguageStore();
 
   const [url, setUrl] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
 
@@ -42,21 +41,29 @@ export function AddLinkModal({
   const inputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const isOpenRef = useRef(isOpen);
+  const mountedRef = useRef(true);
 
   const targetFolderId =
     defaultFolderId ?? activeFolderId ?? folders[0]?.id ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleClose = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-    cancelActiveScrape();
+    setIsSaving(false);
     clearError();
     setValidationError(null);
     setShake(false);
     onClose();
-  }, [cancelActiveScrape, clearError, onClose]);
+  }, [clearError, onClose]);
 
   useEffect(() => {
     isOpenRef.current = isOpen;
@@ -92,7 +99,7 @@ export function AddLinkModal({
   if (!shouldRender) return null;
 
   const saveUrl = async (rawUrl: string, providedTitle?: string) => {
-    if (isScraping) return;
+    if (isSaving) return;
     const trimmed = rawUrl.trim();
     if (!trimmed) {
       setValidationError(t.addModal.errEmptyUrl);
@@ -100,64 +107,75 @@ export function AddLinkModal({
       return;
     }
 
-    let urlToSave = trimmed;
-    let titleToSave = providedTitle;
-    if (/\s/.test(trimmed)) {
-      const { parseTabGroupFromTextOrHtml } = await import(
-        '@/lib/tab-group-drop'
-      );
-      if (!isOpenRef.current) return;
-      const parsed = parseTabGroupFromTextOrHtml(trimmed).tabs[0];
-      if (parsed?.url) {
-        urlToSave = parsed.url;
-        if (!titleToSave && parsed.title) {
-          titleToSave = parsed.title;
+    setIsSaving(true);
+    let controller: AbortController | null = null;
+    try {
+      let urlToSave = trimmed;
+      let titleToSave = providedTitle;
+      if (/\s/.test(trimmed)) {
+        const { parseTabGroupFromTextOrHtml } = await import(
+          '@/lib/tab-group-drop'
+        );
+        if (!isOpenRef.current) return;
+        const parsed = parseTabGroupFromTextOrHtml(trimmed).tabs[0];
+        if (parsed?.url) {
+          urlToSave = parsed.url;
+          if (!titleToSave && parsed.title) {
+            titleToSave = parsed.title;
+          }
         }
       }
-    }
 
-    const validated = validateUserUrlInput(urlToSave);
-    if (!validated.ok) {
-      setValidationError(
-        validated.reason === 'empty'
-          ? t.addModal.errEmptyUrl
-          : validated.reason === 'too-long'
-          ? t.storeErrors.urlTooLong
-          : t.storeErrors.invalidUrl
+      const validated = validateUserUrlInput(urlToSave);
+      if (!validated.ok) {
+        setValidationError(
+          validated.reason === 'empty'
+            ? t.addModal.errEmptyUrl
+            : validated.reason === 'too-long'
+            ? t.storeErrors.urlTooLong
+            : t.storeErrors.invalidUrl
+        );
+        setShake(true);
+        return;
+      }
+
+      setValidationError(null);
+      clearError();
+      abortControllerRef.current?.abort();
+      controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      const created = await addLink(
+        {
+          url: validated.url,
+          ...(titleToSave ? { title: titleToSave } : {}),
+          folder_id: targetFolderId,
+          tags: ['saved-tab'],
+          status: defaultStatus,
+        },
+        { signal: controller.signal }
       );
-      setShake(true);
-      return;
-    }
 
-    setValidationError(null);
-    clearError();
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (controller.signal.aborted || !isOpenRef.current) {
+        return;
+      }
 
-    const created = await addLink(
-      {
-        url: validated.url,
-        ...(titleToSave ? { title: titleToSave } : {}),
-        folder_id: targetFolderId,
-        tags: ['saved-tab'],
-        status: defaultStatus,
-      },
-      { signal: controller.signal }
-    );
-
-    if (abortControllerRef.current === controller) {
-      abortControllerRef.current = null;
-    }
-    if (controller.signal.aborted || !isOpenRef.current) {
-      return;
-    }
-
-    if (created) {
-      setUrl('');
-      handleClose();
-    } else {
-      setShake(true);
+      if (created) {
+        setUrl('');
+        handleClose();
+      } else {
+        setShake(true);
+      }
+    } finally {
+      if (controller && abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (mountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -277,20 +295,20 @@ export function AddLinkModal({
               />
               <button
                 type="submit"
-                disabled={isScraping}
-                aria-busy={isScraping}
+                disabled={isSaving}
+                aria-busy={isSaving}
                 className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 tf-text-sm font-semibold text-[var(--tf-canvas)] bg-[var(--tf-text)] hover:opacity-90 rounded-[var(--tf-radius-md)] transition-opacity duration-150 tf-press inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 <IconSwap
-                  active={isScraping}
+                  active={isSaving}
                   idle={<Plus className="w-4 h-4" />}
                   busy={
                     <Loader2
-                      className={`w-4 h-4${isScraping ? ' animate-spin' : ''}`}
+                      className={`w-4 h-4${isSaving ? ' animate-spin' : ''}`}
                     />
                   }
                 />
-                <span>{isScraping ? t.addModal.saving : t.addModal.save}</span>
+                <span>{isSaving ? t.addModal.saving : t.addModal.save}</span>
               </button>
             </div>
           </div>

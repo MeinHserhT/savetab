@@ -348,6 +348,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const [isCheckingUrl, setIsCheckingUrl] = useState(false);
   const [isProcessingUpload, setIsProcessingUpload] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [awaitingStorageAck, setAwaitingStorageAck] = useState(false);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
@@ -361,6 +362,8 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const uploadThumbVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlRequestIdRef = useRef(0);
+  const uploadRequestIdRef = useRef(0);
+  const isOpenRef = useRef(isOpen);
   const showPreviewWallpaperRef = useRef(false);
   const pendingUploadUrlRef = useRef<string | null>(null);
 
@@ -387,6 +390,9 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   useEffect(() => {
     return () => {
+      isOpenRef.current = false;
+      urlRequestIdRef.current += 1;
+      uploadRequestIdRef.current += 1;
       handleSliderScrubCleanup();
       revokePendingUploadUrl();
     };
@@ -487,6 +493,11 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     !pendingRemoveUpload;
   const showPreviewWallpaper =
     hasWallpaper && !(isShowingCommittedSource && imageLoadError);
+  const hasUnsavedChanges =
+    !configsEqual(draftConfig, config) ||
+    draftMotionPaused !== motionPaused ||
+    pendingUpload !== null ||
+    pendingRemoveUpload;
 
   useEffect(() => {
     showPreviewWallpaperRef.current = showPreviewWallpaper;
@@ -497,28 +508,42 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     setIsCheckingUrl(false);
   }, []);
 
+  const cancelPendingUpload = useCallback(() => {
+    uploadRequestIdRef.current += 1;
+    setIsProcessingUpload(false);
+  }, []);
+
   const handleClose = useCallback(() => {
+    isOpenRef.current = false;
     handleSliderScrubCleanup();
     cancelPendingUrlCheck();
+    cancelPendingUpload();
     revokePendingUploadUrl();
     setPendingUpload(null);
     setPendingRemoveUpload(false);
+    setAwaitingStorageAck(false);
     setShake(false);
     onClose();
   }, [
     handleSliderScrubCleanup,
     cancelPendingUrlCheck,
+    cancelPendingUpload,
     revokePendingUploadUrl,
     onClose,
   ]);
 
   const handleSave = useCallback(async () => {
     if (isSaving) return;
+    if (awaitingStorageAck && !hasUnsavedChanges) {
+      handleClose();
+      return;
+    }
     handleSliderScrubCleanup();
     cancelPendingUrlCheck();
+    cancelPendingUpload();
     setIsSaving(true);
     try {
-      await applyBackgroundSettings(draftConfig, {
+      const { persisted } = await applyBackgroundSettings(draftConfig, {
         motionPaused: draftMotionPaused,
         pendingUpload: pendingUpload
           ? {
@@ -533,14 +558,27 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
       setPendingUpload(null);
       setPendingRemoveUpload(false);
       setShake(false);
+      if (!isOpenRef.current) return;
+      const hasSessionOnlyWarning =
+        !persisted &&
+        useBackgroundStore.getState().storageWarning === 'session-only';
+      if (hasSessionOnlyWarning) {
+        setAwaitingStorageAck(true);
+        return;
+      }
+      setAwaitingStorageAck(false);
       onClose();
     } finally {
       setIsSaving(false);
     }
   }, [
     isSaving,
+    awaitingStorageAck,
+    hasUnsavedChanges,
+    handleClose,
     handleSliderScrubCleanup,
     cancelPendingUrlCheck,
+    cancelPendingUpload,
     applyBackgroundSettings,
     draftConfig,
     draftMotionPaused,
@@ -564,7 +602,12 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    isOpenRef.current = isOpen;
+    if (!isOpen) {
+      urlRequestIdRef.current += 1;
+      uploadRequestIdRef.current += 1;
+      return;
+    }
     const latest = useBackgroundStore.getState();
     void latest.ensureStoredUploadLoaded();
     revokePendingUploadUrl();
@@ -574,12 +617,15 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     setPendingRemoveUpload(false);
     setUrlInput(latest.config.customUrl ?? '');
     setFeedbackError(null);
+    setAwaitingStorageAck(false);
+    setIsProcessingUpload(false);
     const frame = requestAnimationFrame(() => {
       closeBtnRef.current?.focus();
     });
     return () => {
       cancelAnimationFrame(frame);
       urlRequestIdRef.current += 1;
+      uploadRequestIdRef.current += 1;
     };
   }, [isOpen, revokePendingUploadUrl]);
 
@@ -620,11 +666,26 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   const handleUploadFile = useCallback(
     async (file: File | null | undefined) => {
-      if (!file) return;
+      if (!file || !isOpenRef.current) return;
       cancelPendingUrlCheck();
+      const requestId = ++uploadRequestIdRef.current;
       setFeedbackError(null);
       setIsProcessingUpload(true);
-      const prepared = await prepareUploadedBackgroundFile(file);
+      let prepared;
+      try {
+        prepared = await prepareUploadedBackgroundFile(file);
+      } catch {
+        if (requestId !== uploadRequestIdRef.current || !isOpenRef.current) {
+          return;
+        }
+        setIsProcessingUpload(false);
+        setFeedbackError(t.background.errDecodeFailed);
+        setShake(true);
+        return;
+      }
+      if (requestId !== uploadRequestIdRef.current || !isOpenRef.current) {
+        return;
+      }
       if (!prepared.ok) {
         setIsProcessingUpload(false);
         setFeedbackError(
@@ -639,9 +700,15 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
         setShake(true);
         return;
       }
-      revokePendingUploadUrl();
       const previewUrl =
         typeof URL !== 'undefined' ? URL.createObjectURL(prepared.blob) : '';
+      if (requestId !== uploadRequestIdRef.current || !isOpenRef.current) {
+        if (previewUrl && typeof URL !== 'undefined') {
+          URL.revokeObjectURL(previewUrl);
+        }
+        return;
+      }
+      revokePendingUploadUrl();
       pendingUploadUrlRef.current = previewUrl || null;
       setPendingUpload({
         blob: prepared.blob,
@@ -669,6 +736,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
 
   const handleUrlSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    cancelPendingUpload();
     setFeedbackError(null);
 
     const validated = validateCustomBackgroundUrl(urlInput);
@@ -689,7 +757,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     const requestId = ++urlRequestIdRef.current;
     setIsCheckingUrl(true);
     const probed = await probeExternalMediaUrl(validated.url);
-    if (requestId !== urlRequestIdRef.current) return;
+    if (requestId !== urlRequestIdRef.current || !isOpenRef.current) return;
     setIsCheckingUrl(false);
 
     if (!probed.ok) {
@@ -715,11 +783,6 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     isDefaultBackgroundConfig(draftConfig) &&
     !effectiveUploadedUrl &&
     !draftMotionPaused;
-  const hasUnsavedChanges =
-    !configsEqual(draftConfig, config) ||
-    draftMotionPaused !== motionPaused ||
-    pendingUpload !== null ||
-    pendingRemoveUpload;
   const previewTransparencyVars = getLaneTransparencyCssVars(
     draftConfig.groupTransparency,
     showPreviewWallpaper,
@@ -1147,6 +1210,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     aria-pressed={isSelected}
                     onClick={() => {
                       cancelPendingUrlCheck();
+                      cancelPendingUpload();
                       setFeedbackError(null);
                       setDraftConfig((prev) => ({
                         ...prev,
@@ -1199,6 +1263,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 aria-pressed={draftConfig.kind === 'none'}
                 onClick={() => {
                   cancelPendingUrlCheck();
+                  cancelPendingUpload();
                   setFeedbackError(null);
                   setDraftConfig((prev) => ({
                     ...prev,
@@ -1379,6 +1444,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                         type="button"
                         onClick={() => {
                           cancelPendingUrlCheck();
+                          cancelPendingUpload();
                           setFeedbackError(null);
                           setDraftConfig((prev) => ({
                             ...prev,
@@ -1397,6 +1463,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                       data-testid="bg-remove-upload-btn"
                       onClick={() => {
                         cancelPendingUrlCheck();
+                        cancelPendingUpload();
                         setFeedbackError(null);
                         revokePendingUploadUrl();
                         setPendingUpload(null);
@@ -1491,29 +1558,48 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                 <span>{activeError}</span>
               </p>
             )}
-
-            {storageWarning === 'session-only' && (
-              <p
-                role="status"
-                className="p-2.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] tf-text-sm flex items-start gap-2 max-w-[65ch]"
-              >
-                <Info
-                  className="w-4 h-4 shrink-0 mt-0.5 text-[var(--tf-text-secondary)]"
-                  aria-hidden="true"
-                />
-                <span>{t.background.storageSessionOnlyNotice}</span>
-              </p>
-            )}
           </section>
         </div>
 
-        <div className="shrink-0 px-4 sm:px-5 py-3 border-t border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
+        {storageWarning === 'session-only' && (
+          <div className="shrink-0 px-4 sm:px-5 pt-2.5 pb-1 bg-[var(--tf-surface)] border-t border-[var(--tf-border)]">
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="bg-storage-warning"
+              className={`p-2.5 rounded-[var(--tf-radius-md)] border tf-text-sm flex items-start gap-2 ${
+                awaitingStorageAck
+                  ? 'bg-[var(--tf-accent-soft)] border-[var(--tf-accent)] text-[var(--tf-text)] font-medium'
+                  : 'bg-[var(--tf-card)] border-[var(--tf-border)] text-[var(--tf-text-secondary)]'
+              }`}
+            >
+              <Info
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  awaitingStorageAck
+                    ? 'text-[var(--tf-accent-text)]'
+                    : 'text-[var(--tf-text-secondary)]'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{t.background.storageSessionOnlyNotice}</span>
+            </p>
+          </div>
+        )}
+
+        <div
+          className={`shrink-0 px-4 sm:px-5 py-3 bg-[var(--tf-surface)] flex items-center justify-between gap-2 ${
+            storageWarning === 'session-only'
+              ? ''
+              : 'border-t border-[var(--tf-border)]'
+          }`}
+        >
           <button
             type="button"
             data-testid="bg-reset-btn"
             disabled={isDraftAtDefault || isSaving}
             onClick={() => {
               cancelPendingUrlCheck();
+              cancelPendingUpload();
               setFeedbackError(null);
               setUrlInput('');
               revokePendingUploadUrl();
@@ -1554,7 +1640,11 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               }`}
             >
               <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t.background.saveBtn}</span>
+              <span>
+                {awaitingStorageAck && !hasUnsavedChanges
+                  ? t.background.acknowledgeCloseBtn
+                  : t.background.saveBtn}
+              </span>
             </button>
           </div>
         </div>

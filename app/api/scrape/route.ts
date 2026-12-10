@@ -1,17 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { scrapeUrlMetadata, validateAndNormalizeUrl } from '@/lib/scraper';
 import { normalizeTranslateTargetLang } from '@/lib/cjk-translate';
-import { apiError, readJsonBody } from '@/lib/api-route';
+import {
+  apiError,
+  forbiddenOrigin,
+  isAllowedApiOrigin,
+  readJsonBody,
+} from '@/lib/api-route';
 import { clientIpFromHeaders, createTokenBucket, tooManyRequests } from '@/lib/rate-limit';
 import { MAX_LINK_URL_LENGTH } from '@/lib/types';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 // Per instance (see lib/rate-limit.ts): a burst of 60 scrapes, then 1 per second per IP.
 const scrapeLimiter = createTokenBucket({ capacity: 60, refillPerSecond: 1 });
 
 export async function POST(request: NextRequest) {
   try {
+    if (!isAllowedApiOrigin(request)) {
+      return forbiddenOrigin();
+    }
     // Checked before the body is read, so abusive clients cost no parsing.
-    if (!scrapeLimiter(clientIpFromHeaders(request.headers))) {
+    if (!scrapeLimiter.consume(clientIpFromHeaders(request.headers))) {
       return tooManyRequests();
     }
     const parsed = await readJsonBody(request);
@@ -36,7 +47,8 @@ export async function POST(request: NextRequest) {
     }
 
     const targetLang = normalizeTranslateTargetLang(body.targetLang);
-    const metadata = await scrapeUrlMetadata(normalizedUrl, { targetLang });
+    const translateCjk = typeof body.translateCjk === 'boolean' ? body.translateCjk : true;
+    const metadata = await scrapeUrlMetadata(normalizedUrl, { targetLang, translateCjk });
     return NextResponse.json({ metadata });
   } catch (error) {
     return apiError(500, 'Scraper inspection failed.', error);

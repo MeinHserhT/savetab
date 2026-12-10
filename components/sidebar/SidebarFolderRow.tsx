@@ -10,13 +10,20 @@ import {
 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
+import { useWorkspaceDndActive } from '@/components/WorkspaceDndProvider';
 import {
   getTabGroupCssVars,
   TabGroupStyleEntry,
 } from '@/components/kanban/tab-group-styles';
 import { Folder } from '@/lib/types';
 import { MAX_FOLDER_NAME_BYTES } from '@/lib/kanban-rules';
+
+const SORTABLE_TRANSITION = {
+  duration: 200,
+  easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+};
+
+const INCOMPATIBLE_FOLDER_DRAG_DISABLED = { droppable: true };
 
 export interface SidebarFolderRowProps {
   folder: Folder;
@@ -99,12 +106,21 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
   onNativeDragLeave,
   onNativeDrop,
 }: SidebarFolderRowProps) {
-  const { overFolderId, activeLink, activeFolder } = useWorkspaceDnd();
+  const { activeLink, activeFolder } = useWorkspaceDndActive();
   // Keep sidebar folder reordering within the same parent level so board order never scrambles.
   const isIncompatibleFolderDrag =
     activeFolder !== null &&
     activeFolder.id !== folder.id &&
     (activeFolder.parent_id ?? null) !== (folder.parent_id ?? null);
+
+  const sortableData = React.useMemo(
+    () => ({
+      type: 'sidebar-folder',
+      folderId: folder.id,
+      folder,
+    }),
+    [folder]
+  );
 
   const {
     attributes,
@@ -121,17 +137,10 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
       isHiddenInCollapsedTree || isEditing
         ? true
         : isIncompatibleFolderDrag
-        ? { droppable: true }
+        ? INCOMPATIBLE_FOLDER_DRAG_DISABLED
         : false,
-    transition: {
-      duration: 200,
-      easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
-    },
-    data: {
-      type: 'sidebar-folder',
-      folderId: folder.id,
-      folder,
-    },
+    transition: SORTABLE_TRANSITION,
+    data: sortableData,
   });
 
   const sortableStyle: React.CSSProperties = {
@@ -140,8 +149,7 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
     transition,
   };
 
-  const isDndDropTarget =
-    Boolean(activeLink) && (overFolderId === folder.id || isOver);
+  const isDndDropTarget = Boolean(activeLink) && isOver;
   const isDropTarget = isNativeDropTarget || isDndDropTarget;
 
   if (isCollapsed) {
@@ -318,28 +326,6 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
       <div className="flex items-center shrink-0 pr-0.5">
         <button
           type="button"
-          data-testid={`sidebar-folder-actions-${folder.id}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleRowMenu(folder.id, e.currentTarget);
-          }}
-          aria-haspopup="menu"
-          aria-expanded={isRowMenuOpen}
-          aria-label={groupActionsAria}
-          title={groupActionsAria}
-          className={`inline-flex md:hidden touch:inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press shrink-0 ${
-            isConfirmingDelete
-              ? 'text-[var(--tf-danger)] bg-[var(--tf-danger-soft)]'
-              : isRowMenuOpen
-              ? 'text-[var(--tf-text)] bg-[var(--tf-card)]'
-              : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card)]'
-          }`}
-        >
-          <MoreVertical className="w-4 h-4 shrink-0" aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
           disabled={!canAddSubgroup}
           onClick={(e) => {
             e.stopPropagation();
@@ -362,13 +348,38 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
           }}
           aria-label={deleteGroupAria}
           title={deleteGroupTitle}
-          className={`hidden md:inline-flex touch:hidden items-center justify-center md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press shrink-0 ${
+          className={`hidden md:inline-flex touch:hidden items-center justify-center md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-sm)] rounded-[var(--tf-radius-sm)] transition-[opacity,color,background-color] duration-150 tf-press shrink-0 ${
             isConfirmingDelete
-              ? 'text-[var(--tf-danger)] bg-[var(--tf-danger-soft)]'
-              : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-card)]'
+              ? 'md:w-[var(--tf-ctl-sm)] md:opacity-100 text-[var(--tf-danger)] bg-[var(--tf-danger-soft)]'
+              : 'md:opacity-0 md:w-0 md:overflow-hidden md:group-hover:w-[var(--tf-ctl-sm)] md:group-hover:opacity-100 md:group-focus-within:w-[var(--tf-ctl-sm)] md:group-focus-within:opacity-100 md:focus-visible:w-[var(--tf-ctl-sm)] md:focus-visible:opacity-100 text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-card)]'
           }`}
         >
           <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          data-testid={`sidebar-folder-actions-${folder.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleRowMenu(folder.id, e.currentTarget);
+          }}
+          aria-haspopup="menu"
+          aria-expanded={isRowMenuOpen}
+          aria-label={groupActionsAria}
+          title={groupActionsAria}
+          className={`inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] transition-colors duration-150 tf-press shrink-0 ${
+            isRowMenuOpen
+              ? 'text-[var(--tf-text)] bg-[var(--tf-card)]'
+              : isConfirmingDelete
+              ? 'text-[var(--tf-danger)] bg-[var(--tf-danger-soft)] md:text-[var(--tf-text-muted)] md:bg-transparent touch:text-[var(--tf-danger)] touch:bg-[var(--tf-danger-soft)]'
+              : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card)]'
+          }`}
+        >
+          <MoreVertical
+            className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 shrink-0"
+            aria-hidden="true"
+          />
         </button>
       </div>
     </div>

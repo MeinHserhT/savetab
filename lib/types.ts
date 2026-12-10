@@ -4,12 +4,16 @@ export type ThemeMode = 'dark' | 'light';
 export const MAX_LINK_URL_LENGTH = 2048;
 export const MAX_LINK_DOMAIN_LENGTH = 255;
 export const MAX_LINK_TITLE_LENGTH = 300;
-export const MAX_LINK_DESCRIPTION_LENGTH = 1000;
+export const MAX_LINK_DESCRIPTION_LENGTH = 2000;
 export const MAX_CHANNEL_NAME_LENGTH = 200;
 export const MAX_VIDEO_DURATION_LENGTH = 32;
 export const MAX_LINK_TAGS = 20;
 export const MAX_TAG_LENGTH = 40;
 export const MAX_DISPLAY_NAME_LENGTH = 80;
+export const MAX_ORDER_INDEX = 1_000_000_000_000;
+export const ORDER_INDEX_STEP = 1024;
+
+export type FolderSortMode = 'newest' | 'title' | 'domain';
 
 export enum LinkStatus {
   UNREAD = 'UNREAD',

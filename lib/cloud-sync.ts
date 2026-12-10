@@ -5,10 +5,10 @@ import {
   MAX_CHANNEL_NAME_LENGTH,
   MAX_LINK_DESCRIPTION_LENGTH,
   MAX_LINK_DOMAIN_LENGTH,
-  MAX_LINK_TAGS,
   MAX_LINK_TITLE_LENGTH,
-  MAX_TAG_LENGTH,
+  MAX_ORDER_INDEX,
   MAX_VIDEO_DURATION_LENGTH,
+  ORDER_INDEX_STEP,
   TAB_GROUP_COLORS,
   TabGroupColor,
 } from './types';
@@ -18,13 +18,39 @@ import {
   isLegacySeedFolder,
   isLinkStatus,
   normalizeLinkUrlKey,
+  sanitizeChannelName,
+  sanitizeFaviconUrl,
   sanitizeFolderHierarchy,
   sanitizeFolderNameInput,
+  sanitizeImageUrl,
+  sanitizeLinkDescription,
+  sanitizeLinkTags,
+  sanitizeLinkTitle,
+  sanitizeVideoDuration,
   toHttpUrlOrEmpty,
+  truncateUtf8,
 } from './kanban-rules';
 
 // Pure signed-in Firestore sync decisions without Firebase imports,
 // since `lib/firebase.ts` initializes the SDK at import time and breaks unit tests.
+
+export const CLOUD_ID_PATTERN = '^[a-zA-Z0-9_\\-]+$';
+export const CLOUD_ID_REGEX = new RegExp(CLOUD_ID_PATTERN);
+export const MAX_CLOUD_ID_LENGTH = 128;
+
+/**
+ * Normalizes a document ID so it conforms to `firestore.rules` `isValidId(id)`.
+ * Shared by `planWorkspaceSeed` and `lib/firebase.ts` so seed deduplication matches cloud doc IDs.
+ */
+export function sanitizeCloudId(rawId: string, prefix = 'id'): string {
+  const cleaned = (rawId || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '-')
+    .slice(0, MAX_CLOUD_ID_LENGTH);
+  if (!cleaned || !CLOUD_ID_REGEX.test(cleaned)) {
+    return `${prefix}-${Date.now()}`;
+  }
+  return cleaned;
+}
 
 export interface PendingLinkOverride {
   folder_id?: string | null;
@@ -124,7 +150,7 @@ export function mergeCloudSnapshotLinks(
 
 export interface WorkspaceSeedPlan {
   folders: Folder[];
-  // Links carry their final folder_id.
+  // Links carry their final sanitized id and folder_id.
   links: LinkItem[];
 }
 
@@ -133,7 +159,7 @@ interface SeedWorkspace {
   links: LinkItem[];
 }
 
-/** Clamps a numeric order_index into `[0, 10000]`, preserving `0` instead of falling back. */
+/** Clamps a sparse numeric `order_index` into `[0, MAX_ORDER_INDEX]`, preserving floats and `0`. */
 export function clampOrderIndex(value: unknown, fallback: number): number {
   const numeric =
     typeof value === 'number'
@@ -142,7 +168,8 @@ export function clampOrderIndex(value: unknown, fallback: number): number {
       ? Number(value)
       : Number.NaN;
   const resolved = Number.isFinite(numeric) ? numeric : fallback;
-  return Math.max(0, Math.min(10000, Math.round(resolved)));
+  const safe = Number.isFinite(resolved) ? resolved : 0;
+  return Math.max(0, Math.min(MAX_ORDER_INDEX, safe));
 }
 
 /** Every folder document field `buildCloudFolderFields` writes (firestore.rules `folderKeys()` minus timestamps). */
@@ -169,8 +196,8 @@ export function buildCloudFolderFields(
   const safeParentId =
     trimmedParent &&
     trimmedParent !== ids.id &&
-    trimmedParent.length <= 128 &&
-    /^[a-zA-Z0-9_-]+$/.test(trimmedParent)
+    trimmedParent.length <= MAX_CLOUD_ID_LENGTH &&
+    CLOUD_ID_REGEX.test(trimmedParent)
       ? trimmedParent
       : null;
   const color: TabGroupColor =
@@ -210,9 +237,6 @@ export type CloudLinkFieldKey =
   | 'video_duration'
   | 'tags';
 
-const optionalText = (value: unknown, maxLength: number): string | null =>
-  typeof value === 'string' && value.trim() ? value.trim().slice(0, maxLength) : null;
-
 /** Clamps a numeric reading_minutes value into `[0, 1000]`, falling back to `0`. */
 export function clampReadingMinutes(value: unknown): number {
   const numeric =
@@ -226,44 +250,36 @@ export function clampReadingMinutes(value: unknown): number {
     : 0;
 }
 
-/** Validates a favicon as a safe root-relative path (non-protocol-relative) or http(s) URL. */
+/** Validates a favicon as a safe root-relative path (non-protocol-relative) or HTTPS URL. */
 export function sanitizeFavicon(value: unknown, fallback = ''): string {
-  const raw = typeof value === 'string' ? value.trim() : '';
-  if (!raw) return fallback;
-  if (/^\/(?!\/)\S*$/.test(raw) && raw.length <= 2048) {
-    return raw;
-  }
-  return toHttpUrlOrEmpty(raw) || fallback;
+  return sanitizeFaviconUrl(value, fallback);
 }
 
-/** Trims, caps, and limits link tags to match `firestore.rules`. */
+/** Trims, UTF-8 byte-truncates, deduplicates, and caps link tags to match `firestore.rules`. */
 export function sanitizeTags(tags: unknown): string[] {
-  return Array.isArray(tags)
-    ? tags
-        .filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
-        .map((tag) => tag.trim().slice(0, MAX_TAG_LENGTH))
-        .slice(0, MAX_LINK_TAGS)
-    : [];
+  return sanitizeLinkTags(tags);
 }
 
 /**
  * Builds a Firestore link payload (without timestamps) conforming to `firestore.rules`.
- * Omits `undefined` values because `setDoc` rejects them; non-http(s) `url` becomes '' for rule rejection.
+ * Uses UTF-8 byte truncation on all bounded string fields so Vietnamese/CJK text never fails rule checks.
  */
 export function buildCloudLinkFields(
   link: LinkItem,
   ids: { id: string; userId: string; folderId: string }
 ): Record<CloudLinkFieldKey, unknown> {
-  const domain = (link.domain || '').trim().slice(0, MAX_LINK_DOMAIN_LENGTH) || 'example.com';
+  const domain =
+    truncateUtf8((link.domain || '').trim(), MAX_LINK_DOMAIN_LENGTH).trim() ||
+    'example.com';
   return {
     id: ids.id,
     user_id: ids.userId,
     folder_id: ids.folderId,
     url: toHttpUrlOrEmpty(link.url),
     domain,
-    title: (link.title || '').trim().slice(0, MAX_LINK_TITLE_LENGTH) || domain,
-    description: (link.description || '').slice(0, MAX_LINK_DESCRIPTION_LENGTH),
-    image_url: toHttpUrlOrEmpty(link.image_url),
+    title: sanitizeLinkTitle(link.title || '', domain, MAX_LINK_TITLE_LENGTH) || domain,
+    description: sanitizeLinkDescription(link.description || '', MAX_LINK_DESCRIPTION_LENGTH),
+    image_url: sanitizeImageUrl(link.image_url) ?? '',
     favicon: sanitizeFavicon(link.favicon, '/favicon.ico'),
     status: isLinkStatus(link.status) ? link.status : LinkStatus.UNREAD,
     order_index: clampOrderIndex(link.order_index, 0),
@@ -272,16 +288,134 @@ export function buildCloudLinkFields(
       link.scrape_status === 'degraded' || link.scrape_status === 'manual'
         ? link.scrape_status
         : 'ok',
-    channel_name: optionalText(link.channel_name, MAX_CHANNEL_NAME_LENGTH),
-    video_duration: optionalText(link.video_duration, MAX_VIDEO_DURATION_LENGTH),
+    channel_name: sanitizeChannelName(link.channel_name, MAX_CHANNEL_NAME_LENGTH),
+    video_duration: sanitizeVideoDuration(link.video_duration, MAX_VIDEO_DURATION_LENGTH),
     tags: sanitizeTags(link.tags),
   };
+}
+
+export type CloudLinkUpdatePatch = Partial<
+  Pick<
+    LinkItem,
+    | 'url'
+    | 'domain'
+    | 'title'
+    | 'description'
+    | 'folder_id'
+    | 'status'
+    | 'order_index'
+    | 'channel_name'
+    | 'video_duration'
+    | 'image_url'
+    | 'favicon'
+    | 'reading_minutes'
+    | 'scrape_status'
+    | 'tags'
+  >
+>;
+
+/**
+ * Builds sanitized Firestore update fields (without `updatedAt`) for link patches,
+ * supporting validated `url` updates (with derived `domain`), sparse `order_index`,
+ * UTF-8 byte truncation, and graceful HTTPS sanitization of `image_url`/`favicon`.
+ */
+export function buildCloudLinkUpdateFields(
+  patch: CloudLinkUpdatePatch,
+  resolvedFolderId?: string
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+
+  if (patch.url !== undefined) {
+    const safeUrl = toHttpUrlOrEmpty(patch.url);
+    if (safeUrl) {
+      payload.url = safeUrl;
+      if (patch.domain === undefined) {
+        try {
+          const parsed = new URL(safeUrl);
+          payload.domain =
+            truncateUtf8(
+              parsed.hostname.replace(/^www\./i, ''),
+              MAX_LINK_DOMAIN_LENGTH
+            ).trim() || 'example.com';
+        } catch {
+          // Keep existing domain if URL cannot be re-parsed
+        }
+      }
+    }
+  }
+  if (patch.domain !== undefined) {
+    const safeDomain = truncateUtf8(
+      patch.domain.trim(),
+      MAX_LINK_DOMAIN_LENGTH
+    ).trim();
+    if (safeDomain) {
+      payload.domain = safeDomain;
+    }
+  }
+  if (patch.title !== undefined) {
+    payload.title =
+      sanitizeLinkTitle(patch.title, 'Saved Tab', MAX_LINK_TITLE_LENGTH) ||
+      'Saved Tab';
+  }
+  if (patch.description !== undefined) {
+    payload.description = sanitizeLinkDescription(
+      patch.description,
+      MAX_LINK_DESCRIPTION_LENGTH
+    );
+  }
+  if (resolvedFolderId !== undefined) {
+    payload.folder_id = resolvedFolderId;
+  } else if (patch.folder_id !== undefined && patch.folder_id !== null) {
+    payload.folder_id = sanitizeCloudId(patch.folder_id, 'fld');
+  }
+  if (patch.status !== undefined && isLinkStatus(patch.status)) {
+    payload.status = patch.status;
+  }
+  if (patch.order_index !== undefined) {
+    payload.order_index = clampOrderIndex(patch.order_index, 0);
+  }
+  if (patch.channel_name !== undefined) {
+    payload.channel_name = sanitizeChannelName(
+      patch.channel_name,
+      MAX_CHANNEL_NAME_LENGTH
+    );
+  }
+  if (patch.video_duration !== undefined) {
+    payload.video_duration = sanitizeVideoDuration(
+      patch.video_duration,
+      MAX_VIDEO_DURATION_LENGTH
+    );
+  }
+  if (patch.image_url !== undefined) {
+    payload.image_url = sanitizeImageUrl(patch.image_url) ?? '';
+  }
+  if (patch.favicon !== undefined) {
+    payload.favicon = sanitizeFavicon(patch.favicon, '');
+  }
+  if (
+    typeof patch.reading_minutes === 'number' &&
+    Number.isFinite(patch.reading_minutes)
+  ) {
+    payload.reading_minutes = clampReadingMinutes(patch.reading_minutes);
+  }
+  if (
+    patch.scrape_status === 'ok' ||
+    patch.scrape_status === 'degraded' ||
+    patch.scrape_status === 'manual'
+  ) {
+    payload.scrape_status = patch.scrape_status;
+  }
+  if (patch.tags !== undefined) {
+    payload.tags = sanitizeTags(patch.tags);
+  }
+
+  return payload;
 }
 
 export const FALLBACK_SAVED_GROUP_NAME = 'Saved tabs';
 
 export function defaultSeedFolderId(uid: string): string {
-  return `fld-${uid.slice(0, 8)}-default`;
+  return `fld-${sanitizeCloudId(uid, 'usr').slice(0, 8)}-default`;
 }
 
 function defaultSeedFolder(
@@ -293,15 +427,16 @@ function defaultSeedFolder(
     user_id: uid,
     name: sanitizeFolderNameInput(name) || FALLBACK_SAVED_GROUP_NAME,
     parent_id: null,
-    order_index: 0,
+    order_index: ORDER_INDEX_STEP,
     color: 'blue',
     collapsed: false,
   };
 }
 
 /**
- * Plans an idempotent guest-to-cloud merge, skipping cloud/previously-seeded ids, duplicate URLs, and non-http(s) links.
- * Preserves folder `parent_id` (including ancestors of planned child folders) and appends merged orders after existing cloud items.
+ * Plans an idempotent guest-to-cloud merge, comparing sanitized cloud IDs so non-conforming
+ * guest IDs never duplicate or collide on re-seed, skipping duplicate URLs and non-http(s) links,
+ * preserving folder `parent_id` ancestry, and appending merged orders after existing cloud items.
  */
 export function planWorkspaceSeed(
   guest: SeedWorkspace,
@@ -310,39 +445,110 @@ export function planWorkspaceSeed(
   alreadySeededIds: ReadonlySet<string> = new Set(),
   defaultFolderName: string = FALLBACK_SAVED_GROUP_NAME
 ): WorkspaceSeedPlan {
-  const cloudLinkIds = new Set(cloud.links.map((l) => l.id));
+  const cloudLinkIds = new Set<string>();
+  for (const l of cloud.links) {
+    cloudLinkIds.add(l.id);
+    cloudLinkIds.add(sanitizeCloudId(l.id, 'lnk'));
+  }
   const cloudUrlKeys = new Set(
     cloud.links.map((l) => normalizeLinkUrlKey(l.url)).filter(Boolean)
   );
-  const cloudFolderIds = new Set(cloud.folders.map((f) => f.id));
+  const cloudFolderIds = new Set<string>();
+  for (const f of cloud.folders) {
+    cloudFolderIds.add(f.id);
+    cloudFolderIds.add(sanitizeCloudId(f.id, 'fld'));
+  }
 
-  const realLinks = guest.links.filter((l) => !isLegacyMockLink(l));
-  const seenLinkIds = new Set<string>();
-  const candidateLinks = realLinks.filter((l) => {
-    if (seenLinkIds.has(l.id)) return false;
-    seenLinkIds.add(l.id);
-    if (cloudLinkIds.has(l.id) || alreadySeededIds.has(l.id)) return false;
-    // The rules accept only http(s) URLs; one such link would fail the whole batch.
-    if (!toHttpUrlOrEmpty(l.url)) return false;
-    const urlKey = normalizeLinkUrlKey(l.url);
-    return !(urlKey && cloudUrlKeys.has(urlKey));
-  });
+  const sanitizedSeededIds = new Set<string>();
+  for (const seededId of alreadySeededIds) {
+    sanitizedSeededIds.add(seededId);
+    if (seededId) {
+      sanitizedSeededIds.add(sanitizeCloudId(seededId, 'id'));
+    }
+  }
 
-  const usedByPlannedLinks = new Set(
-    candidateLinks.map((l) => l.folder_id).filter(Boolean)
-  );
-  const usedByGuestLinks = new Set(
-    realLinks.map((l) => l.folder_id).filter(Boolean)
-  );
-
-  // Deduplicate guest folders while preserving first appearance order.
+  // Normalize guest folders with sanitized IDs first so parent/child and link folder refs align.
+  const guestFolderSafeIdByRaw = new Map<string, string>();
   const uniqueGuestFolders: Folder[] = [];
   const guestFolderById = new Map<string, Folder>();
   for (const folder of guest.folders) {
-    if (guestFolderById.has(folder.id)) continue;
-    guestFolderById.set(folder.id, folder);
-    uniqueGuestFolders.push(folder);
+    const safeId = sanitizeCloudId(folder.id, 'fld');
+    guestFolderSafeIdByRaw.set(folder.id, safeId);
+    if (guestFolderById.has(safeId)) continue;
+    const rawParent =
+      typeof folder.parent_id === 'string' && folder.parent_id.trim()
+        ? folder.parent_id.trim()
+        : null;
+    const safeParent = rawParent ? sanitizeCloudId(rawParent, 'fld') : null;
+    const normalizedFolder: Folder = {
+      ...folder,
+      id: safeId,
+      parent_id: safeParent && safeParent !== safeId ? safeParent : null,
+    };
+    guestFolderById.set(safeId, normalizedFolder);
+    uniqueGuestFolders.push(normalizedFolder);
   }
+
+  const realLinks = guest.links.filter((l) => !isLegacyMockLink(l));
+  const seenLinkIds = new Set<string>();
+  const seenCandidateUrlKeys = new Set<string>();
+  const candidateLinks: LinkItem[] = [];
+  const usedByGuestLinks = new Set<string>();
+
+  for (const rawLink of realLinks) {
+    const safeFolderId = rawLink.folder_id
+      ? (guestFolderSafeIdByRaw.get(rawLink.folder_id) ??
+        sanitizeCloudId(rawLink.folder_id, 'fld'))
+      : null;
+    if (safeFolderId) {
+      usedByGuestLinks.add(safeFolderId);
+    }
+
+    const safeLinkId = sanitizeCloudId(rawLink.id, 'lnk');
+    if (seenLinkIds.has(safeLinkId)) continue;
+    seenLinkIds.add(safeLinkId);
+
+    if (
+      cloudLinkIds.has(rawLink.id) ||
+      cloudLinkIds.has(safeLinkId) ||
+      alreadySeededIds.has(rawLink.id) ||
+      sanitizedSeededIds.has(safeLinkId)
+    ) {
+      continue;
+    }
+    // The rules accept only http(s) URLs; one such link would fail the whole batch.
+    if (!toHttpUrlOrEmpty(rawLink.url)) continue;
+    const urlKey = normalizeLinkUrlKey(rawLink.url);
+    if (urlKey && (cloudUrlKeys.has(urlKey) || seenCandidateUrlKeys.has(urlKey))) {
+      continue;
+    }
+    if (urlKey) seenCandidateUrlKeys.add(urlKey);
+
+    candidateLinks.push({
+      ...rawLink,
+      id: safeLinkId,
+      folder_id: safeFolderId,
+    });
+  }
+
+  const usedByPlannedLinks = new Set(
+    candidateLinks.map((l) => l.folder_id).filter((id): id is string => Boolean(id))
+  );
+
+  // Track raw guest IDs that map to each sanitized folder ID so alreadySeededIds catches both forms.
+  const rawFolderIdsBySafeId = new Map<string, string[]>();
+  for (const folder of guest.folders) {
+    const safeId = guestFolderSafeIdByRaw.get(folder.id)!;
+    const list = rawFolderIdsBySafeId.get(safeId) ?? [];
+    list.push(folder.id);
+    rawFolderIdsBySafeId.set(safeId, list);
+  }
+
+  const isFolderAlreadySeeded = (safeId: string): boolean => {
+    if (sanitizedSeededIds.has(safeId)) return true;
+    const rawIds = rawFolderIdsBySafeId.get(safeId) ?? [];
+    return rawIds.some((rawId) => alreadySeededIds.has(rawId));
+  };
 
   const selectedFolderIds = new Set<string>();
   for (const f of uniqueGuestFolders) {
@@ -351,7 +557,7 @@ export function planWorkspaceSeed(
       usedByPlannedLinks.has(f.id) ||
       (!usedByGuestLinks.has(f.id) &&
         !isLegacySeedFolder(f) &&
-        !alreadySeededIds.has(f.id))
+        !isFolderAlreadySeeded(f.id))
     ) {
       selectedFolderIds.add(f.id);
     }
@@ -377,7 +583,7 @@ export function planWorkspaceSeed(
 
   // Validate hierarchy across existing cloud + planned guest folders together.
   const sanitizedCombined = sanitizeFolderHierarchy([
-    ...cloud.folders,
+    ...cloud.folders.map((f) => ({ ...f, id: sanitizeCloudId(f.id, 'fld') })),
     ...rawPlannedFolders,
   ]);
   const sanitizedById = new Map(sanitizedCombined.map((f) => [f.id, f]));
@@ -394,7 +600,7 @@ export function planWorkspaceSeed(
   const orderedPlanned = rawPlannedFolders
     .map((f, idx) => ({
       folder: sanitizedById.get(f.id) ?? f,
-      guestOrder: clampOrderIndex(f.order_index, idx),
+      guestOrder: clampOrderIndex(f.order_index, (idx + 1) * ORDER_INDEX_STEP),
       idx,
     }))
     .sort((a, b) =>
@@ -424,14 +630,20 @@ export function planWorkspaceSeed(
   const folders: Folder[] = sortedHierarchical.map((entry, idx) => ({
     ...entry.folder,
     order_index: hasExistingCloudFolders
-      ? clampOrderIndex(cloudMaxFolderOrder + 1 + idx, idx)
+      ? clampOrderIndex(
+          cloudMaxFolderOrder + (idx + 1) * ORDER_INDEX_STEP,
+          (idx + 1) * ORDER_INDEX_STEP
+        )
       : entry.guestOrder,
   }));
 
   if (candidateLinks.length === 0) return { folders, links: [] };
 
   const plannedFolderIds = new Set(folders.map((f) => f.id));
-  let fallbackFolderId = folders[0]?.id ?? cloud.folders[0]?.id;
+  const firstCloudFolderId = cloud.folders[0]
+    ? sanitizeCloudId(cloud.folders[0].id, 'fld')
+    : undefined;
+  let fallbackFolderId = folders[0]?.id ?? firstCloudFolderId;
   if (!fallbackFolderId) {
     const fallback = defaultSeedFolder(uid, defaultFolderName);
     folders.push(fallback);
@@ -439,13 +651,14 @@ export function planWorkspaceSeed(
     fallbackFolderId = fallback.id;
   }
 
-  // Track next available order_index for existing cloud folders so merged links append cleanly.
+  // Track next available sparse order_index for existing cloud folders so merged links append cleanly.
   const nextCloudLinkOrderByFolder = new Map<string, number>();
   for (const cloudLink of cloud.links) {
     if (!cloudLink.folder_id) continue;
-    const prevMax = nextCloudLinkOrderByFolder.get(cloudLink.folder_id) ?? -1;
+    const safeCloudFolderId = sanitizeCloudId(cloudLink.folder_id, 'fld');
+    const prevMax = nextCloudLinkOrderByFolder.get(safeCloudFolderId) ?? -1;
     nextCloudLinkOrderByFolder.set(
-      cloudLink.folder_id,
+      safeCloudFolderId,
       Math.max(prevMax, clampOrderIndex(cloudLink.order_index, 0))
     );
   }
@@ -474,19 +687,26 @@ export function planWorkspaceSeed(
           const bo = clampOrderIndex(b.link.order_index, b.idx);
           return ao !== bo ? ao - bo : a.idx - b.idx;
         });
-      let nextOrder = (nextCloudLinkOrderByFolder.get(targetFolderId) ?? -1) + 1;
+      const baseMax = nextCloudLinkOrderByFolder.get(targetFolderId);
+      let nextOrder =
+        baseMax !== undefined && baseMax >= 0
+          ? baseMax + ORDER_INDEX_STEP
+          : ORDER_INDEX_STEP;
       for (const entry of sortedEntries) {
         resolvedOrderByLinkId.set(entry.link.id, {
           folderId: targetFolderId,
           orderIndex: clampOrderIndex(nextOrder, nextOrder),
         });
-        nextOrder += 1;
+        nextOrder += ORDER_INDEX_STEP;
       }
     } else {
       entries.forEach((entry, localIdx) => {
         resolvedOrderByLinkId.set(entry.link.id, {
           folderId: targetFolderId,
-          orderIndex: clampOrderIndex(entry.link.order_index, localIdx),
+          orderIndex: clampOrderIndex(
+            entry.link.order_index,
+            (localIdx + 1) * ORDER_INDEX_STEP
+          ),
         });
       });
     }
@@ -497,7 +717,9 @@ export function planWorkspaceSeed(
     return {
       ...l,
       folder_id: resolved?.folderId ?? fallbackFolderId,
-      order_index: resolved?.orderIndex ?? clampOrderIndex(l.order_index, i),
+      order_index:
+        resolved?.orderIndex ??
+        clampOrderIndex(l.order_index, (i + 1) * ORDER_INDEX_STEP),
     };
   });
   return { folders, links };

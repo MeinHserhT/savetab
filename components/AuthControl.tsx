@@ -84,6 +84,7 @@ export function AuthControl() {
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [hasOpenedMenu, setHasOpenedMenu] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -493,7 +494,7 @@ export function AuthControl() {
               className="min-h-[44px] md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-h-[44px] touch:h-11 pl-2 pr-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] flex items-center gap-2 tf-text-sm font-medium transition-colors tf-press"
               title={t.auth.accountSyncTitle}
             >
-              {authUser.photoURL ? (
+              {authUser.photoURL && failedAvatarUrl !== authUser.photoURL ? (
                 <img
                   src={getSizedAvatarUrl(authUser.photoURL, 22)}
                   alt=""
@@ -502,6 +503,7 @@ export function AuthControl() {
                   loading="eager"
                   decoding="async"
                   referrerPolicy="no-referrer"
+                  onError={() => setFailedAvatarUrl(authUser.photoURL)}
                   className="w-[22px] h-[22px] rounded-full object-cover shrink-0"
                 />
               ) : (

@@ -3,11 +3,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
+  ChevronRight,
+  CornerLeftUp,
   Download,
   FileCode2,
   FileJson2,
   Folder as FolderIcon,
+  FolderInput,
   FolderPlus,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,7 +28,7 @@ import {
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
-import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
+import { useWorkspaceDndActive } from '@/components/WorkspaceDndProvider';
 import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
 import { snapshotDataTransfer } from '@/components/kanban/board-drop-utils';
 import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
@@ -46,6 +51,214 @@ import {
   scrollToBoardColumn,
 } from '@/lib/tab-ui-helpers';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
+
+const SIDEBAR_COLLAPSED_TREE_STORAGE_KEY = 'tabflow_sidebar_collapsed_tree_v1';
+const SIDEBAR_NEW_GROUP_DROP_DATA = { type: 'new-group' } as const;
+
+interface ReparentTargetOption {
+  id: string;
+  label: string;
+  color: TabGroupColor;
+  depth: number;
+}
+
+interface FolderTreeEntry {
+  folder: Folder;
+  label: string;
+  depth: number;
+}
+
+interface FolderTreeIndex {
+  rootFolders: Folder[];
+  childrenByParentId: Map<string, Folder[]>;
+  sortableIdsByParent: Map<string, string[]>;
+  parentPathByFolderId: Map<string, string>;
+  validParentOptions: { id: string; label: string }[];
+  orderedEntries: FolderTreeEntry[];
+}
+
+function readPersistedCollapsedTreeIds(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_COLLAPSED_TREE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    const result: Record<string, boolean> = {};
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && item.trim()) {
+          result[item] = true;
+        }
+      }
+      return result;
+    }
+    if (parsed && typeof parsed === 'object') {
+      for (const [key, val] of Object.entries(
+        parsed as Record<string, unknown>
+      )) {
+        if (key.trim() && val === true) {
+          result[key] = true;
+        }
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedCollapsedTreeIds(map: Record<string, boolean>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const compact: Record<string, true> = {};
+    for (const [key, val] of Object.entries(map)) {
+      if (key.trim() && val === true) {
+        compact[key] = true;
+      }
+    }
+    if (Object.keys(compact).length === 0) {
+      window.localStorage.removeItem(SIDEBAR_COLLAPSED_TREE_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(
+        SIDEBAR_COLLAPSED_TREE_STORAGE_KEY,
+        JSON.stringify(compact)
+      );
+    }
+  } catch {
+    // Ignore private browsing or storage quota errors.
+  }
+}
+
+function buildFolderTreeIndex(folders: readonly Folder[]): FolderTreeIndex {
+  const folderIds = new Set(folders.map((f) => f.id));
+  const rawRoots: Folder[] = [];
+  const rawChildMap = new Map<string, Folder[]>();
+
+  for (const folder of folders) {
+    if (
+      folder.parent_id &&
+      folder.parent_id !== folder.id &&
+      folderIds.has(folder.parent_id)
+    ) {
+      const list = rawChildMap.get(folder.parent_id) ?? [];
+      list.push(folder);
+      rawChildMap.set(folder.parent_id, list);
+    } else {
+      rawRoots.push(folder);
+    }
+  }
+
+  // Traverse with a visited set so cycles can neither recurse infinitely nor hide folders.
+  const visited = new Set<string>();
+  const safeRoots: Folder[] = [];
+  const safeChildMap = new Map<string, Folder[]>();
+  const parentPaths = new Map<string, string>();
+  const parentOptions: { id: string; label: string }[] = [];
+  const orderedEntries: FolderTreeEntry[] = [];
+
+  const visitNode = (node: Folder, ancestorPath: string, depth: number) => {
+    visited.add(node.id);
+    if (ancestorPath) {
+      parentPaths.set(node.id, ancestorPath);
+    }
+    const fullPath = ancestorPath ? `${ancestorPath} / ${node.name}` : node.name;
+    orderedEntries.push({ folder: node, label: fullPath, depth });
+    if (depth + 1 < MAX_FOLDER_DEPTH) {
+      parentOptions.push({ id: node.id, label: fullPath });
+    }
+    const rawChildren = rawChildMap.get(node.id) ?? [];
+    const safeChildren: Folder[] = [];
+    for (const child of rawChildren) {
+      if (visited.has(child.id)) continue;
+      safeChildren.push(child);
+      visitNode(child, fullPath, depth + 1);
+    }
+    if (safeChildren.length > 0) {
+      safeChildMap.set(node.id, safeChildren);
+    }
+  };
+
+  for (const root of rawRoots) {
+    if (visited.has(root.id)) continue;
+    safeRoots.push(root);
+    visitNode(root, '', 0);
+  }
+  for (const folder of folders) {
+    if (visited.has(folder.id)) continue;
+    safeRoots.push(folder);
+    visitNode(folder, '', 0);
+  }
+
+  const sortableIds = new Map<string, string[]>();
+  sortableIds.set(
+    '__root__',
+    safeRoots.map((f) => `sidebar-folder:${f.id}`)
+  );
+  for (const [parentId, kids] of safeChildMap.entries()) {
+    sortableIds.set(
+      parentId,
+      kids.map((f) => `sidebar-folder:${f.id}`)
+    );
+  }
+
+  return {
+    rootFolders: safeRoots,
+    childrenByParentId: safeChildMap,
+    sortableIdsByParent: sortableIds,
+    parentPathByFolderId: parentPaths,
+    validParentOptions: parentOptions,
+    orderedEntries,
+  };
+}
+
+function getFolderSiblingMoveFlags(
+  allFolders: readonly Folder[],
+  folder: Folder
+): { canMoveUp: boolean; canMoveDown: boolean } {
+  const parentKey = folder.parent_id ?? null;
+  const siblings = allFolders
+    .filter((f) => (f.parent_id ?? null) === parentKey)
+    .sort((a, b) => a.order_index - b.order_index);
+  const idx = siblings.findIndex((f) => f.id === folder.id);
+  if (idx === -1) return { canMoveUp: false, canMoveDown: false };
+  return {
+    canMoveUp: idx > 0,
+    canMoveDown: idx < siblings.length - 1,
+  };
+}
+
+function computeReparentTargets(
+  allFolders: readonly Folder[],
+  orderedEntries: readonly FolderTreeEntry[],
+  targetFolder: Folder
+): ReparentTargetOption[] {
+  const currentParentId = targetFolder.parent_id ?? null;
+  const options: ReparentTargetOption[] = [];
+  for (const entry of orderedEntries) {
+    if (
+      entry.folder.id === targetFolder.id ||
+      entry.folder.id === currentParentId
+    ) {
+      continue;
+    }
+    if (
+      canSetFolderParent(
+        allFolders,
+        targetFolder.id,
+        entry.folder.id,
+        MAX_FOLDER_DEPTH
+      )
+    ) {
+      options.push({
+        id: entry.folder.id,
+        label: entry.label,
+        color: entry.folder.color ?? 'blue',
+        depth: entry.depth,
+      });
+    }
+  }
+  return options;
+}
 
 export interface SidebarProps {
   isMobileDrawerOpen: boolean;
@@ -72,6 +285,79 @@ function SidebarSubtreeReveal({
   );
 }
 
+interface SidebarNewGroupDropButtonProps {
+  isCollapsed: boolean;
+  isNativeDropActive: boolean;
+  collapsedTitle: string;
+  activeLabel: string;
+  idleLabel: string;
+  onNativeDragOver: (e: React.DragEvent<HTMLElement>) => void;
+  onNativeDragLeave: (e: React.DragEvent<HTMLElement>) => void;
+  onNativeDrop: (e: React.DragEvent<HTMLElement>) => void;
+  onClick: () => void;
+}
+
+const SidebarNewGroupDropButton = React.memo(
+  function SidebarNewGroupDropButton({
+    isCollapsed,
+    isNativeDropActive,
+    collapsedTitle,
+    activeLabel,
+    idleLabel,
+    onNativeDragOver,
+    onNativeDragLeave,
+    onNativeDrop,
+    onClick,
+  }: SidebarNewGroupDropButtonProps) {
+    const { activeLink } = useWorkspaceDndActive();
+    const { setNodeRef, isOver } = useDroppable({
+      id: 'sidebar-new-group-drop',
+      data: SIDEBAR_NEW_GROUP_DROP_DATA,
+    });
+    const isDropActive = isNativeDropActive || (Boolean(activeLink) && isOver);
+
+    return (
+      <button
+        ref={setNodeRef}
+        type="button"
+        data-testid="sidebar-drop-new-group"
+        title={collapsedTitle}
+        onDragOver={onNativeDragOver}
+        onDragLeave={onNativeDragLeave}
+        onDrop={onNativeDrop}
+        onClick={onClick}
+        className={`w-full rounded-[var(--tf-radius-md)] border border-dashed transition-colors duration-150 tf-press ${
+          isCollapsed
+            ? 'h-[var(--tf-ctl-lg)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 flex items-center justify-center'
+            : 'min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-2 flex items-start gap-2 text-left tf-text-sm font-medium leading-snug'
+        } ${
+          isDropActive
+            ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] ring-1 ring-[var(--tf-accent)]'
+            : 'border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)]'
+        }`}
+      >
+        <FolderPlus
+          className={`w-4 h-4 shrink-0 ${
+            isDropActive
+              ? 'text-[var(--tf-accent)]'
+              : 'text-[var(--tf-text-secondary)]'
+          } ${isCollapsed ? '' : 'mt-0.5'}`}
+          aria-hidden="true"
+        />
+        <span
+          className={
+            isCollapsed
+              ? 'sr-only'
+              : 'whitespace-normal text-left leading-snug'
+          }
+        >
+          {isDropActive ? activeLabel : idleLabel}
+        </span>
+      </button>
+    );
+  }
+);
+
 export function Sidebar({
   isMobileDrawerOpen,
   onMobileDrawerOpenChange,
@@ -89,17 +375,13 @@ export function Sidebar({
   const importWorkspaceBackup = useLinkStore((s) => s.importWorkspaceBackup);
   const updateFolder = useLinkStore((s) => s.updateFolder);
   const reorderFolders = useLinkStore((s) => s.reorderFolders);
+  const moveFolderStep = useLinkStore((s) => s.moveFolderStep);
+  const reparentFolder = useLinkStore((s) => s.reparentFolder);
   const deleteFolder = useLinkStore((s) => s.deleteFolder);
-  const addLink = useLinkStore((s) => s.addLink);
+  const addLinksBatchToFolder = useLinkStore((s) => s.addLinksBatchToFolder);
 
   const { mode } = useThemeStore();
   const { t } = useLanguageStore();
-  const { overNewGroupId } = useWorkspaceDnd();
-  const { setNodeRef: setSidebarNewGroupNodeRef, isOver: isDndOverSidebarNew } =
-    useDroppable({
-      id: 'sidebar-new-group-drop',
-      data: { type: 'new-group' },
-    });
   const groupStyles = useMemo(() => getTabGroupStyles(mode), [mode]);
 
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
@@ -113,7 +395,11 @@ export function Sidebar({
   const [showEmptyGroupNameError, setShowEmptyGroupNameError] = useState(false);
   const [newGroupParentId, setNewGroupParentId] = useState<string | null>(null);
   const [newGroupColor, setNewGroupColor] = useState<TabGroupColor>('blue');
-  const [collapsedTreeIds, setCollapsedTreeIds] = useState<Record<string, boolean>>({});
+  const [collapsedTreeIds, setCollapsedTreeIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [hasHydratedCollapsedTree, setHasHydratedCollapsedTree] =
+    useState(false);
 
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
@@ -124,9 +410,13 @@ export function Sidebar({
   const [openRowMenuFolderId, setOpenRowMenuFolderId] = useState<string | null>(
     null
   );
+  const [isReparentSubmenuOpen, setIsReparentSubmenuOpen] = useState(false);
   const [rowMenuSnapshot, setRowMenuSnapshot] = useState<{
     folder: Folder;
     canAddSubgroup: boolean;
+    canMoveUp: boolean;
+    canMoveDown: boolean;
+    reparentTargets: ReparentTargetOption[];
   } | null>(null);
   const [rowMenuPos, setRowMenuPos] = useState<{
     left: number;
@@ -158,6 +448,8 @@ export function Sidebar({
   const deleteModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   const rowMenuTriggerElRef = useRef<HTMLButtonElement | null>(null);
+  const reparentToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const reparentListRef = useRef<HTMLDivElement | null>(null);
   const openRowMenuFolderIdRef = useRef<string | null>(openRowMenuFolderId);
   const prevWindowWidthRef = useRef<number | null>(null);
   const isMobileDrawerOpenRef = useRef(isMobileDrawerOpen);
@@ -166,6 +458,36 @@ export function Sidebar({
   const exportFeedbackTimerRef = useRef<number | null>(null);
   const cancelledEditRef = useRef(false);
   const editingNameRef = useRef('');
+
+  useEffect(() => {
+    const persisted = readPersistedCollapsedTreeIds();
+    if (Object.keys(persisted).length > 0) {
+      setCollapsedTreeIds((prev) => ({ ...persisted, ...prev }));
+    }
+    setHasHydratedCollapsedTree(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hasHydratedCollapsedTree || isLoading || folders.length === 0) return;
+    const folderIdSet = new Set(folders.map((f) => f.id));
+    setCollapsedTreeIds((prev) => {
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      for (const [id, collapsed] of Object.entries(prev)) {
+        if (collapsed && folderIdSet.has(id)) {
+          next[id] = true;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [hasHydratedCollapsedTree, isLoading, folders]);
+
+  useEffect(() => {
+    if (!hasHydratedCollapsedTree) return;
+    writePersistedCollapsedTreeIds(collapsedTreeIds);
+  }, [hasHydratedCollapsedTree, collapsedTreeIds]);
 
   useEffect(() => {
     isMobileDrawerOpenRef.current = isMobileDrawerOpen;
@@ -281,18 +603,33 @@ export function Sidebar({
     [onMobileDrawerOpenChange]
   );
 
-  const closeRowMenu = useCallback((restoreFocus = false) => {
-    openRowMenuFolderIdRef.current = null;
-    setOpenRowMenuFolderId(null);
-    if (restoreFocus) {
-      const trigger = rowMenuTriggerElRef.current;
-      requestAnimationFrame(() => {
-        if (trigger?.isConnected) {
-          trigger.focus();
-        }
-      });
-    }
-  }, []);
+  const closeRowMenu = useCallback(
+    (restoreFocus = false, fallbackFolderId?: string) => {
+      const targetFolderId =
+        fallbackFolderId ?? openRowMenuFolderIdRef.current ?? undefined;
+      openRowMenuFolderIdRef.current = null;
+      setOpenRowMenuFolderId(null);
+      setIsReparentSubmenuOpen(false);
+      if (restoreFocus) {
+        const trigger = rowMenuTriggerElRef.current;
+        requestAnimationFrame(() => {
+          if (trigger?.isConnected) {
+            trigger.focus();
+            return;
+          }
+          if (targetFolderId) {
+            const remountedTrigger = document
+              .getElementById(`sidebar-folder-${targetFolderId}`)
+              ?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+            if (remountedTrigger?.isConnected) {
+              remountedTrigger.focus();
+            }
+          }
+        });
+      }
+    },
+    []
+  );
 
   const handleToggleRowMenu = useCallback(
     (folderId: string, triggerEl: HTMLButtonElement) => {
@@ -300,17 +637,25 @@ export function Sidebar({
       if (openRowMenuFolderIdRef.current === folderId) {
         openRowMenuFolderIdRef.current = null;
         setOpenRowMenuFolderId(null);
+        setIsReparentSubmenuOpen(false);
         return;
       }
       if (typeof window === 'undefined') return;
       const latestFolders = useLinkStore.getState().folders;
       const targetFolder = latestFolders.find((f) => f.id === folderId) ?? null;
       if (!targetFolder) return;
+      const latestTree = buildFolderTreeIndex(latestFolders);
+      const siblingFlags = getFolderSiblingMoveFlags(latestFolders, targetFolder);
+      const reparentTargets = computeReparentTargets(
+        latestFolders,
+        latestTree.orderedEntries,
+        targetFolder
+      );
       const rect = triggerEl.getBoundingClientRect();
-      const menuWidth = 200;
-      const approxHeight = 156;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      const menuWidth = Math.min(248, Math.max(200, vw - 16));
+      const approxHeight = vw < 768 ? 320 : 268;
       const left = Math.max(
         8,
         Math.min(rect.right - menuWidth, vw - menuWidth - 8)
@@ -318,8 +663,9 @@ export function Sidebar({
       const spaceBelow = vh - rect.bottom - 12;
       const spaceAbove = rect.top - 12;
       const placeAbove = spaceBelow < approxHeight && spaceAbove > spaceBelow;
-      const maxHeight = Math.max(120, placeAbove ? spaceAbove : spaceBelow);
+      const maxHeight = Math.max(140, placeAbove ? spaceAbove : spaceBelow);
       rowMenuTriggerElRef.current = triggerEl;
+      setIsReparentSubmenuOpen(false);
       setRowMenuSnapshot({
         folder: targetFolder,
         canAddSubgroup: canSetFolderParent(
@@ -328,6 +674,9 @@ export function Sidebar({
           targetFolder.id,
           MAX_FOLDER_DEPTH
         ),
+        canMoveUp: siblingFlags.canMoveUp,
+        canMoveDown: siblingFlags.canMoveDown,
+        reparentTargets,
       });
       setRowMenuPos({
         left,
@@ -556,28 +905,77 @@ export function Sidebar({
   useEffect(() => {
     setIsExportMenuOpen(false);
     setOpenRowMenuFolderId(null);
+    setIsReparentSubmenuOpen(false);
   }, [isCollapsed, isMobileDrawerOpen]);
+
+  const {
+    rootFolders,
+    childrenByParentId,
+    sortableIdsByParent,
+    parentPathByFolderId,
+    validParentOptions,
+    orderedEntries,
+  } = useMemo(() => buildFolderTreeIndex(folders), [folders]);
 
   const rowMenuFolder = openRowMenuFolderId
     ? folders.find((f) => f.id === openRowMenuFolderId) ?? null
     : null;
-  const rowMenuCanAddSubgroup = rowMenuFolder
-    ? canSetFolderParent(folders, null, rowMenuFolder.id, MAX_FOLDER_DEPTH)
-    : false;
+  const rowMenuMeta = useMemo(() => {
+    if (!rowMenuFolder) return null;
+    const siblingFlags = getFolderSiblingMoveFlags(folders, rowMenuFolder);
+    return {
+      canAddSubgroup: canSetFolderParent(
+        folders,
+        null,
+        rowMenuFolder.id,
+        MAX_FOLDER_DEPTH
+      ),
+      canMoveUp: siblingFlags.canMoveUp,
+      canMoveDown: siblingFlags.canMoveDown,
+      reparentTargets: computeReparentTargets(
+        folders,
+        orderedEntries,
+        rowMenuFolder
+      ),
+    };
+  }, [folders, orderedEntries, rowMenuFolder]);
   const isRowMenuOpenAny = Boolean(rowMenuFolder);
   const rowMenuPresence = useAnimatedPresence(isRowMenuOpenAny, 140);
   const exportMenuPresence = useAnimatedPresence(isExportMenuOpen, 140);
   const displayedRowMenuFolder =
     rowMenuFolder ?? rowMenuSnapshot?.folder ?? null;
-  const displayedRowMenuCanAddSubgroup = rowMenuFolder
-    ? rowMenuCanAddSubgroup
+  const displayedRowMenuCanAddSubgroup = rowMenuMeta
+    ? rowMenuMeta.canAddSubgroup
     : rowMenuSnapshot?.canAddSubgroup ?? false;
+  const displayedRowMenuCanMoveUp = rowMenuMeta
+    ? rowMenuMeta.canMoveUp
+    : rowMenuSnapshot?.canMoveUp ?? false;
+  const displayedRowMenuCanMoveDown = rowMenuMeta
+    ? rowMenuMeta.canMoveDown
+    : rowMenuSnapshot?.canMoveDown ?? false;
+  const displayedRowMenuReparentTargets = rowMenuMeta
+    ? rowMenuMeta.reparentTargets
+    : rowMenuSnapshot?.reparentTargets ?? [];
 
   useEffect(() => {
     if (openRowMenuFolderId && !rowMenuFolder) {
       setOpenRowMenuFolderId(null);
     }
   }, [openRowMenuFolderId, rowMenuFolder]);
+
+  useEffect(() => {
+    if (!isRowMenuOpenAny) {
+      setIsReparentSubmenuOpen(false);
+    }
+  }, [isRowMenuOpenAny]);
+
+  useEffect(() => {
+    if (!isReparentSubmenuOpen) return;
+    const frame = requestAnimationFrame(() => {
+      reparentListRef.current?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isReparentSubmenuOpen]);
 
   useEffect(() => {
     if (!isRowMenuOpenAny) return;
@@ -608,6 +1006,7 @@ export function Sidebar({
 
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         closeRowMenu(true);
         return;
       }
@@ -713,91 +1112,6 @@ export function Sidebar({
     : 0;
   const isDeleteModalOpen = Boolean(folderPendingDelete);
 
-  const {
-    rootFolders,
-    childrenByParentId,
-    sortableIdsByParent,
-    parentPathByFolderId,
-    validParentOptions,
-  } = useMemo(() => {
-    const folderIds = new Set(folders.map((f) => f.id));
-    const rawRoots: Folder[] = [];
-    const rawChildMap = new Map<string, Folder[]>();
-
-    for (const folder of folders) {
-      if (
-        folder.parent_id &&
-        folder.parent_id !== folder.id &&
-        folderIds.has(folder.parent_id)
-      ) {
-        const list = rawChildMap.get(folder.parent_id) ?? [];
-        list.push(folder);
-        rawChildMap.set(folder.parent_id, list);
-      } else {
-        rawRoots.push(folder);
-      }
-    }
-
-    // Traverse with a visited set so cycles can neither recurse infinitely nor hide folders.
-    const visited = new Set<string>();
-    const safeRoots: Folder[] = [];
-    const safeChildMap = new Map<string, Folder[]>();
-    const parentPaths = new Map<string, string>();
-    const parentOptions: { id: string; label: string }[] = [];
-
-    const visitNode = (node: Folder, ancestorPath: string, depth: number) => {
-      visited.add(node.id);
-      if (ancestorPath) {
-        parentPaths.set(node.id, ancestorPath);
-      }
-      const fullPath = ancestorPath ? `${ancestorPath} / ${node.name}` : node.name;
-      if (depth + 1 < MAX_FOLDER_DEPTH) {
-        parentOptions.push({ id: node.id, label: fullPath });
-      }
-      const rawChildren = rawChildMap.get(node.id) ?? [];
-      const safeChildren: Folder[] = [];
-      for (const child of rawChildren) {
-        if (visited.has(child.id)) continue;
-        safeChildren.push(child);
-        visitNode(child, fullPath, depth + 1);
-      }
-      if (safeChildren.length > 0) {
-        safeChildMap.set(node.id, safeChildren);
-      }
-    };
-
-    for (const root of rawRoots) {
-      if (visited.has(root.id)) continue;
-      safeRoots.push(root);
-      visitNode(root, '', 0);
-    }
-    for (const folder of folders) {
-      if (visited.has(folder.id)) continue;
-      safeRoots.push(folder);
-      visitNode(folder, '', 0);
-    }
-
-    const sortableIds = new Map<string, string[]>();
-    sortableIds.set(
-      '__root__',
-      safeRoots.map((f) => `sidebar-folder:${f.id}`)
-    );
-    for (const [parentId, kids] of safeChildMap.entries()) {
-      sortableIds.set(
-        parentId,
-        kids.map((f) => `sidebar-folder:${f.id}`)
-      );
-    }
-
-    return {
-      rootFolders: safeRoots,
-      childrenByParentId: safeChildMap,
-      sortableIdsByParent: sortableIds,
-      parentPathByFolderId: parentPaths,
-      validParentOptions: parentOptions,
-    };
-  }, [folders]);
-
   const countsByFolderId = useMemo(() => {
     const direct = new Map<string, number>();
     for (const link of links) {
@@ -835,10 +1149,43 @@ export function Sidebar({
     closeDeleteModal(true);
   }, [closeDeleteModal]);
 
+  const expandTreeAncestors = useCallback((folderId: string) => {
+    const ancestorIds = getFolderAncestors(
+      useLinkStore.getState().folders,
+      folderId
+    ).map((a) => a.id);
+    setCollapsedTreeIds((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of [folderId, ...ancestorIds]) {
+        if (next[id]) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
   const handleConfirmDeleteFolder = useCallback(
     async (folderId: string) => {
+      const removedIds = getDescendantFolderIds(
+        useLinkStore.getState().folders,
+        folderId
+      );
       closeDeleteModal(false);
       await deleteFolder(folderId);
+      setCollapsedTreeIds((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const id of removedIds) {
+          if (id in next) {
+            delete next[id];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
       requestAnimationFrame(() => {
         if (newGroupTriggerRef.current?.isConnected) {
           newGroupTriggerRef.current.focus();
@@ -925,17 +1272,7 @@ export function Sidebar({
     const created = await createFolder(trimmed, parentIdToExpand, newGroupColor);
     if (created) {
       if (parentIdToExpand) {
-        const ancestorIds = getFolderAncestors(
-          useLinkStore.getState().folders,
-          parentIdToExpand
-        ).map((a) => a.id);
-        setCollapsedTreeIds((prev) => {
-          const next = { ...prev, [parentIdToExpand]: false };
-          for (const id of ancestorIds) {
-            next[id] = false;
-          }
-          return next;
-        });
+        expandTreeAncestors(parentIdToExpand);
       }
       setNewGroupName('');
       setNewGroupParentId(null);
@@ -1001,21 +1338,76 @@ export function Sidebar({
   }, []);
 
   const handleToggleTreeExpand = useCallback((folderId: string) => {
-    setCollapsedTreeIds((prev) => ({ ...prev, [folderId]: !prev[folderId] }));
+    setCollapsedTreeIds((prev) => {
+      if (prev[folderId]) {
+        const next = { ...prev };
+        delete next[folderId];
+        return next;
+      }
+      return { ...prev, [folderId]: true };
+    });
   }, []);
 
-  const handleStartAddSubfolder = useCallback((parentId: string) => {
-    const latestFolders = useLinkStore.getState().folders;
-    if (!canSetFolderParent(latestFolders, null, parentId, MAX_FOLDER_DEPTH)) {
-      return;
-    }
-    setIsDesktopCollapsed(false);
-    setCollapsedTreeIds((prev) => ({ ...prev, [parentId]: false }));
-    setNewGroupParentId(parentId);
-    setNewGroupColor(pickNextTabGroupColor(latestFolders.length));
-    setShowEmptyGroupNameError(false);
-    setIsAddingGroup(true);
-  }, []);
+  const handleStartAddSubfolder = useCallback(
+    (parentId: string) => {
+      const latestFolders = useLinkStore.getState().folders;
+      if (!canSetFolderParent(latestFolders, null, parentId, MAX_FOLDER_DEPTH)) {
+        return;
+      }
+      setIsDesktopCollapsed(false);
+      expandTreeAncestors(parentId);
+      setNewGroupParentId(parentId);
+      setNewGroupColor(pickNextTabGroupColor(latestFolders.length));
+      setShowEmptyGroupNameError(false);
+      setIsAddingGroup(true);
+    },
+    [expandTreeAncestors]
+  );
+
+  const handleMoveFolderStepFromMenu = useCallback(
+    (folderId: string, direction: 'up' | 'down') => {
+      closeRowMenu(false);
+      void moveFolderStep(folderId, direction);
+      requestAnimationFrame(() => {
+        const rowEl = document.getElementById(`sidebar-folder-${folderId}`);
+        rowEl?.scrollIntoView({
+          behavior: getPreferredScrollBehavior(),
+          block: 'nearest',
+        });
+        const triggerBtn = rowEl?.querySelector<HTMLButtonElement>(
+          'button[aria-haspopup="menu"]'
+        );
+        if (triggerBtn?.isConnected) {
+          triggerBtn.focus();
+        }
+      });
+    },
+    [closeRowMenu, moveFolderStep]
+  );
+
+  const handleReparentFolderFromMenu = useCallback(
+    (folderId: string, targetParentId: string | null) => {
+      closeRowMenu(false);
+      if (targetParentId) {
+        expandTreeAncestors(targetParentId);
+      }
+      void reparentFolder(folderId, targetParentId);
+      requestAnimationFrame(() => {
+        const rowEl = document.getElementById(`sidebar-folder-${folderId}`);
+        rowEl?.scrollIntoView({
+          behavior: getPreferredScrollBehavior(),
+          block: 'nearest',
+        });
+        const triggerBtn = rowEl?.querySelector<HTMLButtonElement>(
+          'button[aria-haspopup="menu"]'
+        );
+        if (triggerBtn?.isConnected) {
+          triggerBtn.focus();
+        }
+      });
+    },
+    [closeRowMenu, expandTreeAncestors, reparentFolder]
+  );
 
   const createGroupsFromParsedDrop = useCallback(
     async (parsed: ParsedTabGroupDrop) => {
@@ -1120,22 +1512,22 @@ export function Sidebar({
           await createGroupsFromParsedDrop(parsed);
           return;
         }
-        for (const tab of parsed.tabs) {
-          await addLink({
+        await addLinksBatchToFolder(
+          targetFolderId,
+          parsed.tabs.map((tab) => ({
             url: tab.url,
             title: tab.title,
-            folder_id: targetFolderId,
             tags: ['saved-tab'],
             status: LinkStatus.UNREAD,
-          });
-        }
+          }))
+        );
         return;
       }
 
       await createEmptyBookmarkGroupFromSidebar(parsed.groupName);
     },
     [
-      addLink,
+      addLinksBatchToFolder,
       createEmptyBookmarkGroupFromSidebar,
       createGroupsFromParsedDrop,
       reorderFolders,
@@ -1300,10 +1692,33 @@ export function Sidebar({
     );
   };
 
-  const isDropNewGroupActive =
-    dragOverFolderId === '__sidebar_new_group__' ||
-    isDndOverSidebarNew ||
-    overNewGroupId === 'sidebar-new-group-drop';
+  const handleNewGroupDropDragOver = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      e.preventDefault();
+      setDragOverFolderId((prev) =>
+        prev === '__sidebar_new_group__' ? prev : '__sidebar_new_group__'
+      );
+    },
+    []
+  );
+
+  const handleNewGroupDropDragLeave = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+        setDragOverFolderId((prev) =>
+          prev === '__sidebar_new_group__' ? null : prev
+        );
+      }
+    },
+    []
+  );
+
+  const handleNewGroupDropClick = useCallback(() => {
+    setIsDesktopCollapsed(false);
+    setNewGroupParentId(null);
+    setShowEmptyGroupNameError(false);
+    setIsAddingGroup(true);
+  }, []);
 
   const rootSortableIds = sortableIdsByParent.get('__root__') ?? [];
 
@@ -1617,61 +2032,19 @@ export function Sidebar({
                   </div>
                 </SortableContext>
 
-                <button
-                  ref={setSidebarNewGroupNodeRef}
-                  type="button"
-                  data-testid="sidebar-drop-new-group"
-                  title={t.sidebar.dropNewGroupCollapsedTitle}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    if (dragOverFolderId !== '__sidebar_new_group__') {
-                      setDragOverFolderId('__sidebar_new_group__');
-                    }
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      if (dragOverFolderId === '__sidebar_new_group__') {
-                        setDragOverFolderId(null);
-                      }
-                    }
-                  }}
-                  onDrop={handleDropToCreateSidebarGroup}
-                  onClick={() => {
-                    setIsDesktopCollapsed(false);
-                    setNewGroupParentId(null);
-                    setShowEmptyGroupNameError(false);
-                    setIsAddingGroup(true);
-                  }}
-                  className={`w-full rounded-[var(--tf-radius-md)] border border-dashed transition-colors duration-150 tf-press ${
-                    isCollapsed
-                      ? 'h-[var(--tf-ctl-lg)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 flex items-center justify-center'
-                      : 'min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-2.5 py-2 flex items-start gap-2 text-left tf-text-sm font-medium leading-snug'
-                  } ${
-                    isDropNewGroupActive
-                      ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] ring-1 ring-[var(--tf-accent)]'
-                      : 'border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)]'
-                  }`}
-                >
-                  <FolderPlus
-                    className={`w-4 h-4 shrink-0 ${
-                      isDropNewGroupActive
-                        ? 'text-[var(--tf-accent)]'
-                        : 'text-[var(--tf-text-secondary)]'
-                    } ${isCollapsed ? '' : 'mt-0.5'}`}
-                    aria-hidden="true"
-                  />
-                  <span
-                    className={
-                      isCollapsed
-                        ? 'sr-only'
-                        : 'whitespace-normal text-left leading-snug'
-                    }
-                  >
-                    {isDropNewGroupActive
-                      ? t.sidebar.dropNewGroupActive
-                      : t.sidebar.dropNewGroupLabel}
-                  </span>
-                </button>
+                <SidebarNewGroupDropButton
+                  isCollapsed={isCollapsed}
+                  isNativeDropActive={
+                    dragOverFolderId === '__sidebar_new_group__'
+                  }
+                  collapsedTitle={t.sidebar.dropNewGroupCollapsedTitle}
+                  activeLabel={t.sidebar.dropNewGroupActive}
+                  idleLabel={t.sidebar.dropNewGroupLabel}
+                  onNativeDragOver={handleNewGroupDropDragOver}
+                  onNativeDragLeave={handleNewGroupDropDragLeave}
+                  onNativeDrop={handleDropToCreateSidebarGroup}
+                  onClick={handleNewGroupDropClick}
+                />
               </>
             )}
           </div>
@@ -1833,7 +2206,7 @@ export function Sidebar({
                 : { top: `${rowMenuPos.top}px` }),
               maxHeight: `${rowMenuPos.maxHeight}px`,
             }}
-            className={`z-50 overflow-y-auto min-w-[196px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover tf-popover-pop flex flex-col gap-0.5 ${
+            className={`z-50 overflow-y-auto min-w-[224px] max-w-[min(280px,calc(100vw-1rem))] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover tf-popover-pop flex flex-col gap-0.5 ${
               rowMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
             } ${
               rowMenuPos.placeAbove ? 'origin-bottom-right' : 'origin-top-right'
@@ -1848,9 +2221,12 @@ export function Sidebar({
                   closeRowMenu(false);
                   handleStartEditing(displayedRowMenuFolder);
                 }}
-                className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
+                className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-2 md:py-1.5 touch:py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
               >
-                <Pencil className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <Pencil
+                  className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 shrink-0"
+                  aria-hidden="true"
+                />
                 <span>{t.sidebar.renameGroupBtn}</span>
               </button>
             )}
@@ -1871,11 +2247,195 @@ export function Sidebar({
                 closeRowMenu(false);
                 handleStartAddSubfolder(displayedRowMenuFolder.id);
               }}
-              className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-50 rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
+              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-2 md:py-1.5 touch:py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-50 rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
             >
-              <FolderPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <FolderPlus
+                className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 shrink-0"
+                aria-hidden="true"
+              />
               <span>{t.sidebar.addSubfolderTitle}</span>
             </button>
+
+            <div
+              role="separator"
+              className="my-0.5 h-px bg-[var(--tf-border)] shrink-0"
+            />
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="sidebar-folder-move-up"
+              disabled={!displayedRowMenuCanMoveUp}
+              onClick={() => {
+                if (rowMenuPresence.isClosing || !displayedRowMenuCanMoveUp) {
+                  return;
+                }
+                handleMoveFolderStepFromMenu(displayedRowMenuFolder.id, 'up');
+              }}
+              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-2 md:py-1.5 touch:py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
+            >
+              <ArrowUp
+                className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{t.lane.moveGroupUp}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="sidebar-folder-move-down"
+              disabled={!displayedRowMenuCanMoveDown}
+              onClick={() => {
+                if (rowMenuPresence.isClosing || !displayedRowMenuCanMoveDown) {
+                  return;
+                }
+                handleMoveFolderStepFromMenu(displayedRowMenuFolder.id, 'down');
+              }}
+              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-2 md:py-1.5 touch:py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-45 rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
+            >
+              <ArrowDown
+                className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{t.lane.moveGroupDown}</span>
+            </button>
+
+            <button
+              ref={reparentToggleBtnRef}
+              type="button"
+              role="menuitem"
+              data-testid="sidebar-folder-reparent-toggle"
+              aria-expanded={isReparentSubmenuOpen}
+              aria-controls="sidebar-folder-reparent-list"
+              onClick={() => {
+                if (rowMenuPresence.isClosing) return;
+                setIsReparentSubmenuOpen((prev) => !prev);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' && !isReparentSubmenuOpen) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsReparentSubmenuOpen(true);
+                  requestAnimationFrame(() => {
+                    const firstTarget =
+                      reparentListRef.current?.querySelector<HTMLButtonElement>(
+                        '[role="menuitem"]:not(:disabled)'
+                      );
+                    firstTarget?.focus();
+                  });
+                } else if (e.key === 'ArrowLeft' && isReparentSubmenuOpen) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsReparentSubmenuOpen(false);
+                }
+              }}
+              className={`w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center justify-between gap-2 px-2.5 py-2 md:py-1.5 touch:py-2 text-left tf-text-sm font-medium rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap ${
+                isReparentSubmenuOpen
+                  ? 'text-[var(--tf-text)] bg-[var(--tf-card)]'
+                  : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <FolderInput
+                  className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{t.lane.moveToParentGroup}</span>
+              </span>
+              <ChevronRight
+                className={`w-3.5 h-3.5 shrink-0 text-[var(--tf-text-muted)] transition-transform duration-150 ${
+                  isReparentSubmenuOpen ? 'rotate-90' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {isReparentSubmenuOpen && (
+              <div
+                ref={reparentListRef}
+                id="sidebar-folder-reparent-list"
+                role="group"
+                aria-label={t.lane.moveToParentGroup}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsReparentSubmenuOpen(false);
+                    reparentToggleBtnRef.current?.focus();
+                  }
+                }}
+                className="ml-2 pl-2 border-l border-[var(--tf-border)] flex flex-col gap-0.5 py-0.5 max-h-48 overflow-y-auto"
+              >
+                {displayedRowMenuFolder.parent_id !== null && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="sidebar-folder-reparent-root"
+                    onClick={() => {
+                      if (rowMenuPresence.isClosing) return;
+                      handleReparentFolderFromMenu(
+                        displayedRowMenuFolder.id,
+                        null
+                      );
+                    }}
+                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] flex items-center gap-2 px-2 py-1.5 md:py-1 touch:py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press"
+                  >
+                    <CornerLeftUp
+                      className="w-3.5 h-3.5 shrink-0 text-[var(--tf-text-muted)]"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{t.lane.moveToRootLevel}</span>
+                  </button>
+                )}
+
+                {displayedRowMenuReparentTargets.map((target) => {
+                  const targetStyle =
+                    groupStyles[target.color] ?? groupStyles.blue;
+                  return (
+                    <button
+                      key={target.id}
+                      type="button"
+                      role="menuitem"
+                      data-testid={`sidebar-folder-reparent-target-${target.id}`}
+                      title={target.label}
+                      onClick={() => {
+                        if (rowMenuPresence.isClosing) return;
+                        handleReparentFolderFromMenu(
+                          displayedRowMenuFolder.id,
+                          target.id
+                        );
+                      }}
+                      className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] flex items-center gap-2 px-2 py-1.5 md:py-1 touch:py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-2 h-2 rounded-full shrink-0 ${targetStyle.dot}`}
+                      />
+                      <span className="truncate">{target.label}</span>
+                    </button>
+                  );
+                })}
+
+                {displayedRowMenuFolder.parent_id === null &&
+                  displayedRowMenuReparentTargets.length === 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled
+                      data-testid="sidebar-folder-reparent-empty"
+                      className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] flex items-center px-2 py-1.5 md:py-1 touch:py-1.5 text-left tf-text-sm text-[var(--tf-text-muted)] opacity-60 rounded-[var(--tf-radius-md)] cursor-not-allowed"
+                    >
+                      <span className="truncate">{t.lane.noOtherGroups}</span>
+                    </button>
+                  )}
+              </div>
+            )}
+
+            <div
+              role="separator"
+              className="my-0.5 h-px bg-[var(--tf-border)] shrink-0"
+            />
 
             <button
               type="button"
@@ -1887,9 +2447,12 @@ export function Sidebar({
                 closeRowMenu(false);
                 requestDeleteFolder(displayedRowMenuFolder.id);
               }}
-              className="w-full min-h-[44px] flex items-center gap-2 px-2.5 py-2 text-left tf-text-sm font-medium text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
+              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-2 md:py-1.5 touch:py-2 text-left tf-text-sm font-medium text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
             >
-              <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <Trash2
+                className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 shrink-0"
+                aria-hidden="true"
+              />
               <span>{t.sidebar.deleteGroupTitle}</span>
             </button>
           </div>,

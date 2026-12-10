@@ -2,7 +2,9 @@ import { isIP } from 'node:net';
 import {
   MAX_CHANNEL_NAME_LENGTH,
   MAX_LINK_DESCRIPTION_LENGTH,
+  MAX_LINK_DOMAIN_LENGTH,
   MAX_LINK_TITLE_LENGTH,
+  MAX_LINK_URL_LENGTH,
   ScrapedMetadata,
 } from './types';
 import {
@@ -16,6 +18,7 @@ import {
   extractYouTubeVideoIdFromUrl,
   isPlaceholderLikeTitle,
   parseHttpUrl,
+  truncateUtf8,
 } from './kanban-rules';
 import {
   MAX_SAFE_FETCH_BYTES,
@@ -50,9 +53,15 @@ function parseTagAttributes(tagText: string): Map<string, string> {
   return attrs;
 }
 
-function clampText(text: string, maxLength: number): string {
+function clampText(text: string, maxBytes: number): string {
   const trimmed = text.trim();
-  return trimmed.length > maxLength ? trimmed.slice(0, maxLength).trim() : trimmed;
+  return truncateUtf8(trimmed, maxBytes).trim();
+}
+
+function buildFallbackFavicon(baseUrl: URL): string {
+  if (baseUrl.protocol !== 'https:') return '';
+  const candidate = `${baseUrl.origin}/favicon.ico`;
+  return candidate.length <= MAX_LINK_URL_LENGTH ? candidate : '';
 }
 
 export function validateAndNormalizeUrl(rawInput: string): URL {
@@ -107,10 +116,10 @@ export function resolveAbsoluteUrl(candidate: string | null | undefined, baseUrl
   const cleaned = candidate.trim();
   try {
     const resolved = new URL(cleaned, baseUrl.origin + baseUrl.pathname);
-    // Only http(s) may be stored and rendered (no javascript:, data:, blob:, file:, …).
-    return resolved.protocol === 'http:' || resolved.protocol === 'https:'
-      ? resolved.toString()
-      : null;
+    // Enforce https: only (CSP img-src blocks http:) and clamp to MAX_LINK_URL_LENGTH.
+    if (resolved.protocol !== 'https:') return null;
+    const serialized = resolved.toString();
+    return serialized.length <= MAX_LINK_URL_LENGTH ? serialized : null;
   } catch {
     return null;
   }
@@ -147,13 +156,13 @@ export function resolveFaviconUrl(html: string, baseUrl: URL): string {
     }
   }
 
-  return primaryIcon ?? touchIcon ?? `${baseUrl.origin}/favicon.ico`;
+  return primaryIcon ?? touchIcon ?? buildFallbackFavicon(baseUrl);
 }
 
 export function estimateReadingMinutes(htmlOrText: string): number {
   const strippedBody = htmlOrText
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script\b[\s\S]*?(?:<\/script\s*>|$)/gi, ' ')
+    .replace(/<style\b[\s\S]*?(?:<\/style\s*>|$)/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -594,7 +603,7 @@ function extractYouTubeAuthorFromHtml(
 
 export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata {
   const parsedUrl = validateAndNormalizeUrl(rawUrl);
-  const domain = parsedUrl.hostname.replace(/^www\./i, '');
+  const domain = clampText(parsedUrl.hostname.replace(/^www\./i, ''), MAX_LINK_DOMAIN_LENGTH);
   const metaTags = collectMetaTags(html);
 
   const ogTitle = pickMetaContent(metaTags, ['og:title', 'twitter:title', 'title']);
@@ -708,7 +717,7 @@ async function fetchYouTubeOEmbedMetadata(
       const validTitle = cleanScrapedTitle(payload.title);
       if (!validTitle) continue;
 
-      const domain = parsedUrl.hostname.replace(/^www\./i, '');
+      const domain = clampText(parsedUrl.hostname.replace(/^www\./i, ''), MAX_LINK_DOMAIN_LENGTH);
       const author = payload.author_name?.trim()
         ? clampText(payload.author_name, MAX_CHANNEL_NAME_LENGTH)
         : null;
@@ -741,11 +750,119 @@ async function fetchYouTubeOEmbedMetadata(
   return null;
 }
 
+export type ScrapeTranslateTitleFn = (
+  title: string,
+  targetLang: TranslateTargetLang,
+  timeoutMs?: number
+) => Promise<string>;
+
 export interface ScrapeUrlOptions {
   timeoutMs?: number;
   targetLang?: TranslateTargetLang;
+  /** When false, skip server-side CJK title translation (defaults to true). */
+  translateCjk?: boolean;
   fetchDeps?: SafeFetchDeps;
-  translateTitle?: (title: string, targetLang: TranslateTargetLang) => Promise<string>;
+  translateTitle?: ScrapeTranslateTitleFn;
+  /** Skip in-memory scrape cache and in-flight coalescing (useful for forced refresh or tests). */
+  bypassCache?: boolean;
+  /** Clock override for deterministic cache TTL testing. */
+  now?: () => number;
+}
+
+const SCRAPE_CACHE_TTL_MS = 10 * 60 * 1000;
+const SCRAPE_CACHE_MAX_ENTRIES = 200;
+const SCRAPE_NEGATIVE_CACHE_TTL_MS = 60 * 1000;
+const SCRAPE_NEGATIVE_CACHE_MAX_ENTRIES = 200;
+const MIN_TRANSLATE_BUDGET_MS = 250;
+const MAX_TRANSLATE_BUDGET_MS = 2200;
+
+interface CachedScrapeEntry {
+  metadata: ScrapedMetadata;
+  expiresAt: number;
+}
+
+const scrapePositiveCache = new Map<string, CachedScrapeEntry>();
+const scrapeNegativeCache = new Map<string, CachedScrapeEntry>();
+const scrapeInFlight = new Map<string, Promise<ScrapedMetadata>>();
+
+function getCachedScrapeEntry(
+  cache: Map<string, CachedScrapeEntry>,
+  key: string,
+  currentTimeMs: number
+): ScrapedMetadata | undefined {
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  if (entry.expiresAt <= currentTimeMs) {
+    cache.delete(key);
+    return undefined;
+  }
+  // Re-insert to track LRU recency.
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.metadata;
+}
+
+function setCachedScrapeEntry(
+  cache: Map<string, CachedScrapeEntry>,
+  key: string,
+  metadata: ScrapedMetadata,
+  expiresAt: number,
+  maxEntries: number
+): void {
+  cache.delete(key);
+  if (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, { metadata: { ...metadata }, expiresAt });
+}
+
+function buildScrapeCacheKey(
+  parsedUrl: URL,
+  targetLang: TranslateTargetLang,
+  translateCjk: boolean
+): string {
+  const modeKey = translateCjk ? targetLang : 'raw';
+  return `${modeKey}:${parsedUrl.origin}${parsedUrl.pathname}${parsedUrl.search}`;
+}
+
+/** Clears the in-memory positive, negative, and in-flight scrape caches (intended for tests). */
+export function resetScrapeCache(): void {
+  scrapePositiveCache.clear();
+  scrapeNegativeCache.clear();
+  scrapeInFlight.clear();
+}
+
+async function translateTitleWithinBudget(
+  title: string,
+  targetLang: TranslateTargetLang,
+  deadlineMs: number,
+  translateFn: ScrapeTranslateTitleFn
+): Promise<string> {
+  if (!shouldTranslateCJKTitle(title)) {
+    return clampText(title, MAX_LINK_TITLE_LENGTH);
+  }
+  const remainingMs = deadlineMs - Date.now();
+  if (remainingMs < MIN_TRANSLATE_BUDGET_MS) {
+    return clampText(title, MAX_LINK_TITLE_LENGTH);
+  }
+  const budgetMs = Math.min(remainingMs, MAX_TRANSLATE_BUDGET_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const translated = await Promise.race([
+      translateFn(title, targetLang, budgetMs),
+      new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve(title), budgetMs);
+      }),
+    ]);
+    return clampText(translated || title, MAX_LINK_TITLE_LENGTH);
+  } catch {
+    return clampText(title, MAX_LINK_TITLE_LENGTH);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function resolveYouTubeMetadataSequentially(
@@ -753,10 +870,11 @@ async function resolveYouTubeMetadataSequentially(
   ytVideoId: string,
   deadlineMs: number,
   targetLang: TranslateTargetLang,
-  translateFn: (title: string, targetLang: TranslateTargetLang) => Promise<string>,
+  translateCjk: boolean,
+  translateFn: ScrapeTranslateTitleFn,
   fetchDeps?: SafeFetchDeps
 ): Promise<ScrapedMetadata | null> {
-  const domain = targetUrl.hostname.replace(/^www\./i, '');
+  const domain = clampText(targetUrl.hostname.replace(/^www\./i, ''), MAX_LINK_DOMAIN_LENGTH);
   const canonicalWatchUrl = `https://www.youtube.com/watch?v=${ytVideoId}`;
 
   // Sequential fallbacks avoid fanning out parallel bursts against YouTube endpoints.
@@ -819,17 +937,20 @@ async function resolveYouTubeMetadataSequentially(
   }
 
   const baseTitle = resolvedTitle || humanizeFallbackTitle(targetUrl);
-  const translatedTitle = shouldTranslateCJKTitle(baseTitle)
-    ? await translateFn(baseTitle, targetLang)
-    : baseTitle;
+  const translatedTitle = translateCjk
+    ? await translateTitleWithinBudget(baseTitle, targetLang, deadlineMs, translateFn)
+    : clampText(baseTitle, MAX_LINK_TITLE_LENGTH);
+  const clampedChannel = resolvedChannel
+    ? clampText(resolvedChannel, MAX_CHANNEL_NAME_LENGTH)
+    : null;
 
   return {
     url: targetUrl.toString(),
     domain,
-    title: clampText(translatedTitle, MAX_LINK_TITLE_LENGTH),
+    title: translatedTitle,
     description: clampText(
-      resolvedChannel
-        ? `YouTube video by ${resolvedChannel} (${canonicalWatchUrl}).`
+      clampedChannel
+        ? `YouTube video by ${clampedChannel} (${canonicalWatchUrl}).`
         : oembedMeta?.description || `YouTube video clip (${canonicalWatchUrl}).`,
       MAX_LINK_DESCRIPTION_LENGTH
     ),
@@ -837,28 +958,21 @@ async function resolveYouTubeMetadataSequentially(
     favicon: 'https://www.youtube.com/favicon.ico',
     reading_minutes: resolvedDurationSec ? Math.max(1, Math.round(resolvedDurationSec / 60)) : 0,
     video_duration: resolvedDurationSec ? formatVideoDuration(resolvedDurationSec) : null,
-    channel_name: resolvedChannel,
+    channel_name: clampedChannel,
     scrape_status: resolvedTitle ? 'ok' : 'degraded',
     diagnostics: sourceDiagnostics || 'YouTube video metadata resolved cleanly.',
   };
 }
 
-export async function scrapeUrlMetadata(
-  rawUrl: string | URL,
-  timeoutOrOptions: number | ScrapeUrlOptions = 4500,
-  targetLangArg?: TranslateTargetLang
+async function performLiveScrape(
+  parsedUrl: URL,
+  timeoutMs: number,
+  targetLang: TranslateTargetLang,
+  translateCjk: boolean,
+  translateFn: ScrapeTranslateTitleFn,
+  fetchDeps?: SafeFetchDeps
 ): Promise<ScrapedMetadata> {
-  const opts: ScrapeUrlOptions =
-    typeof timeoutOrOptions === 'number'
-      ? { timeoutMs: timeoutOrOptions, targetLang: targetLangArg }
-      : { ...timeoutOrOptions, targetLang: timeoutOrOptions.targetLang ?? targetLangArg };
-  const timeoutMs = opts.timeoutMs ?? 4500;
-  const targetLang = normalizeTranslateTargetLang(opts.targetLang);
-  const fetchDeps = opts.fetchDeps;
-  const translateFn = opts.translateTitle ?? translateCJKTitleIfNeeded;
-
-  const parsedUrl = rawUrl instanceof URL ? rawUrl : validateAndNormalizeUrl(rawUrl);
-  const domain = parsedUrl.hostname.replace(/^www\./i, '');
+  const domain = clampText(parsedUrl.hostname.replace(/^www\./i, ''), MAX_LINK_DOMAIN_LENGTH);
   const ytVideoId = extractYouTubeVideoId(parsedUrl);
   const deadlineMs = Date.now() + timeoutMs;
 
@@ -871,6 +985,7 @@ export async function scrapeUrlMetadata(
       ytVideoId,
       deadlineMs,
       targetLang,
+      translateCjk,
       translateFn,
       fetchDeps
     );
@@ -880,7 +995,7 @@ export async function scrapeUrlMetadata(
     failure = 'youtube_resolvers_exhausted';
   } else {
     try {
-      const remaining = Math.max(400, deadlineMs - Date.now());
+      const remaining = Math.max(1, deadlineMs - Date.now());
       const response = await safeFetch(
         parsedUrl,
         {
@@ -914,6 +1029,7 @@ export async function scrapeUrlMetadata(
             redirectedYtVideoId,
             deadlineMs,
             targetLang,
+            translateCjk,
             translateFn,
             fetchDeps
           );
@@ -922,10 +1038,12 @@ export async function scrapeUrlMetadata(
           }
         }
 
-        if (shouldTranslateCJKTitle(parsedMeta.title)) {
-          parsedMeta.title = clampText(
-            await translateFn(parsedMeta.title, targetLang),
-            MAX_LINK_TITLE_LENGTH
+        if (translateCjk && shouldTranslateCJKTitle(parsedMeta.title)) {
+          parsedMeta.title = await translateTitleWithinBudget(
+            parsedMeta.title,
+            targetLang,
+            deadlineMs,
+            translateFn
           );
         }
         return parsedMeta;
@@ -937,6 +1055,7 @@ export async function scrapeUrlMetadata(
           redirectedYtVideoId,
           deadlineMs,
           targetLang,
+          translateCjk,
           translateFn,
           fetchDeps
         );
@@ -956,13 +1075,103 @@ export async function scrapeUrlMetadata(
     url: parsedUrl.toString(),
     domain,
     title: humanizeFallbackTitle(parsedUrl),
-    description: `Saved reference from ${domain}.`,
+    description: clampText(`Saved reference from ${domain}.`, MAX_LINK_DESCRIPTION_LENGTH),
     image_url: ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null,
-    favicon: ytVideoId ? 'https://www.youtube.com/favicon.ico' : `${parsedUrl.origin}/favicon.ico`,
+    favicon: ytVideoId ? 'https://www.youtube.com/favicon.ico' : buildFallbackFavicon(parsedUrl),
     reading_minutes: 0,
     video_duration: null,
     channel_name: null,
     scrape_status: 'degraded',
     diagnostics: 'Live metadata unavailable; saved with fallback metadata.',
   };
+}
+
+export async function scrapeUrlMetadata(
+  rawUrl: string | URL,
+  timeoutOrOptions: number | ScrapeUrlOptions = 4500,
+  targetLangArg?: TranslateTargetLang
+): Promise<ScrapedMetadata> {
+  const opts: ScrapeUrlOptions =
+    typeof timeoutOrOptions === 'number'
+      ? { timeoutMs: timeoutOrOptions, targetLang: targetLangArg }
+      : { ...timeoutOrOptions, targetLang: timeoutOrOptions.targetLang ?? targetLangArg };
+  const timeoutMs = opts.timeoutMs ?? 4500;
+  const targetLang = normalizeTranslateTargetLang(opts.targetLang);
+  const translateCjk = opts.translateCjk !== false;
+  const fetchDeps = opts.fetchDeps;
+  const translateFn = opts.translateTitle ?? translateCJKTitleIfNeeded;
+  const now = opts.now ?? Date.now;
+
+  const parsedUrl = rawUrl instanceof URL ? rawUrl : validateAndNormalizeUrl(rawUrl);
+
+  if (opts.bypassCache) {
+    return performLiveScrape(
+      parsedUrl,
+      timeoutMs,
+      targetLang,
+      translateCjk,
+      translateFn,
+      fetchDeps
+    );
+  }
+
+  const cacheKey = buildScrapeCacheKey(parsedUrl, targetLang, translateCjk);
+  const currentTime = now();
+
+  const positiveHit = getCachedScrapeEntry(scrapePositiveCache, cacheKey, currentTime);
+  if (positiveHit) {
+    return { ...positiveHit, url: parsedUrl.toString() };
+  }
+
+  const negativeHit = getCachedScrapeEntry(scrapeNegativeCache, cacheKey, currentTime);
+  if (negativeHit) {
+    return { ...negativeHit, url: parsedUrl.toString() };
+  }
+
+  const pending = scrapeInFlight.get(cacheKey);
+  if (pending) {
+    const result = await pending;
+    return { ...result, url: parsedUrl.toString() };
+  }
+
+  const task = (async () => {
+    const metadata = await performLiveScrape(
+      parsedUrl,
+      timeoutMs,
+      targetLang,
+      translateCjk,
+      translateFn,
+      fetchDeps
+    );
+    const finishedAt = now();
+    if (metadata.scrape_status === 'ok') {
+      scrapeNegativeCache.delete(cacheKey);
+      setCachedScrapeEntry(
+        scrapePositiveCache,
+        cacheKey,
+        metadata,
+        finishedAt + SCRAPE_CACHE_TTL_MS,
+        SCRAPE_CACHE_MAX_ENTRIES
+      );
+    } else {
+      setCachedScrapeEntry(
+        scrapeNegativeCache,
+        cacheKey,
+        metadata,
+        finishedAt + SCRAPE_NEGATIVE_CACHE_TTL_MS,
+        SCRAPE_NEGATIVE_CACHE_MAX_ENTRIES
+      );
+    }
+    return metadata;
+  })();
+
+  scrapeInFlight.set(cacheKey, task);
+  try {
+    const result = await task;
+    return { ...result, url: parsedUrl.toString() };
+  } finally {
+    if (scrapeInFlight.get(cacheKey) === task) {
+      scrapeInFlight.delete(cacheKey);
+    }
+  }
 }

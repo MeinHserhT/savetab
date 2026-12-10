@@ -1,26 +1,50 @@
-import { Folder, LinkItem, LinkStatus } from './types';
-import { isLinkStatus } from './kanban-rules';
+import {
+  Folder,
+  LinkItem,
+  LinkStatus,
+  TAB_GROUP_COLORS,
+  TabGroupColor,
+} from './types';
+import { isLinkStatus, sanitizeLinkTags } from './kanban-rules';
 
 /**
  * Browser-side persistence for workspaces (guest = source of truth, signed-in = cache).
- * DOM-free: the Storage is injected so it can be tested with a Map-backed fake.
+ * Primary store is IndexedDB (`tabflow_workspace_db_v1`, store `'workspaces'`) with
+ * automatic one-time migration from `localStorage` and a lightweight sync fallback.
+ * DOM-free: both Storage and IDBFactory can be injected for deterministic unit testing.
  */
 
 export const GUEST_WORKSPACE_KEY = 'tabflow_guest_workspace_v1';
+// Tiny revision ping written to localStorage after guest IDB saves so other tabs reload.
+export const GUEST_WORKSPACE_IDB_SYNC_KEY = 'tabflow_guest_workspace_idb_rev_v1';
 // Per-user snapshot cache (`<prefix><scope>`); signed-in cache scopes by Firebase uid.
 export const WORKSPACE_CACHE_KEY_PREFIX = 'tabflow_workspace_snapshot_v1:';
 const LEGACY_UID_KEY = 'tabflow_uid';
 // Legacy guest ids were `usr-` + 12 hex (or ≤14 base36) chars; mapped Firebase uids are longer/mixed case.
 export const LEGACY_GUEST_UID_PATTERN = /^usr-[a-z0-9]{6,16}$/;
 
-export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'key' | 'length'>;
+export const WORKSPACE_IDB_NAME = 'tabflow_workspace_db_v1';
+export const WORKSPACE_IDB_STORE = 'workspaces';
+export const WORKSPACE_IDB_VERSION = 1;
+export const MAX_CORRUPT_QUARANTINE_KEYS = 2;
+export const MAX_SEEDED_GUEST_IDS = 5000;
+
+export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'key' | 'length'> &
+  Partial<Pick<Storage, 'removeItem'>>;
 
 // Guest link/folder ids already uploaded to a signed-in account: `<prefix><uid>` → JSON string[].
 export const SEEDED_GUEST_IDS_KEY_PREFIX = 'tabflow_seeded_guest_ids_v1:';
 
+const ALLOWED_FOLDER_COLORS = new Set<string>(TAB_GROUP_COLORS);
+const FALLBACK_EPOCH_ISO = '1970-01-01T00:00:00.000Z';
+
 /** A `storage` event for this key (or `null` = `localStorage.clear()`) may change the guest workspace. */
 export function isGuestWorkspaceStorageKey(key: string | null): boolean {
-  return key === null || key === GUEST_WORKSPACE_KEY;
+  return (
+    key === null ||
+    key === GUEST_WORKSPACE_KEY ||
+    key === GUEST_WORKSPACE_IDB_SYNC_KEY
+  );
 }
 
 export interface WorkspaceData {
@@ -36,104 +60,145 @@ export type WorkspaceLoad =
   // storage unreadable or the corrupt value could not be preserved: data is empty, never write this key
   | { status: 'blocked'; data: WorkspaceData };
 
+export type WorkspaceMigrationLoad = WorkspaceLoad & {
+  source: 'indexeddb' | 'localstorage' | 'none';
+  migrated?: boolean;
+};
+
 const emptyWorkspace = (): WorkspaceData => ({ folders: [], links: [] });
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
-const isString = (value: unknown) => typeof value === 'string';
-const isStringOrNull = (value: unknown) => value === null || typeof value === 'string';
-const isNumber = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
-// Optional fields may be absent, but a present value must have the right type.
-const optional = (value: unknown, check: (v: unknown) => boolean) =>
-  value === undefined || check(value);
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim() !== '';
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isFiniteNonNegNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
-const isValidFolder = (f: unknown): f is Record<string, unknown> =>
-  isObject(f) &&
-  isString(f.id) &&
-  isString(f.name) &&
-  optional(f.user_id, isString) &&
-  optional(f.parent_id, isStringOrNull) &&
-  optional(f.order_index, isNumber);
+function isSalvageableFolder(f: unknown): f is Record<string, unknown> {
+  return isObject(f) && isNonEmptyString(f.id) && isString(f.name);
+}
 
-const isValidLink = (l: unknown): l is Record<string, unknown> =>
-  isObject(l) &&
-  isString(l.id) &&
-  isString(l.url) &&
-  isString(l.created_at) &&
-  optional(l.folder_id, isStringOrNull) &&
-  optional(l.order_index, isNumber) &&
-  optional(l.reading_minutes, isNumber) &&
-  optional(l.tags, Array.isArray) &&
-  ['user_id', 'domain', 'title', 'description', 'favicon', 'updated_at'].every((k) =>
-    optional(l[k], isString)
-  ) &&
-  ['image_url', 'video_duration', 'channel_name'].every((k) =>
-    optional(l[k], isStringOrNull)
-  );
+function isSalvageableLink(l: unknown): l is Record<string, unknown> {
+  return isObject(l) && isNonEmptyString(l.id) && isNonEmptyString(l.url);
+}
 
+/** Constructs a clean `Folder` without spreading unknown extra keys; normalizes null optional fields. */
 function sanitizeLoadedFolder(raw: Record<string, unknown>, index: number): Folder {
-  const id = raw.id as string;
-  const rawParent =
-    typeof raw.parent_id === 'string' && raw.parent_id.trim()
-      ? raw.parent_id.trim()
-      : null;
+  const id = (raw.id as string).trim();
+  const rawParent = isNonEmptyString(raw.parent_id) ? raw.parent_id.trim() : null;
   const parent_id = rawParent && rawParent !== id ? rawParent : null;
-  const order_index = isNumber(raw.order_index) ? (raw.order_index as number) : index;
-  const user_id = isString(raw.user_id) ? (raw.user_id as string) : 'usr-local';
+  const order_index = isFiniteNonNegNumber(raw.order_index)
+    ? raw.order_index
+    : index;
+  const user_id = isNonEmptyString(raw.user_id) ? raw.user_id : 'usr-local';
+  const color =
+    isString(raw.color) && ALLOWED_FOLDER_COLORS.has(raw.color)
+      ? (raw.color as TabGroupColor)
+      : undefined;
+
   return {
-    ...(raw as unknown as Folder),
     id,
     user_id,
     name: raw.name as string,
     parent_id,
     order_index,
+    ...(color !== undefined ? { color } : {}),
+    collapsed: Boolean(raw.collapsed),
   };
 }
 
+/** Constructs a clean `LinkItem` without spreading unknown extra keys; normalizes null optional fields. */
 function sanitizeLoadedLink(raw: Record<string, unknown>, index: number): LinkItem {
-  const url = raw.url as string;
-  const domain = isString(raw.domain) ? (raw.domain as string) : '';
-  const title = isString(raw.title) ? (raw.title as string) : domain || url;
-  const rawTags = Array.isArray(raw.tags) ? raw.tags : [];
-  const tags = rawTags
-    .filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
-    .map((tag) => tag.trim());
-  const order_index = isNumber(raw.order_index) ? (raw.order_index as number) : index;
-  const reading_minutes = isNumber(raw.reading_minutes)
-    ? (raw.reading_minutes as number)
+  const id = (raw.id as string).trim();
+  const url = (raw.url as string).trim();
+  const domain = isString(raw.domain) ? raw.domain : '';
+  const title = isString(raw.title) && raw.title.trim() ? raw.title : domain || url;
+  const tags = sanitizeLinkTags(raw.tags);
+  const order_index = isFiniteNonNegNumber(raw.order_index)
+    ? raw.order_index
+    : index;
+  const reading_minutes = isFiniteNonNegNumber(raw.reading_minutes)
+    ? Math.min(1000, Math.round(raw.reading_minutes))
     : 0;
   const status = isLinkStatus(raw.status) ? raw.status : LinkStatus.UNREAD;
   const scrape_status =
     raw.scrape_status === 'degraded' || raw.scrape_status === 'manual'
       ? raw.scrape_status
       : 'ok';
+  const created_at = isNonEmptyString(raw.created_at)
+    ? raw.created_at
+    : isNonEmptyString(raw.updated_at)
+    ? raw.updated_at
+    : FALLBACK_EPOCH_ISO;
+  const updated_at = isNonEmptyString(raw.updated_at)
+    ? raw.updated_at
+    : created_at;
 
   return {
-    ...(raw as unknown as LinkItem),
-    id: raw.id as string,
-    user_id: isString(raw.user_id) ? (raw.user_id as string) : 'usr-local',
-    folder_id: isString(raw.folder_id) ? (raw.folder_id as string) : null,
+    id,
+    user_id: isNonEmptyString(raw.user_id) ? raw.user_id : 'usr-local',
+    folder_id: isNonEmptyString(raw.folder_id) ? raw.folder_id.trim() : null,
     url,
     domain,
     title,
-    description: isString(raw.description) ? (raw.description as string) : '',
-    image_url: isString(raw.image_url) ? (raw.image_url as string) : null,
-    favicon: isString(raw.favicon) ? (raw.favicon as string) : '',
+    description: isString(raw.description) ? raw.description : '',
+    image_url: isNonEmptyString(raw.image_url) ? raw.image_url : null,
+    favicon: isString(raw.favicon) ? raw.favicon : '',
     status,
     order_index,
     reading_minutes,
+    video_duration: isNonEmptyString(raw.video_duration) ? raw.video_duration : null,
+    channel_name: isNonEmptyString(raw.channel_name) ? raw.channel_name : null,
     tags,
     scrape_status,
-    created_at: raw.created_at as string,
-    updated_at: isString(raw.updated_at)
-      ? (raw.updated_at as string)
-      : (raw.created_at as string),
+    created_at,
+    updated_at,
   };
 }
 
 /**
- * Parses workspace JSON, rejecting the entire payload if any item has wrong-typed fields (so saves never silently drop data),
- * while normalizing absent optional fields (`title`, `order_index`, `tags[]`, `parent_id`) to safe runtime values.
+ * Validates and salvages a parsed workspace object per item: strips unknown extra keys,
+ * normalizes `null` optional fields, and retains all valid folders/links even when one item is malformed.
+ * Returns `null` only if the container shape is invalid or non-empty arrays yield zero salvageable items.
+ */
+export function sanitizeWorkspaceObject(parsed: unknown): WorkspaceData | null {
+  if (!isObject(parsed)) return null;
+  const { folders, links } = parsed;
+  if (!Array.isArray(folders) || !Array.isArray(links)) return null;
+
+  const salvagedFolders: Folder[] = [];
+  for (let i = 0; i < folders.length; i++) {
+    const rawFolder = folders[i];
+    if (isSalvageableFolder(rawFolder)) {
+      salvagedFolders.push(sanitizeLoadedFolder(rawFolder, salvagedFolders.length));
+    }
+  }
+
+  const salvagedLinks: LinkItem[] = [];
+  for (let i = 0; i < links.length; i++) {
+    const rawLink = links[i];
+    if (isSalvageableLink(rawLink)) {
+      salvagedLinks.push(sanitizeLoadedLink(rawLink, salvagedLinks.length));
+    }
+  }
+
+  const totalRawItems = folders.length + links.length;
+  const totalSalvaged = salvagedFolders.length + salvagedLinks.length;
+  if (totalRawItems > 0 && totalSalvaged === 0) {
+    return null;
+  }
+
+  return {
+    folders: salvagedFolders,
+    links: salvagedLinks,
+  };
+}
+
+/**
+ * Parses workspace JSON with per-item salvage: strips unknown keys, normalizes `null`
+ * optional fields, and keeps all valid items if individual records are malformed.
+ * Returns `null` for unparseable JSON, wrong top-level shape, or 100% corrupt items.
  */
 export function parseWorkspaceData(raw: string): WorkspaceData | null {
   let parsed: unknown;
@@ -142,19 +207,61 @@ export function parseWorkspaceData(raw: string): WorkspaceData | null {
   } catch {
     return null;
   }
-  if (!isObject(parsed)) return null;
-  const { folders, links } = parsed;
-  if (!Array.isArray(folders) || !Array.isArray(links)) return null;
-  if (!folders.every(isValidFolder) || !links.every(isValidLink)) return null;
-  return {
-    folders: folders.map((f, idx) => sanitizeLoadedFolder(f, idx)),
-    links: links.map((l, idx) => sanitizeLoadedLink(l, idx)),
-  };
+  return sanitizeWorkspaceObject(parsed);
 }
 
 // No timestamp: identical data serializes identically, so unchanged state is never rewritten.
 export function serializeWorkspaceData(data: WorkspaceData): string {
   return JSON.stringify({ folders: data.folders, links: data.links });
+}
+
+function parseCorruptKeyOrder(key: string, prefix: string): { ts: number; seq: number; key: string } {
+  const suffix = key.slice(prefix.length);
+  const match = /^(\d+)(?:-(\d+))?$/.exec(suffix);
+  if (!match) return { ts: 0, seq: 0, key };
+  return {
+    ts: Number(match[1]) || 0,
+    seq: match[2] ? Number(match[2]) || 0 : 0,
+    key,
+  };
+}
+
+function pruneCorruptQuarantineKeys(
+  storage: KeyValueStorage,
+  prefix: string,
+  maxKeep: number,
+  preserveKey?: string
+): void {
+  if (typeof storage.removeItem !== 'function') return;
+  const matching: string[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const existingKey = storage.key(i);
+    if (existingKey?.startsWith(prefix)) {
+      matching.push(existingKey);
+    }
+  }
+  if (matching.length <= maxKeep) return;
+
+  matching.sort((a, b) => {
+    const pa = parseCorruptKeyOrder(a, prefix);
+    const pb = parseCorruptKeyOrder(b, prefix);
+    if (pa.ts !== pb.ts) return pa.ts - pb.ts;
+    if (pa.seq !== pb.seq) return pa.seq - pb.seq;
+    return pa.key.localeCompare(pb.key);
+  });
+
+  const toRemoveCount = matching.length - maxKeep;
+  let removed = 0;
+  for (const candidate of matching) {
+    if (removed >= toRemoveCount) break;
+    if (preserveKey && candidate === preserveKey) continue;
+    try {
+      storage.removeItem(candidate);
+      removed += 1;
+    } catch {
+      // Best-effort cleanup
+    }
+  }
 }
 
 /**
@@ -192,9 +299,12 @@ export function loadWorkspace(
     for (let i = 0; i < storage.length; i++) {
       const existingKey = storage.key(i);
       if (existingKey?.startsWith(prefix) && storage.getItem(existingKey) === raw) {
+        pruneCorruptQuarantineKeys(storage, prefix, MAX_CORRUPT_QUARANTINE_KEYS, existingKey);
         return { status: 'quarantined', data: emptyWorkspace(), quarantineKey: existingKey };
       }
     }
+    // Prune older quarantine snapshots before writing so localStorage quota stays bounded.
+    pruneCorruptQuarantineKeys(storage, prefix, Math.max(0, MAX_CORRUPT_QUARANTINE_KEYS - 1));
     const base = `${prefix}${now}`;
     let quarantineKey = base;
     for (let n = 1; storage.getItem(quarantineKey) !== null; n++) {
@@ -236,25 +346,49 @@ export function loadSeededGuestIds(storage: KeyValueStorage, uid: string): Set<s
   }
 }
 
-/** Adds ids to the ledger of `uid`; returns false on quota/security errors. */
+/**
+ * Adds ids to the ledger of `uid`, capping the persisted list at `MAX_SEEDED_GUEST_IDS`
+ * (keeping the newest entries) so `localStorage` never grows unboundedly.
+ */
 export function recordSeededGuestIds(
   storage: KeyValueStorage,
   uid: string,
   ids: Iterable<string>
 ): boolean {
   const merged = loadSeededGuestIds(storage, uid);
-  for (const id of ids) merged.add(id);
+  for (const id of ids) {
+    if (typeof id === 'string' && id) {
+      // Refresh recency when re-recorded so active IDs stay near the tail.
+      merged.delete(id);
+      merged.add(id);
+    }
+  }
+  const allEntries = [...merged];
+  const bounded =
+    allEntries.length > MAX_SEEDED_GUEST_IDS
+      ? allEntries.slice(allEntries.length - MAX_SEEDED_GUEST_IDS)
+      : allEntries;
+  const storageKey = `${SEEDED_GUEST_IDS_KEY_PREFIX}${uid}`;
   try {
-    storage.setItem(`${SEEDED_GUEST_IDS_KEY_PREFIX}${uid}`, JSON.stringify([...merged]));
+    storage.setItem(storageKey, JSON.stringify(bounded));
     return true;
   } catch {
+    // Under tight quota, retry with a smaller recent window before giving up.
+    if (bounded.length > 500) {
+      try {
+        storage.setItem(storageKey, JSON.stringify(bounded.slice(-500)));
+        return true;
+      } catch {
+        return false;
+      }
+    }
     return false;
   }
 }
 
 /**
- * Loads the guest workspace, adopting the legacy `tabflow_uid` snapshot once if empty
- * while leaving the legacy keys untouched.
+ * Loads the guest workspace synchronously from `localStorage`, adopting the legacy
+ * `tabflow_uid` snapshot once if empty while leaving the legacy keys untouched.
  */
 export function loadGuestWorkspace(
   storage: KeyValueStorage,
@@ -282,4 +416,398 @@ export function loadGuestWorkspace(
 
   saveWorkspace(storage, GUEST_WORKSPACE_KEY, legacy);
   return { status: 'ok', data: legacy, raw: serializeWorkspaceData(legacy) };
+}
+
+function resolveIndexedDB(override?: IDBFactory | null): IDBFactory | null {
+  if (override !== undefined) return override;
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.indexedDB ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function safeCloseDb(db: IDBDatabase | null): void {
+  if (!db) return;
+  try {
+    db.close();
+  } catch {
+    // Ignore close errors
+  }
+}
+
+function openWorkspaceDb(
+  idbFactory: IDBFactory | null,
+  timeoutMs = 2000
+): Promise<IDBDatabase | null> {
+  if (!idbFactory || typeof idbFactory.open !== 'function') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) {
+        safeCloseDb(db);
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(db);
+    };
+
+    const timer = setTimeout(() => finish(null), Math.max(0, timeoutMs));
+
+    try {
+      const req = idbFactory.open(WORKSPACE_IDB_NAME, WORKSPACE_IDB_VERSION);
+      req.onupgradeneeded = () => {
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+            db.createObjectStore(WORKSPACE_IDB_STORE);
+          }
+        } catch {
+          // Handled by onerror/onabort
+        }
+      };
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+/** Loads and sanitizes a workspace record from IndexedDB (`tabflow_workspace_db_v1`). */
+export async function loadWorkspaceFromIndexedDB(
+  key: string,
+  idb?: IDBFactory | null
+): Promise<WorkspaceData | null> {
+  const db = await openWorkspaceDb(resolveIndexedDB(idb));
+  if (!db) return null;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: WorkspaceData | null) => {
+      if (settled) return;
+      settled = true;
+      safeCloseDb(db);
+      resolve(result);
+    };
+
+    try {
+      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+        finish(null);
+        return;
+      }
+      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readonly');
+      const req = tx.objectStore(WORKSPACE_IDB_STORE).get(key);
+      req.onsuccess = () => {
+        const value: unknown = req.result;
+        if (value === undefined || value === null) {
+          finish(null);
+          return;
+        }
+        const parsed =
+          typeof value === 'string'
+            ? parseWorkspaceData(value)
+            : sanitizeWorkspaceObject(value);
+        finish(parsed);
+      };
+      req.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
+      tx.onerror = () => finish(null);
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+/** Persists a workspace record to IndexedDB (`tabflow_workspace_db_v1`). */
+export async function saveWorkspaceToIndexedDB(
+  key: string,
+  data: WorkspaceData,
+  idb?: IDBFactory | null
+): Promise<boolean> {
+  const db = await openWorkspaceDb(resolveIndexedDB(idb));
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      safeCloseDb(db);
+      resolve(ok);
+    };
+
+    try {
+      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+        finish(false);
+        return;
+      }
+      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readwrite');
+      tx.objectStore(WORKSPACE_IDB_STORE).put(
+        { folders: data.folders, links: data.links },
+        key
+      );
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+interface InFlightMigrationEntry {
+  key: string;
+  storage: KeyValueStorage | null;
+  idb: IDBFactory | null;
+  quarantine: boolean;
+  isGuest: boolean;
+  promise: Promise<WorkspaceMigrationLoad>;
+}
+
+const inFlightMigrationLoads: InFlightMigrationEntry[] = [];
+
+function invalidateInFlightMigrations(key: string, idb: IDBFactory | null): void {
+  for (let i = inFlightMigrationLoads.length - 1; i >= 0; i--) {
+    const entry = inFlightMigrationLoads[i];
+    if (entry.key === key && entry.idb === idb) {
+      inFlightMigrationLoads.splice(i, 1);
+    }
+  }
+}
+
+function cloneMigrationResult(
+  result: WorkspaceMigrationLoad
+): WorkspaceMigrationLoad {
+  return {
+    ...result,
+    data: {
+      folders: [...result.data.folders],
+      links: [...result.data.links],
+    },
+  };
+}
+
+/** Deletes a workspace record from IndexedDB (`tabflow_workspace_db_v1`). */
+export async function clearWorkspaceFromIndexedDB(
+  key: string,
+  idb?: IDBFactory | null
+): Promise<boolean> {
+  const resolvedIdb = resolveIndexedDB(idb);
+  invalidateInFlightMigrations(key, resolvedIdb);
+  const db = await openWorkspaceDb(resolvedIdb);
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      safeCloseDb(db);
+      resolve(ok);
+    };
+
+    try {
+      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+        finish(true);
+        return;
+      }
+      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readwrite');
+      tx.objectStore(WORKSPACE_IDB_STORE).delete(key);
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+async function canOpenWorkspaceIndexedDB(idb?: IDBFactory | null): Promise<boolean> {
+  const db = await openWorkspaceDb(resolveIndexedDB(idb));
+  if (!db) return false;
+  safeCloseDb(db);
+  return true;
+}
+
+/**
+ * Dual-layer workspace loader: prefers IndexedDB and performs an automatic one-time
+ * migration from `localStorage` into IndexedDB (clearing the bulky `localStorage` key
+ * once safely persisted in IDB), falling back to `localStorage` when IDB is unavailable.
+ * Coalesces concurrent calls for the same key/storage/IDB so a second caller never observes
+ * the post-removal `localStorage` gap before the first caller's IDB write completes.
+ */
+export async function loadWorkspaceWithMigration(options: {
+  key: string;
+  storage: KeyValueStorage | null;
+  idb?: IDBFactory | null;
+  now?: number;
+  quarantine?: boolean;
+  isGuest?: boolean;
+}): Promise<WorkspaceMigrationLoad> {
+  const {
+    key,
+    storage,
+    idb,
+    now = Date.now(),
+    quarantine = true,
+    isGuest = false,
+  } = options;
+  const resolvedIdb = resolveIndexedDB(idb);
+
+  const existing = inFlightMigrationLoads.find(
+    (entry) =>
+      entry.key === key &&
+      entry.storage === storage &&
+      entry.idb === resolvedIdb &&
+      entry.quarantine === quarantine &&
+      entry.isGuest === isGuest
+  );
+  if (existing) {
+    return existing.promise.then(cloneMigrationResult);
+  }
+
+  const runLoad = async (): Promise<WorkspaceMigrationLoad> => {
+    const idbData = await loadWorkspaceFromIndexedDB(key, resolvedIdb);
+    if (idbData !== null) {
+      // Reclaim bulky localStorage copy if it still exists after IDB is populated.
+      try {
+        storage?.removeItem?.(key);
+      } catch {
+        // Ignore storage cleanup failure
+      }
+      return {
+        status: 'ok',
+        data: idbData,
+        raw: serializeWorkspaceData(idbData),
+        source: 'indexeddb',
+        migrated: false,
+      };
+    }
+
+    const storageLoad: WorkspaceLoad = storage
+      ? isGuest
+        ? loadGuestWorkspace(storage, now)
+        : loadWorkspace(storage, key, now, { quarantine })
+      : { status: 'blocked', data: emptyWorkspace() };
+
+    if (storageLoad.status === 'ok' && storageLoad.raw !== null) {
+      const migrated = await saveWorkspaceToIndexedDB(
+        key,
+        storageLoad.data,
+        resolvedIdb
+      );
+      if (migrated) {
+        try {
+          storage?.removeItem?.(key);
+        } catch {
+          // Ignore cleanup failure
+        }
+        return {
+          status: 'ok',
+          data: storageLoad.data,
+          raw: serializeWorkspaceData(storageLoad.data),
+          source: 'indexeddb',
+          migrated: true,
+        };
+      }
+      return {
+        ...storageLoad,
+        source: 'localstorage',
+        migrated: false,
+      };
+    }
+
+    if (storageLoad.status === 'blocked') {
+      // If localStorage is blocked/unavailable but IndexedDB is healthy, do not lock the board.
+      if (await canOpenWorkspaceIndexedDB(resolvedIdb)) {
+        return {
+          status: 'ok',
+          data: emptyWorkspace(),
+          raw: null,
+          source: 'indexeddb',
+          migrated: false,
+        };
+      }
+      return {
+        ...storageLoad,
+        source: 'none',
+      };
+    }
+
+    return {
+      ...storageLoad,
+      source: storageLoad.status === 'quarantined' ? 'localstorage' : 'none',
+    };
+  };
+
+  const entry: InFlightMigrationEntry = {
+    key,
+    storage,
+    idb: resolvedIdb,
+    quarantine,
+    isGuest,
+    promise: Promise.resolve({
+      status: 'ok',
+      data: emptyWorkspace(),
+      raw: null,
+      source: 'none',
+    }),
+  };
+
+  const trackedPromise = runLoad().finally(() => {
+    const idx = inFlightMigrationLoads.indexOf(entry);
+    if (idx !== -1) {
+      inFlightMigrationLoads.splice(idx, 1);
+    }
+  });
+  entry.promise = trackedPromise;
+  inFlightMigrationLoads.push(entry);
+
+  return trackedPromise.then(cloneMigrationResult);
+}
+
+/**
+ * Dual-layer workspace writer: persists to IndexedDB first and clears the bulky
+ * `localStorage` key once committed (touching a tiny sync revision ping for guest tabs),
+ * falling back to `localStorage` only when IndexedDB is unavailable or fails.
+ */
+export async function saveWorkspaceWithFallback(options: {
+  key: string;
+  data: WorkspaceData;
+  preSerialized?: string;
+  storage: KeyValueStorage | null;
+  idb?: IDBFactory | null;
+  isGuest?: boolean;
+}): Promise<{ ok: boolean; target: 'indexeddb' | 'localstorage' | 'none' }> {
+  const { key, data, preSerialized, storage, idb, isGuest = false } = options;
+  const resolvedIdb = resolveIndexedDB(idb);
+  invalidateInFlightMigrations(key, resolvedIdb);
+
+  const savedIdb = await saveWorkspaceToIndexedDB(key, data, resolvedIdb);
+  if (savedIdb) {
+    try {
+      storage?.removeItem?.(key);
+      if (isGuest) {
+        storage?.setItem(
+          GUEST_WORKSPACE_IDB_SYNC_KEY,
+          `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        );
+      }
+    } catch {
+      // Ignore tiny ping/cleanup errors; IDB commit already succeeded.
+    }
+    return { ok: true, target: 'indexeddb' };
+  }
+
+  if (storage && saveWorkspace(storage, key, data, preSerialized)) {
+    return { ok: true, target: 'localstorage' };
+  }
+
+  return { ok: false, target: 'none' };
 }

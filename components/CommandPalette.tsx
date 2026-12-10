@@ -5,18 +5,36 @@ import {
   ExternalLink,
   FileCode2,
   FileJson2,
+  FolderPlus,
   Globe,
+  Hash,
   Image as ImageIcon,
+  Languages,
+  LayoutList,
   Loader2,
+  Moon,
+  Plus,
+  PlusCircle,
   Search,
+  Sparkles,
+  Sun,
+  Upload,
   X,
 } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
-import { toHttpUrlOrEmpty } from '@/lib/kanban-rules';
-import { getFaviconCandidates, scrollToBoardColumn } from '@/lib/tab-ui-helpers';
+import {
+  toHttpUrlOrEmpty,
+  validateUserUrlInput,
+} from '@/lib/kanban-rules';
+import {
+  getFaviconCandidates,
+  pickNextTabGroupColor,
+  scrollToBoardColumn,
+} from '@/lib/tab-ui-helpers';
+import { LinkStatus } from '@/lib/types';
 import {
   createWorkspaceSearchIndex,
   filterVisibleTags,
@@ -28,35 +46,130 @@ import {
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
-interface CommandPaletteProps {
+export interface CommandPaletteProps {
   isOpen: boolean;
   onClose: (restoreFocus?: boolean) => void;
   onOpenBackgroundModal?: () => void;
+  onOpenAddModal?: () => void;
+  onOpenImportModal?: () => void;
+  onFilterByTag?: (tag: string) => void;
 }
+
+interface PaletteQuickAddItem {
+  kind: 'quick-add';
+  id: 'quick-add-url';
+  url: string;
+  displayUrl: string;
+}
+
+interface PaletteTagItem {
+  kind: 'tag';
+  id: string;
+  tag: string;
+  count: number;
+}
+
+type PaletteActionId =
+  | 'add-tab'
+  | 'create-group'
+  | 'import-tabs'
+  | 'customize-background'
+  | 'toggle-theme'
+  | 'toggle-density'
+  | 'toggle-language'
+  | 'toggle-auto-cjk'
+  | 'export-bookmarks'
+  | 'export-json';
 
 interface PaletteActionItem {
   kind: 'action';
-  id: 'export-bookmarks' | 'export-json' | 'customize-background';
+  id: PaletteActionId;
   label: string;
   description: string;
   keywords: string;
 }
 
-type PaletteItem = SearchFolderHit | SearchLinkHit | PaletteActionItem;
+type PaletteItem =
+  | PaletteQuickAddItem
+  | SearchFolderHit
+  | SearchLinkHit
+  | PaletteTagItem
+  | PaletteActionItem;
 
-export function CommandPalette({
+function detectQuickAddUrl(
+  rawQuery: string
+): { url: string; displayUrl: string } | null {
+  const trimmed = rawQuery.trim();
+  if (!trimmed || trimmed.startsWith('#') || /\s/.test(trimmed)) {
+    return null;
+  }
+  const hasExplicitScheme = /^https?:\/\//i.test(trimmed);
+  if (!hasExplicitScheme && /^localhost$/i.test(trimmed)) {
+    return null;
+  }
+  const check = validateUserUrlInput(trimmed);
+  if (!check.ok) return null;
+  return {
+    url: check.url,
+    displayUrl: trimmed.length > 72 ? `${trimmed.slice(0, 69)}...` : trimmed,
+  };
+}
+
+function getOptionId(item: PaletteItem): string {
+  if (item.kind === 'quick-add') return 'command-palette-opt-quick-add';
+  if (item.kind === 'folder') return `command-palette-opt-folder-${item.folder.id}`;
+  if (item.kind === 'link') return `command-palette-opt-link-${item.link.id}`;
+  if (item.kind === 'tag') return `command-palette-opt-tag-${encodeURIComponent(item.id)}`;
+  return `command-palette-opt-action-${item.id}`;
+}
+
+export function CommandPalette(props: CommandPaletteProps) {
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(props.isOpen, 140);
+
+  if (!shouldRender) return null;
+
+  return (
+    <CommandPaletteBody
+      {...props}
+      isClosing={isClosing}
+      dataState={dataState}
+      handleAnimationEnd={handleAnimationEnd}
+    />
+  );
+}
+
+interface CommandPaletteBodyProps extends CommandPaletteProps {
+  isClosing: boolean;
+  dataState: 'open' | 'closing';
+  handleAnimationEnd: (e: React.AnimationEvent<HTMLElement>) => void;
+}
+
+function CommandPaletteBody({
   isOpen,
+  isClosing,
+  dataState,
+  handleAnimationEnd,
   onClose,
   onOpenBackgroundModal,
-}: CommandPaletteProps) {
+  onOpenAddModal,
+  onOpenImportModal,
+  onFilterByTag,
+}: CommandPaletteBodyProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
   const isLoading = useLinkStore((s) => s.isLoading);
+  const cardDensity = useLinkStore((s) => s.cardDensity);
+  const setCardDensity = useLinkStore((s) => s.setCardDensity);
+  const autoTranslateCjk = useLinkStore((s) => s.autoTranslateCjk);
+  const setAutoTranslateCjk = useLinkStore((s) => s.setAutoTranslateCjk);
   const highlightLink = useLinkStore((s) => s.highlightLink);
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
   const updateFolder = useLinkStore((s) => s.updateFolder);
-  const { mode } = useThemeStore();
-  const { t } = useLanguageStore();
+  const createFolder = useLinkStore((s) => s.createFolder);
+  const addLink = useLinkStore((s) => s.addLink);
+  const { mode, setMode } = useThemeStore();
+  const { lang, t, setLanguage } = useLanguageStore();
   const groupStyles = getTabGroupStyles(mode);
 
   const [query, setQuery] = useState('');
@@ -92,6 +205,8 @@ export function CommandPalette({
   });
 
   const hasWorkspaceData = links.length > 0 || folders.length > 0;
+  const trimmedQuery = query.trim();
+  const isTagQuery = trimmedQuery.startsWith('#');
 
   const searchIndex = useMemo(
     () => createWorkspaceSearchIndex(links, folders),
@@ -108,6 +223,78 @@ export function CommandPalette({
     [searchIndex, query, t.board.colors]
   );
 
+  const indexedTags = useMemo<PaletteTagItem[]>(() => {
+    const byKey = new Map<string, { tag: string; count: number }>();
+    for (const link of links) {
+      const visible = filterVisibleTags(link.tags);
+      const seenOnLink = new Set<string>();
+      for (const rawTag of visible) {
+        const cleanTag = rawTag.trim();
+        const norm = normalizeSearchText(cleanTag.replace(/^#+/, ''));
+        if (!norm || seenOnLink.has(norm)) continue;
+        seenOnLink.add(norm);
+        const existing = byKey.get(norm);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          byKey.set(norm, { tag: cleanTag, count: 1 });
+        }
+      }
+    }
+    return Array.from(byKey.entries())
+      .map(([norm, entry]) => ({
+        kind: 'tag' as const,
+        id: norm,
+        tag: entry.tag,
+        count: entry.count,
+      }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }, [links]);
+
+  const matchedTags = useMemo<PaletteTagItem[]>(() => {
+    if (!trimmedQuery || indexedTags.length === 0) return [];
+    if (isTagQuery) {
+      const tagNeedle = normalizeSearchText(trimmedQuery.replace(/^#+/, ''));
+      if (!tagNeedle) return indexedTags.slice(0, 12);
+      const prefix: PaletteTagItem[] = [];
+      const contains: PaletteTagItem[] = [];
+      for (const item of indexedTags) {
+        if (item.id.startsWith(tagNeedle)) {
+          prefix.push(item);
+        } else if (item.id.includes(tagNeedle)) {
+          contains.push(item);
+        }
+      }
+      return [...prefix, ...contains].slice(0, 10);
+    }
+
+    const normQuery = normalizeSearchText(trimmedQuery);
+    if (!normQuery) return [];
+    const tokens = normQuery.split(/\s+/).filter(Boolean);
+    const prefix: PaletteTagItem[] = [];
+    const contains: PaletteTagItem[] = [];
+    for (const item of indexedTags) {
+      if (!tokens.every((token) => item.id.includes(token))) continue;
+      if (item.id.startsWith(normQuery)) {
+        prefix.push(item);
+      } else {
+        contains.push(item);
+      }
+    }
+    return [...prefix, ...contains].slice(0, 6);
+  }, [trimmedQuery, isTagQuery, indexedTags]);
+
+  const quickAddItem = useMemo<PaletteQuickAddItem | null>(() => {
+    const detected = detectQuickAddUrl(trimmedQuery);
+    if (!detected) return null;
+    return {
+      kind: 'quick-add',
+      id: 'quick-add-url',
+      url: detected.url,
+      displayUrl: detected.displayUrl,
+    };
+  }, [trimmedQuery]);
+
   const faviconCandidatesByLinkId = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const hit of searchResult.links) {
@@ -119,8 +306,43 @@ export function CommandPalette({
     return map;
   }, [searchResult.links]);
 
-  const exportActions = useMemo<PaletteActionItem[]>(() => {
+  const paletteActions = useMemo<PaletteActionItem[]>(() => {
     const allActions: PaletteActionItem[] = [];
+
+    if (onOpenAddModal) {
+      allActions.push({
+        kind: 'action',
+        id: 'add-tab',
+        label: t.commandPalette.actionAddTab,
+        description: t.commandPalette.actionAddTabDesc,
+        keywords: normalizeSearchText(
+          `add tab new link url save them tab lien ket moi ${t.commandPalette.actionAddTab} ${t.commandPalette.actionAddTabDesc}`
+        ),
+      });
+    }
+
+    allActions.push({
+      kind: 'action',
+      id: 'create-group',
+      label: t.commandPalette.actionCreateGroup,
+      description: t.commandPalette.actionCreateGroupDesc,
+      keywords: normalizeSearchText(
+        `create new group folder column lane tao nhom thu muc moi ${t.commandPalette.actionCreateGroup} ${t.commandPalette.actionCreateGroupDesc}`
+      ),
+    });
+
+    if (onOpenImportModal) {
+      allActions.push({
+        kind: 'action',
+        id: 'import-tabs',
+        label: t.commandPalette.actionImportTabs,
+        description: t.commandPalette.actionImportTabsDesc,
+        keywords: normalizeSearchText(
+          `import tabs bookmarks html json backup chrome nhap nhom dau trang ${t.commandPalette.actionImportTabs} ${t.commandPalette.actionImportTabsDesc}`
+        ),
+      });
+    }
+
     if (onOpenBackgroundModal) {
       allActions.push({
         kind: 'action',
@@ -128,10 +350,61 @@ export function CommandPalette({
         label: t.background.commandLabel,
         description: t.background.commandDesc,
         keywords: normalizeSearchText(
-          `background wallpaper backdrop theme video mp4 webm gif hinh nen anh nen anh dong tuy chinh nen ${t.background.commandLabel} ${t.background.commandDesc}`
+          `background wallpaper backdrop video mp4 webm gif hinh nen anh nen anh dong tuy chinh nen ${t.background.commandLabel} ${t.background.commandDesc}`
         ),
       });
     }
+
+    const themeDesc = mode === 'dark' ? t.theme.lightTitle : t.theme.darkTitle;
+    allActions.push({
+      kind: 'action',
+      id: 'toggle-theme',
+      label: t.commandPalette.actionToggleTheme,
+      description: themeDesc,
+      keywords: normalizeSearchText(
+        `theme dark light mode appearance sang toi giao dien ${t.commandPalette.actionToggleTheme} ${themeDesc}`
+      ),
+    });
+
+    const densityDesc =
+      cardDensity === 'compact'
+        ? t.header.densitySwitchToComfortableTitle
+        : t.header.densitySwitchToCompactTitle;
+    allActions.push({
+      kind: 'action',
+      id: 'toggle-density',
+      label: t.commandPalette.actionToggleDensity,
+      description: densityDesc,
+      keywords: normalizeSearchText(
+        `density compact rich full cards che do the gon day du ${t.commandPalette.actionToggleDensity} ${densityDesc}`
+      ),
+    });
+
+    const langDesc = lang === 'vi' ? t.header.langEnTitle : t.header.langViTitle;
+    allActions.push({
+      kind: 'action',
+      id: 'toggle-language',
+      label: t.commandPalette.actionToggleLanguage,
+      description: langDesc,
+      keywords: normalizeSearchText(
+        `language locale english vietnamese vi en ngon ngu tieng anh tieng viet ${t.commandPalette.actionToggleLanguage} ${langDesc}`
+      ),
+    });
+
+    const cjkStateLabel = autoTranslateCjk
+      ? t.header.autoTranslateCjkOn
+      : t.header.autoTranslateCjkOff;
+    const cjkDesc = `${t.header.autoTranslateCjkDesc} (${cjkStateLabel})`;
+    allActions.push({
+      kind: 'action',
+      id: 'toggle-auto-cjk',
+      label: t.commandPalette.actionToggleAutoCjk,
+      description: cjkDesc,
+      keywords: normalizeSearchText(
+        `translate cjk chinese japanese korean auto dich tieu de trung nhat han ${t.commandPalette.actionToggleAutoCjk} ${cjkDesc}`
+      ),
+    });
+
     if (hasWorkspaceData) {
       allActions.push(
         {
@@ -154,31 +427,73 @@ export function CommandPalette({
         }
       );
     }
+
+    if (isTagQuery) return [];
     const normQuery = normalizeSearchText(query);
     if (!normQuery) return allActions;
     const tokens = normQuery.split(/\s+/).filter(Boolean);
     return allActions.filter((action) =>
       tokens.every((token) => action.keywords.includes(token))
     );
-  }, [hasWorkspaceData, onOpenBackgroundModal, query, t.background, t.exportWorkspace]);
+  }, [
+    hasWorkspaceData,
+    onOpenAddModal,
+    onOpenImportModal,
+    onOpenBackgroundModal,
+    mode,
+    cardDensity,
+    lang,
+    autoTranslateCjk,
+    isTagQuery,
+    query,
+    t.commandPalette,
+    t.background,
+    t.theme,
+    t.header,
+    t.exportWorkspace,
+  ]);
 
   const showLoadingState = isLoading && !hasWorkspaceData;
 
-  const flatItems = useMemo<PaletteItem[]>(
-    () => [...searchResult.folders, ...searchResult.links, ...exportActions],
-    [searchResult.folders, searchResult.links, exportActions]
-  );
+  const flatItems = useMemo<PaletteItem[]>(() => {
+    const quickAdd = quickAddItem ? [quickAddItem] : [];
+    if (isTagQuery) {
+      return [
+        ...quickAdd,
+        ...matchedTags,
+        ...searchResult.folders,
+        ...searchResult.links,
+        ...paletteActions,
+      ];
+    }
+    return [
+      ...quickAdd,
+      ...searchResult.folders,
+      ...searchResult.links,
+      ...matchedTags,
+      ...paletteActions,
+    ];
+  }, [
+    quickAddItem,
+    isTagQuery,
+    matchedTags,
+    searchResult.folders,
+    searchResult.links,
+    paletteActions,
+  ]);
+
+  const flatIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    flatItems.forEach((item, idx) => {
+      map.set(getOptionId(item), idx);
+    });
+    return map;
+  }, [flatItems]);
 
   const showListbox = !showLoadingState && flatItems.length > 0;
 
   const clampedActiveIndex =
     !showListbox ? -1 : Math.min(activeIndex, flatItems.length - 1);
-
-  const getOptionId = (item: PaletteItem): string => {
-    if (item.kind === 'folder') return `command-palette-opt-folder-${item.folder.id}`;
-    if (item.kind === 'link') return `command-palette-opt-link-${item.link.id}`;
-    return `command-palette-opt-action-${item.id}`;
-  };
 
   const activeItem =
     clampedActiveIndex >= 0 ? flatItems[clampedActiveIndex] ?? null : null;
@@ -236,6 +551,33 @@ export function CommandPalette({
 
   const activateItem = useCallback(
     (item: PaletteItem, openInNewTab: boolean) => {
+      if (item.kind === 'quick-add') {
+        const state = useLinkStore.getState();
+        const targetFolderId =
+          state.activeFolderId &&
+          state.folders.some((f) => f.id === state.activeFolderId)
+            ? state.activeFolderId
+            : state.folders
+                .filter((f) => !f.parent_id)
+                .sort((a, b) => a.order_index - b.order_index)[0]?.id ??
+              state.folders[0]?.id ??
+              null;
+        closeWithoutRestore();
+        void addLink({
+          url: item.url,
+          folder_id: targetFolderId,
+          tags: [],
+          status: LinkStatus.UNREAD,
+        });
+        return;
+      }
+
+      if (item.kind === 'tag') {
+        closeWithoutRestore();
+        onFilterByTag?.(item.tag);
+        return;
+      }
+
       if (item.kind === 'link') {
         if (openInNewTab) {
           const safeUrl = toHttpUrlOrEmpty(item.link.url);
@@ -271,22 +613,78 @@ export function CommandPalette({
         return;
       }
 
-      if (item.id === 'customize-background') {
-        closeWithoutRestore();
-        onOpenBackgroundModal?.();
-        return;
+      switch (item.id) {
+        case 'add-tab':
+          closeWithoutRestore();
+          onOpenAddModal?.();
+          return;
+        case 'create-group': {
+          closeWithoutRestore();
+          const currentCount = useLinkStore.getState().folders.length;
+          void createFolder(
+            t.board.defaultNewGroupName,
+            null,
+            pickNextTabGroupColor(currentCount)
+          ).then((created) => {
+            if (!created) return;
+            requestAnimationFrame(() => {
+              scrollToBoardColumn(created.id);
+            });
+          });
+          return;
+        }
+        case 'import-tabs':
+          closeWithoutRestore();
+          onOpenImportModal?.();
+          return;
+        case 'customize-background':
+          closeWithoutRestore();
+          onOpenBackgroundModal?.();
+          return;
+        case 'toggle-theme':
+          setMode(mode === 'dark' ? 'light' : 'dark');
+          closeAndRestoreFocus();
+          return;
+        case 'toggle-density':
+          setCardDensity(cardDensity === 'compact' ? 'rich' : 'compact');
+          closeAndRestoreFocus();
+          return;
+        case 'toggle-language':
+          setLanguage(lang === 'vi' ? 'en' : 'vi');
+          closeAndRestoreFocus();
+          return;
+        case 'toggle-auto-cjk':
+          setAutoTranslateCjk(!autoTranslateCjk);
+          closeAndRestoreFocus();
+          return;
+        case 'export-bookmarks':
+        case 'export-json':
+          void runExport(item.id);
+          return;
       }
-
-      void runExport(item.id);
     },
     [
+      addLink,
+      autoTranslateCjk,
+      cardDensity,
       closeAndRestoreFocus,
       closeWithoutRestore,
+      createFolder,
       highlightLink,
-      updateFolder,
-      setActiveFolderId,
+      lang,
+      mode,
+      onFilterByTag,
+      onOpenAddModal,
       onOpenBackgroundModal,
+      onOpenImportModal,
       runExport,
+      setActiveFolderId,
+      setAutoTranslateCjk,
+      setCardDensity,
+      setLanguage,
+      setMode,
+      t.board.defaultNewGroupName,
+      updateFolder,
     ]
   );
 
@@ -316,21 +714,125 @@ export function CommandPalette({
     }
   };
 
-  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
-    useAnimatedPresence(isOpen, 140);
-
-  if (!shouldRender) return null;
-
-  const trimmedQuery = query.trim();
-  const folderOffset = 0;
-  const linkOffset = searchResult.folders.length;
-  const actionOffset = searchResult.folders.length + searchResult.links.length;
-  const totalVisibleMatches =
-    searchResult.folders.length + searchResult.links.length + exportActions.length;
+  const totalVisibleMatches = flatItems.length;
   const totalAllMatches =
+    (quickAddItem ? 1 : 0) +
     searchResult.totalMatchedFolders +
     searchResult.totalMatchedLinks +
-    exportActions.length;
+    matchedTags.length +
+    paletteActions.length;
+
+  const renderActionIcon = (id: PaletteActionId, isActive: boolean) => {
+    const cls = `w-4 h-4 shrink-0 ${
+      isActive ? 'text-[var(--tf-text)]' : 'text-[var(--tf-text-secondary)]'
+    }`;
+    switch (id) {
+      case 'add-tab':
+        return <Plus className={cls} aria-hidden="true" />;
+      case 'create-group':
+        return <FolderPlus className={cls} aria-hidden="true" />;
+      case 'import-tabs':
+        return <Upload className={cls} aria-hidden="true" />;
+      case 'customize-background':
+        return <ImageIcon className={cls} aria-hidden="true" />;
+      case 'toggle-theme':
+        return mode === 'dark' ? (
+          <Sun className={cls} aria-hidden="true" />
+        ) : (
+          <Moon className={cls} aria-hidden="true" />
+        );
+      case 'toggle-density':
+        return <LayoutList className={cls} aria-hidden="true" />;
+      case 'toggle-language':
+        return <Languages className={cls} aria-hidden="true" />;
+      case 'toggle-auto-cjk':
+        return <Sparkles className={cls} aria-hidden="true" />;
+      case 'export-bookmarks':
+        return <FileCode2 className={cls} aria-hidden="true" />;
+      case 'export-json':
+        return <FileJson2 className={cls} aria-hidden="true" />;
+    }
+  };
+
+  const renderTagsSection = (hasPrecedingSection: boolean) => {
+    if (matchedTags.length === 0) return null;
+    return (
+      <div
+        role="group"
+        aria-labelledby="command-palette-section-tags"
+        className={`space-y-0.5 ${
+          hasPrecedingSection ? 'pt-2 border-t border-[var(--tf-border)]' : ''
+        }`}
+      >
+        <div
+          id="command-palette-section-tags"
+          role="presentation"
+          className="px-2.5 py-1 tf-text-sm font-semibold text-[var(--tf-text-muted)]"
+        >
+          {t.commandPalette.tagsSection}
+        </div>
+        {matchedTags.map((tagItem) => {
+          const optionId = getOptionId(tagItem);
+          const flatIdx = flatIndexById.get(optionId) ?? -1;
+          const isActive = flatIdx === clampedActiveIndex;
+          return (
+            <div
+              key={tagItem.id}
+              id={optionId}
+              role="option"
+              aria-selected={isActive}
+              data-testid={`command-palette-tag-${tagItem.id}`}
+              onMouseMove={() => {
+                if (flatIdx >= 0 && activeIndex !== flatIdx) {
+                  setActiveIndex(flatIdx);
+                }
+              }}
+              onClick={() => activateItem(tagItem, false)}
+              className={`flex items-center justify-between gap-2.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
+                isActive
+                  ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
+                  : 'border-l-transparent text-[var(--tf-text-secondary)] hover:bg-[var(--tf-surface)]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Hash
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive
+                      ? 'text-[var(--tf-accent-text)]'
+                      : 'text-[var(--tf-text-muted)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="tf-text-body font-medium text-[var(--tf-text)] truncate">
+                    #{tagItem.tag}
+                  </p>
+                  <p
+                    className={`tf-text-sm truncate ${
+                      isActive
+                        ? 'text-[var(--tf-text-secondary)]'
+                        : 'text-[var(--tf-text-muted)]'
+                    }`}
+                  >
+                    {t.commandPalette.filterTagHint(tagItem.tag)}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`tf-text-sm tf-tabular shrink-0 ${
+                  isActive
+                    ? 'text-[var(--tf-text-secondary)]'
+                    : 'text-[var(--tf-text-muted)]'
+                }`}
+              >
+                {t.sidebar.formatTabCount(tagItem.count)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -518,11 +1020,67 @@ export function CommandPalette({
                   aria-label={t.commandPalette.resultsAria}
                   className="space-y-3"
                 >
+                  {quickAddItem && (() => {
+                    const optionId = getOptionId(quickAddItem);
+                    const flatIdx = flatIndexById.get(optionId) ?? 0;
+                    const isActive = flatIdx === clampedActiveIndex;
+                    return (
+                      <div
+                        role="group"
+                        aria-labelledby="command-palette-section-quick-add"
+                        className="space-y-0.5"
+                      >
+                        <div
+                          id="command-palette-section-quick-add"
+                          role="presentation"
+                          className="sr-only"
+                        >
+                          {t.commandPalette.actionAddTab}
+                        </div>
+                        <div
+                          id={optionId}
+                          role="option"
+                          aria-selected={isActive}
+                          data-testid="command-palette-quick-add"
+                          onMouseMove={() => {
+                            if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
+                          }}
+                          onClick={() => activateItem(quickAddItem, false)}
+                          className={`flex items-center gap-2.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
+                            isActive
+                              ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
+                              : 'border-l-transparent bg-[var(--tf-surface)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
+                          }`}
+                        >
+                          <PlusCircle
+                            className="w-4 h-4 shrink-0 text-[var(--tf-accent-text)]"
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="tf-text-body font-semibold text-[var(--tf-text)] truncate">
+                              {t.commandPalette.quickAddUrl(quickAddItem.displayUrl)}
+                            </p>
+                            <p className="tf-text-sm text-[var(--tf-text-secondary)] truncate">
+                              {t.commandPalette.quickAddUrlHint}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {isTagQuery && renderTagsSection(Boolean(quickAddItem))}
+
                   {searchResult.folders.length > 0 && (
                     <div
                       role="group"
                       aria-labelledby="command-palette-section-groups"
-                      className="space-y-0.5"
+                      className={`space-y-0.5 ${
+                        Boolean(quickAddItem) ||
+                        (isTagQuery && matchedTags.length > 0)
+                          ? 'pt-2 border-t border-[var(--tf-border)]'
+                          : ''
+                      }`}
                     >
                       <div
                         id="command-palette-section-groups"
@@ -531,10 +1089,10 @@ export function CommandPalette({
                       >
                         {t.commandPalette.sectionGroups}
                       </div>
-                      {searchResult.folders.map((hit, idx) => {
-                        const flatIdx = folderOffset + idx;
-                        const isActive = flatIdx === clampedActiveIndex;
+                      {searchResult.folders.map((hit) => {
                         const optionId = getOptionId(hit);
+                        const flatIdx = flatIndexById.get(optionId) ?? -1;
+                        const isActive = flatIdx === clampedActiveIndex;
                         const colorKey =
                           typeof hit.folder.color === 'string'
                             ? hit.folder.color
@@ -554,7 +1112,9 @@ export function CommandPalette({
                             aria-selected={isActive}
                             data-testid={`command-palette-folder-${hit.folder.id}`}
                             onMouseMove={() => {
-                              if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
+                              if (flatIdx >= 0 && activeIndex !== flatIdx) {
+                                setActiveIndex(flatIdx);
+                              }
                             }}
                             onClick={() => activateItem(hit, false)}
                             className={`flex items-center justify-between gap-2.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
@@ -605,7 +1165,9 @@ export function CommandPalette({
                       role="group"
                       aria-labelledby="command-palette-section-tabs"
                       className={`space-y-0.5 ${
-                        searchResult.folders.length > 0
+                        Boolean(quickAddItem) ||
+                        searchResult.folders.length > 0 ||
+                        (isTagQuery && matchedTags.length > 0)
                           ? 'pt-2 border-t border-[var(--tf-border)]'
                           : ''
                       }`}
@@ -627,10 +1189,10 @@ export function CommandPalette({
                           )}
                         </span>
                       </div>
-                      {searchResult.links.map((hit, idx) => {
-                        const flatIdx = linkOffset + idx;
-                        const isActive = flatIdx === clampedActiveIndex;
+                      {searchResult.links.map((hit) => {
                         const optionId = getOptionId(hit);
+                        const flatIdx = flatIndexById.get(optionId) ?? -1;
+                        const isActive = flatIdx === clampedActiveIndex;
                         const displayTitle =
                           hit.link.title?.trim() || hit.cleanDomain || hit.link.url;
                         const faviconCandidates =
@@ -662,7 +1224,9 @@ export function CommandPalette({
                             aria-selected={isActive}
                             data-testid={`command-palette-link-${hit.link.id}`}
                             onMouseMove={() => {
-                              if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
+                              if (flatIdx >= 0 && activeIndex !== flatIdx) {
+                                setActiveIndex(flatIdx);
+                              }
                             }}
                             onClick={() => activateItem(hit, false)}
                             className={`flex items-center gap-2.5 min-w-0 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
@@ -753,13 +1317,22 @@ export function CommandPalette({
                     </div>
                   )}
 
-                  {exportActions.length > 0 && (
+                  {!isTagQuery &&
+                    renderTagsSection(
+                      Boolean(quickAddItem) ||
+                        searchResult.folders.length > 0 ||
+                        searchResult.links.length > 0
+                    )}
+
+                  {paletteActions.length > 0 && (
                     <div
                       role="group"
                       aria-labelledby="command-palette-section-actions"
                       className={`space-y-0.5 ${
+                        Boolean(quickAddItem) ||
                         searchResult.folders.length > 0 ||
                         searchResult.links.length > 0 ||
+                        matchedTags.length > 0 ||
                         (!hasWorkspaceData && !trimmedQuery)
                           ? 'pt-2 border-t border-[var(--tf-border)]'
                           : ''
@@ -772,10 +1345,10 @@ export function CommandPalette({
                       >
                         {t.commandPalette.sectionActions}
                       </div>
-                      {exportActions.map((action, idx) => {
-                        const flatIdx = actionOffset + idx;
-                        const isActive = flatIdx === clampedActiveIndex;
+                      {paletteActions.map((action) => {
                         const optionId = getOptionId(action);
+                        const flatIdx = flatIndexById.get(optionId) ?? -1;
+                        const isActive = flatIdx === clampedActiveIndex;
 
                         return (
                           <div
@@ -785,7 +1358,9 @@ export function CommandPalette({
                             aria-selected={isActive}
                             data-testid={`command-palette-action-${action.id}`}
                             onMouseMove={() => {
-                              if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
+                              if (flatIdx >= 0 && activeIndex !== flatIdx) {
+                                setActiveIndex(flatIdx);
+                              }
                             }}
                             onClick={() => activateItem(action, false)}
                             className={`flex items-center justify-between gap-2.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
@@ -795,34 +1370,7 @@ export function CommandPalette({
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
-                              {action.id === 'customize-background' ? (
-                                <ImageIcon
-                                  className={`w-4 h-4 shrink-0 ${
-                                    isActive
-                                      ? 'text-[var(--tf-text)]'
-                                      : 'text-[var(--tf-text-secondary)]'
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                              ) : action.id === 'export-bookmarks' ? (
-                                <FileCode2
-                                  className={`w-4 h-4 shrink-0 ${
-                                    isActive
-                                      ? 'text-[var(--tf-text)]'
-                                      : 'text-[var(--tf-text-secondary)]'
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <FileJson2
-                                  className={`w-4 h-4 shrink-0 ${
-                                    isActive
-                                      ? 'text-[var(--tf-text)]'
-                                      : 'text-[var(--tf-text-secondary)]'
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                              )}
+                              {renderActionIcon(action.id, isActive)}
                               <div className="min-w-0">
                                 <p className="tf-text-body font-medium text-[var(--tf-text)] truncate">
                                   {action.label}
@@ -904,4 +1452,5 @@ export function CommandPalette({
     </div>
   );
 }
+
 

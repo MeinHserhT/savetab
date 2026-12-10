@@ -4,7 +4,7 @@ import React from 'react';
 import { ChevronLeft, ChevronRight, PanelLeftOpen } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { useLanguageStore } from '@/store/useLanguageStore';
-import { useWorkspaceDnd } from '@/components/WorkspaceDndProvider';
+import { useWorkspaceDndActive } from '@/components/WorkspaceDndProvider';
 import { Folder, TabGroupColor } from '@/lib/types';
 import {
   getTabGroupCssVars,
@@ -39,15 +39,14 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
   onDragLeaveGroup,
   onDropOnGroup,
 }: BottomNavFolderButtonProps) {
-  const { activeLink, overFolderId } = useWorkspaceDnd();
+  const { activeLink } = useWorkspaceDndActive();
   const { setNodeRef, isOver } = useDroppable({
     id: `bottom-folder:${group.id}`,
     data: { type: 'folder', folderId: group.id, folder: group },
   });
 
   const isDropTarget =
-    isNativeDropTarget ||
-    (Boolean(activeLink) && (isOver || overFolderId === group.id));
+    isNativeDropTarget || (Boolean(activeLink) && isOver);
   const fullLabel = parentPath ? `${parentPath} / ${group.name}` : group.name;
 
   return (

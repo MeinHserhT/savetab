@@ -14,6 +14,7 @@ export interface TabSubGroupProps {
   highlightedLinkId?: string | null;
   selectedLinkIds?: ReadonlySet<string>;
   isSelectionMode?: boolean;
+  activeTagFilter?: string | null;
   activeDropLinkId: string | null;
   activeDropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
@@ -22,6 +23,7 @@ export interface TabSubGroupProps {
     linkId: string,
     opts: { shiftKey: boolean; groupId: string }
   ) => void;
+  onFilterByTag?: (tag: string) => void;
   onEditLink?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
@@ -42,11 +44,13 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   highlightedLinkId,
   selectedLinkIds,
   isSelectionMode = false,
+  activeTagFilter = null,
   activeDropLinkId,
   activeDropPosition,
   onUpdateLinkMeta,
   onDelete,
   onToggleSelectLink,
+  onFilterByTag,
   onEditLink,
   onDragOverLink,
   onDropOnLink,
@@ -122,12 +126,14 @@ export const TabSubGroup = React.memo(function TabSubGroup({
             isHighlighted={highlightedLinkId === link.id}
             isSelected={Boolean(selectedLinkIds?.has(link.id))}
             isSelectionMode={isSelectionMode}
+            activeTagFilter={activeTagFilter}
             dropPosition={
               activeDropLinkId === link.id ? activeDropPosition : null
             }
             onUpdateLinkMeta={onUpdateLinkMeta}
             onDelete={onDelete}
             onToggleSelect={onToggleSelectLink}
+            onFilterByTag={onFilterByTag}
             onEditLink={onEditLink}
             onDragOverLink={onDragOverLink}
             onDropOnLink={onDropOnLink}

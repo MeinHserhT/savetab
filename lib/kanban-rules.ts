@@ -1,10 +1,26 @@
-import { Folder, LinkItem, LinkStatus, MAX_LINK_URL_LENGTH } from './types';
+import {
+  Folder,
+  LinkItem,
+  LinkStatus,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_DISPLAY_NAME_LENGTH,
+  MAX_LINK_DESCRIPTION_LENGTH,
+  MAX_LINK_DOMAIN_LENGTH,
+  MAX_LINK_TAGS,
+  MAX_LINK_TITLE_LENGTH,
+  MAX_LINK_URL_LENGTH,
+  MAX_ORDER_INDEX,
+  MAX_TAG_LENGTH,
+  MAX_VIDEO_DURATION_LENGTH,
+  ORDER_INDEX_STEP,
+} from './types';
 import { isGoogleFaviconProxyUrl } from './tab-ui-helpers';
 
-export { isGoogleFaviconProxyUrl };
+export { isGoogleFaviconProxyUrl, MAX_ORDER_INDEX, ORDER_INDEX_STEP };
 
 export const MAX_FOLDER_DEPTH = 3;
 export const MAX_FOLDER_NAME_BYTES = 120;
+export const MIN_ORDER_GAP = 1e-4;
 
 const URL_SCHEME_PREFIX_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 // `scheme:` not followed by a digit is an opaque URL (e.g. `mailto:`), not `host:port`.
@@ -147,6 +163,140 @@ export function sanitizeFolderNameInput(
   maxBytes = MAX_FOLDER_NAME_BYTES
 ): string {
   return truncateUtf8(name.trim(), maxBytes).trim();
+}
+
+export function sanitizeLinkTitle(
+  title: string,
+  fallback = '',
+  maxBytes = MAX_LINK_TITLE_LENGTH
+): string {
+  const clean = truncateUtf8((title || '').trim(), maxBytes).trim();
+  if (clean) return clean;
+  return truncateUtf8((fallback || '').trim(), maxBytes).trim();
+}
+
+export function sanitizeLinkDescription(
+  description: string,
+  maxBytes = MAX_LINK_DESCRIPTION_LENGTH
+): string {
+  return truncateUtf8(description || '', maxBytes);
+}
+
+export function sanitizeChannelName(
+  channelName: string | null | undefined,
+  maxBytes = MAX_CHANNEL_NAME_LENGTH
+): string | null {
+  if (typeof channelName !== 'string') return null;
+  const clean = truncateUtf8(channelName.trim(), maxBytes).trim();
+  return clean || null;
+}
+
+export function sanitizeVideoDuration(
+  duration: string | null | undefined,
+  maxBytes = MAX_VIDEO_DURATION_LENGTH
+): string | null {
+  if (typeof duration !== 'string') return null;
+  const clean = truncateUtf8(duration.trim(), maxBytes).trim();
+  return clean || null;
+}
+
+export function sanitizeDisplayName(
+  displayName: string | null | undefined,
+  fallback = 'TabFlow User',
+  maxBytes = MAX_DISPLAY_NAME_LENGTH
+): string {
+  const clean = truncateUtf8((displayName || '').trim(), maxBytes).trim();
+  if (clean) return clean;
+  return truncateUtf8((fallback || 'TabFlow User').trim(), maxBytes).trim();
+}
+
+/** Trims, UTF-8 byte-truncates to `MAX_TAG_LENGTH`, deduplicates, and caps link tags at `MAX_LINK_TAGS`. */
+export function sanitizeLinkTags(tags: unknown): string[] {
+  if (!Array.isArray(tags)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tags) {
+    if (typeof raw !== 'string') continue;
+    const clean = truncateUtf8(raw.trim(), MAX_TAG_LENGTH).trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+    if (result.length >= MAX_LINK_TAGS) break;
+  }
+  return result;
+}
+
+export interface SparseOrderResult {
+  orderIndex: number;
+  needsRebalance: boolean;
+}
+
+/**
+ * Computes a sparse/midpoint `order_index` between optional `prevOrder` and `nextOrder`,
+ * signaling `needsRebalance` only when spacing collapses below `MIN_ORDER_GAP`, prepending
+ * before `<= 1`, or exceeding `MAX_ORDER_INDEX`.
+ */
+export function computeSparseOrderIndex(
+  prevOrder: number | null,
+  nextOrder: number | null
+): SparseOrderResult {
+  if (prevOrder === null && nextOrder === null) {
+    return { orderIndex: ORDER_INDEX_STEP, needsRebalance: false };
+  }
+
+  if (prevOrder !== null && nextOrder === null) {
+    if (!Number.isFinite(prevOrder) || prevOrder < 0) {
+      return { orderIndex: ORDER_INDEX_STEP, needsRebalance: true };
+    }
+    const candidate = prevOrder + ORDER_INDEX_STEP;
+    if (candidate > MAX_ORDER_INDEX) {
+      return { orderIndex: MAX_ORDER_INDEX, needsRebalance: true };
+    }
+    return { orderIndex: candidate, needsRebalance: false };
+  }
+
+  if (prevOrder === null && nextOrder !== null) {
+    if (!Number.isFinite(nextOrder) || nextOrder <= 1) {
+      return { orderIndex: 0, needsRebalance: true };
+    }
+    const candidate = nextOrder / 2;
+    if (candidate > MAX_ORDER_INDEX) {
+      return { orderIndex: MAX_ORDER_INDEX, needsRebalance: true };
+    }
+    return { orderIndex: candidate, needsRebalance: false };
+  }
+
+  // Both bounds present
+  const prev = prevOrder as number;
+  const next = nextOrder as number;
+  if (!Number.isFinite(prev) || !Number.isFinite(next) || prev < 0 || next <= prev) {
+    const safeFallback = Number.isFinite(prev)
+      ? Math.max(0, Math.min(MAX_ORDER_INDEX, prev))
+      : 0;
+    return { orderIndex: safeFallback, needsRebalance: true };
+  }
+
+  const gap = next - prev;
+  const candidate = prev + gap / 2;
+  const needsRebalance =
+    gap < MIN_ORDER_GAP ||
+    candidate <= prev ||
+    candidate >= next ||
+    candidate > MAX_ORDER_INDEX;
+  return {
+    orderIndex: Math.max(0, Math.min(MAX_ORDER_INDEX, candidate)),
+    needsRebalance,
+  };
+}
+
+/** Reassigns evenly spaced sparse `order_index` values (`1024, 2048, 3072, ...`) in array order. */
+export function rebalanceSparseOrders<
+  T extends { id: string; order_index: number }
+>(items: readonly T[]): Array<{ id: string; order_index: number }> {
+  return items.map((item, idx) => ({
+    id: item.id,
+    order_index: Math.min(MAX_ORDER_INDEX, (idx + 1) * ORDER_INDEX_STEP),
+  }));
 }
 
 export function getDescendantFolderIds(folders: readonly Folder[], rootFolderId: string): Set<string> {
@@ -669,28 +819,83 @@ export function validateUserUrlInput(raw: string): UserUrlValidationResult {
   return { ok: false, reason: 'invalid' };
 }
 
+function parseAbsoluteHttpUrl(value: string): URL | null {
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Returns a normalized absolute http(s) URL within `maxLength`, or '' for invalid/other schemes.
  * Used for stored URL fields that Firestore rules require to be http(s).
  */
 export function toHttpUrlOrEmpty(value: unknown, maxLength = MAX_LINK_URL_LENGTH): string {
   if (typeof value !== 'string' || !value.trim()) return '';
-  try {
-    const parsed = new URL(value.trim());
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-    return parsed.href.length <= maxLength ? parsed.href : '';
-  } catch {
-    return '';
+  const parsed = parseAbsoluteHttpUrl(value);
+  if (!parsed) return '';
+  return parsed.href.length <= maxLength ? parsed.href : '';
+}
+
+/**
+ * Keeps only HTTPS image URLs within `maxLength`, clearing `http:` or overlong URLs to `null`
+ * so CSP (`img-src 'self' data: blob: https:`) and Firestore URL limits never reject metadata patches.
+ */
+export function sanitizeImageUrl(
+  value: unknown,
+  maxLength = MAX_LINK_URL_LENGTH
+): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = parseAbsoluteHttpUrl(value);
+  if (!parsed || parsed.protocol !== 'https:') return null;
+  return parsed.href.length <= maxLength ? parsed.href : null;
+}
+
+/**
+ * Keeps safe root-relative paths (`/...`, non-protocol-relative) or HTTPS URLs within `maxLength`,
+ * falling back to `fallback` (default `''`) for `http:`, overlong, or invalid values.
+ */
+export function sanitizeFaviconUrl(
+  value: unknown,
+  fallback = '',
+  maxLength = MAX_LINK_URL_LENGTH
+): string {
+  if (typeof value !== 'string') return fallback;
+  const raw = value.trim();
+  if (!raw) return fallback;
+  if (/^\/(?!\/)\S*$/.test(raw)) {
+    return raw.length <= maxLength ? raw : fallback;
   }
+  const parsed = parseAbsoluteHttpUrl(raw);
+  if (!parsed || parsed.protocol !== 'https:') return fallback;
+  return parsed.href.length <= maxLength ? parsed.href : fallback;
 }
 
 export function isLinkStatus(value: unknown): value is LinkStatus {
   return Object.values(LinkStatus).includes(value as LinkStatus);
 }
 
-/** Validates a link patch (`folder_id` null = ungrouped); returns an error code or null if valid. */
+export type LinkPatchValidationError =
+  | 'unknown-folder'
+  | 'invalid-status'
+  | 'invalid-title'
+  | 'invalid-url'
+  | 'url-too-long'
+  | 'invalid-image-url'
+  | 'invalid-favicon'
+  | 'invalid-scrape-status';
+
+/**
+ * Validates a link patch (`folder_id` null = ungrouped); returns an error code or null if valid.
+ * Allows valid `url` updates and tolerates `http:` or overlong `image_url`/`favicon` (which
+ * `sanitizeLinkPatch` gracefully clears instead of rejecting the entire metadata patch).
+ */
 export function validateLinkPatch(
   patch: {
+    url?: unknown;
     folder_id?: string | null;
     status?: unknown;
     title?: unknown;
@@ -699,14 +904,7 @@ export function validateLinkPatch(
     scrape_status?: unknown;
   },
   folders: readonly Folder[]
-):
-  | 'unknown-folder'
-  | 'invalid-status'
-  | 'invalid-title'
-  | 'invalid-image-url'
-  | 'invalid-favicon'
-  | 'invalid-scrape-status'
-  | null {
+): LinkPatchValidationError | null {
   if (
     patch.folder_id !== undefined &&
     patch.folder_id !== null &&
@@ -716,22 +914,29 @@ export function validateLinkPatch(
   }
   if (patch.status !== undefined && !isLinkStatus(patch.status)) return 'invalid-status';
   if (patch.title !== undefined && typeof patch.title !== 'string') return 'invalid-title';
+  if (patch.url !== undefined) {
+    if (typeof patch.url !== 'string') return 'invalid-url';
+    const check = validateUserUrlInput(patch.url);
+    if (!check.ok) {
+      return check.reason === 'too-long' ? 'url-too-long' : 'invalid-url';
+    }
+  }
   if (
     patch.image_url !== undefined &&
     patch.image_url !== null &&
-    patch.image_url !== '' &&
-    !toHttpUrlOrEmpty(patch.image_url)
+    patch.image_url !== ''
   ) {
-    return 'invalid-image-url';
+    if (typeof patch.image_url !== 'string') return 'invalid-image-url';
+    if (!parseAbsoluteHttpUrl(patch.image_url)) {
+      return 'invalid-image-url';
+    }
   }
   if (patch.favicon !== undefined) {
     if (typeof patch.favicon !== 'string') return 'invalid-favicon';
     const trimmedFavicon = patch.favicon.trim();
     if (trimmedFavicon !== '') {
-      const isRelativePath =
-        /^\/(?!\/)\S*$/.test(trimmedFavicon) &&
-        trimmedFavicon.length <= MAX_LINK_URL_LENGTH;
-      if (!isRelativePath && !toHttpUrlOrEmpty(trimmedFavicon)) {
+      const isRelativePath = /^\/(?!\/)\S*$/.test(trimmedFavicon);
+      if (!isRelativePath && !parseAbsoluteHttpUrl(trimmedFavicon)) {
         return 'invalid-favicon';
       }
     }
@@ -745,6 +950,78 @@ export function validateLinkPatch(
     return 'invalid-scrape-status';
   }
   return null;
+}
+
+export interface LinkPatchInput {
+  url?: string;
+  domain?: string;
+  title?: string;
+  description?: string;
+  folder_id?: string | null;
+  status?: LinkStatus;
+  order_index?: number;
+  tags?: string[];
+  image_url?: string | null;
+  favicon?: string;
+  reading_minutes?: number;
+  scrape_status?: 'ok' | 'degraded' | 'manual';
+  video_duration?: string | null;
+  channel_name?: string | null;
+}
+
+/**
+ * Sanitizes a validated link patch so all UTF-8 byte caps, HTTPS asset rules, and
+ * derived URL/domain fields match `firestore.rules` cleanly.
+ */
+export function sanitizeLinkPatch(patch: LinkPatchInput): LinkPatchInput {
+  const next: LinkPatchInput = { ...patch };
+
+  if (patch.url !== undefined) {
+    const check = validateUserUrlInput(patch.url);
+    if (check.ok) {
+      const parsed = new URL(check.url);
+      next.url = parsed.toString();
+      next.domain =
+        truncateUtf8(
+          parsed.hostname.replace(/^www\./i, ''),
+          MAX_LINK_DOMAIN_LENGTH
+        ).trim() || 'example.com';
+    }
+  } else if (patch.domain !== undefined) {
+    next.domain =
+      truncateUtf8(patch.domain.trim(), MAX_LINK_DOMAIN_LENGTH).trim() ||
+      'example.com';
+  }
+
+  if (patch.title !== undefined) {
+    next.title = truncateUtf8(patch.title.trim(), MAX_LINK_TITLE_LENGTH).trim();
+  }
+  if (patch.description !== undefined) {
+    next.description = sanitizeLinkDescription(patch.description);
+  }
+  if (patch.channel_name !== undefined) {
+    next.channel_name = sanitizeChannelName(patch.channel_name);
+  }
+  if (patch.video_duration !== undefined) {
+    next.video_duration = sanitizeVideoDuration(patch.video_duration);
+  }
+  if (patch.tags !== undefined) {
+    next.tags = sanitizeLinkTags(patch.tags);
+  }
+  if (patch.image_url !== undefined) {
+    next.image_url = sanitizeImageUrl(patch.image_url);
+  }
+  if (patch.favicon !== undefined) {
+    next.favicon = sanitizeFaviconUrl(patch.favicon, '');
+  }
+  if (patch.reading_minutes !== undefined) {
+    const num = Number(patch.reading_minutes);
+    next.reading_minutes = Number.isFinite(num)
+      ? Math.max(0, Math.min(1000, Math.round(num)))
+      : 0;
+  }
+
+  return next;
 }
 
 /**
@@ -1222,7 +1499,10 @@ export interface MoveAndReorderGroupLinkOptions {
   targetIndex?: number;
 }
 
-/** Moves a link within or across lanes and normalizes contiguous 0..n-1 `order_index` values per lane. */
+/**
+ * Moves a link within or across lanes using sparse midpoint ordering so single-card moves
+ * update only the moved link, rebalancing the destination lane ONLY when `needsRebalance` is true.
+ */
 export function moveAndReorderGroupLinks(
   allLinks: LinkItem[],
   options: MoveAndReorderGroupLinkOptions
@@ -1235,6 +1515,8 @@ export function moveAndReorderGroupLinks(
   const targetLaneKey = getFolderLaneKey(options.targetFolderId);
   const resolvedTargetFolderId =
     targetLaneKey === '__ungrouped__' ? null : targetLaneKey;
+  const sourceLaneKey = getFolderLaneKey(movingLink.folder_id);
+  const isCrossFolderMove = sourceLaneKey !== targetLaneKey;
 
   const laneKeys: string[] = [];
   const laneMap = new Map<string, LinkItem[]>();
@@ -1253,6 +1535,8 @@ export function moveAndReorderGroupLinks(
   }
   ensureLane(targetLaneKey);
 
+  const origDestSorted = sortGroupLinks(laneMap.get(targetLaneKey) ?? []);
+
   for (const key of laneKeys) {
     const sorted = sortGroupLinks(laneMap.get(key) ?? []).filter(
       (item) => item.id !== options.linkId
@@ -1261,16 +1545,8 @@ export function moveAndReorderGroupLinks(
   }
 
   const destList = laneMap.get(targetLaneKey) ?? [];
-  const nowIso = new Date().toISOString();
-  const transitionedLink: LinkItem = {
-    ...movingLink,
-    folder_id: resolvedTargetFolderId,
-    updated_at: nowIso,
-  };
 
   let insertIndex = destList.length;
-  const isCrossFolderMove =
-    getFolderLaneKey(movingLink.folder_id) !== targetLaneKey;
 
   if (options.targetLinkId && options.targetLinkId !== options.linkId) {
     const rawTargetIdx = destList.findIndex(
@@ -1302,45 +1578,150 @@ export function moveAndReorderGroupLinks(
     insertIndex = 0;
   }
 
+  // No-op guard: moving a card within the same lane to its existing slot writes nothing.
+  if (!isCrossFolderMove && movingLink.folder_id === resolvedTargetFolderId) {
+    const origIdx = origDestSorted.findIndex((item) => item.id === movingLink.id);
+    if (origIdx === insertIndex) {
+      return allLinks;
+    }
+  }
+
+  const prevOrder = insertIndex > 0 ? destList[insertIndex - 1].order_index : null;
+  const nextOrder =
+    insertIndex < destList.length ? destList[insertIndex].order_index : null;
+  const { orderIndex, needsRebalance } = computeSparseOrderIndex(prevOrder, nextOrder);
+
+  const nowIso = new Date().toISOString();
+  const transitionedLink: LinkItem = {
+    ...movingLink,
+    folder_id: resolvedTargetFolderId,
+    order_index: orderIndex,
+    updated_at: nowIso,
+  };
+
   destList.splice(insertIndex, 0, transitionedLink);
-  laneMap.set(targetLaneKey, destList);
 
-  const originalFolderById = new Map<string, string | null>(
-    allLinks.map((item) => [item.id, item.folder_id ?? null])
-  );
-
-  const normalizedById = new Map<string, LinkItem>();
-  for (const key of laneKeys) {
-    const list = laneMap.get(key) ?? [];
-    list.forEach((item, idx) => {
-      const isMovedItem = item.id === options.linkId;
-      normalizedById.set(item.id, {
-        ...item,
-        folder_id: isMovedItem
-          ? resolvedTargetFolderId
-          : (originalFolderById.get(item.id) ?? item.folder_id ?? null),
-        order_index: idx,
-      });
-    });
+  if (needsRebalance) {
+    const rebalanced = rebalanceSparseOrders(destList);
+    const rebalancedOrderById = new Map(
+      rebalanced.map((entry) => [entry.id, entry.order_index])
+    );
+    laneMap.set(
+      targetLaneKey,
+      destList.map((item) => {
+        const nextOrderValue = rebalancedOrderById.get(item.id);
+        if (nextOrderValue === undefined || nextOrderValue === item.order_index) {
+          return item;
+        }
+        return { ...item, order_index: nextOrderValue };
+      })
+    );
+  } else {
+    laneMap.set(targetLaneKey, destList);
   }
 
   const result: LinkItem[] = [];
   for (const key of laneKeys) {
     const list = laneMap.get(key) ?? [];
     for (const item of list) {
-      const normalized = normalizedById.get(item.id);
-      if (normalized) {
-        result.push(normalized);
-      }
+      result.push(item);
     }
   }
 
   return result;
 }
 
+function insertLinkIntoLaneWithSparseOrder(
+  allLinks: LinkItem[],
+  candidateLink: LinkItem,
+  insertIndex: number,
+  preferredOrderIndex?: number
+): LinkItem[] {
+  const others = allLinks.filter((item) => item.id !== candidateLink.id);
+  const targetLaneKey = getFolderLaneKey(candidateLink.folder_id);
+  const laneKeys: string[] = [];
+  const laneMap = new Map<string, LinkItem[]>();
+
+  const ensureLane = (key: string) => {
+    if (!laneMap.has(key)) {
+      laneKeys.push(key);
+      laneMap.set(key, []);
+    }
+  };
+
+  for (const link of others) {
+    const key = getFolderLaneKey(link.folder_id);
+    ensureLane(key);
+    laneMap.get(key)!.push(link);
+  }
+  ensureLane(targetLaneKey);
+
+  for (const key of laneKeys) {
+    laneMap.set(key, sortGroupLinks(laneMap.get(key) ?? []));
+  }
+
+  const destList = laneMap.get(targetLaneKey) ?? [];
+  const clampedIndex = Math.max(0, Math.min(destList.length, insertIndex));
+  const prevOrder = clampedIndex > 0 ? destList[clampedIndex - 1].order_index : null;
+  const nextOrder =
+    clampedIndex < destList.length ? destList[clampedIndex].order_index : null;
+
+  const canReusePreferred =
+    preferredOrderIndex !== undefined &&
+    Number.isFinite(preferredOrderIndex) &&
+    preferredOrderIndex >= 0 &&
+    preferredOrderIndex <= MAX_ORDER_INDEX &&
+    (prevOrder === null || preferredOrderIndex > prevOrder) &&
+    (nextOrder === null || preferredOrderIndex < nextOrder);
+
+  let nextOrderIndex: number;
+  let needsRebalance = false;
+  if (canReusePreferred) {
+    nextOrderIndex = preferredOrderIndex as number;
+  } else {
+    const sparse = computeSparseOrderIndex(prevOrder, nextOrder);
+    nextOrderIndex = sparse.orderIndex;
+    needsRebalance = sparse.needsRebalance;
+  }
+
+  const placedLink: LinkItem = {
+    ...candidateLink,
+    order_index: nextOrderIndex,
+  };
+  destList.splice(clampedIndex, 0, placedLink);
+
+  if (needsRebalance) {
+    const rebalanced = rebalanceSparseOrders(destList);
+    const rebalancedOrderById = new Map(
+      rebalanced.map((entry) => [entry.id, entry.order_index])
+    );
+    laneMap.set(
+      targetLaneKey,
+      destList.map((item) => {
+        const updatedOrder = rebalancedOrderById.get(item.id);
+        if (updatedOrder === undefined || updatedOrder === item.order_index) {
+          return item;
+        }
+        return { ...item, order_index: updatedOrder };
+      })
+    );
+  } else {
+    laneMap.set(targetLaneKey, destList);
+  }
+
+  const result: LinkItem[] = [];
+  for (const key of laneKeys) {
+    const list = laneMap.get(key) ?? [];
+    for (const item of list) {
+      result.push(item);
+    }
+  }
+  return result;
+}
+
 /**
  * Inserts a new tab into its lane at an in-lane `targetLinkId` (default `'after'`),
- * else after the last tab from the same source, else at the lane end.
+ * else after the last tab from the same source, else at the lane end, using sparse ordering.
  */
 export function placeNewLinkInLane(
   allLinks: LinkItem[],
@@ -1349,29 +1730,67 @@ export function placeNewLinkInLane(
   position?: 'before' | 'after'
 ): LinkItem[] {
   const others = allLinks.filter((item) => item.id !== newLink.id);
+  const targetLaneKey = getFolderLaneKey(newLink.folder_id);
   const lane = sortGroupLinks(
-    others.filter((item) => (item.folder_id ?? null) === (newLink.folder_id ?? null))
+    others.filter((item) => getFolderLaneKey(item.folder_id) === targetLaneKey)
   );
-  let target =
-    targetLinkId && lane.some((item) => item.id === targetLinkId)
-      ? targetLinkId
-      : null;
-  const resolvedPosition: 'before' | 'after' = target ? (position ?? 'after') : 'after';
-  if (!target) {
+
+  let insertIndex = lane.length;
+  if (targetLinkId) {
+    const idx = lane.findIndex((item) => item.id === targetLinkId);
+    if (idx !== -1) {
+      insertIndex = position === 'before' ? idx : idx + 1;
+    } else if (position === 'before') {
+      insertIndex = 0;
+    }
+  } else {
     const bucketKey = getLinkSourceBucketKey(newLink);
+    let lastSameSourceIdx = -1;
     for (let i = lane.length - 1; i >= 0; i--) {
       if (getLinkSourceBucketKey(lane[i]) === bucketKey) {
-        target = lane[i].id;
+        lastSameSourceIdx = i;
         break;
       }
     }
+    if (lastSameSourceIdx !== -1) {
+      insertIndex = lastSameSourceIdx + 1;
+    } else if (position === 'before') {
+      insertIndex = 0;
+    }
   }
-  return moveAndReorderGroupLinks([...others, newLink], {
-    linkId: newLink.id,
-    targetFolderId: newLink.folder_id,
-    targetLinkId: target,
-    position: resolvedPosition,
-  });
+
+  return insertLinkIntoLaneWithSparseOrder(others, newLink, insertIndex);
+}
+
+/**
+ * Restores a deleted tab into its lane near its previous sparse `order_index` when the
+ * original folder still exists (reusing its exact slot when available to avoid sibling writes),
+ * or appends it to a fallback folder.
+ */
+export function placeRestoredLinkInLane(
+  allLinks: LinkItem[],
+  restoredLink: LinkItem,
+  preferredOrderIndex: number,
+  inOriginalFolder: boolean
+): LinkItem[] {
+  const others = allLinks.filter((item) => item.id !== restoredLink.id);
+  const targetLaneKey = getFolderLaneKey(restoredLink.folder_id);
+  const lane = sortGroupLinks(
+    others.filter((item) => getFolderLaneKey(item.folder_id) === targetLaneKey)
+  );
+
+  if (!inOriginalFolder || !Number.isFinite(preferredOrderIndex)) {
+    return insertLinkIntoLaneWithSparseOrder(others, restoredLink, lane.length);
+  }
+
+  const nextIdx = lane.findIndex((item) => item.order_index > preferredOrderIndex);
+  const insertIndex = nextIdx === -1 ? lane.length : nextIdx;
+  return insertLinkIntoLaneWithSparseOrder(
+    others,
+    restoredLink,
+    insertIndex,
+    preferredOrderIndex
+  );
 }
 
 function describeLinkSourceBucket(link: LinkItem): {

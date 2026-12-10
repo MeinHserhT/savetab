@@ -103,6 +103,7 @@ export interface ApplyBackgroundSettingsOptions {
 }
 
 interface BackgroundState {
+  initialized: boolean;
   config: WorkspaceBackgroundConfig;
   motionPaused: boolean;
   uploadedObjectUrl: string | null;
@@ -121,6 +122,7 @@ interface BackgroundState {
 
 export const useBackgroundStore = create<BackgroundState>((set, get) => ({
   // Match SSR HTML on initial render; initBackground() syncs persisted state post-hydration.
+  initialized: false,
   config: { ...DEFAULT_BACKGROUND_CONFIG },
   motionPaused: false,
   uploadedObjectUrl: null,
@@ -134,67 +136,89 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     if (initPromise) return initPromise;
 
     initPromise = (async () => {
-      const startGeneration = mutationGeneration;
-      if (startGeneration > 0) {
-        clearPendingDocumentFlag();
-        return;
-      }
+      try {
+        const startGeneration = mutationGeneration;
+        if (startGeneration > 0) {
+          if (!get().initialized) {
+            set({ initialized: true });
+          }
+          clearPendingDocumentFlag();
+          return;
+        }
 
-      const stored = loadStoredBackgroundConfig();
-      const storedMotionPaused = loadStoredMotionPaused();
-      const needsUploadBlob = stored.kind === 'custom-upload';
+        const stored = loadStoredBackgroundConfig();
+        const storedMotionPaused = loadStoredMotionPaused();
+        const needsUploadBlob = stored.kind === 'custom-upload';
 
-      set({
-        config: stored,
-        motionPaused: storedMotionPaused,
-        uploadedFileName: stored.customFileName,
-        uploadedMediaType: stored.mediaType,
-        imageLoadError: false,
-      });
+        if (!needsUploadBlob) {
+          set({
+            initialized: true,
+            config: stored,
+            motionPaused: storedMotionPaused,
+            uploadedFileName: stored.customFileName,
+            uploadedMediaType: stored.mediaType,
+            imageLoadError: false,
+          });
+          clearPendingDocumentFlag();
+          return;
+        }
 
-      if (!needsUploadBlob) {
-        clearPendingDocumentFlag();
-        return;
-      }
-
-      const blob = await loadCustomBackgroundBlob();
-      if (startGeneration !== mutationGeneration) {
-        clearPendingDocumentFlag();
-        return;
-      }
-
-      storedUploadChecked = true;
-      if (blob) {
-        const url = replaceActiveUploadUrl(blob);
-        const resolvedMediaType = inferBlobMediaType(blob, stored.mediaType);
-        const syncedConfig: WorkspaceBackgroundConfig =
-          resolvedMediaType === stored.mediaType
-            ? stored
-            : { ...stored, mediaType: resolvedMediaType };
         set({
-          config: syncedConfig,
-          uploadedObjectUrl: url,
-          uploadedMediaType: resolvedMediaType,
+          config: stored,
+          motionPaused: storedMotionPaused,
+          uploadedFileName: stored.customFileName,
+          uploadedMediaType: stored.mediaType,
           imageLoadError: false,
         });
-      } else {
-        // Stored metadata referenced a local upload whose blob was evicted: fall back cleanly to preset.
-        const fallback: WorkspaceBackgroundConfig = {
-          ...stored,
-          kind: 'preset',
-          customFileName: null,
-          mediaType: 'image',
-        };
-        saveStoredBackgroundConfig(fallback);
-        set({
-          config: fallback,
-          uploadedObjectUrl: null,
-          uploadedFileName: null,
-          uploadedMediaType: 'image',
-          imageLoadError: false,
-        });
+
+        const blob = await loadCustomBackgroundBlob();
+        if (startGeneration !== mutationGeneration) {
+          if (!get().initialized) {
+            set({ initialized: true });
+          }
+          clearPendingDocumentFlag();
+          return;
+        }
+
+        storedUploadChecked = true;
+        if (blob) {
+          const url = replaceActiveUploadUrl(blob);
+          const resolvedMediaType = inferBlobMediaType(blob, stored.mediaType);
+          const syncedConfig: WorkspaceBackgroundConfig =
+            resolvedMediaType === stored.mediaType
+              ? stored
+              : { ...stored, mediaType: resolvedMediaType };
+          set({
+            initialized: true,
+            config: syncedConfig,
+            uploadedObjectUrl: url,
+            uploadedMediaType: resolvedMediaType,
+            imageLoadError: false,
+          });
+        } else {
+          // Stored metadata referenced a local upload whose blob was evicted: fall back cleanly to preset.
+          const fallback: WorkspaceBackgroundConfig = {
+            ...stored,
+            kind: 'preset',
+            customFileName: null,
+            mediaType: 'image',
+          };
+          saveStoredBackgroundConfig(fallback);
+          set({
+            initialized: true,
+            config: fallback,
+            uploadedObjectUrl: null,
+            uploadedFileName: null,
+            uploadedMediaType: 'image',
+            imageLoadError: false,
+          });
+        }
+      } finally {
+        if (!get().initialized) {
+          set({ initialized: true });
+        }
+        clearPendingDocumentFlag();
       }
-      clearPendingDocumentFlag();
     })();
 
     return initPromise;
@@ -282,6 +306,7 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
 
     const persisted = savedBlob && savedMeta;
     set({
+      initialized: true,
       config: normalized,
       motionPaused: nextMotionPaused,
       uploadedObjectUrl: nextUploadedUrl,

@@ -26,6 +26,10 @@ export interface Translations {
     toolsMenuAria: string;
     toolsMenuSectionAppearance: string;
     languageLabel: string;
+    autoTranslateCjk: string;
+    autoTranslateCjkDesc: string;
+    autoTranslateCjkOn: string;
+    autoTranslateCjkOff: string;
   };
   theme: {
     selectorAria: string;
@@ -122,7 +126,6 @@ export interface Translations {
       skippedCount: number
     ) => string;
     popupsBlockedNotice: (blocked: number) => string;
-    sameWebsiteGroupedNotice: (sourceLabel: string, groupName: string) => string;
     bookmarkFolderDropAssistTitle: (groupName: string) => string;
     bookmarkFolderDropAssistDesc: string;
     bookmarkFolderDropPasteBtn: string;
@@ -131,6 +134,49 @@ export interface Translations {
     boardDropZoneSubtitle: string;
     readingEstimateLabel: (minutes: number) => string;
     colors: Record<TabGroupColor, string>;
+  };
+  filters: {
+    barAria: string;
+    unread: string;
+    reading: string;
+    archived: string;
+    active: string;
+    filterAll: string;
+    filterUnread: string;
+    filterReading: string;
+    filterArchived: string;
+    clearFilters: string;
+    filterByTag: (tag: string) => string;
+    activeTagFilter: (tag: string) => string;
+    removeTagFilterAria: (tag: string) => string;
+    noMatchingTabs: string;
+    noMatchingTabsInGroup: string;
+    markUnread: string;
+    markReading: string;
+    archiveTab: string;
+    unarchiveTab: string;
+    archivedBadge: string;
+    readingBadge: string;
+    statusCycleAria: (title: string, statusLabel: string) => string;
+  };
+  lane: {
+    collapseLane: string;
+    expandLane: string;
+    collapseLaneAria: (name: string) => string;
+    expandLaneAria: (name: string) => string;
+    sortTabs: string;
+    sortNewest: string;
+    sortTitleAZ: string;
+    sortByDomain: string;
+    sortedNotice: (groupName: string) => string;
+    deselectAllInGroup: string;
+    moveGroupUp: string;
+    moveGroupDown: string;
+    moveGroupLeft: string;
+    moveGroupRight: string;
+    moveToParentGroup: string;
+    moveToRootLevel: string;
+    noOtherGroups: string;
   };
   chromeImport: {
     modalTitle: string;
@@ -156,6 +202,14 @@ export interface Translations {
     duplicateBatchAlert: (count: number, groupName: string) => string;
     extBookmarkTipTitle: string;
     extBookmarkTipDesc: string;
+  };
+  bookmarklet: {
+    bookmarkletTitle: string;
+    bookmarkletDesc: string;
+    bookmarkletDragLabel: string;
+    bookmarkletCopyCode: string;
+    bookmarkletCopied: string;
+    shareTargetImported: (title: string) => string;
   };
   emptyLane: {
     noLinksIn: (name: string) => string;
@@ -196,6 +250,11 @@ export interface Translations {
     tagsPlaceholder: string;
     addTagBtn: string;
     removeTagAria: (tag: string) => string;
+    groupLabel: string;
+    noGroupOption: string;
+    urlLabel: string;
+    urlInvalid: string;
+    statusLabel: string;
     refreshMetaBtn: string;
     refreshingMeta: string;
     refreshSuccess: string;
@@ -219,6 +278,23 @@ export interface Translations {
     movedNotice: (count: number, groupName: string) => string;
     deletedNotice: (count: number) => string;
     undoDelete: string;
+    openSelected: (count: number) => string;
+    openSelectedAria: (count: number) => string;
+    copyUrls: string;
+    copyMarkdown: string;
+    copiedUrlsNotice: (count: number) => string;
+    copyFailedNotice: string;
+    addTag: string;
+    addTagPlaceholder: string;
+    applyTag: string;
+    taggedNotice: (count: number, tag: string) => string;
+    markReading: string;
+    markUnread: string;
+    archiveSelected: string;
+    unarchiveSelected: string;
+    statusUpdatedNotice: (count: number, statusLabel: string) => string;
+    bulkUndoNotice: (count: number) => string;
+    moreActionsAria: string;
   };
   auth: {
     loading: string;
@@ -343,6 +419,20 @@ export interface Translations {
     hintJump: string;
     hintOpen: string;
     hintClose: string;
+    quickAddUrl: (url: string) => string;
+    quickAddUrlHint: string;
+    actionAddTab: string;
+    actionAddTabDesc: string;
+    actionCreateGroup: string;
+    actionCreateGroupDesc: string;
+    actionImportTabs: string;
+    actionImportTabsDesc: string;
+    actionToggleTheme: string;
+    actionToggleDensity: string;
+    actionToggleLanguage: string;
+    actionToggleAutoCjk: string;
+    tagsSection: string;
+    filterTagHint: (tag: string) => string;
   };
   exportWorkspace: {
     triggerBtn: string;
@@ -388,6 +478,7 @@ export interface Translations {
     resetBtn: string;
     cancelBtn: string;
     saveBtn: string;
+    acknowledgeCloseBtn: string;
     commandLabel: string;
     commandDesc: string;
     errInvalidFileType: string;

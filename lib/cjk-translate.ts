@@ -1,3 +1,6 @@
+import { truncateUtf8 } from './kanban-rules';
+import { MAX_LINK_TITLE_LENGTH } from './types';
+
 // Covers Hangul, Kana, BMP CJK ideographs/radicals, and supplementary CJK extension planes (U+20000..U+2FA1F).
 const CJK_CHAR_REGEX =
   /[\u1100-\u11ff\u2e80-\u2eff\u3040-\u309f\u30a0-\u30ff\u3130-\u318f\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97f\uac00-\ud7af\ud7b0-\ud7ff\uf900-\ufaff\uff66-\uff9f]|[\u{20000}-\u{2fa1f}]/u;
@@ -178,7 +181,7 @@ export function normalizeCJKDialectPhrases(text: string): string {
 }
 
 /**
- * Cleans and clamps a translated title so it is safe for UI display and Firestore rules (1..300 chars).
+ * Cleans and clamps a translated title so it is safe for UI display and Firestore rules (<= 300 UTF-8 bytes).
  */
 export function sanitizeTranslatedTitle(
   translated: string | null | undefined,
@@ -190,7 +193,309 @@ export function sanitizeTranslatedTitle(
     .trim();
 
   if (!cleaned) {
-    return fallbackOriginal.trim().slice(0, 300) || 'Untitled Tab';
+    return truncateUtf8(fallbackOriginal.trim(), MAX_LINK_TITLE_LENGTH).trim() || 'Untitled Tab';
   }
-  return cleaned.slice(0, 300);
+  return truncateUtf8(cleaned, MAX_LINK_TITLE_LENGTH).trim() || 'Untitled Tab';
+}
+
+export interface QueueBatchCJKTranslationOptions {
+  targetLang?: TranslateTargetLang;
+  signal?: AbortSignal;
+}
+
+const CLIENT_TRANSLATE_CACHE_MAX = 300;
+const CLIENT_BATCH_WINDOW_MS = 60;
+
+interface PendingWaiter {
+  resolve: (value: string | null) => void;
+  cleanup: () => void;
+  detach: () => void;
+}
+
+interface PendingLangBatch {
+  entries: Map<string, Set<PendingWaiter>>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+interface InFlightItem {
+  waiters: Set<PendingWaiter>;
+  onWaiterRemoved: () => void;
+}
+
+const clientTranslationCache = new Map<string, string>();
+const pendingByLang = new Map<TranslateTargetLang, PendingLangBatch>();
+const inFlightByKey = new Map<string, InFlightItem>();
+
+function getClientCachedTranslation(key: string): string | undefined {
+  const hit = clientTranslationCache.get(key);
+  if (hit === undefined) return undefined;
+  clientTranslationCache.delete(key);
+  clientTranslationCache.set(key, hit);
+  return hit;
+}
+
+function setClientCachedTranslation(key: string, translated: string): void {
+  clientTranslationCache.delete(key);
+  if (clientTranslationCache.size >= CLIENT_TRANSLATE_CACHE_MAX) {
+    const oldestKey = clientTranslationCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      clientTranslationCache.delete(oldestKey);
+    }
+  }
+  clientTranslationCache.set(key, translated);
+}
+
+function dispatchTranslationBatch(
+  targetLang: TranslateTargetLang,
+  batchEntries: Array<[string, Set<PendingWaiter>]>
+): void {
+  if (batchEntries.length === 0) return;
+
+  const batchController = new AbortController();
+  const titles: string[] = [];
+  const items: Array<{ key: string; title: string; item: InFlightItem }> = [];
+
+  const maybeAbortBatch = () => {
+    if (items.every(({ item }) => item.waiters.size === 0)) {
+      batchController.abort();
+    }
+  };
+
+  for (const [title, waiters] of batchEntries) {
+    if (waiters.size === 0) continue;
+    const key = `${targetLang}:${title}`;
+    const item: InFlightItem = {
+      waiters,
+      onWaiterRemoved: maybeAbortBatch,
+    };
+    for (const waiter of waiters) {
+      waiter.detach = () => {
+        waiters.delete(waiter);
+        maybeAbortBatch();
+      };
+    }
+    inFlightByKey.set(key, item);
+    titles.push(title);
+    items.push({ key, title, item });
+  }
+
+  if (titles.length === 0) return;
+
+  void (async () => {
+    try {
+      const response = await fetch('/api/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ titles, targetLang }),
+        signal: batchController.signal,
+      });
+
+      if (!response.ok) {
+        for (const { item } of items) {
+          for (const waiter of Array.from(item.waiters)) {
+            waiter.resolve(null);
+          }
+        }
+        return;
+      }
+
+      const data = (await response.json()) as { translatedTitles?: unknown };
+      const translatedTitles = Array.isArray(data?.translatedTitles)
+        ? data.translatedTitles
+        : null;
+
+      for (let i = 0; i < items.length; i += 1) {
+        const { key, title, item } = items[i];
+        const raw = translatedTitles && typeof translatedTitles[i] === 'string'
+          ? translatedTitles[i].trim()
+          : '';
+        let resolved: string | null = null;
+        if (raw && raw !== title) {
+          const sanitized = sanitizeTranslatedTitle(raw, title);
+          if (sanitized && sanitized !== title) {
+            setClientCachedTranslation(key, sanitized);
+            resolved = sanitized;
+          }
+        }
+        for (const waiter of Array.from(item.waiters)) {
+          waiter.resolve(resolved);
+        }
+      }
+    } catch {
+      for (const { item } of items) {
+        for (const waiter of Array.from(item.waiters)) {
+          waiter.resolve(null);
+        }
+      }
+    } finally {
+      for (const { key, item } of items) {
+        if (inFlightByKey.get(key) === item) {
+          inFlightByKey.delete(key);
+        }
+        for (const waiter of Array.from(item.waiters)) {
+          waiter.resolve(null);
+        }
+      }
+    }
+  })();
+}
+
+function flushPendingLang(targetLang: TranslateTargetLang, maxChunks = Infinity): void {
+  const pending = pendingByLang.get(targetLang);
+  if (!pending) return;
+
+  if (pending.timer !== null && maxChunks === Infinity) {
+    clearTimeout(pending.timer);
+    pending.timer = null;
+  }
+
+  let flushedChunks = 0;
+  while (pending.entries.size > 0 && flushedChunks < maxChunks) {
+    const chunk: Array<[string, Set<PendingWaiter>]> = [];
+    for (const [title, waiters] of pending.entries) {
+      chunk.push([title, waiters]);
+      pending.entries.delete(title);
+      if (chunk.length >= MAX_TRANSLATE_BATCH_SIZE) break;
+    }
+    dispatchTranslationBatch(targetLang, chunk);
+    flushedChunks += 1;
+  }
+
+  if (pending.entries.size === 0) {
+    if (pending.timer !== null) {
+      clearTimeout(pending.timer);
+      pending.timer = null;
+    }
+    pendingByLang.delete(targetLang);
+  } else if (pending.timer === null) {
+    pending.timer = setTimeout(() => flushPendingLang(targetLang), CLIENT_BATCH_WINDOW_MS);
+  }
+}
+
+/**
+ * Coalesces concurrent client CJK title translation calls within a ~60ms window into
+ * batched `POST /api/translate { titles, targetLang }` requests (up to 20 per request),
+ * with a 300-entry LRU cache and per-caller AbortSignal cancellation.
+ */
+export function queueBatchCJKTranslation(
+  title: string,
+  options?: QueueBatchCJKTranslationOptions
+): Promise<string | null> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    return Promise.resolve(null);
+  }
+
+  const trimmed = typeof title === 'string' ? title.trim() : '';
+  if (!trimmed || !shouldTranslateCJKTitle(trimmed)) {
+    return Promise.resolve(null);
+  }
+
+  const normalized = truncateUtf8(trimmed, MAX_LINK_TITLE_LENGTH).trim();
+  if (!normalized || !shouldTranslateCJKTitle(normalized)) {
+    return Promise.resolve(null);
+  }
+
+  const targetLang = normalizeTranslateTargetLang(options?.targetLang);
+  const cacheKey = `${targetLang}:${normalized}`;
+  const cached = getClientCachedTranslation(cacheKey);
+  if (cached !== undefined) {
+    return Promise.resolve(cached);
+  }
+
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    let onAbort: (() => void) | null = null;
+
+    const waiter: PendingWaiter = {
+      resolve: (value) => {
+        if (settled) return;
+        settled = true;
+        waiter.cleanup();
+        resolve(value);
+      },
+      cleanup: () => {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+          onAbort = null;
+        }
+      },
+      detach: () => {},
+    };
+
+    const existingInFlight = inFlightByKey.get(cacheKey);
+    if (existingInFlight) {
+      existingInFlight.waiters.add(waiter);
+      waiter.detach = () => {
+        existingInFlight.waiters.delete(waiter);
+        existingInFlight.onWaiterRemoved();
+      };
+    } else {
+      let pending = pendingByLang.get(targetLang);
+      if (!pending) {
+        pending = { entries: new Map(), timer: null };
+        pendingByLang.set(targetLang, pending);
+      }
+
+      let waiters = pending.entries.get(normalized);
+      if (!waiters) {
+        waiters = new Set();
+        pending.entries.set(normalized, waiters);
+      }
+      waiters.add(waiter);
+
+      const capturedPending = pending;
+      const capturedWaiters = waiters;
+      waiter.detach = () => {
+        capturedWaiters.delete(waiter);
+        if (capturedWaiters.size === 0) {
+          capturedPending.entries.delete(normalized);
+          if (capturedPending.entries.size === 0) {
+            if (capturedPending.timer !== null) {
+              clearTimeout(capturedPending.timer);
+              capturedPending.timer = null;
+            }
+            if (pendingByLang.get(targetLang) === capturedPending) {
+              pendingByLang.delete(targetLang);
+            }
+          }
+        }
+      };
+
+      if (pending.entries.size >= MAX_TRANSLATE_BATCH_SIZE) {
+        flushPendingLang(targetLang, 1);
+      } else if (pending.timer === null) {
+        pending.timer = setTimeout(() => flushPendingLang(targetLang), CLIENT_BATCH_WINDOW_MS);
+      }
+    }
+
+    if (signal) {
+      onAbort = () => {
+        waiter.detach();
+        waiter.resolve(null);
+      };
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+/** Clears client-side translation cache and pending batch queues (intended for tests). */
+export function resetBatchCJKTranslationClientState(): void {
+  clientTranslationCache.clear();
+  for (const [, pending] of pendingByLang) {
+    if (pending.timer !== null) {
+      clearTimeout(pending.timer);
+    }
+    for (const waiters of pending.entries.values()) {
+      for (const waiter of Array.from(waiters)) {
+        waiter.resolve(null);
+      }
+    }
+  }
+  pendingByLang.clear();
+  inFlightByKey.clear();
 }
