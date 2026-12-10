@@ -610,4 +610,45 @@ describe('moveAndReorderGroupLinks, placeNewLinkInLane & placeRestoredLinkInLane
       ]
     );
   });
+
+  it('assigns a fresh sparse order_index and clusters same-source tabs on cross-folder move without stale folder_id', () => {
+    const moving = makeLink({
+      id: 'm1',
+      folder_id: 'f1',
+      url: 'https://news.ycombinator.com/item?id=2',
+      domain: 'news.ycombinator.com',
+      order_index: 2048,
+    });
+    const destSameSource = makeLink({
+      id: 'd1',
+      folder_id: 'f2',
+      url: 'https://news.ycombinator.com/item?id=1',
+      domain: 'news.ycombinator.com',
+      order_index: 1024,
+    });
+    const destTail = makeLink({
+      id: 'd2',
+      folder_id: 'f2',
+      url: 'https://example.org/post',
+      domain: 'example.org',
+      order_index: 2048,
+    });
+
+    // Moving from f1 -> f2 while holding the original folder_id ('f1') must detect the
+    // cross-folder move, cluster after destSameSource, and compute a midpoint order_index.
+    const moved = moveAndReorderGroupLinks([moving, destSameSource, destTail], {
+      linkId: 'm1',
+      targetFolderId: 'f2',
+      position: 'after',
+    });
+    const f2 = moved.filter((l) => l.folder_id === 'f2');
+    assert.deepEqual(
+      f2.map((l) => [l.id, l.order_index]),
+      [
+        ['d1', 1024],
+        ['m1', 1536],
+        ['d2', 2048],
+      ]
+    );
+  });
 });

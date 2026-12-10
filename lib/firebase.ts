@@ -51,11 +51,13 @@ import {
   buildCloudFolderFields,
   buildCloudLinkFields,
   buildCloudLinkUpdateFields,
+  buildRepairedCloudLinkFieldsFromPatch,
   cascadeLinkIds,
   chunkWrites,
   clampOrderIndex,
   defaultSeedFolderId,
   planWorkspaceSeed,
+  resolvePreservedCloudUrl,
   sanitizeCloudId,
 } from './cloud-sync';
 
@@ -1456,6 +1458,51 @@ export async function deleteFoldersInFirestore(
 
 export type FirestoreLinkPatch = CloudLinkUpdatePatch;
 
+async function repairLinkDocWithPatchInFirestore(
+  safeUid: string,
+  docId: string,
+  patch: FirestoreLinkPatch,
+  resolvedFolderId?: string
+): Promise<boolean> {
+  const linkRef = doc(db, 'users', safeUid, 'links', docId);
+  const snap = await getDoc(linkRef);
+  if (!snap.exists()) {
+    knownCloudLinkIds.delete(docId);
+    cloudDocIdByLinkId.delete(docId);
+    return false;
+  }
+
+  // Full overwrite (without `{ merge: true }`) strips unknown legacy keys and repairs
+  // invalid fields so `isValidLink` in firestore.rules succeeds while preserving `createdAt`.
+  const existingData = snap.data();
+  const existingLink = mapLinkDoc(docId, existingData, safeUid);
+  const repairedFields = buildRepairedCloudLinkFieldsFromPatch(
+    existingLink,
+    existingData?.url,
+    patch,
+    {
+      id: docId,
+      userId: safeUid,
+      resolvedFolderId,
+      fallbackFolderId: defaultSeedFolderId(safeUid),
+    }
+  );
+  const existingCreatedAt = snap.get('createdAt');
+  const createdAt =
+    existingCreatedAt instanceof Timestamp
+      ? existingCreatedAt
+      : serverTimestamp();
+  await setDoc(linkRef, {
+    ...repairedFields,
+    createdAt,
+    updatedAt: serverTimestamp(),
+  });
+  knownCloudLinkIds.add(docId);
+  knownCloudLinkIds.add(existingLink.id);
+  cloudDocIdByLinkId.set(existingLink.id, docId);
+  return true;
+}
+
 async function applyLinkUpdateDoc(
   safeUid: string,
   safeId: string,
@@ -1498,6 +1545,21 @@ async function applyLinkUpdateDoc(
     await updateDoc(doc(db, 'users', safeUid, 'links', safeId), updatePayload);
     knownCloudLinkIds.add(safeId);
   } catch (error) {
+    if (extractErrorCode(error) === 'permission-denied') {
+      try {
+        const repaired = await repairLinkDocWithPatchInFirestore(
+          safeUid,
+          safeId,
+          patch,
+          resolvedFolderId
+        );
+        if (repaired) {
+          return;
+        }
+      } catch (repairError) {
+        handleFirestoreError(repairError, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -1686,7 +1748,10 @@ async function repairLinkDocInFirestore(
     // Full overwrite (without `{ merge: true }`) strips unknown legacy keys so
     // `data.keys().hasOnly(linkKeys())` in firestore.rules succeeds while preserving `createdAt`.
     const existingData = snap.data();
-    const existingUrl = toHttpUrlOrEmpty(existingData?.url) || fields.url;
+    const existingUrl = resolvePreservedCloudUrl(
+      existingData?.url,
+      String(fields.url || '')
+    );
     const existingCreatedAt = snap.get('createdAt');
     const createdAt =
       existingCreatedAt instanceof Timestamp
@@ -2143,7 +2208,7 @@ export async function batchMoveLinksInFirestore(
 
 /**
  * Updates arbitrary fields on multiple links in ≤500-op batches (used for bulk status,
- * bulk tagging, and per-lane sorting), falling back per-doc on `not-found`.
+ * bulk tagging, and per-lane sorting), falling back per-doc on `not-found` and `permission-denied`.
  */
 export async function batchUpdateLinksInFirestore(
   uid: string,
@@ -2165,7 +2230,12 @@ export async function batchUpdateLinksInFirestore(
     await Promise.all(pendingCreates);
   }
 
-  const ops: Array<{ docId: string; rawId: string; data: Record<string, unknown> }> = [];
+  const ops: Array<{
+    docId: string;
+    rawId: string;
+    patch: FirestoreLinkPatch;
+    data: Record<string, unknown>;
+  }> = [];
   const seenDocIds = new Set<string>();
   for (const entry of updates) {
     if (!entry.id) continue;
@@ -2177,6 +2247,7 @@ export async function batchUpdateLinksInFirestore(
     ops.push({
       docId,
       rawId: entry.id,
+      patch: entry.patch,
       data: {
         ...fields,
         updatedAt: serverTimestamp(),
@@ -2196,18 +2267,42 @@ export async function batchUpdateLinksInFirestore(
         knownCloudLinkIds.add(op.docId);
       }
     } catch (batchError) {
-      if (extractErrorCode(batchError) === 'not-found') {
+      const batchCode = extractErrorCode(batchError);
+      if (batchCode === 'not-found' || batchCode === 'permission-denied') {
         for (const op of chunk) {
           try {
             await updateDoc(doc(db, 'users', safeUid, 'links', op.docId), op.data);
             knownCloudLinkIds.add(op.docId);
           } catch (singleError) {
-            if (extractErrorCode(singleError) === 'not-found') {
+            const singleCode = extractErrorCode(singleError);
+            if (singleCode === 'not-found') {
               knownCloudLinkIds.delete(op.docId);
               knownCloudLinkIds.delete(op.rawId);
               cloudDocIdByLinkId.delete(op.rawId);
               cloudDocIdByLinkId.delete(op.docId);
               continue;
+            }
+            if (singleCode === 'permission-denied') {
+              try {
+                const repaired = await repairLinkDocWithPatchInFirestore(
+                  safeUid,
+                  op.docId,
+                  op.patch
+                );
+                if (!repaired) {
+                  knownCloudLinkIds.delete(op.docId);
+                  knownCloudLinkIds.delete(op.rawId);
+                  cloudDocIdByLinkId.delete(op.rawId);
+                  cloudDocIdByLinkId.delete(op.docId);
+                }
+                continue;
+              } catch (repairError) {
+                handleFirestoreError(
+                  repairError,
+                  OperationType.UPDATE,
+                  `users/${safeUid}/links/${op.docId}`
+                );
+              }
             }
             handleFirestoreError(
               singleError,
