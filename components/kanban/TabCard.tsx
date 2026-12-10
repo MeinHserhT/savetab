@@ -10,7 +10,6 @@ import {
   Clock,
   FileText,
   Globe,
-  GripVertical,
   Pencil,
   X,
 } from 'lucide-react';
@@ -307,7 +306,6 @@ export const TabCard = React.memo(function TabCard({
     attributes,
     listeners,
     setNodeRef,
-    setActivatorNodeRef,
     isDragging: effectiveIsDragging,
   } = useSortable({
     id: link.id,
@@ -1195,6 +1193,12 @@ export const TabCard = React.memo(function TabCard({
           if (target?.closest('button')) return;
           listeners?.onMouseDown?.(e);
         }}
+        onTouchStart={(e) => {
+          if (isSelectionMode) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button')) return;
+          listeners?.onTouchStart?.(e);
+        }}
         onClick={(e) => {
           if (!onToggleSelect) return;
           if (!(isSelectionMode || e.ctrlKey || e.metaKey || e.shiftKey)) {
@@ -1251,7 +1255,7 @@ export const TabCard = React.memo(function TabCard({
                 : 'flex items-start justify-between gap-1 md:gap-1.5'
             }
           >
-            {isSelectionMode && onToggleSelect ? (
+            {onToggleSelect && (
               <button
                 type="button"
                 role="checkbox"
@@ -1261,6 +1265,8 @@ export const TabCard = React.memo(function TabCard({
                 onPointerDown={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
                 onTouchStart={(e) => e.stopPropagation()}
+                onMouseEnter={handleActionButtonMouseEnter}
+                onMouseLeave={handleActionButtonMouseLeave}
                 onClick={(e) => {
                   e.stopPropagation();
                   dismissHoverPreview();
@@ -1268,45 +1274,22 @@ export const TabCard = React.memo(function TabCard({
                 }}
                 className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
                   density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
-                } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 tf-press`}
+                } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 tf-press ${
+                  isSelected || isSelectionMode
+                    ? 'opacity-100 pointer-events-auto'
+                    : 'opacity-100 pointer-events-auto md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-visible:opacity-100 md:focus-visible:pointer-events-auto touch:opacity-100 touch:pointer-events-auto'
+                } transition-opacity duration-150 ease-out`}
               >
                 <span
                   aria-hidden="true"
                   className={`w-4 h-4 rounded-[var(--tf-radius-xs)] border inline-flex items-center justify-center transition-colors duration-150 ${
                     isSelected
                       ? 'bg-[var(--tf-accent)] border-[var(--tf-accent)] text-[var(--tf-accent-fg)]'
-                      : 'border-[var(--tf-border-strong)] bg-[var(--tf-card)] text-transparent'
+                      : 'border-[var(--tf-border-strong)] hover:border-[var(--tf-accent)] bg-[var(--tf-card)] text-transparent'
                   }`}
                 >
                   <Check className="w-3 h-3 stroke-[2.75]" />
                 </span>
-              </button>
-            ) : (
-              <button
-                ref={setActivatorNodeRef}
-                type="button"
-                {...attributes}
-                {...listeners}
-                onMouseDown={(e) => {
-                  e.stopPropagation();
-                  dismissHoverPreview();
-                  listeners?.onMouseDown?.(e);
-                }}
-                onTouchStart={(e) => {
-                  clearLongPressTimer();
-                  dismissHoverPreview();
-                  listeners?.onTouchStart?.(e);
-                }}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  listeners?.onKeyDown?.(e);
-                }}
-                aria-label={t.board.dragLinkAria(link.title)}
-                className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
-                  density === 'compact' ? '' : 'md:mt-0.5 touch:mt-0'
-                } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] touch-none text-[var(--tf-text-muted)] opacity-80 group-hover:opacity-100 hover:text-[var(--tf-text)] focus-visible:opacity-100 transition-opacity duration-150 ease-out shrink-0 cursor-grab active:cursor-grabbing`}
-              >
-                <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
 
@@ -1343,31 +1326,6 @@ export const TabCard = React.memo(function TabCard({
                   />
                 )}
               </span>
-
-              {!isSelectionMode && onToggleSelect && (
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={isSelected}
-                  aria-label={t.bulk.selectCardAria(link.title)}
-                  data-testid={`select-link-checkbox-${link.id}`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onMouseEnter={handleActionButtonMouseEnter}
-                  onMouseLeave={handleActionButtonMouseLeave}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    dismissHoverPreview();
-                    onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
-                  }}
-                  className="hidden md:inline-flex touch:hidden absolute -inset-1 items-center justify-center rounded-[var(--tf-radius-xs)] bg-[var(--tf-card)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto transition-opacity duration-150 tf-press"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="w-4 h-4 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border-strong)] hover:border-[var(--tf-accent)] bg-[var(--tf-card)] inline-flex items-center justify-center"
-                  />
-                </button>
-              )}
             </div>
 
             <a
