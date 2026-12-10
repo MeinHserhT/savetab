@@ -8,7 +8,6 @@ import {
   BookOpen,
   Check,
   Clock,
-  FileText,
   Pencil,
   X,
 } from 'lucide-react';
@@ -962,17 +961,6 @@ export const TabCard = React.memo(function TabCard({
     </span>
   ) : null;
 
-  const noteIndicator = trimmedDescription ? (
-    <span
-      data-testid={`link-note-indicator-${link.id}`}
-      title={trimmedDescription.slice(0, 160)}
-      aria-label={t.editModal.descriptionLabel}
-      className="inline-flex items-center text-[var(--tf-text-muted)] shrink-0"
-    >
-      <FileText className="w-3 h-3 opacity-80" aria-hidden="true" />
-    </span>
-  ) : null;
-
   const handleActionButtonMouseEnter = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
@@ -1274,10 +1262,9 @@ export const TabCard = React.memo(function TabCard({
                   {link.title}
                 </h3>
               </div>
-              {density === 'compact' && (statusBadge || noteIndicator) && (
+              {density === 'compact' && statusBadge && (
                 <span className="inline-flex items-center gap-1 shrink-0">
                   {statusBadge}
-                  {noteIndicator}
                 </span>
               )}
             </a>
@@ -1314,7 +1301,6 @@ export const TabCard = React.memo(function TabCard({
                     {domainLabel}
                   </span>
                   {statusBadge}
-                  {noteIndicator}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
