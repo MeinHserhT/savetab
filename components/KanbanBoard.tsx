@@ -2659,17 +2659,19 @@ export function KanbanBoard({
                 </div>
                 <div
                   className={`p-2 ${
-                    cardDensity === 'compact' ? 'space-y-1' : 'space-y-1.5'
+                    cardDensity === 'compact'
+                      ? 'space-y-1 md:space-y-0.5 touch:space-y-1'
+                      : 'space-y-1'
                   }`}
                 >
                   <div
                     className={`${
-                      cardDensity === 'compact' ? 'h-10' : 'h-14'
+                      cardDensity === 'compact' ? 'h-9' : 'h-12'
                     } rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)]`}
                   />
                   <div
                     className={`${
-                      cardDensity === 'compact' ? 'h-10' : 'h-14'
+                      cardDensity === 'compact' ? 'h-9' : 'h-12'
                     } rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)]`}
                   />
                 </div>

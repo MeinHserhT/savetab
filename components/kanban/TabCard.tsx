@@ -1003,14 +1003,14 @@ export const TabCard = React.memo(function TabCard({
   const statusBadge = isReading ? (
     <span
       data-testid={`link-status-badge-${link.id}`}
-      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--tf-accent-soft)] border border-[var(--tf-accent)]/40 text-[var(--tf-accent-text)] tf-text-sm font-semibold leading-tight whitespace-nowrap shrink-0"
+      className="inline-flex items-center px-1.5 py-[1px] rounded-full bg-[var(--tf-accent-soft)] border border-[var(--tf-accent)]/40 text-[var(--tf-accent-text)] tf-card-meta font-semibold whitespace-nowrap shrink-0"
     >
       {t.filters.readingBadge}
     </span>
   ) : isArchived ? (
     <span
       data-testid={`link-status-badge-${link.id}`}
-      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--tf-surface)] border border-[var(--tf-border-control)] text-[var(--tf-text-muted)] tf-text-sm font-medium leading-tight whitespace-nowrap shrink-0"
+      className="inline-flex items-center px-1.5 py-[1px] rounded-full bg-[var(--tf-surface)] border border-[var(--tf-border-control)] text-[var(--tf-text-muted)] tf-card-meta font-medium whitespace-nowrap shrink-0"
     >
       {t.filters.archivedBadge}
     </span>
@@ -1038,10 +1038,10 @@ export const TabCard = React.memo(function TabCard({
 
   const quickActionsStrip = (
     <div
-      className={`flex items-center gap-0.5 shrink-0 md:absolute md:right-8 ${
+      className={`flex items-center gap-0.5 shrink-0 md:absolute md:right-[34px] ${
         density === 'compact'
           ? 'md:top-1/2 md:-translate-y-1/2'
-          : 'md:top-1.5'
+          : 'md:top-[1px]'
       } md:z-10 md:px-0.5 md:rounded-[var(--tf-radius-sm)] md:border md:border-[var(--tf-border)] md:bg-[var(--tf-elevated)] md:shadow-sm md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:group-focus-within:opacity-100 md:group-focus-within:pointer-events-auto touch:static touch:translate-y-0 touch:px-0 touch:border-0 touch:bg-transparent touch:shadow-none touch:opacity-100 touch:pointer-events-auto transition-opacity duration-150 ease-out`}
     >
       <button
@@ -1063,7 +1063,7 @@ export const TabCard = React.memo(function TabCard({
             : t.filters.unread
         )}
         title={isReading ? t.filters.markUnread : t.filters.markReading}
-        className={`min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press ${
+        className={`min-w-[44px] min-h-[44px] -mb-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:mt-0 touch:-mb-1.5 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press ${
           isReading
             ? 'text-[var(--tf-accent-text)] bg-[var(--tf-accent-soft)] hover:bg-[var(--tf-accent-soft-hover)]'
             : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
@@ -1084,7 +1084,7 @@ export const TabCard = React.memo(function TabCard({
         onClick={handleToggleArchive}
         aria-label={isArchived ? t.filters.unarchiveTab : t.filters.archiveTab}
         title={isArchived ? t.filters.unarchiveTab : t.filters.archiveTab}
-        className="min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
+        className="min-w-[44px] min-h-[44px] -mb-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:mt-0 touch:-mb-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
       >
         {isArchived ? (
           <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1109,7 +1109,7 @@ export const TabCard = React.memo(function TabCard({
           }}
           aria-label={t.editModal.editLinkAria(link.title)}
           title={t.editModal.editLinkTitle}
-          className="min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
+          className="min-w-[44px] min-h-[44px] -mb-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:mt-0 touch:-mb-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
         >
           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
@@ -1232,15 +1232,15 @@ export const TabCard = React.memo(function TabCard({
         <div
           className={
             density === 'compact'
-              ? 'px-2 py-1.5'
-              : 'px-2.5 py-2 flex flex-col gap-1'
+              ? 'px-2 py-1.5 md:py-1 touch:py-1.5'
+              : 'px-2 py-1.5 flex flex-col gap-0.5'
           }
         >
           <div
             className={
               density === 'compact'
-                ? 'flex items-center justify-between gap-1 md:gap-1.5'
-                : 'flex items-start justify-between gap-1 md:gap-1.5'
+                ? 'flex items-center justify-between gap-1'
+                : 'flex items-start justify-between gap-1'
             }
           >
             {onToggleSelect && (
@@ -1263,7 +1263,7 @@ export const TabCard = React.memo(function TabCard({
                 className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
                   density === 'compact'
                     ? 'md:h-[var(--tf-ctl-sm)]'
-                    : 'md:h-5 md:mt-0 touch:mt-0'
+                    : 'md:h-5 md:-mt-0.5 touch:mt-0'
                 } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 tf-press ${
                   isSelected || isSelectionMode
                     ? 'opacity-100 pointer-events-auto'
@@ -1285,7 +1285,7 @@ export const TabCard = React.memo(function TabCard({
 
             <div
               className={`relative w-4 h-4 ${
-                density === 'compact' ? '' : 'mt-3 md:mt-[3px] touch:mt-3'
+                density === 'compact' ? '' : 'mt-2 md:mt-0 touch:mt-2'
               } flex items-center justify-center shrink-0`}
             >
               <span
@@ -1339,14 +1339,14 @@ export const TabCard = React.memo(function TabCard({
                 density === 'compact'
                   ? 'items-center gap-1.5 min-h-[44px] -my-1.5 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-1.5'
                   : 'items-center gap-1.5 min-h-[44px] -my-1.5 py-1.5 md:items-start md:min-h-0 md:my-0 md:py-0 touch:items-center touch:min-h-[44px] touch:-my-1.5 touch:py-1.5'
-              } min-w-0 flex-1 pl-1 rounded-[var(--tf-radius-sm)] focus-visible:underline`}
+              } min-w-0 flex-1 pl-0.5 rounded-[var(--tf-radius-sm)] focus-visible:underline`}
             >
               <div className="min-w-0 flex-1">
                 <h3
                   className={
                     density === 'compact'
-                      ? 'tf-text-sm font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
-                      : 'tf-text-sm font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out line-clamp-2 text-pretty [overflow-wrap:anywhere]'
+                      ? 'tf-card-title font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out truncate'
+                      : 'tf-card-title font-medium text-[var(--tf-text)] group-hover:text-[var(--tf-accent-text)] transition-colors duration-150 ease-out line-clamp-2 text-pretty [overflow-wrap:anywhere]'
                   }
                 >
                   {link.title}
@@ -1372,7 +1372,9 @@ export const TabCard = React.memo(function TabCard({
                   onDelete(link.id);
                 }}
                 aria-label={t.board.deleteLinkAria(link.title)}
-                className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:-mr-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-mr-2 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
+                className={`min-w-[44px] min-h-[44px] -mr-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:-mr-1 ${
+                  density === 'compact' ? 'md:my-0' : 'md:-my-1'
+                } touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-mr-2 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press`}
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -1381,12 +1383,12 @@ export const TabCard = React.memo(function TabCard({
 
           {density !== 'compact' ? (
             <>
-              <div className="pl-10 md:pl-6 touch:pl-10 flex items-center justify-between gap-2">
+              <div className="pl-10 md:pl-5 touch:pl-10 flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   <span
                     data-testid="link-domain-pill"
                     title={domainLabel}
-                    className="tf-text-sm text-[var(--tf-text-muted)] truncate min-w-0"
+                    className="tf-card-meta text-[var(--tf-text-muted)] truncate min-w-0"
                   >
                     {domainLabel}
                   </span>
@@ -1396,10 +1398,10 @@ export const TabCard = React.memo(function TabCard({
                 {readingEstimateText && (
                   <span
                     data-testid="link-reading-estimate"
-                    className="inline-flex items-center gap-1 tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
+                    className="inline-flex items-center gap-0.5 tf-card-meta tf-tabular text-[var(--tf-text-muted)] shrink-0"
                   >
                     <Clock
-                      className="w-3 h-3 opacity-80 shrink-0"
+                      className="w-2.5 h-2.5 opacity-80 shrink-0"
                       aria-hidden="true"
                     />
                     <span>{readingEstimateText}</span>
@@ -1410,7 +1412,7 @@ export const TabCard = React.memo(function TabCard({
               {displayedTags.length > 0 && (
                 <div
                   data-testid={`link-tags-row-${link.id}`}
-                  className="pl-10 md:pl-6 touch:pl-10 flex flex-wrap items-center gap-x-1 gap-y-1.5 md:gap-1 touch:gap-x-1 touch:gap-y-1.5 pt-0.5"
+                  className="pl-10 md:pl-5 touch:pl-10 flex flex-wrap items-center gap-x-1 gap-y-3 md:gap-1 touch:gap-x-1 touch:gap-y-3 pt-0.5"
                 >
                   {displayedTags.map((tag) => {
                     const isTagActive =
@@ -1434,10 +1436,10 @@ export const TabCard = React.memo(function TabCard({
                           dismissHoverPreview();
                           onFilterByTag?.(tag);
                         }}
-                        className="inline-flex items-center min-h-[44px] -my-2 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-2 max-w-full rounded-[var(--tf-radius-xs)] tf-press"
+                        className="inline-flex items-center min-h-[44px] -my-1.5 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-1.5 max-w-full rounded-[var(--tf-radius-xs)] tf-press"
                       >
                         <span
-                          className={`inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border tf-text-sm font-medium leading-tight max-w-[130px] truncate transition-colors duration-150 ${
+                          className={`inline-flex items-center px-1.5 py-[1px] rounded-[var(--tf-radius-xs)] border tf-card-meta font-medium max-w-[130px] truncate transition-colors duration-150 ${
                             isTagActive
                               ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)]'
                               : 'border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:border-[var(--tf-border-strong)] hover:text-[var(--tf-text)]'
@@ -1449,19 +1451,19 @@ export const TabCard = React.memo(function TabCard({
                     );
                   })}
                   {overflowTagCount > 0 && (
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] tf-text-sm font-medium text-[var(--tf-text-muted)] tf-tabular leading-tight">
+                    <span className="inline-flex items-center px-1 py-[1px] rounded-[var(--tf-radius-xs)] tf-card-meta font-medium text-[var(--tf-text-muted)] tf-tabular">
                       +{overflowTagCount}
                     </span>
                   )}
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-0.5 pt-1 md:pt-0 md:contents touch:flex touch:pt-1">
+              <div className="flex items-center justify-end gap-0.5 pt-2 md:pt-0 md:contents touch:flex touch:pt-2">
                 {quickActionsStrip}
               </div>
             </>
           ) : (
-            <div className="flex items-center justify-end gap-0.5 pt-1 md:pt-0 md:contents touch:flex touch:pt-1">
+            <div className="flex items-center justify-end gap-0.5 pt-2 md:pt-0 md:contents touch:flex touch:pt-2">
               {quickActionsStrip}
             </div>
           )}
@@ -1512,14 +1514,14 @@ export const TabCard = React.memo(function TabCard({
                 : 'tf-pop-in origin-top'
             }`}
           >
-            <div className="px-3.5 py-2.5 shrink-0">
+            <div className="px-3 py-2 shrink-0">
               <div className="flex items-start justify-between gap-2">
-                <p className="tf-text-body font-semibold text-[var(--tf-text)] whitespace-normal break-words line-clamp-4 min-w-0">
+                <p className="tf-text-sm font-semibold text-[var(--tf-text)] whitespace-normal break-words line-clamp-4 min-w-0">
                   {link.title}
                 </p>
                 {statusBadge}
               </div>
-              <div className="mt-1.5 flex items-center justify-between gap-2 tf-text-sm text-[var(--tf-text-muted)]">
+              <div className="mt-1 flex items-center justify-between gap-2 tf-card-meta text-[var(--tf-text-muted)]">
                 <span className="truncate">
                   {isYt && effectiveChannelName
                     ? `${cleanDomain || 'youtube.com'} · ${effectiveChannelName}`
@@ -1535,7 +1537,7 @@ export const TabCard = React.memo(function TabCard({
               {trimmedDescription && (
                 <p
                   data-testid="hover-preview-note"
-                  className="mt-1.5 tf-text-sm text-[var(--tf-text-secondary)] leading-snug line-clamp-2 break-words"
+                  className="mt-1.5 tf-card-title text-[var(--tf-text-secondary)] line-clamp-3 break-words"
                 >
                   {trimmedDescription}
                 </p>
@@ -1544,18 +1546,18 @@ export const TabCard = React.memo(function TabCard({
               {displayedTags.length > 0 && (
                 <div
                   data-testid="hover-preview-tags"
-                  className="mt-2 flex flex-wrap items-center gap-1"
+                  className="mt-1.5 flex flex-wrap items-center gap-1"
                 >
                   {displayedTags.map((tag) => (
                     <span
                       key={tag}
-                      className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border)] bg-[var(--tf-surface)] tf-text-sm font-medium text-[var(--tf-text-secondary)] leading-tight max-w-[140px] truncate"
+                      className="inline-flex items-center px-1.5 py-[1px] rounded-[var(--tf-radius-xs)] border border-[var(--tf-border)] bg-[var(--tf-surface)] tf-card-meta font-medium text-[var(--tf-text-secondary)] max-w-[140px] truncate"
                     >
                       #{tag}
                     </span>
                   ))}
                   {overflowTagCount > 0 && (
-                    <span className="inline-flex items-center px-1.5 py-0.5 tf-text-sm font-medium text-[var(--tf-text-muted)] tf-tabular leading-tight">
+                    <span className="inline-flex items-center px-1 py-[1px] tf-card-meta font-medium text-[var(--tf-text-muted)] tf-tabular">
                       +{overflowTagCount}
                     </span>
                   )}

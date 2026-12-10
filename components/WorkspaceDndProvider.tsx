@@ -1405,20 +1405,20 @@ export function WorkspaceDndProvider({
                   <div
                     ref={overlayCardRef}
                     data-testid="dnd-kit-drag-overlay-card"
-                    className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-3 tf-popover pointer-events-none select-none"
+                    className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-2.5 tf-popover pointer-events-none select-none"
                   >
-                    <div className="flex items-start gap-2.5">
+                    <div className="flex items-start gap-2">
                       <GripVertical
-                        className="w-4 h-4 mt-0.5 text-[var(--tf-accent)] shrink-0"
+                        className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
                         aria-hidden="true"
                       />
-                      <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
+                      <span className="w-4 h-4 flex items-center justify-center shrink-0">
                         {activeOverlayFaviconUrl ? (
                           <img
                             src={activeOverlayFaviconUrl}
                             alt=""
-                            width={16}
-                            height={16}
+                            width={14}
+                            height={14}
                             loading="eager"
                             decoding="async"
                             referrerPolicy="no-referrer"
@@ -1429,7 +1429,7 @@ export function WorkspaceDndProvider({
                                   : prev
                               );
                             }}
-                            className="w-4 h-4 object-contain"
+                            className="w-3.5 h-3.5 object-contain"
                           />
                         ) : (
                           <Globe
@@ -1438,11 +1438,11 @@ export function WorkspaceDndProvider({
                           />
                         )}
                       </span>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="tf-card-title font-medium text-[var(--tf-text)] truncate">
                           {activeLink.title}
                         </p>
-                        <p className="flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-muted)] truncate">
+                        <p className="flex items-center gap-1 tf-card-meta text-[var(--tf-text-muted)] truncate">
                           <span className="truncate text-[var(--tf-text-secondary)]">
                             {activeLink.domain}
                           </span>
