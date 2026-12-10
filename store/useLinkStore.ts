@@ -1778,8 +1778,22 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           : {}),
       };
 
+      const isExplicitFolderMove =
+        normalizedPatch.folder_id !== undefined &&
+        normalizedPatch.folder_id !== targetLink.folder_id;
+
       let nextLinks = previousLinks.map((item) =>
-        item.id === id ? { ...item, ...effectivePatch } : item
+        item.id === id
+          ? {
+              ...item,
+              ...effectivePatch,
+              // Keep the original folder_id until moveAndReorderGroupLinks runs so
+              // cross-folder placement and sparse order_index calculation see the move.
+              ...(isExplicitFolderMove
+                ? { folder_id: targetLink.folder_id }
+                : {}),
+            }
+          : item
       );
 
       const folderChanged =
@@ -1792,10 +1806,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       let prevOrderBySiblingId: Map<string, number> | null = null;
 
       if (folderChanged) {
-        if (
-          normalizedPatch.folder_id !== undefined &&
-          normalizedPatch.folder_id !== targetLink.folder_id
-        ) {
+        if (isExplicitFolderMove && normalizedPatch.folder_id !== undefined) {
           nextLinks = moveAndReorderGroupLinks(nextLinks, {
             linkId: id,
             targetFolderId: normalizedPatch.folder_id,

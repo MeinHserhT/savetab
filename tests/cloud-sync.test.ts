@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   buildCloudLinkFields,
   buildCloudLinkUpdateFields,
+  buildRepairedCloudLinkFieldsFromPatch,
   clampOrderIndex,
   clampReadingMinutes,
   mergeCloudSnapshotLinks,
   planWorkspaceSeed,
+  resolvePreservedCloudUrl,
   sanitizeCloudId,
   sanitizeFavicon,
   sanitizeTags,
@@ -172,6 +174,105 @@ describe('buildCloudLinkFields & buildCloudLinkUpdateFields', () => {
     assert.equal(update.order_index, 2560.5);
     assert.equal(update.image_url, '');
     assert.equal(update.favicon, 'https://newsite.dev/favicon.ico');
+  });
+});
+
+describe('resolvePreservedCloudUrl & buildRepairedCloudLinkFieldsFromPatch', () => {
+  it('preserves valid stored URLs verbatim and repairs whitespace or invalid legacy URLs', () => {
+    // Already valid http(s) URL without trailing slash or with mixed host casing stays verbatim
+    assert.equal(
+      resolvePreservedCloudUrl('https://Example.com', 'https://fallback.dev/'),
+      'https://Example.com'
+    );
+    assert.equal(
+      resolvePreservedCloudUrl('https://GitHub.com/Org/Repo', 'https://fallback.dev/'),
+      'https://GitHub.com/Org/Repo'
+    );
+    // Whitespace-padded or internal-space URLs fail firestore.rules isHttpUrl and must normalize
+    assert.equal(
+      resolvePreservedCloudUrl('  https://example.com/a  ', 'https://fallback.dev/'),
+      'https://example.com/a'
+    );
+    assert.equal(
+      resolvePreservedCloudUrl('https://example.com/hello world', 'https://fallback.dev/'),
+      'https://example.com/hello%20world'
+    );
+    // Non-http(s) or empty stored URL falls back to normalized fallbackUrl
+    assert.equal(
+      resolvePreservedCloudUrl('javascript:alert(1)', 'https://fallback.dev'),
+      'https://fallback.dev/'
+    );
+    assert.equal(
+      resolvePreservedCloudUrl(null, 'https://fallback.dev/page'),
+      'https://fallback.dev/page'
+    );
+  });
+
+  it('repairs legacy link fields when applying a group-move patch while preserving unchanged URLs', () => {
+    const legacyLink = makeLink({
+      id: 'legacy-raw-id',
+      folder_id: 'f1',
+      url: 'https://Example.com',
+      domain: 'example.com',
+      title: 'Tiếng Việt tiêu đề dài '.repeat(25),
+      image_url: 'http://insecure.example.com/thumb.jpg',
+      favicon: 'http://insecure.example.com/favicon.ico',
+      reading_minutes: 9999,
+      tags: ['', '  ', 'thẻ-tiếng-việt-rất-dài-vượt-quá-bốn-mươi-byte', 'keep'],
+    });
+
+    const repaired = buildRepairedCloudLinkFieldsFromPatch(
+      legacyLink,
+      'https://Example.com',
+      {
+        folder_id: 'f2',
+        order_index: 1536.5,
+      },
+      {
+        id: 'lnk-doc-1',
+        userId: 'u1',
+        resolvedFolderId: 'f2',
+        fallbackFolderId: 'fld-default',
+      }
+    );
+
+    assert.equal(repaired.id, 'lnk-doc-1');
+    assert.equal(repaired.user_id, 'u1');
+    assert.equal(repaired.folder_id, 'f2');
+    assert.equal(repaired.url, 'https://Example.com');
+    assert.equal(repaired.order_index, 1536.5);
+    assert.equal(repaired.image_url, '');
+    assert.equal(repaired.favicon, '/favicon.ico');
+    assert.equal(repaired.reading_minutes, 1000);
+    assert.ok(utf8Bytes(String(repaired.title)) <= MAX_LINK_TITLE_LENGTH);
+    assert.ok(
+      Array.isArray(repaired.tags) &&
+        repaired.tags.length === 2 &&
+        repaired.tags.every(
+          (t) => typeof t === 'string' && utf8Bytes(t) >= 1 && utf8Bytes(t) <= MAX_TAG_LENGTH
+        )
+    );
+
+    // Explicit URL + favicon clear patches override existing values cleanly
+    const withUrlEdit = buildRepairedCloudLinkFieldsFromPatch(
+      legacyLink,
+      'https://Example.com',
+      {
+        url: 'https://www.UpdatedSite.org/docs',
+        favicon: '',
+        tags: ['clean'],
+      },
+      {
+        id: 'lnk-doc-1',
+        userId: 'u1',
+        fallbackFolderId: 'fld-default',
+      }
+    );
+    assert.equal(withUrlEdit.url, 'https://www.updatedsite.org/docs');
+    assert.equal(withUrlEdit.domain, 'updatedsite.org');
+    assert.equal(withUrlEdit.folder_id, 'f1');
+    assert.equal(withUrlEdit.favicon, '');
+    assert.deepEqual(withUrlEdit.tags, ['clean']);
   });
 });
 

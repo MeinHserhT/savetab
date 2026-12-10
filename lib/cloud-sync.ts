@@ -6,6 +6,7 @@ import {
   MAX_LINK_DESCRIPTION_LENGTH,
   MAX_LINK_DOMAIN_LENGTH,
   MAX_LINK_TITLE_LENGTH,
+  MAX_LINK_URL_LENGTH,
   MAX_ORDER_INDEX,
   MAX_VIDEO_DURATION_LENGTH,
   ORDER_INDEX_STEP,
@@ -410,6 +411,86 @@ export function buildCloudLinkUpdateFields(
   }
 
   return payload;
+}
+
+const FIRESTORE_HTTP_URL_REGEX = /^https?:\/\/[^\s]+$/i;
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (const ch of value) {
+    const code = ch.codePointAt(0)!;
+    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * Preserves an existing stored `url` verbatim when it already satisfies `firestore.rules`
+ * `isHttpUrl` (avoiding spurious trailing-slash or host-casing rewrites during doc repair),
+ * otherwise normalizes `existingUrl` or falls back to `fallbackUrl`.
+ */
+export function resolvePreservedCloudUrl(
+  existingUrl: unknown,
+  fallbackUrl: string
+): string {
+  if (
+    typeof existingUrl === 'string' &&
+    FIRESTORE_HTTP_URL_REGEX.test(existingUrl) &&
+    utf8ByteLength(existingUrl) <= MAX_LINK_URL_LENGTH &&
+    toHttpUrlOrEmpty(existingUrl)
+  ) {
+    return existingUrl;
+  }
+  return toHttpUrlOrEmpty(existingUrl) || toHttpUrlOrEmpty(fallbackUrl);
+}
+
+/**
+ * Builds a complete, schema-compliant Firestore link payload (without timestamps) by merging
+ * a sanitized update patch onto an existing mapped link document so legacy fields, null values,
+ * or overlong tags are cleaned up while preserving an unchanged valid URL verbatim.
+ */
+export function buildRepairedCloudLinkFieldsFromPatch(
+  existingLink: LinkItem,
+  existingRawUrl: unknown,
+  patch: CloudLinkUpdatePatch,
+  ids: {
+    id: string;
+    userId: string;
+    resolvedFolderId?: string;
+    fallbackFolderId: string;
+  }
+): Record<CloudLinkFieldKey, unknown> {
+  const folderId =
+    ids.resolvedFolderId ??
+    (typeof patch.folder_id === 'string' &&
+    patch.folder_id.trim() &&
+    patch.folder_id !== '__ungrouped__'
+      ? sanitizeCloudId(patch.folder_id, 'fld')
+      : typeof existingLink.folder_id === 'string' &&
+        existingLink.folder_id.trim() &&
+        existingLink.folder_id !== '__ungrouped__'
+      ? sanitizeCloudId(existingLink.folder_id, 'fld')
+      : sanitizeCloudId(ids.fallbackFolderId, 'fld'));
+
+  const baseFields = buildCloudLinkFields(existingLink, {
+    id: ids.id,
+    userId: ids.userId,
+    folderId,
+  });
+  const sanitizedPatch = buildCloudLinkUpdateFields(patch, folderId);
+  const resolvedUrl =
+    typeof sanitizedPatch.url === 'string' && sanitizedPatch.url
+      ? sanitizedPatch.url
+      : resolvePreservedCloudUrl(existingRawUrl, String(baseFields.url || ''));
+
+  return {
+    ...baseFields,
+    ...sanitizedPatch,
+    id: ids.id,
+    user_id: ids.userId,
+    folder_id: folderId,
+    url: resolvedUrl,
+  };
 }
 
 export const FALLBACK_SAVED_GROUP_NAME = 'Saved tabs';
