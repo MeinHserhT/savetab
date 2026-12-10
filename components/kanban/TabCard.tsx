@@ -8,7 +8,7 @@ import {
   BookOpen,
   Check,
   Clock,
-  FileText,
+  Globe,
   Pencil,
   X,
 } from 'lucide-react';
@@ -21,14 +21,18 @@ import {
   isPlaceholderLikeTitle,
   isYouTubeLink,
   resolveYouTubeChannelFromLink,
+  sanitizeFaviconUrl,
   sanitizeImageUrl,
   sanitizeLinkPatch,
   toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
 import { LinkItem, LinkStatus } from '@/lib/types';
 import {
+  getFaviconCandidates,
   getVisibleLinkTags,
+  isGoogleFaviconProxyUrl,
   normalizeTagFilterKey,
+  resolveOriginFaviconUrl,
 } from '@/lib/tab-ui-helpers';
 import {
   queueBatchCJKTranslation,
@@ -283,6 +287,7 @@ export const TabCard = React.memo(function TabCard({
   onDragOverLink,
   onDropOnLink,
 }: TabCardProps) {
+  const [faviconStage, setFaviconStage] = useState(0);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   const [coverScrapeRequested, setCoverScrapeRequested] = useState(false);
   const [resolvedDuration, setResolvedDuration] = useState<string | null>(
@@ -376,6 +381,20 @@ export const TabCard = React.memo(function TabCard({
     touchAction: 'manipulation',
   };
 
+  const faviconCandidates = useMemo(
+    () => getFaviconCandidates(link.favicon, link.domain, link.url),
+    [link.favicon, link.domain, link.url]
+  );
+  const originFaviconUrl = useMemo(
+    () => resolveOriginFaviconUrl(link.url, link.domain),
+    [link.url, link.domain]
+  );
+  const activeFaviconUrl = faviconCandidates[faviconStage] ?? '';
+  const faviconFellBackToGoogle =
+    faviconStage > 0 &&
+    Boolean(activeFaviconUrl) &&
+    isGoogleFaviconProxyUrl(activeFaviconUrl);
+
   const effectiveVideoDuration = link.video_duration || resolvedDuration;
   const effectiveChannelName =
     resolveYouTubeChannelFromLink(link) || resolvedChannel;
@@ -385,6 +404,13 @@ export const TabCard = React.memo(function TabCard({
     [link.url]
   );
   const needsTitle = isPlaceholderLikeTitle(link.title, link.domain);
+  const needsFavicon =
+    !isYt &&
+    faviconFellBackToGoogle &&
+    (link.scrape_status !== 'ok' ||
+      !link.favicon ||
+      isGoogleFaviconProxyUrl(link.favicon) ||
+      (Boolean(originFaviconUrl) && link.favicon !== originFaviconUrl));
   const needsVideoDuration =
     isVideoUrl(link.url, ytVideoId) && !effectiveVideoDuration;
   const needsYouTubeChannel = Boolean(ytVideoId) && !effectiveChannelName;
@@ -399,11 +425,21 @@ export const TabCard = React.memo(function TabCard({
     !ytVideoId;
   const wantsScrape =
     needsTitle ||
+    needsFavicon ||
     needsVideoDuration ||
     needsYouTubeChannel ||
     wantsCoverScrape;
   const wantsTranslate =
     autoTranslateCjk && !needsTitle && shouldTranslateCJKTitle(link.title);
+
+  const faviconStageRef = useRef(faviconStage);
+  useEffect(() => {
+    faviconStageRef.current = faviconStage;
+  }, [faviconStage]);
+
+  useEffect(() => {
+    setFaviconStage(0);
+  }, [link.favicon, link.url, link.domain]);
 
   useEffect(() => {
     setCoverImageFailed(false);
@@ -536,6 +572,23 @@ export const TabCard = React.memo(function TabCard({
                     currentTitle = resolvedTitle;
                   }
                 }
+                const scrapedFavicon = sanitizeFaviconUrl(
+                  typeof data.metadata.favicon === 'string'
+                    ? data.metadata.favicon.trim()
+                    : '',
+                  ''
+                );
+                if (
+                  scrapedFavicon &&
+                  !isGoogleFaviconProxyUrl(scrapedFavicon) &&
+                  scrapedFavicon !== link.favicon &&
+                  (!link.favicon ||
+                    isGoogleFaviconProxyUrl(link.favicon) ||
+                    faviconStageRef.current > 0 ||
+                    link.scrape_status !== 'ok')
+                ) {
+                  rawPatch.favicon = scrapedFavicon;
+                }
                 if (!link.image_url && data.metadata.image_url) {
                   const safeImageUrl = sanitizeImageUrl(
                     String(data.metadata.image_url)
@@ -648,6 +701,7 @@ export const TabCard = React.memo(function TabCard({
     link.url,
     link.domain,
     link.title,
+    link.favicon,
     link.image_url,
     link.channel_name,
     link.description,
@@ -962,17 +1016,6 @@ export const TabCard = React.memo(function TabCard({
     </span>
   ) : null;
 
-  const noteIndicator = trimmedDescription ? (
-    <span
-      data-testid={`link-note-indicator-${link.id}`}
-      title={trimmedDescription.slice(0, 160)}
-      aria-label={t.editModal.descriptionLabel}
-      className="inline-flex items-center text-[var(--tf-text-muted)] shrink-0"
-    >
-      <FileText className="w-3 h-3 opacity-80" aria-hidden="true" />
-    </span>
-  ) : null;
-
   const handleActionButtonMouseEnter = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
@@ -1240,6 +1283,41 @@ export const TabCard = React.memo(function TabCard({
               </button>
             )}
 
+            <div
+              className={`relative w-4 h-4 ${
+                density === 'compact' ? '' : 'mt-3 md:mt-[3px] touch:mt-3'
+              } flex items-center justify-center shrink-0`}
+            >
+              <span
+                data-testid="link-favicon-slot"
+                className="w-4 h-4 flex items-center justify-center shrink-0"
+              >
+                {activeFaviconUrl ? (
+                  <img
+                    src={activeFaviconUrl}
+                    alt=""
+                    width={14}
+                    height={14}
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
+                    referrerPolicy="no-referrer"
+                    onError={() => {
+                      setFaviconStage((prev) =>
+                        prev < faviconCandidates.length ? prev + 1 : prev
+                      );
+                    }}
+                    className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain"
+                  />
+                ) : (
+                  <Globe
+                    className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+            </div>
+
             <a
               href={safeHref || undefined}
               target={safeHref ? '_blank' : undefined}
@@ -1274,10 +1352,9 @@ export const TabCard = React.memo(function TabCard({
                   {link.title}
                 </h3>
               </div>
-              {density === 'compact' && (statusBadge || noteIndicator) && (
+              {density === 'compact' && statusBadge && (
                 <span className="inline-flex items-center gap-1 shrink-0">
                   {statusBadge}
-                  {noteIndicator}
                 </span>
               )}
             </a>
@@ -1314,7 +1391,6 @@ export const TabCard = React.memo(function TabCard({
                     {domainLabel}
                   </span>
                   {statusBadge}
-                  {noteIndicator}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
