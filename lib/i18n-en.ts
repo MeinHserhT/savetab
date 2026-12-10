@@ -25,6 +25,10 @@ export const EN_TRANSLATIONS: Translations = {
     toolsMenuAria: 'Workspace options',
     toolsMenuSectionAppearance: 'Appearance',
     languageLabel: 'Language',
+    autoTranslateCjk: 'Auto-translate CJK titles',
+    autoTranslateCjkDesc: 'Translate Chinese, Japanese & Korean tab titles to English',
+    autoTranslateCjkOn: 'On',
+    autoTranslateCjkOff: 'Off',
   },
   theme: {
     selectorAria: 'Dark theme',
@@ -130,8 +134,6 @@ export const EN_TRANSLATIONS: Translations = {
         : `Restored ${addedFolders} group${addedFolders === 1 ? '' : 's'} and ${addedLinks} tab${addedLinks === 1 ? '' : 's'} from backup.`,
     popupsBlockedNotice: (blocked) =>
       `Your browser blocked ${blocked} pop-up tab${blocked === 1 ? '' : 's'}. Allow pop-ups for this site to open them all.`,
-    sameWebsiteGroupedNotice: (sourceLabel, groupName) =>
-      `Grouped with other "${sourceLabel}" tabs in "${groupName}".`,
     bookmarkFolderDropAssistTitle: (groupName) =>
       `Created "${groupName}". Chrome does not share bookmarks inside a closed folder, so bring them in one of these ways:`,
     bookmarkFolderDropAssistDesc:
@@ -170,6 +172,50 @@ export const EN_TRANSLATIONS: Translations = {
       zinc: 'Warm grey',
     },
   },
+  filters: {
+    barAria: 'Filter board tabs',
+    unread: 'Unread',
+    reading: 'Reading',
+    archived: 'Archived',
+    active: 'All active',
+    filterAll: 'All active',
+    filterUnread: 'Unread',
+    filterReading: 'Reading',
+    filterArchived: 'Archived',
+    clearFilters: 'Clear filters',
+    filterByTag: (tag) => `Filter by #${tag}`,
+    activeTagFilter: (tag) => `Tag: #${tag}`,
+    removeTagFilterAria: (tag) => `Remove #${tag} filter`,
+    noMatchingTabs: 'No tabs match the current filters.',
+    noMatchingTabsInGroup: 'No matching tabs',
+    markUnread: 'Mark as unread',
+    markReading: 'Mark as reading',
+    archiveTab: 'Archive tab',
+    unarchiveTab: 'Unarchive',
+    archivedBadge: 'Archived',
+    readingBadge: 'Reading',
+    statusCycleAria: (title, statusLabel) =>
+      `Status of "${title}": ${statusLabel}. Click to change`,
+  },
+  lane: {
+    collapseLane: 'Collapse lane',
+    expandLane: 'Expand lane',
+    collapseLaneAria: (name) => `Collapse lane ${name}`,
+    expandLaneAria: (name) => `Expand lane ${name}`,
+    sortTabs: 'Sort tabs',
+    sortNewest: 'Newest first',
+    sortTitleAZ: 'Title A–Z',
+    sortByDomain: 'Group by site',
+    sortedNotice: (groupName) => `Sorted tabs in "${groupName}".`,
+    deselectAllInGroup: 'Deselect all in group',
+    moveGroupUp: 'Move up',
+    moveGroupDown: 'Move down',
+    moveGroupLeft: 'Move left',
+    moveGroupRight: 'Move right',
+    moveToParentGroup: 'Move into group...',
+    moveToRootLevel: 'Move to top level',
+    noOtherGroups: 'No other groups available',
+  },
   chromeImport: {
     modalTitle: 'Import a tab group',
     closeAria: 'Close import dialog',
@@ -205,6 +251,15 @@ export const EN_TRANSLATIONS: Translations = {
     extBookmarkTipTitle: 'Importing a Chrome bookmark folder',
     extBookmarkTipDesc:
       'Single folder: open Bookmark Manager ({bookmarkManager}), click the folder, press {mod}+A then {mod}+C, and press {mod}+V on the board. Every folder at once: in Bookmark Manager choose ⋮, Export bookmarks, then drop the bookmarks.html file onto the board.',
+  },
+  bookmarklet: {
+    bookmarkletTitle: 'One-click Save Bookmarklet',
+    bookmarkletDesc:
+      'Drag the button below to your bookmarks bar. Click it on any webpage to save it straight to TabFlow.',
+    bookmarkletDragLabel: 'Save to TabFlow',
+    bookmarkletCopyCode: 'Copy code',
+    bookmarkletCopied: 'Copied',
+    shareTargetImported: (title) => `Saved "${title}" to TabFlow.`,
   },
   emptyLane: {
     noLinksIn: (name) => `No tabs in ${name}`,
@@ -245,6 +300,11 @@ export const EN_TRANSLATIONS: Translations = {
     tagsPlaceholder: 'Add a tag and press Enter...',
     addTagBtn: 'Add',
     removeTagAria: (tag) => `Remove tag ${tag}`,
+    groupLabel: 'Tab group',
+    noGroupOption: 'Ungrouped',
+    urlLabel: 'URL',
+    urlInvalid: 'Invalid URL (must start with http:// or https://).',
+    statusLabel: 'Reading status',
     refreshMetaBtn: 'Refresh metadata & favicon',
     refreshingMeta: 'Refreshing...',
     refreshSuccess: 'Fetched the latest title and favicon.',
@@ -270,6 +330,28 @@ export const EN_TRANSLATIONS: Translations = {
     deletedNotice: (count) =>
       `Deleted ${count} ${count === 1 ? 'tab' : 'tabs'}.`,
     undoDelete: 'Undo',
+    openSelected: (count) => `Open (${count})`,
+    openSelectedAria: (count) =>
+      `Open ${count} selected ${count === 1 ? 'tab' : 'tabs'}`,
+    copyUrls: 'Copy URLs',
+    copyMarkdown: 'Copy Markdown',
+    copiedUrlsNotice: (count) =>
+      `Copied ${count} ${count === 1 ? 'link' : 'links'}.`,
+    copyFailedNotice: 'Could not copy to clipboard.',
+    addTag: 'Add tag',
+    addTagPlaceholder: 'Enter tag name...',
+    applyTag: 'Apply',
+    taggedNotice: (count, tag) =>
+      `Added #${tag} to ${count} ${count === 1 ? 'tab' : 'tabs'}.`,
+    markReading: 'Mark reading',
+    markUnread: 'Mark unread',
+    archiveSelected: 'Archive',
+    unarchiveSelected: 'Unarchive',
+    statusUpdatedNotice: (count, statusLabel) =>
+      `Marked ${count} ${count === 1 ? 'tab' : 'tabs'} as ${statusLabel.toLowerCase()}.`,
+    bulkUndoNotice: (count) =>
+      `Restored ${count} ${count === 1 ? 'tab' : 'tabs'}.`,
+    moreActionsAria: 'More bulk actions',
   },
   auth: {
     loading: 'Loading...',
@@ -382,7 +464,7 @@ export const EN_TRANSLATIONS: Translations = {
     cloudSyncFailed: 'Cloud sync paused. Changes may not sync until reconnected.',
     cloudSeedFailed:
       'Could not upload the tabs saved in this browser to the cloud. They are still kept in this browser.',
-    cloudSaveFailed: 'Could not save the new tab to the cloud. Check your connection and try again.',
+    cloudSaveFailed: 'Could not save changes to the cloud. Check your connection and try again.',
     guestStorageBlocked:
       'Browser storage is unavailable; changes will not be saved after reload.',
     guestSaveFailed:
@@ -419,6 +501,20 @@ export const EN_TRANSLATIONS: Translations = {
     hintJump: 'jump to card',
     hintOpen: 'open tab',
     hintClose: 'close',
+    quickAddUrl: (url) => `Quick-save URL: ${url}`,
+    quickAddUrlHint: 'Press Enter to save directly to board',
+    actionAddTab: 'Add a new tab',
+    actionAddTabDesc: 'Paste or drop a URL to save a tab',
+    actionCreateGroup: 'Create a new tab group',
+    actionCreateGroupDesc: 'Start a new group in the sidebar',
+    actionImportTabs: 'Import tab group or bookmarks',
+    actionImportTabsDesc: 'Paste URLs, bookmarks.html, or a backup',
+    actionToggleTheme: 'Toggle light / dark theme',
+    actionToggleDensity: 'Toggle full / compact cards',
+    actionToggleLanguage: 'Switch language (VI / EN)',
+    actionToggleAutoCjk: 'Toggle auto-translate CJK titles',
+    tagsSection: 'Tags',
+    filterTagHint: (tag) => `Filter board by #${tag}`,
   },
   exportWorkspace: {
     triggerBtn: 'Export',
@@ -465,6 +561,7 @@ export const EN_TRANSLATIONS: Translations = {
     resetBtn: 'Reset to default',
     cancelBtn: 'Cancel',
     saveBtn: 'Save',
+    acknowledgeCloseBtn: 'Got it, close',
     commandLabel: 'Customize background',
     commandDesc: 'Switch presets, upload an image or video, or paste a URL',
     errInvalidFileType:

@@ -4,9 +4,12 @@ import {
   Folder,
   LinkItem,
   LinkStatus,
+  MAX_CHANNEL_NAME_LENGTH,
   MAX_LINK_DESCRIPTION_LENGTH,
   MAX_LINK_DOMAIN_LENGTH,
   MAX_LINK_TITLE_LENGTH,
+  MAX_VIDEO_DURATION_LENGTH,
+  ORDER_INDEX_STEP,
 } from '@/lib/types';
 import {
   MAX_FOLDER_NAME_BYTES,
@@ -16,9 +19,15 @@ import {
   isLinkStatus,
   normalizeLinkUrlKey,
   parseHttpUrl,
+  sanitizeChannelName,
+  sanitizeFaviconUrl,
   sanitizeFolderHierarchy,
   sanitizeFolderNameInput,
-  toHttpUrlOrEmpty,
+  sanitizeImageUrl,
+  sanitizeLinkDescription,
+  sanitizeLinkTitle,
+  sanitizeVideoDuration,
+  truncateUtf8,
 } from '@/lib/kanban-rules';
 import type { ParsedTabFlowBackup } from '@/lib/tab-group-drop';
 import {
@@ -35,13 +44,13 @@ import {
   defaultSeedFolderId,
   mergeCloudSnapshotLinks,
   runCloudSyncSetup,
+  sanitizeCloudId,
   sanitizeTags,
 } from '@/lib/cloud-sync';
 import {
   defaultSavedGroupName,
   makeUniqueId,
   mergeCachedVideoDuration,
-  renumberFolderLinks,
   storeErr,
   writeVideoMetaCache,
 } from './link-store-helpers';
@@ -128,14 +137,21 @@ export async function startCloudSyncForUser(options: {
           alreadySeededIds,
           defaultSavedGroupName()
         );
-        // Record uploaded guest ids so tabs later deleted in the cloud are never re-uploaded;
+        // Record uploaded guest ids (raw + sanitized) so tabs later deleted in the cloud are never re-uploaded;
         // skip when seeding did not run or the session went stale.
         if (seeded && storage && !isStale()) {
-          recordSeededGuestIds(
-            storage,
-            user.uid,
-            [...seedFolders, ...seedLinks].map((item) => item.id)
-          );
+          const recordedIds: string[] = [];
+          for (const folder of seedFolders) {
+            recordedIds.push(folder.id);
+            const safeId = sanitizeCloudId(folder.id, 'fld');
+            if (safeId !== folder.id) recordedIds.push(safeId);
+          }
+          for (const link of seedLinks) {
+            recordedIds.push(link.id);
+            const safeId = sanitizeCloudId(link.id, 'lnk');
+            if (safeId !== link.id) recordedIds.push(safeId);
+          }
+          recordSeededGuestIds(storage, user.uid, recordedIds);
         }
       },
       isStale,
@@ -187,16 +203,21 @@ export async function startCloudSyncForUser(options: {
               meta.hasPendingWrites &&
               currentFolders.length > 0
             ) {
-              const localOrderById = new Map(
-                currentFolders.map((f) => [f.id, f.order_index])
+              const localById = new Map(currentFolders.map((f) => [f.id, f]));
+              effectiveFolders = sanitizeFolderHierarchy(
+                effectiveFolders
+                  .map((f) => {
+                    const local = localById.get(f.id);
+                    return local
+                      ? {
+                          ...f,
+                          order_index: local.order_index,
+                          parent_id: local.parent_id,
+                        }
+                      : f;
+                  })
+                  .sort((a, b) => a.order_index - b.order_index)
               );
-              effectiveFolders = effectiveFolders
-                .map((f) =>
-                  localOrderById.has(f.id)
-                    ? { ...f, order_index: localOrderById.get(f.id)! }
-                    : f
-                )
-                .sort((a, b) => a.order_index - b.order_index);
             }
 
             const currentActiveFolderId = get().activeFolderId;
@@ -548,7 +569,7 @@ export async function runBackupImport(
     const maxFolderOrder = currentFolders.reduce(
       (max, f) =>
         Math.max(max, Number.isFinite(f.order_index) ? f.order_index : 0),
-      -1
+      0
     );
 
     // Remap every backup folder id to a fresh id while preserving parent_id links and empty folders.
@@ -573,7 +594,10 @@ export async function runBackupImport(
             sanitizeFolderNameInput(bf.name, MAX_FOLDER_NAME_BYTES) ||
             defaultSavedGroupName(),
           parent_id: mappedParent === newId ? null : mappedParent,
-          order_index: clampOrderIndex(maxFolderOrder + 1 + idx, idx),
+          order_index: clampOrderIndex(
+            maxFolderOrder + (idx + 1) * ORDER_INDEX_STEP,
+            (idx + 1) * ORDER_INDEX_STEP
+          ),
           color: bf.color ?? pickNextTabGroupColor(currentFolders.length + idx),
           collapsed: Boolean(bf.collapsed),
         };
@@ -598,7 +622,7 @@ export async function runBackupImport(
     const nextOrderByFolder = new Map<string, number>();
     for (const l of currentLinks) {
       const fk = l.folder_id ?? '__ungrouped__';
-      const prevMax = nextOrderByFolder.get(fk) ?? -1;
+      const prevMax = nextOrderByFolder.get(fk) ?? 0;
       nextOrderByFolder.set(
         fk,
         Math.max(prevMax, Number.isFinite(l.order_index) ? l.order_index : 0)
@@ -635,8 +659,8 @@ export async function runBackupImport(
             name: defaultSavedGroupName(),
             parent_id: null,
             order_index: clampOrderIndex(
-              maxFolderOrder + 1 + newFolders.length,
-              newFolders.length
+              maxFolderOrder + (newFolders.length + 1) * ORDER_INDEX_STEP,
+              (newFolders.length + 1) * ORDER_INDEX_STEP
             ),
             color: 'blue',
             collapsed: false,
@@ -648,15 +672,34 @@ export async function runBackupImport(
         mappedFolderId = fallbackFolderId;
       }
 
-      const fallbackDomain = parsedUrl.hostname.replace(/^www\./i, '');
+      const fallbackDomain =
+        truncateUtf8(
+          parsedUrl.hostname.replace(/^www\./i, ''),
+          MAX_LINK_DOMAIN_LENGTH
+        ).trim() || 'example.com';
       const ytId = extractYouTubeVideoIdFromUrl(linkUrl);
       const fk = mappedFolderId ?? '__ungrouped__';
-      const nextOrder = (nextOrderByFolder.get(fk) ?? -1) + 1;
+      const prevMax = nextOrderByFolder.get(fk) ?? 0;
+      const nextOrder = clampOrderIndex(
+        prevMax + ORDER_INDEX_STEP,
+        ORDER_INDEX_STEP
+      );
       const resolvedOrder =
         mappedFolderId && newFolderIds.has(mappedFolderId)
           ? clampOrderIndex(bl.order_index, nextOrder)
           : nextOrder;
       nextOrderByFolder.set(fk, Math.max(nextOrder, resolvedOrder));
+
+      const safeBackupFavicon = sanitizeFaviconUrl(bl.favicon, '');
+      const preferredFavicon =
+        (safeBackupFavicon && !isGoogleFaviconProxyUrl(safeBackupFavicon)
+          ? safeBackupFavicon
+          : '') ||
+        (ytId
+          ? 'https://www.youtube.com/favicon.ico'
+          : resolveOriginFaviconUrl(linkUrl, fallbackDomain) ||
+            safeBackupFavicon ||
+            `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`);
 
       newLinks.push({
         id: makeUniqueId('lnk', i),
@@ -664,30 +707,30 @@ export async function runBackupImport(
         folder_id: mappedFolderId,
         url: linkUrl,
         domain:
-          (bl.domain || fallbackDomain).slice(0, MAX_LINK_DOMAIN_LENGTH) ||
-          fallbackDomain,
+          truncateUtf8(
+            (bl.domain || fallbackDomain).trim(),
+            MAX_LINK_DOMAIN_LENGTH
+          ).trim() || fallbackDomain,
         title:
-          (bl.title || '').trim().slice(0, MAX_LINK_TITLE_LENGTH) ||
+          sanitizeLinkTitle(bl.title || '', fallbackDomain, MAX_LINK_TITLE_LENGTH) ||
           fallbackDomain,
-        description: (bl.description || '').slice(
-          0,
+        description: sanitizeLinkDescription(
+          bl.description || '',
           MAX_LINK_DESCRIPTION_LENGTH
         ),
-        image_url: bl.image_url ? toHttpUrlOrEmpty(bl.image_url) || null : null,
-        favicon:
-          (bl.favicon && !isGoogleFaviconProxyUrl(bl.favicon)
-            ? bl.favicon
-            : '') ||
-          (ytId
-            ? 'https://www.youtube.com/favicon.ico'
-            : resolveOriginFaviconUrl(linkUrl, fallbackDomain) ||
-              bl.favicon ||
-              `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`),
+        image_url: sanitizeImageUrl(bl.image_url),
+        favicon: preferredFavicon,
         status: isLinkStatus(bl.status) ? bl.status : LinkStatus.UNREAD,
         order_index: resolvedOrder,
         reading_minutes: clampReadingMinutes(bl.reading_minutes),
-        video_duration: bl.video_duration ?? null,
-        channel_name: bl.channel_name ?? null,
+        video_duration: sanitizeVideoDuration(
+          bl.video_duration,
+          MAX_VIDEO_DURATION_LENGTH
+        ),
+        channel_name: sanitizeChannelName(
+          bl.channel_name,
+          MAX_CHANNEL_NAME_LENGTH
+        ),
         tags: sanitizeTags(bl.tags),
         scrape_status: bl.scrape_status ?? 'ok',
         created_at: bl.created_at || nowIso,
@@ -724,14 +767,18 @@ export async function runBackupImport(
     });
 
     const createdLinkIds = new Set(newLinks.map((l) => l.id));
-    const rollbackOptimisticBackup = (showError: boolean) => {
-      for (const linkId of createdLinkIds) {
+    const rollbackOptimisticBackup = (
+      showError: boolean,
+      folderIdsToDrop: ReadonlySet<string> = newFolderIds,
+      linkIdsToDrop: ReadonlySet<string> = createdLinkIds
+    ) => {
+      for (const linkId of linkIdsToDrop) {
         sessionState.pendingLocalCreateIds.delete(linkId);
       }
       if (ctx.isActiveWorkspace(authUser?.uid, sessionToken)) {
         set((curr) => ({
-          folders: curr.folders.filter((f) => !newFolderIds.has(f.id)),
-          links: curr.links.filter((l) => !createdLinkIds.has(l.id)),
+          folders: curr.folders.filter((f) => !folderIdsToDrop.has(f.id)),
+          links: curr.links.filter((l) => !linkIdsToDrop.has(l.id)),
           workspaceNotice:
             curr.workspaceNotice?.id === backupNotice.id
               ? null
@@ -763,7 +810,32 @@ export async function runBackupImport(
         );
       } catch (cloudErr) {
         console.warn('Cloud backup import failed:', cloudErr);
-        rollbackOptimisticBackup(importToken === ctx.getActiveImportToken());
+        // Preserve any chunks already committed to Firestore so local state stays aligned with cloud.
+        const partial =
+          typeof cloudErr === 'object' &&
+          cloudErr !== null &&
+          'failedFolderIds' in cloudErr &&
+          'failedLinkIds' in cloudErr
+            ? (cloudErr as {
+                committedFolderIds?: string[];
+                committedLinkIds?: string[];
+                failedFolderIds: string[];
+                failedLinkIds: string[];
+              })
+            : null;
+        if (
+          partial &&
+          ((partial.committedFolderIds?.length ?? 0) > 0 ||
+            (partial.committedLinkIds?.length ?? 0) > 0)
+        ) {
+          rollbackOptimisticBackup(
+            importToken === ctx.getActiveImportToken(),
+            new Set(partial.failedFolderIds),
+            new Set(partial.failedLinkIds)
+          );
+        } else {
+          rollbackOptimisticBackup(importToken === ctx.getActiveImportToken());
+        }
         return null;
       }
     }
@@ -824,14 +896,6 @@ export async function runBulkMoveInCloud(options: {
       sessionState.manuallyMovedLinkIds.delete(id);
     }
     if (ctx.isActiveWorkspace(uid, sessionToken)) {
-      const affectedFolders = new Set<string>();
-      for (const item of changedLinks) {
-        const prev = prevById.get(item.id);
-        if (prev) {
-          affectedFolders.add(prev.folder_id ?? '__ungrouped__');
-        }
-        affectedFolders.add(item.folder_id ?? '__ungrouped__');
-      }
       const reverted = get().links.map((item) => {
         const prev = prevById.get(item.id);
         if (!prev) return item;
@@ -839,10 +903,11 @@ export async function runBulkMoveInCloud(options: {
           ...item,
           folder_id: prev.folder_id,
           order_index: prev.order_index,
+          updated_at: prev.updated_at,
         };
       });
       set({
-        links: renumberFolderLinks(reverted, affectedFolders),
+        links: reverted,
         errorMessage: storeErr().reorderFailed,
       });
     }
@@ -912,10 +977,6 @@ export async function runBulkDeleteInCloud(options: {
     if (ctx.isActiveWorkspace(uid, sessionToken)) {
       const currentLinks = get().links;
       const existingIds = new Set(currentLinks.map((l) => l.id));
-      const affectedFolders = new Set<string>();
-      for (const item of deletedLinks) {
-        affectedFolders.add(item.folder_id ?? '__ungrouped__');
-      }
       const restored = [
         ...currentLinks.map((item) => {
           const prevOrder = prevOrderById.get(item.id);
@@ -926,7 +987,7 @@ export async function runBulkDeleteInCloud(options: {
         ...deletedLinks.filter((item) => !existingIds.has(item.id)),
       ];
       set({
-        links: renumberFolderLinks(restored, affectedFolders),
+        links: restored,
         errorMessage: storeErr().deleteFailed,
       });
     }
@@ -984,19 +1045,42 @@ export async function runRestoreDeletedLinksInCloud(options: {
     return true;
   } catch (error) {
     console.warn('Cloud bulk restore failed:', error);
-    for (const id of restoredIds) {
+    const partial =
+      typeof error === 'object' &&
+      error !== null &&
+      'failedFolderIds' in error &&
+      'failedLinkIds' in error
+        ? (error as {
+            committedFolderIds?: string[];
+            committedLinkIds?: string[];
+            failedFolderIds: string[];
+            failedLinkIds: string[];
+          })
+        : null;
+    const hasCommitted =
+      Boolean(partial) &&
+      ((partial?.committedFolderIds?.length ?? 0) > 0 ||
+        (partial?.committedLinkIds?.length ?? 0) > 0);
+    const linkIdsToDrop = hasCommitted
+      ? new Set(partial!.failedLinkIds)
+      : restoredIds;
+    const folderIdsToDrop = hasCommitted
+      ? new Set(partial!.failedFolderIds)
+      : createdFolderIds;
+
+    for (const id of linkIdsToDrop) {
       sessionState.pendingLocalCreateIds.delete(id);
     }
     for (const sibling of siblingUpdates) {
       sessionState.pendingReorderOverrides.delete(sibling.id);
     }
     if (ctx.isActiveWorkspace(uid, sessionToken)) {
-      const remainingLinks = get().links.filter((l) => !restoredIds.has(l.id));
+      const remainingLinks = get().links.filter((l) => !linkIdsToDrop.has(l.id));
       const remainingFolders =
-        createdFolderIds.size > 0
+        folderIdsToDrop.size > 0
           ? get().folders.filter(
               (f) =>
-                !createdFolderIds.has(f.id) ||
+                !folderIdsToDrop.has(f.id) ||
                 remainingLinks.some((l) => l.folder_id === f.id)
             )
           : get().folders;

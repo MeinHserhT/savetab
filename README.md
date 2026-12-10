@@ -27,7 +27,7 @@ TabFlow turns your chaotic browser tabs into a clean, drag-and-drop Kanban board
 ```bash
 git clone https://github.com/MeinHserhT/savetab.git
 cd savetab
-npm ci --legacy-peer-deps
+npm ci
 npm run dev
 ```
 
@@ -36,7 +36,11 @@ Then open http://localhost:3000. No API keys or `.env` setup needed.
 ### Useful commands
 
 ```bash
-npm run predeploy:check  # Typecheck + lint + production build
+npm test                               # Run unit tests
+npm run predeploy:check                # Typecheck + lint + unit tests + production build
+npm run clean                          # Remove .next, .next-dev, .test-dist, and tsbuildinfo
+npm run start:standalone               # Run the standalone production server (.next/standalone/server.js)
+firebase deploy --only firestore:rules # Deploy Firestore security rules updates separately
 ```
 
 ---
@@ -64,7 +68,7 @@ TabFlow biến đống tab hỗn loạn của bạn thành bảng Kanban kéo-th
 ```bash
 git clone https://github.com/MeinHserhT/savetab.git
 cd savetab
-npm ci --legacy-peer-deps
+npm ci
 npm run dev
 ```
 
@@ -73,7 +77,11 @@ Sau đó mở http://localhost:3000. Không cần API key hay file `.env`.
 ### Các lệnh hữu ích
 
 ```bash
-npm run predeploy:check  # Kiểm tra TypeScript + lint + build production
+npm test                               # Chạy unit test
+npm run predeploy:check                # Kiểm tra TypeScript + lint + unit test + build production
+npm run clean                          # Xoá bộ đệm .next, .next-dev, .test-dist và tsbuildinfo
+npm run start:standalone               # Chạy bản build standalone (.next/standalone/server.js)
+firebase deploy --only firestore:rules # Triển khai riêng cập nhật Firestore security rules
 ```
 
 ---

@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import {
   getTranslations,
   LanguageCode,
-  loadTranslations,
+  loadTranslationsResult,
   Translations,
   VI_TRANSLATIONS,
 } from '@/lib/i18n';
@@ -17,6 +17,15 @@ function applyLangToDocument(lang: LanguageCode, translations: Translations) {
   if (typeof document === 'undefined') return;
   document.documentElement.lang = lang;
   document.title = translations.meta.title;
+}
+
+function persistLanguage(lang: LanguageCode) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_LANG_KEY, lang);
+  } catch {
+    // Storage full or blocked: still switch language live for this session.
+  }
 }
 
 interface LanguageState {
@@ -47,10 +56,16 @@ function readStoredLanguage(): LanguageCode {
 }
 
 export const useLanguageStore = create<LanguageState>((set, get) => {
-  const applyLanguage = (targetLang: LanguageCode) => {
+  const applyLanguage = (
+    targetLang: LanguageCode,
+    options?: { persist?: boolean }
+  ) => {
     const requestToken = ++languageRequestToken;
 
     if (targetLang === 'vi') {
+      if (options?.persist) {
+        persistLanguage('vi');
+      }
       applyLangToDocument('vi', VI_TRANSLATIONS);
       if (get().lang !== 'vi' || get().t !== VI_TRANSLATIONS) {
         set({
@@ -63,6 +78,9 @@ export const useLanguageStore = create<LanguageState>((set, get) => {
 
     const cachedEn = getTranslations('en');
     if (cachedEn !== VI_TRANSLATIONS) {
+      if (options?.persist) {
+        persistLanguage('en');
+      }
       applyLangToDocument('en', cachedEn);
       if (get().lang !== 'en' || get().t !== cachedEn) {
         set({
@@ -73,21 +91,28 @@ export const useLanguageStore = create<LanguageState>((set, get) => {
       return;
     }
 
-    if (typeof document !== 'undefined') {
-      document.documentElement.lang = 'en';
-    }
-    if (get().lang !== 'en') {
-      set({ lang: 'en' });
-    }
-
-    void loadTranslations('en').then((translations) => {
+    void loadTranslationsResult('en').then((result) => {
       if (requestToken !== languageRequestToken) {
         return;
       }
-      applyLangToDocument('en', translations);
+      if (!result.ok) {
+        // Keep document lang and store aligned with rendered Vietnamese copy when EN chunk fails to load.
+        applyLangToDocument('vi', VI_TRANSLATIONS);
+        if (get().lang !== 'vi' || get().t !== VI_TRANSLATIONS) {
+          set({
+            lang: 'vi',
+            t: VI_TRANSLATIONS,
+          });
+        }
+        return;
+      }
+      if (options?.persist) {
+        persistLanguage('en');
+      }
+      applyLangToDocument('en', result.translations);
       set({
         lang: 'en',
-        t: translations,
+        t: result.translations,
       });
     });
   };
@@ -104,14 +129,7 @@ export const useLanguageStore = create<LanguageState>((set, get) => {
     },
 
     setLanguage: (lang) => {
-      if (typeof window !== 'undefined') {
-        try {
-          window.localStorage.setItem(STORAGE_LANG_KEY, lang);
-        } catch {
-          // Storage full or blocked: still switch language live for this session.
-        }
-      }
-      applyLanguage(lang);
+      applyLanguage(lang, { persist: true });
     },
   };
 });

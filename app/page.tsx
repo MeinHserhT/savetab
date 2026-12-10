@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { Search } from 'lucide-react';
+import { Check, Search, X } from 'lucide-react';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
@@ -16,12 +16,86 @@ import {
   createRetryableModal,
   ModalErrorBoundary,
 } from '@/components/ModalErrorBoundary';
+import { validateUserUrlInput } from '@/lib/kanban-rules';
+import { pickNextTabGroupColor } from '@/lib/tab-ui-helpers';
 import { LinkItem, LinkStatus } from '@/lib/types';
 import {
   formatShortcutCopy,
   getModKey,
   useIsMacPlatform,
 } from '@/lib/platform';
+
+const HANDLED_QUERY_PARAMS = [
+  'action',
+  'add_url',
+  'add_title',
+  'share_url',
+  'share_title',
+  'share_text',
+] as const;
+
+const URL_IN_TEXT_REGEX = /https?:\/\/[^\s<>"'`]+/gi;
+
+function stripTrailingUrlPunctuation(raw: string): string {
+  let value = raw;
+  while (value.length > 0) {
+    const last = value[value.length - 1];
+    if (
+      last === '.' ||
+      last === ',' ||
+      last === ';' ||
+      last === ':' ||
+      last === '!' ||
+      last === '?'
+    ) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    if (
+      last === ')' &&
+      (value.match(/\(/g)?.length ?? 0) < (value.match(/\)/g)?.length ?? 0)
+    ) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    if (
+      last === ']' &&
+      (value.match(/\[/g)?.length ?? 0) < (value.match(/\]/g)?.length ?? 0)
+    ) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    if (
+      last === '}' &&
+      (value.match(/\{/g)?.length ?? 0) < (value.match(/\}/g)?.length ?? 0)
+    ) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return value;
+}
+
+function extractFirstHttpUrl(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  if (/^https?:\/\//i.test(trimmed) && !/\s/.test(trimmed)) {
+    const directCheck = validateUserUrlInput(trimmed);
+    if (directCheck.ok) return directCheck.url;
+  }
+
+  const matches = trimmed.match(URL_IN_TEXT_REGEX);
+  if (!matches) return null;
+  for (const match of matches) {
+    const cleaned = stripTrailingUrlPunctuation(match);
+    const check = validateUserUrlInput(cleaned);
+    if (check.ok) return check.url;
+  }
+  return null;
+}
 
 const AddLinkModal = createRetryableModal(
   async () => ({
@@ -100,16 +174,18 @@ function usePageModal(
 }
 
 export default function HomePage() {
+  const isLoading = useLinkStore((s) => s.isLoading);
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
   const fetchInitialData = useLinkStore((s) => s.fetchInitialData);
   const initCardDensity = useLinkStore((s) => s.initCardDensity);
+  const initAutoTranslateCjk = useLinkStore((s) => s.initAutoTranslateCjk);
   const initTheme = useThemeStore((s) => s.initTheme);
   const { t, initLanguage } = useLanguageStore();
   const isMac = useIsMacPlatform();
-  const addModal = usePageModal();
-  const editModal = usePageModal();
-  const importModal = usePageModal();
   const commandPalette = usePageModal();
+  const addModal = usePageModal(commandPalette.returnFocusRef);
+  const editModal = usePageModal();
+  const importModal = usePageModal(commandPalette.returnFocusRef);
   const backgroundModal = usePageModal(commandPalette.returnFocusRef);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [externalModalCount, setExternalModalCount] = useState(0);
@@ -120,7 +196,15 @@ export default function HomePage() {
     string | null
   >(null);
   const [editingLink, setEditingLink] = useState<LinkItem | null>(null);
+  const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
+  const [shareToastTitle, setShareToastTitle] = useState<string | null>(null);
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const handledQueryIntentRef = useRef(false);
+  const defaultSavedGroupNameRef = useRef(t.board.defaultSavedGroupName);
+
+  useEffect(() => {
+    defaultSavedGroupNameRef.current = t.board.defaultSavedGroupName;
+  }, [t.board.defaultSavedGroupName]);
 
   const {
     isOpen: isCommandPaletteOpen,
@@ -152,8 +236,15 @@ export default function HomePage() {
     initTheme();
     initLanguage();
     initCardDensity();
+    initAutoTranslateCjk();
     fetchInitialData();
-  }, [initTheme, initLanguage, initCardDensity, fetchInitialData]);
+  }, [
+    initTheme,
+    initLanguage,
+    initCardDensity,
+    initAutoTranslateCjk,
+    fetchInitialData,
+  ]);
 
   useEffect(() => {
     const handleExternalModal = (event: Event) => {
@@ -198,6 +289,10 @@ export default function HomePage() {
     [openAddModal]
   );
 
+  const handleOpenAddModalFromPalette = useCallback(() => {
+    handleOpenAddModal(LinkStatus.UNREAD);
+  }, [handleOpenAddModal]);
+
   const handleOpenEditModal = useCallback(
     (link: LinkItem) => {
       setEditingLink(link);
@@ -205,6 +300,136 @@ export default function HomePage() {
     },
     [openEditModal]
   );
+
+  const handleFilterByTag = useCallback((tag: string) => {
+    setActiveTagFilter(tag);
+  }, []);
+
+  useEffect(() => {
+    if (isLoading || handledQueryIntentRef.current) return;
+    if (typeof window === 'undefined') return;
+
+    const params = new URLSearchParams(window.location.search);
+    const hasRelevantParam = HANDLED_QUERY_PARAMS.some((key) =>
+      params.has(key)
+    );
+    if (!hasRelevantParam) return;
+
+    handledQueryIntentRef.current = true;
+
+    const action = params.get('action')?.trim().toLowerCase() ?? '';
+    const addUrlParam = params.get('add_url');
+    const shareUrlParam = params.get('share_url');
+    const shareTextParam = params.get('share_text');
+    const explicitTitle =
+      params.get('add_title')?.trim() ||
+      params.get('share_title')?.trim() ||
+      '';
+
+    const extractedUrl =
+      extractFirstHttpUrl(addUrlParam) ??
+      extractFirstHttpUrl(shareUrlParam) ??
+      extractFirstHttpUrl(shareTextParam);
+
+    let resolvedTitle = explicitTitle;
+    if (!resolvedTitle && shareTextParam && extractedUrl) {
+      const residual = shareTextParam
+        .replace(URL_IN_TEXT_REGEX, '')
+        .replace(/^[\s\-–—:|]+|[\s\-–—:|]+$/g, '')
+        .trim();
+      if (residual && residual.length <= 200) {
+        resolvedTitle = residual;
+      }
+    }
+
+    for (const key of HANDLED_QUERY_PARAMS) {
+      params.delete(key);
+    }
+    const remainingSearch = params.toString();
+    const cleanUrl = `${window.location.pathname}${
+      remainingSearch ? `?${remainingSearch}` : ''
+    }${window.location.hash}`;
+    try {
+      window.history.replaceState(null, '', cleanUrl);
+    } catch {
+      // Restricted history environment: proceed without failing the action.
+    }
+
+    if (action === 'add') {
+      handleOpenAddModal(LinkStatus.UNREAD);
+      return;
+    }
+
+    if (action === 'search') {
+      openCommandPalette();
+      return;
+    }
+
+    if (!extractedUrl) return;
+
+    void (async () => {
+      const store = useLinkStore.getState();
+      const targetFolder =
+        (store.activeFolderId
+          ? store.folders.find((f) => f.id === store.activeFolderId)
+          : null) ??
+        store.folders
+          .filter((f) => !f.parent_id)
+          .sort((a, b) => a.order_index - b.order_index)[0] ??
+        store.folders[0] ??
+        null;
+
+      if (targetFolder) {
+        const result = await store.addLinksBatchToFolder(targetFolder.id, [
+          {
+            url: extractedUrl,
+            ...(resolvedTitle ? { title: resolvedTitle } : {}),
+          },
+        ]);
+        if (result.added.length > 0) {
+          const savedLink = result.added[0];
+          if (targetFolder.collapsed) {
+            void store.updateFolder(targetFolder.id, { collapsed: false });
+          }
+          store.highlightLink(savedLink.id);
+          setShareToastTitle(
+            savedLink.title || resolvedTitle || savedLink.domain
+          );
+        }
+        return;
+      }
+
+      const createdFolder = await store.createFolderWithLinks({
+        name: defaultSavedGroupNameRef.current,
+        color: pickNextTabGroupColor(0),
+        tabs: [
+          {
+            url: extractedUrl,
+            ...(resolvedTitle ? { title: resolvedTitle } : {}),
+          },
+        ],
+        focusInlineRename: false,
+      });
+      if (createdFolder) {
+        const latestLinks = useLinkStore.getState().links;
+        const savedLink = latestLinks.find(
+          (l) => l.folder_id === createdFolder.id
+        );
+        if (savedLink) {
+          useLinkStore.getState().highlightLink(savedLink.id);
+        }
+        setShareToastTitle(savedLink?.title || resolvedTitle || extractedUrl);
+      }
+    })();
+  }, [isLoading, handleOpenAddModal, openCommandPalette]);
+
+  useEffect(() => {
+    if (!shareToastTitle) return;
+    const timer = window.setTimeout(() => {
+      setShareToastTitle(null);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [shareToastTitle]);
 
   const isPageModalOpen =
     addModal.isOpen ||
@@ -308,9 +533,36 @@ export default function HomePage() {
             isMobileDrawerOpen={isMobileDrawerOpen}
             onOpenMobileDrawer={handleOpenMobileDrawer}
             mobileDrawerTriggerRef={mobileDrawerTriggerRef}
+            activeTagFilter={activeTagFilter}
+            onActiveTagFilterChange={setActiveTagFilter}
           />
         </main>
       </WorkspaceDndProvider>
+
+      {shareToastTitle && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="share-target-imported-toast"
+          className="fixed bottom-5 right-4 sm:right-6 z-40 max-w-[min(24rem,calc(100vw-2rem))] px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover tf-pop-in flex items-center gap-2.5"
+        >
+          <Check
+            className="w-4 h-4 text-[var(--tf-accent-text)] shrink-0"
+            aria-hidden="true"
+          />
+          <span className="tf-text-sm font-medium min-w-0 flex-1 truncate">
+            {t.bookmarklet.shareTargetImported(shareToastTitle)}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShareToastTitle(null)}
+            aria-label={t.board.dismissNoticeAria}
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 md:mr-0 touch:min-w-[44px] touch:min-h-[44px] touch:-my-2 touch:-mr-2 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {addModal.hasOpened && (
         <ModalErrorBoundary onClose={addModal.abort}>
@@ -348,6 +600,9 @@ export default function HomePage() {
             isOpen={isCommandPaletteOpen}
             onClose={handleCloseCommandPalette}
             onOpenBackgroundModal={backgroundModal.open}
+            onOpenAddModal={handleOpenAddModalFromPalette}
+            onOpenImportModal={importModal.open}
+            onFilterByTag={handleFilterByTag}
           />
         </ModalErrorBoundary>
       )}
@@ -363,3 +618,4 @@ export default function HomePage() {
     </div>
   );
 }
+

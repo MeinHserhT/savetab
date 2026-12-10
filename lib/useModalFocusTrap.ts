@@ -4,7 +4,34 @@ import { useEffect, useRef } from 'react';
 import type React from 'react';
 
 export const FOCUSABLE_SELECTOR =
-  'a[href]:not([tabindex="-1"]), button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  'a[href]:not([tabindex="-1"]), button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]):not([type="hidden"]), select:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not(:disabled)';
+
+function isFocusableElement(el: HTMLElement): boolean {
+  if (el.hasAttribute('disabled') || el.tabIndex < 0) {
+    return false;
+  }
+  if (el.hidden || el.closest('[hidden], [inert]')) {
+    return false;
+  }
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.getComputedStyle === 'function'
+  ) {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') {
+      return false;
+    }
+    if (el.offsetParent === null && style.position !== 'fixed') {
+      return false;
+    }
+    if (style.position === 'fixed' && el.getClientRects().length === 0) {
+      return false;
+    }
+  } else if (el.offsetParent === null) {
+    return false;
+  }
+  return true;
+}
 
 export interface UseModalFocusTrapOptions {
   isOpen: boolean;
@@ -42,6 +69,7 @@ export function useModalFocusTrap({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (e.key === 'Escape' && onCloseRef.current) {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         onCloseRef.current();
         return;
@@ -49,7 +77,7 @@ export function useModalFocusTrap({
       if (e.key !== 'Tab' || !dialogRef.current) return;
       const focusables = Array.from(
         dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      );
+      ).filter(isFocusableElement);
       if (focusables.length === 0) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];

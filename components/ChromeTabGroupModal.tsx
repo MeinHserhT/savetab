@@ -5,8 +5,11 @@ import {
   AlertCircle,
   AlertTriangle,
   Bookmark,
+  Check,
   ClipboardPaste,
+  Copy,
   FolderPlus,
+  GripVertical,
   Loader2,
   Upload,
   X,
@@ -30,15 +33,53 @@ import { TabGroupColor } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
-interface ChromeTabGroupModalProps {
+export interface ChromeTabGroupModalProps {
   isOpen: boolean;
   onClose: () => void;
+}
+
+function buildSaveToTabFlowBookmarklet(origin: string): string {
+  const scheme = ['java', 'script:'].join('');
+  return `${scheme}(()=>{window.open(${JSON.stringify(
+    origin
+  )}+'/?add_url='+encodeURIComponent(location.href)+'&add_title='+encodeURIComponent(document.title),'_blank','noopener');})();`;
 }
 
 export function ChromeTabGroupModal({
   isOpen,
   onClose,
 }: ChromeTabGroupModalProps) {
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(isOpen, 140);
+
+  if (!shouldRender) return null;
+
+  return (
+    <ChromeTabGroupModalBody
+      isOpen={isOpen}
+      isClosing={isClosing}
+      dataState={dataState}
+      handleAnimationEnd={handleAnimationEnd}
+      onClose={onClose}
+    />
+  );
+}
+
+interface ChromeTabGroupModalBodyProps {
+  isOpen: boolean;
+  isClosing: boolean;
+  dataState: 'open' | 'closing';
+  handleAnimationEnd: (e: React.AnimationEvent<HTMLElement>) => void;
+  onClose: () => void;
+}
+
+function ChromeTabGroupModalBody({
+  isOpen,
+  isClosing,
+  dataState,
+  handleAnimationEnd,
+  onClose,
+}: ChromeTabGroupModalBodyProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
   const isImportingGroup = useLinkStore((s) => s.isImportingGroup);
@@ -51,17 +92,23 @@ export function ChromeTabGroupModal({
   const isMac = useIsMacPlatform();
 
   const [groupName, setGroupName] = useState('');
-  const [selectedColor, setSelectedColor] = useState<TabGroupColor>('blue');
+  const [selectedColor, setSelectedColor] = useState<TabGroupColor>(() =>
+    pickNextTabGroupColor(useLinkStore.getState().folders.length)
+  );
   const [rawInput, setRawInput] = useState('');
   const [rawHtml, setRawHtml] = useState<string | undefined>(undefined);
   const [isDragOver, setIsDragOver] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
+  const [bookmarkletCode, setBookmarkletCode] = useState('');
+  const [copiedBookmarklet, setCopiedBookmarklet] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const groupNameInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bookmarkletAnchorRef = useRef<HTMLAnchorElement | null>(null);
+  const copyFeedbackTimerRef = useRef<number | null>(null);
   const justPastedHtmlRef = useRef(false);
   const isOpenRef = useRef(isOpen);
   const importRunIdRef = useRef(0);
@@ -83,7 +130,9 @@ export function ChromeTabGroupModal({
     }
     clearError();
     setLocalError(null);
-    setSelectedColor(pickNextTabGroupColor(useLinkStore.getState().folders.length));
+    setSelectedColor(
+      pickNextTabGroupColor(useLinkStore.getState().folders.length)
+    );
     const frame = requestAnimationFrame(() => {
       groupNameInputRef.current?.focus();
     });
@@ -92,6 +141,30 @@ export function ChromeTabGroupModal({
       importRunIdRef.current += 1;
     };
   }, [isOpen, clearError]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setBookmarkletCode(buildSaveToTabFlowBookmarklet(window.location.origin));
+  }, []);
+
+  useEffect(() => {
+    const el = bookmarkletAnchorRef.current;
+    if (!el) return;
+    if (bookmarkletCode) {
+      el.setAttribute('href', bookmarkletCode);
+    } else {
+      el.removeAttribute('href');
+    }
+  }, [bookmarkletCode]);
+
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+        copyFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useModalFocusTrap({
     isOpen,
@@ -168,11 +241,6 @@ export function ChromeTabGroupModal({
     }
   }, [parsedPayload.color]);
 
-  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
-    useAnimatedPresence(isOpen, 140);
-
-  if (!shouldRender) return null;
-
   const isRestoringBackup = Boolean(detectedBackup && !groupName.trim());
   const activeError = localError || errorMessage;
   const duplicateAlertGroupName = duplicateSummary
@@ -183,6 +251,49 @@ export function ChromeTabGroupModal({
           parsedPayload.groupName ||
           t.board.defaultNewGroupName)
     : '';
+
+  const handleCopyBookmarkletCode = async () => {
+    if (!bookmarkletCode) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(bookmarkletCode);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const helper = document.createElement('textarea');
+        helper.value = bookmarkletCode;
+        helper.setAttribute('readonly', '');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        helper.style.pointerEvents = 'none';
+        document.body.appendChild(helper);
+        helper.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(helper);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setCopiedBookmarklet(true);
+      if (copyFeedbackTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+      if (typeof window !== 'undefined') {
+        copyFeedbackTimerRef.current = window.setTimeout(() => {
+          copyFeedbackTimerRef.current = null;
+          setCopiedBookmarklet(false);
+        }, 2200);
+      }
+    }
+  };
 
   const createGroupsFromPayload = (
     payload: ParsedTabGroupDrop,
@@ -555,6 +666,65 @@ export function ChromeTabGroupModal({
               </p>
             </div>
 
+            <section
+              aria-labelledby="chrome-import-bookmarklet-title"
+              data-testid="bookmarklet-section"
+              className="p-3.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border)] bg-[var(--tf-surface)] space-y-2.5"
+            >
+              <div className="space-y-1">
+                <h3
+                  id="chrome-import-bookmarklet-title"
+                  className="tf-text-sm font-semibold text-[var(--tf-text)] flex items-center gap-1.5"
+                >
+                  <Bookmark
+                    className="w-4 h-4 text-[var(--tf-accent-text)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{t.bookmarklet.bookmarkletTitle}</span>
+                </h3>
+                <p className="tf-text-sm text-[var(--tf-text-secondary)] max-w-[65ch]">
+                  {t.bookmarklet.bookmarkletDesc}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  ref={bookmarkletAnchorRef}
+                  draggable
+                  data-testid="tabflow-bookmarklet-link"
+                  onClick={(e) => e.preventDefault()}
+                  title={t.bookmarklet.bookmarkletDesc}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border border-[color-mix(in_srgb,var(--tf-accent)_45%,var(--tf-border-control))] bg-[var(--tf-accent-soft)] hover:bg-[var(--tf-accent-soft-hover)] hover:border-[var(--tf-accent)] tf-text-sm font-semibold text-[var(--tf-text)] cursor-grab active:cursor-grabbing select-none transition-colors duration-150 whitespace-nowrap"
+                >
+                  <GripVertical
+                    className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{t.bookmarklet.bookmarkletDragLabel}</span>
+                </a>
+                <button
+                  type="button"
+                  data-testid="copy-bookmarklet-code-btn"
+                  disabled={!bookmarkletCode}
+                  onClick={() => void handleCopyBookmarkletCode()}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] disabled:opacity-50 transition-colors duration-150 tf-press whitespace-nowrap"
+                >
+                  {copiedBookmarklet ? (
+                    <Check
+                      className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {copiedBookmarklet
+                      ? t.bookmarklet.bookmarkletCopied
+                      : t.bookmarklet.bookmarkletCopyCode}
+                  </span>
+                </button>
+              </div>
+            </section>
+
             {duplicateSummary && (
               <div
                 role="alert"
@@ -629,4 +799,5 @@ export function ChromeTabGroupModal({
     </div>
   );
 }
+
 

@@ -1,9 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCloudLinkFields,
+  buildCloudLinkUpdateFields,
+  clampOrderIndex,
   clampReadingMinutes,
   mergeCloudSnapshotLinks,
   planWorkspaceSeed,
+  sanitizeCloudId,
   sanitizeFavicon,
   sanitizeTags,
 } from '../lib/cloud-sync';
@@ -11,9 +15,17 @@ import {
   Folder,
   LinkItem,
   LinkStatus,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_LINK_DESCRIPTION_LENGTH,
   MAX_LINK_TAGS,
+  MAX_LINK_TITLE_LENGTH,
+  MAX_ORDER_INDEX,
   MAX_TAG_LENGTH,
 } from '../lib/types';
+
+function utf8Bytes(str: string): number {
+  return new TextEncoder().encode(str).length;
+}
 
 function makeFolder(overrides: Partial<Folder> & { id: string }): Folder {
   return {
@@ -47,7 +59,7 @@ function makeLink(overrides: Partial<LinkItem> & { id: string; url: string }): L
 }
 
 describe('sanitizeFavicon', () => {
-  it('accepts valid http(s) URLs and safe root-relative paths', () => {
+  it('accepts valid https URLs and safe root-relative paths', () => {
     assert.equal(
       sanitizeFavicon('https://example.com/favicon.ico'),
       'https://example.com/favicon.ico'
@@ -55,7 +67,8 @@ describe('sanitizeFavicon', () => {
     assert.equal(sanitizeFavicon('/icons/tab.svg'), '/icons/tab.svg');
   });
 
-  it('rejects protocol-relative //evil.com, javascript:, whitespace paths, and >2048 chars', () => {
+  it('rejects http:, protocol-relative //evil.com, javascript:, whitespace paths, and >2048 chars', () => {
+    assert.equal(sanitizeFavicon('http://insecure.example.com/favicon.ico', ''), '');
     assert.equal(sanitizeFavicon('//evil.com/icon.png', '/fallback.ico'), '/fallback.ico');
     assert.equal(sanitizeFavicon('javascript:alert(1)', '/fallback.ico'), '/fallback.ico');
     assert.equal(sanitizeFavicon('data:image/png;base64,AAAA', ''), '');
@@ -65,32 +78,35 @@ describe('sanitizeFavicon', () => {
     assert.equal(overlongRelative.length, 2049);
     assert.equal(sanitizeFavicon(overlongRelative, '/fallback.ico'), '/fallback.ico');
 
-    const overlongHttp = 'https://example.com/' + 'a'.repeat(2050);
-    assert.equal(sanitizeFavicon(overlongHttp, '/fallback.ico'), '/fallback.ico');
+    const overlongHttps = 'https://example.com/' + 'a'.repeat(2050);
+    assert.equal(sanitizeFavicon(overlongHttps, '/fallback.ico'), '/fallback.ico');
   });
 });
 
 describe('sanitizeTags', () => {
-  it('trims, filters invalid entries, and caps both tag length and count', () => {
+  it('trims, UTF-8 truncates, deduplicates, filters invalid entries, and caps tag count', () => {
     const raw = [
       '  react  ',
+      'react',
       '',
       '   ',
       42,
       null,
       'x'.repeat(MAX_TAG_LENGTH + 15),
+      '日本語の長いタグテスト文字列超える',
       ...Array.from({ length: MAX_LINK_TAGS + 5 }, (_, i) => `tag-${i}`),
     ];
     const result = sanitizeTags(raw);
     assert.equal(result.length, MAX_LINK_TAGS);
     assert.equal(result[0], 'react');
     assert.equal(result[1].length, MAX_TAG_LENGTH);
+    assert.ok(utf8Bytes(result[2]) <= MAX_TAG_LENGTH);
     assert.deepEqual(sanitizeTags('not-an-array'), []);
   });
 });
 
-describe('clampReadingMinutes', () => {
-  it('clamps numeric values to [0, 1000] and falls back to 0 on invalid input', () => {
+describe('clampReadingMinutes & clampOrderIndex', () => {
+  it('clamps numeric reading_minutes to [0, 1000] and falls back to 0 on invalid input', () => {
     assert.equal(clampReadingMinutes(-12), 0);
     assert.equal(clampReadingMinutes(0), 0);
     assert.equal(clampReadingMinutes(7.6), 8);
@@ -100,6 +116,62 @@ describe('clampReadingMinutes', () => {
     assert.equal(clampReadingMinutes(Number.POSITIVE_INFINITY), 0);
     assert.equal(clampReadingMinutes('abc'), 0);
     assert.equal(clampReadingMinutes(undefined), 0);
+  });
+
+  it('preserves sparse float order_index values up to MAX_ORDER_INDEX', () => {
+    assert.equal(clampOrderIndex(0, 1024), 0);
+    assert.equal(clampOrderIndex(512.5, 0), 512.5);
+    assert.equal(clampOrderIndex(1_500_000, 0), 1_500_000);
+    assert.equal(clampOrderIndex(MAX_ORDER_INDEX + 999, 0), MAX_ORDER_INDEX);
+    assert.equal(clampOrderIndex(-10, 1024), 0);
+    assert.equal(clampOrderIndex(Number.NaN, 1024), 1024);
+  });
+});
+
+describe('buildCloudLinkFields & buildCloudLinkUpdateFields', () => {
+  it('enforces UTF-8 byte caps, HTTPS asset filtering, sparse order_index, and URL/domain updates', () => {
+    const link = makeLink({
+      id: 'lnk-1',
+      url: 'https://example.com/vi',
+      title: 'Tiếng Việt dài '.repeat(30),
+      description: 'Mô tả rất dài bằng Tiếng Việt '.repeat(120),
+      channel_name: 'Kênh YouTube Việt Nam '.repeat(15),
+      image_url: 'http://insecure.example.com/pic.png',
+      favicon: 'http://insecure.example.com/favicon.ico',
+      order_index: 1536.25,
+      tags: ['tiếng-việt-rất-dài-quá-giới-hạn-bốn-mươi-byte', 'ok'],
+    });
+    const fields = buildCloudLinkFields(link, {
+      id: 'lnk-1',
+      userId: 'u1',
+      folderId: 'f1',
+    });
+
+    assert.ok(utf8Bytes(String(fields.title)) <= MAX_LINK_TITLE_LENGTH);
+    assert.ok(utf8Bytes(String(fields.description)) <= MAX_LINK_DESCRIPTION_LENGTH);
+    assert.ok(
+      typeof fields.channel_name === 'string' &&
+        utf8Bytes(fields.channel_name) <= MAX_CHANNEL_NAME_LENGTH
+    );
+    assert.equal(fields.image_url, '');
+    assert.equal(fields.favicon, '/favicon.ico');
+    assert.equal(fields.order_index, 1536.25);
+    assert.ok(
+      Array.isArray(fields.tags) &&
+        fields.tags.every((t) => typeof t === 'string' && utf8Bytes(t) <= MAX_TAG_LENGTH)
+    );
+
+    const update = buildCloudLinkUpdateFields({
+      url: 'https://www.NewSite.dev/articles/1',
+      order_index: 2560.5,
+      image_url: 'http://legacy.example.com/cover.jpg',
+      favicon: 'https://newsite.dev/favicon.ico',
+    });
+    assert.equal(update.url, 'https://www.newsite.dev/articles/1');
+    assert.equal(update.domain, 'newsite.dev');
+    assert.equal(update.order_index, 2560.5);
+    assert.equal(update.image_url, '');
+    assert.equal(update.favicon, 'https://newsite.dev/favicon.ico');
   });
 });
 
@@ -240,5 +312,42 @@ describe('planWorkspaceSeed', () => {
       plan.links.map((l) => l.id),
       ['lnk-good']
     );
+  });
+
+  it('compares sanitized cloud IDs so non-conforming guest IDs never duplicate or collide on re-seed', () => {
+    const guestFolder = makeFolder({ id: 'team/work 1', name: 'Team Work' });
+    const collidingGuestFolder = makeFolder({ id: 'team work/1', name: 'Dup Collide' });
+    const guestLink = makeLink({
+      id: 'tab 1/a',
+      folder_id: 'team/work 1',
+      url: 'https://example.com/one',
+    });
+
+    assert.equal(sanitizeCloudId('team/work 1', 'fld'), 'team-work-1');
+    assert.equal(sanitizeCloudId('tab 1/a', 'lnk'), 'tab-1-a');
+
+    // First seed: produces sanitized IDs and deduplicates colliding folder IDs
+    const firstPlan = planWorkspaceSeed(
+      { folders: [guestFolder, collidingGuestFolder], links: [guestLink] },
+      { folders: [], links: [] },
+      'uid-12345678'
+    );
+    assert.deepEqual(
+      firstPlan.folders.map((f) => f.id),
+      ['team-work-1']
+    );
+    assert.deepEqual(
+      firstPlan.links.map((l) => [l.id, l.folder_id]),
+      [['tab-1-a', 'team-work-1']]
+    );
+
+    // Second seed when cloud already has the sanitized IDs: nothing re-seeded!
+    const secondPlan = planWorkspaceSeed(
+      { folders: [guestFolder], links: [guestLink] },
+      { folders: firstPlan.folders, links: firstPlan.links },
+      'uid-12345678'
+    );
+    assert.equal(secondPlan.folders.length, 0);
+    assert.equal(secondPlan.links.length, 0);
   });
 });

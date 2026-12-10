@@ -5,11 +5,12 @@ import {
   shouldTranslateCJKTitle,
   type TranslateTargetLang,
 } from './cjk-translate';
-import { safeFetch } from './safe-fetch';
+import { safeFetch, SafeFetchError } from './safe-fetch';
 
 const DEFAULT_MAX_CACHE_ENTRIES = 1000;
 const DEFAULT_MAX_NEGATIVE_ENTRIES = 500;
 const DEFAULT_NEGATIVE_CACHE_TTL_MS = 30_000;
+const DEFAULT_TRANSLATE_TIMEOUT_MS = 2500;
 const BATCH_CONCURRENCY = 4;
 
 export interface CJKTranslatorOptions {
@@ -73,7 +74,7 @@ export function createCJKTranslator(options: CJKTranslatorOptions = {}) {
   async function translateViaGoogleGtx(
     rawTitle: string,
     targetLang: TranslateTargetLang,
-    timeoutMs = 2500
+    timeoutMs = DEFAULT_TRANSLATE_TIMEOUT_MS
   ): Promise<string | null> {
     const preNormalized = normalizeCJKDialectPhrases(rawTitle);
     const endpoint = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
@@ -92,7 +93,17 @@ export function createCJKTranslator(options: CJKTranslatorOptions = {}) {
         allowedContentTypes: ['application/json', 'text/javascript'],
       });
 
-      if (!response.ok) return null;
+      if (!response.ok) {
+        console.warn(
+          JSON.stringify({
+            event: 'cjk_translate_upstream_error',
+            provider: 'google_gtx',
+            targetLang,
+            status: response.status,
+          })
+        );
+        return null;
+      }
       const data = JSON.parse(response.body) as unknown;
       if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
 
@@ -104,14 +115,23 @@ export function createCJKTranslator(options: CJKTranslatorOptions = {}) {
 
       if (!joined) return null;
       return sanitizeTranslatedTitle(joined, rawTitle);
-    } catch {
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          event: 'cjk_translate_upstream_failed',
+          provider: 'google_gtx',
+          targetLang,
+          reason: error instanceof SafeFetchError ? error.code : 'unexpected_error',
+        })
+      );
       return null;
     }
   }
 
   async function translateOne(
     rawTitle: string | null | undefined,
-    targetLangRaw: TranslateTargetLang = 'en'
+    targetLangRaw: TranslateTargetLang = 'en',
+    timeoutMs = DEFAULT_TRANSLATE_TIMEOUT_MS
   ): Promise<string> {
     if (!rawTitle || typeof rawTitle !== 'string') {
       return '';
@@ -137,8 +157,12 @@ export function createCJKTranslator(options: CJKTranslatorOptions = {}) {
       return pending;
     }
 
+    const boundedTimeoutMs = Number.isFinite(timeoutMs)
+      ? Math.max(100, Math.min(Math.floor(timeoutMs), DEFAULT_TRANSLATE_TIMEOUT_MS))
+      : DEFAULT_TRANSLATE_TIMEOUT_MS;
+
     const task = (async () => {
-      const translated = await translateViaGoogleGtx(trimmed, targetLang, 2500);
+      const translated = await translateViaGoogleGtx(trimmed, targetLang, boundedTimeoutMs);
       if (translated) {
         failedTranslationCache.delete(cacheKey);
         setCachedTranslation(cacheKey, translated);
@@ -208,9 +232,10 @@ const defaultTranslator = createCJKTranslator();
 /** Translates a majority-CJK tab title into the requested target language ('vi' or 'en'). */
 export async function translateCJKTitleIfNeeded(
   rawTitle: string | null | undefined,
-  targetLang: TranslateTargetLang = 'en'
+  targetLang: TranslateTargetLang = 'en',
+  timeoutMs?: number
 ): Promise<string> {
-  return defaultTranslator.translateCJKTitleIfNeeded(rawTitle, targetLang);
+  return defaultTranslator.translateCJKTitleIfNeeded(rawTitle, targetLang, timeoutMs);
 }
 
 /** Batch-translates up to 20 majority-CJK tab titles with deduplication and bounded concurrency. */

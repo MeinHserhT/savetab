@@ -7,5 +7,5 @@ coverage/
 .env*
 !.env.example
 tsconfig.tsbuildinfo
-.agents/
+.agents/*.local
 .test-dist/

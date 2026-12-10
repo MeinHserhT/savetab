@@ -24,6 +24,49 @@ export default function manifest(): MetadataRoute.Manifest {
         type: 'image/png',
         purpose: 'any',
       },
+      {
+        src: '/assets/icons/icon-512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
     ],
+    shortcuts: [
+      {
+        name: 'Quick Add Tab',
+        short_name: 'Add Tab',
+        description: 'Save a new browser tab to TabFlow',
+        url: '/?action=add',
+        icons: [
+          {
+            src: '/assets/icons/icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+          },
+        ],
+      },
+      {
+        name: 'Open Search',
+        short_name: 'Search',
+        description: 'Search saved tabs and groups',
+        url: '/?action=search',
+        icons: [
+          {
+            src: '/assets/icons/icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+          },
+        ],
+      },
+    ],
+    share_target: {
+      action: '/',
+      method: 'GET',
+      params: {
+        title: 'share_title',
+        text: 'share_text',
+        url: 'share_url',
+      },
+    },
   };
 }

@@ -1,12 +1,25 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MIN_ORDER_GAP,
+  ORDER_INDEX_STEP,
   canSetFolderParent,
+  changedOrderLinks,
   clusterGroupLinksBySource,
+  computeSparseOrderIndex,
   consolidateLinksAcrossGroups,
   deduplicateLinks,
   moveAndReorderGroupLinks,
   normalizeLinkUrlKey,
+  placeNewLinkInLane,
+  placeRestoredLinkInLane,
+  rebalanceSparseOrders,
+  sanitizeChannelName,
+  sanitizeDisplayName,
+  sanitizeLinkDescription,
+  sanitizeLinkPatch,
+  sanitizeLinkTags,
+  sanitizeLinkTitle,
   validateLinkPatch,
   validateUserUrlInput,
 } from '../lib/kanban-rules';
@@ -14,8 +27,18 @@ import {
   Folder,
   LinkItem,
   LinkStatus,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_DISPLAY_NAME_LENGTH,
+  MAX_LINK_DESCRIPTION_LENGTH,
+  MAX_LINK_TITLE_LENGTH,
   MAX_LINK_URL_LENGTH,
+  MAX_ORDER_INDEX,
+  MAX_TAG_LENGTH,
 } from '../lib/types';
+
+function utf8Bytes(str: string): number {
+  return new TextEncoder().encode(str).length;
+}
 
 function makeFolder(overrides: Partial<Folder> & { id: string }): Folder {
   return {
@@ -252,13 +275,14 @@ describe('consolidateLinksAcrossGroups & deduplicateLinks', () => {
   });
 });
 
-describe('validateLinkPatch', () => {
+describe('validateLinkPatch & sanitizeLinkPatch', () => {
   const folders = [makeFolder({ id: 'f1' })];
 
-  it('accepts valid favicon, scrape_status, folder_id, and status patches', () => {
+  it('accepts valid url, favicon, scrape_status, folder_id, and status patches', () => {
     assert.equal(
       validateLinkPatch(
         {
+          url: 'https://docs.example.com/guide',
           folder_id: 'f1',
           status: LinkStatus.READING,
           title: 'Updated',
@@ -283,7 +307,7 @@ describe('validateLinkPatch', () => {
     );
   });
 
-  it('rejects javascript:, protocol-relative //evil.com favicons, and invalid fields', () => {
+  it('rejects javascript:, protocol-relative //evil.com favicons, bad URLs, and invalid fields', () => {
     assert.equal(
       validateLinkPatch({ favicon: 'javascript:alert(1)' }, folders),
       'invalid-favicon'
@@ -297,6 +321,17 @@ describe('validateLinkPatch', () => {
       'invalid-image-url'
     );
     assert.equal(
+      validateLinkPatch({ url: 'javascript:alert(1)' }, folders),
+      'invalid-url'
+    );
+    assert.equal(
+      validateLinkPatch(
+        { url: 'https://example.com/' + 'a'.repeat(MAX_LINK_URL_LENGTH) },
+        folders
+      ),
+      'url-too-long'
+    );
+    assert.equal(
       validateLinkPatch({ scrape_status: 'pending' }, folders),
       'invalid-scrape-status'
     );
@@ -304,6 +339,54 @@ describe('validateLinkPatch', () => {
       validateLinkPatch({ folder_id: 'missing-folder' }, folders),
       'unknown-folder'
     );
+  });
+
+  it('tolerates http: and overlong image_url/favicon in validateLinkPatch and clears them gracefully in sanitizeLinkPatch', () => {
+    const overlongHttps = 'https://cdn.example.com/' + 'x'.repeat(MAX_LINK_URL_LENGTH);
+    assert.equal(
+      validateLinkPatch(
+        {
+          title: 'Saved Article',
+          image_url: 'http://insecure.example.com/hero.jpg',
+          favicon: overlongHttps,
+        },
+        folders
+      ),
+      null
+    );
+
+    const sanitized = sanitizeLinkPatch({
+      url: 'www.Sub.Example.org/docs/start',
+      title: 'Saved Article',
+      image_url: 'http://insecure.example.com/hero.jpg',
+      favicon: overlongHttps,
+    });
+    assert.equal(sanitized.url, 'https://www.sub.example.org/docs/start');
+    assert.equal(sanitized.domain, 'sub.example.org');
+    assert.equal(sanitized.image_url, null);
+    assert.equal(sanitized.favicon, '');
+  });
+
+  it('truncates Vietnamese and CJK strings by UTF-8 byte length to match firestore.rules', () => {
+    const longVietnameseTitle = 'Hướng dẫn lập trình Tiếng Việt '.repeat(20);
+    const longCjkDesc = '日本語の長い説明テキストと絵文字🚀'.repeat(120);
+    const longCjkChannel = '東京テックチャンネル'.repeat(15);
+    const longDisplayName = 'Nguyễn Văn Trường こんにちは '.repeat(6);
+    const longTag = '日本語タグ名テスト長すぎる文字列';
+
+    const title = sanitizeLinkTitle(longVietnameseTitle);
+    const desc = sanitizeLinkDescription(longCjkDesc);
+    const channel = sanitizeChannelName(longCjkChannel);
+    const display = sanitizeDisplayName(longDisplayName);
+    const tags = sanitizeLinkTags([longTag, `  ${longTag}  `, 'react', 'react']);
+
+    assert.ok(utf8Bytes(title) <= MAX_LINK_TITLE_LENGTH);
+    assert.ok(utf8Bytes(desc) <= MAX_LINK_DESCRIPTION_LENGTH);
+    assert.ok(channel !== null && utf8Bytes(channel) <= MAX_CHANNEL_NAME_LENGTH);
+    assert.ok(utf8Bytes(display) <= MAX_DISPLAY_NAME_LENGTH);
+    assert.equal(tags.length, 2);
+    assert.ok(utf8Bytes(tags[0]) <= MAX_TAG_LENGTH);
+    assert.equal(tags[1], 'react');
   });
 });
 
@@ -387,15 +470,61 @@ describe('clusterGroupLinksBySource', () => {
   });
 });
 
-describe('moveAndReorderGroupLinks', () => {
-  it('reorders within a lane and normalizes contiguous 0..n-1 indices across lanes', () => {
-    const l1 = makeLink({ id: 'l1', folder_id: 'f1', url: 'https://a.com/1', domain: 'a.com', order_index: 0 });
-    const l2 = makeLink({ id: 'l2', folder_id: 'f1', url: 'https://b.com/1', domain: 'b.com', order_index: 1 });
-    const l3 = makeLink({ id: 'l3', folder_id: 'f1', url: 'https://c.com/1', domain: 'c.com', order_index: 2 });
-    const l4 = makeLink({ id: 'l4', folder_id: 'f2', url: 'https://a.com/2', domain: 'a.com', order_index: 0 });
-    const l5 = makeLink({ id: 'l5', folder_id: 'f2', url: 'https://d.com/1', domain: 'd.com', order_index: 1 });
+describe('computeSparseOrderIndex & rebalanceSparseOrders', () => {
+  it('computes empty, append, prepend, and midpoint indices without rebalancing', () => {
+    assert.deepEqual(computeSparseOrderIndex(null, null), {
+      orderIndex: ORDER_INDEX_STEP,
+      needsRebalance: false,
+    });
+    assert.deepEqual(computeSparseOrderIndex(1024, null), {
+      orderIndex: 2048,
+      needsRebalance: false,
+    });
+    assert.deepEqual(computeSparseOrderIndex(null, 1024), {
+      orderIndex: 512,
+      needsRebalance: false,
+    });
+    assert.deepEqual(computeSparseOrderIndex(1024, 2048), {
+      orderIndex: 1536,
+      needsRebalance: false,
+    });
+  });
 
-    // Within-lane move: l3 before l1
+  it('flags needsRebalance when prepending before <= 1, gap < MIN_ORDER_GAP, or exceeding MAX_ORDER_INDEX', () => {
+    assert.equal(computeSparseOrderIndex(null, 0).needsRebalance, true);
+    assert.equal(computeSparseOrderIndex(null, 1).needsRebalance, true);
+    assert.equal(
+      computeSparseOrderIndex(100, 100 + MIN_ORDER_GAP / 2).needsRebalance,
+      true
+    );
+    assert.equal(computeSparseOrderIndex(50, 50).needsRebalance, true);
+    assert.equal(
+      computeSparseOrderIndex(MAX_ORDER_INDEX, null).needsRebalance,
+      true
+    );
+
+    const rebalanced = rebalanceSparseOrders([
+      { id: 'c', order_index: 5 },
+      { id: 'a', order_index: 1 },
+      { id: 'b', order_index: 2 },
+    ]);
+    assert.deepEqual(rebalanced, [
+      { id: 'c', order_index: 1024 },
+      { id: 'a', order_index: 2048 },
+      { id: 'b', order_index: 3072 },
+    ]);
+  });
+});
+
+describe('moveAndReorderGroupLinks, placeNewLinkInLane & placeRestoredLinkInLane (sparse)', () => {
+  it('moves cards with a single sparse write and rebalances only when spacing collapses', () => {
+    const l1 = makeLink({ id: 'l1', folder_id: 'f1', url: 'https://a.com/1', domain: 'a.com', order_index: 1024 });
+    const l2 = makeLink({ id: 'l2', folder_id: 'f1', url: 'https://b.com/1', domain: 'b.com', order_index: 2048 });
+    const l3 = makeLink({ id: 'l3', folder_id: 'f1', url: 'https://c.com/1', domain: 'c.com', order_index: 3072 });
+    const l4 = makeLink({ id: 'l4', folder_id: 'f2', url: 'https://a.com/2', domain: 'a.com', order_index: 1024 });
+    const l5 = makeLink({ id: 'l5', folder_id: 'f2', url: 'https://d.com/1', domain: 'd.com', order_index: 2048 });
+
+    // Within-lane prepend: l3 before l1 (1024 > 1 => 512, only 1 link changed!)
     const inLane = moveAndReorderGroupLinks([l1, l2, l3], {
       linkId: 'l3',
       targetFolderId: 'f1',
@@ -405,13 +534,17 @@ describe('moveAndReorderGroupLinks', () => {
     assert.deepEqual(
       inLane.map((l) => [l.id, l.order_index]),
       [
-        ['l3', 0],
-        ['l1', 1],
-        ['l2', 2],
+        ['l3', 512],
+        ['l1', 1024],
+        ['l2', 2048],
       ]
     );
+    assert.deepEqual(
+      changedOrderLinks([l1, l2, l3], inLane).map((l) => l.id),
+      ['l3']
+    );
 
-    // Cross-folder move without targetLinkId clusters after last same-source link in destination
+    // Cross-folder move without targetLinkId clusters after same-source l4 (midpoint 1536, 1 write, f1 untouched!)
     const cross = moveAndReorderGroupLinks([l1, l2, l3, l4, l5], {
       linkId: 'l1',
       targetFolderId: 'f2',
@@ -421,16 +554,59 @@ describe('moveAndReorderGroupLinks', () => {
     assert.deepEqual(
       f1Links.map((l) => [l.id, l.order_index]),
       [
-        ['l2', 0],
-        ['l3', 1],
+        ['l2', 2048],
+        ['l3', 3072],
       ]
     );
     assert.deepEqual(
       f2Links.map((l) => [l.id, l.order_index]),
       [
-        ['l4', 0],
-        ['l1', 1],
-        ['l5', 2],
+        ['l4', 1024],
+        ['l1', 1536],
+        ['l5', 2048],
+      ]
+    );
+    assert.deepEqual(
+      changedOrderLinks([l1, l2, l3, l4, l5], cross).map((l) => l.id),
+      ['l1']
+    );
+
+    // Prepending before legacy 0 triggers a clean rebalance to 1024, 2048, 3072
+    const legacy0 = makeLink({ id: 'z0', folder_id: 'f1', url: 'https://z.com/0', order_index: 0 });
+    const legacy1 = makeLink({ id: 'z1', folder_id: 'f1', url: 'https://z.com/1', order_index: 1 });
+    const rebalancedMove = moveAndReorderGroupLinks([legacy0, legacy1], {
+      linkId: 'z1',
+      targetFolderId: 'f1',
+      targetLinkId: 'z0',
+      position: 'before',
+    });
+    assert.deepEqual(
+      rebalancedMove.map((l) => [l.id, l.order_index]),
+      [
+        ['z1', 1024],
+        ['z0', 2048],
+      ]
+    );
+  });
+
+  it('inserts new links and restores deleted links with zero sibling rewrites when space exists', () => {
+    const a = makeLink({ id: 'a', folder_id: 'f1', url: 'https://a.com/1', domain: 'a.com', order_index: 1024 });
+    const c = makeLink({ id: 'c', folder_id: 'f1', url: 'https://c.com/1', domain: 'c.com', order_index: 3072 });
+    const fresh = makeLink({ id: 'd', folder_id: 'f1', url: 'https://d.com/1', domain: 'd.com', order_index: 0 });
+
+    const inserted = placeNewLinkInLane([a, c], fresh);
+    assert.equal(changedOrderLinks([a, c], inserted).length, 0);
+    assert.equal(inserted.find((l) => l.id === 'd')?.order_index, 4096);
+
+    const restoredB = makeLink({ id: 'b-new', folder_id: 'f1', url: 'https://b.com/1', domain: 'b.com', order_index: 2048 });
+    const restored = placeRestoredLinkInLane([a, c], restoredB, 2048, true);
+    assert.equal(changedOrderLinks([a, c], restored).length, 0);
+    assert.deepEqual(
+      restored.map((l) => [l.id, l.order_index]),
+      [
+        ['a', 1024],
+        ['b-new', 2048],
+        ['c', 3072],
       ]
     );
   });

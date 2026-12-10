@@ -3,8 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Archive,
+  ArchiveRestore,
+  BookOpen,
   Check,
   Clock,
+  FileText,
   Globe,
   GripVertical,
   Pencil,
@@ -12,20 +16,30 @@ import {
 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { useLanguageStore } from '@/store/useLanguageStore';
+import { useLinkStore } from '@/store/useLinkStore';
+import { useWorkspaceDndLinkDropPosition } from '@/components/WorkspaceDndProvider';
 import {
   extractYouTubeVideoIdFromUrl,
   isPlaceholderLikeTitle,
   isYouTubeLink,
   resolveYouTubeChannelFromLink,
+  sanitizeFaviconUrl,
+  sanitizeImageUrl,
+  sanitizeLinkPatch,
   toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
-import { LinkItem } from '@/lib/types';
+import { LinkItem, LinkStatus } from '@/lib/types';
 import {
   getFaviconCandidates,
+  getVisibleLinkTags,
   isGoogleFaviconProxyUrl,
+  normalizeTagFilterKey,
   resolveOriginFaviconUrl,
 } from '@/lib/tab-ui-helpers';
-import { shouldTranslateCJKTitle } from '@/lib/cjk-translate';
+import {
+  queueBatchCJKTranslation,
+  shouldTranslateCJKTitle,
+} from '@/lib/cjk-translate';
 import { useAnimatedPresence } from '@/lib/usePresence';
 
 export type TabCardMetaPatch = Partial<
@@ -35,6 +49,7 @@ export type TabCardMetaPatch = Partial<
     | 'description'
     | 'image_url'
     | 'favicon'
+    | 'status'
     | 'reading_minutes'
     | 'scrape_status'
     | 'video_duration'
@@ -49,6 +64,7 @@ export interface TabCardProps {
   isHighlighted?: boolean;
   isSelected?: boolean;
   isSelectionMode?: boolean;
+  activeTagFilter?: string | null;
   dropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDelete: (linkId: string) => void;
@@ -56,6 +72,7 @@ export interface TabCardProps {
     linkId: string,
     opts: { shiftKey: boolean; groupId: string }
   ) => void;
+  onFilterByTag?: (tag: string) => void;
   onEditLink?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
@@ -262,10 +279,12 @@ export const TabCard = React.memo(function TabCard({
   isHighlighted,
   isSelected = false,
   isSelectionMode = false,
+  activeTagFilter = null,
   dropPosition,
   onUpdateLinkMeta,
   onDelete,
   onToggleSelect,
+  onFilterByTag,
   onEditLink,
   onDragOverLink,
   onDropOnLink,
@@ -281,6 +300,8 @@ export const TabCard = React.memo(function TabCard({
   );
   const lang = useLanguageStore((s) => s.lang);
   const t = useLanguageStore((s) => s.t);
+  const autoTranslateCjk = useLinkStore((s) => s.autoTranslateCjk);
+  const dndDropPosition = useWorkspaceDndLinkDropPosition(link.id);
 
   const {
     attributes,
@@ -297,7 +318,9 @@ export const TabCard = React.memo(function TabCard({
     },
   });
 
-  const effectiveDropPosition = effectiveIsDragging ? null : dropPosition;
+  const effectiveDropPosition = effectiveIsDragging
+    ? null
+    : (dropPosition ?? dndDropPosition);
 
   const rowRef = useRef<HTMLElement | null>(null);
   const setLinkWrapperRef = useCallback(
@@ -397,15 +420,20 @@ export const TabCard = React.memo(function TabCard({
   const isPreviewOpen =
     hoverState.open && !effectiveIsDragging && hoverState.rect !== null;
   const previewPresence = useAnimatedPresence(isPreviewOpen, 140);
+  // Skip hover cover scrape once metadata scrape has already succeeded (`scrape_status === 'ok'`).
   const wantsCoverScrape =
-    coverScrapeRequested && !link.image_url && !ytVideoId;
+    coverScrapeRequested &&
+    link.scrape_status !== 'ok' &&
+    !link.image_url &&
+    !ytVideoId;
   const wantsScrape =
     needsTitle ||
     needsFavicon ||
     needsVideoDuration ||
     needsYouTubeChannel ||
     wantsCoverScrape;
-  const wantsTranslate = !needsTitle && shouldTranslateCJKTitle(link.title);
+  const wantsTranslate =
+    autoTranslateCjk && !needsTitle && shouldTranslateCJKTitle(link.title);
 
   const faviconStageRef = useRef(faviconStage);
   useEffect(() => {
@@ -422,10 +450,15 @@ export const TabCard = React.memo(function TabCard({
   }, [link.id, link.image_url, link.url]);
 
   useEffect(() => {
-    if (isPreviewOpen && !link.image_url && !ytVideoId) {
+    if (
+      isPreviewOpen &&
+      link.scrape_status !== 'ok' &&
+      !link.image_url &&
+      !ytVideoId
+    ) {
       setCoverScrapeRequested(true);
     }
-  }, [isPreviewOpen, link.image_url, ytVideoId]);
+  }, [isPreviewOpen, link.scrape_status, link.image_url, ytVideoId]);
 
   useEffect(() => {
     const scrapeKey = `${link.id}:${link.url}`;
@@ -446,179 +479,219 @@ export const TabCard = React.memo(function TabCard({
     let activeTranslateKey: string | null = null;
     let translateFinished = false;
 
-    // Sequence metadata scrape before CJK translation to avoid concurrent title overwrites.
-    const cancelQueue = enqueueBackgroundTask(async () => {
-      let currentTitle = link.title;
+    const runBatchedTranslation = async (titleToTranslate: string) => {
+      if (signal.aborted || !autoTranslateCjk) return;
+      const nextTranslateKey = `${link.id}:${lang}:${titleToTranslate}`;
+      if (
+        isPlaceholderLikeTitle(titleToTranslate, link.domain) ||
+        !shouldTranslateCJKTitle(titleToTranslate) ||
+        hasAttemptedKey(attemptedTranslateKeys, nextTranslateKey)
+      ) {
+        return;
+      }
 
-      if (shouldRunScrape && !hasAttemptedKey(attemptedScrapeKeys, scrapeKey)) {
-        scrapeStarted = true;
-        markAttemptedKey(attemptedScrapeKeys, scrapeKey);
-        try {
-          const res = await postJsonWithBackoff(
-            '/api/scrape',
-            { url: link.url, targetLang: lang },
-            signal
+      activeTranslateKey = nextTranslateKey;
+      markAttemptedKey(attemptedTranslateKeys, nextTranslateKey);
+      try {
+        const translated = await queueBatchCJKTranslation(titleToTranslate, {
+          targetLang: lang,
+          signal,
+        });
+        if (signal.aborted) {
+          attemptedTranslateKeys.delete(nextTranslateKey);
+          return;
+        }
+        translateFinished = true;
+        if (!translated) return;
+        const cleanTranslated = translated.trim();
+        if (cleanTranslated) {
+          markAttemptedKey(
+            attemptedTranslateKeys,
+            `${link.id}:${lang}:${cleanTranslated}`
           );
-          if (signal.aborted) {
-            attemptedScrapeKeys.delete(scrapeKey);
-            return;
+        }
+        if (cleanTranslated && cleanTranslated !== titleToTranslate) {
+          const safePatch = sanitizeLinkPatch({ title: cleanTranslated });
+          if (safePatch.title && safePatch.title !== titleToTranslate) {
+            onUpdateLinkMeta(link.id, { title: safePatch.title });
           }
-          scrapeFinished = true;
-          if (res?.ok) {
-            const data = await res.json();
-            if (signal.aborted) return;
-            if (data?.metadata) {
-              const patch: TabCardMetaPatch = {};
-              if (
-                (needsTitle || shouldTranslateCJKTitle(currentTitle)) &&
-                data.metadata.title
-              ) {
-                const resolvedTitle = String(data.metadata.title).trim();
+        }
+      } catch (err) {
+        if (
+          signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          attemptedTranslateKeys.delete(nextTranslateKey);
+          return;
+        }
+        translateFinished = true;
+      }
+    };
+
+    let cancelQueue: (() => void) | null = null;
+
+    if (shouldRunScrape) {
+      // Sequence metadata scrape before CJK translation to avoid concurrent title overwrites.
+      cancelQueue = enqueueBackgroundTask(async () => {
+        let currentTitle = link.title;
+
+        if (!hasAttemptedKey(attemptedScrapeKeys, scrapeKey)) {
+          scrapeStarted = true;
+          markAttemptedKey(attemptedScrapeKeys, scrapeKey);
+          try {
+            const res = await postJsonWithBackoff(
+              '/api/scrape',
+              {
+                url: link.url,
+                targetLang: lang,
+                translateCjk: autoTranslateCjk,
+              },
+              signal
+            );
+            if (signal.aborted) {
+              attemptedScrapeKeys.delete(scrapeKey);
+              return;
+            }
+            scrapeFinished = true;
+            if (res?.ok) {
+              const data = await res.json();
+              if (signal.aborted) return;
+              if (data?.metadata) {
+                const rawPatch: TabCardMetaPatch = {};
                 if (
-                  resolvedTitle &&
-                  resolvedTitle !== currentTitle &&
-                  (!isPlaceholderLikeTitle(resolvedTitle, link.domain) ||
-                    !isPlaceholderLikeTitle(currentTitle, link.domain))
+                  (needsTitle ||
+                    (autoTranslateCjk &&
+                      shouldTranslateCJKTitle(currentTitle))) &&
+                  data.metadata.title
                 ) {
-                  patch.title = resolvedTitle;
-                  currentTitle = resolvedTitle;
-                }
-              }
-              const scrapedFavicon =
-                typeof data.metadata.favicon === 'string'
-                  ? data.metadata.favicon.trim()
-                  : '';
-              if (
-                scrapedFavicon &&
-                !isGoogleFaviconProxyUrl(scrapedFavicon) &&
-                scrapedFavicon !== link.favicon &&
-                (!link.favicon ||
-                  isGoogleFaviconProxyUrl(link.favicon) ||
-                  faviconStageRef.current > 0 ||
-                  link.scrape_status !== 'ok')
-              ) {
-                patch.favicon = scrapedFavicon;
-              }
-              if (!link.image_url && data.metadata.image_url) {
-                patch.image_url = String(data.metadata.image_url);
-              }
-              if (
-                typeof data.metadata.description === 'string' &&
-                data.metadata.description.trim() &&
-                link.scrape_status !== 'ok' &&
-                data.metadata.scrape_status === 'ok' &&
-                data.metadata.description !== link.description
-              ) {
-                patch.description = data.metadata.description;
-              }
-              if (data.metadata.video_duration) {
-                const dur = String(data.metadata.video_duration);
-                setResolvedDuration(dur);
-                patch.video_duration = dur;
-                if (typeof data.metadata.reading_minutes === 'number') {
-                  patch.reading_minutes = data.metadata.reading_minutes;
-                }
-              } else if (
-                link.scrape_status !== 'ok' &&
-                data.metadata.scrape_status === 'ok' &&
-                typeof data.metadata.reading_minutes === 'number' &&
-                data.metadata.reading_minutes > 0 &&
-                link.reading_minutes <= 0
-              ) {
-                patch.reading_minutes = data.metadata.reading_minutes;
-              }
-              if (
-                link.scrape_status !== 'ok' &&
-                data.metadata.scrape_status === 'ok'
-              ) {
-                patch.scrape_status = 'ok';
-              }
-              if (ytVideoId) {
-                const scrapedChannel =
-                  typeof data.metadata.channel_name === 'string' &&
-                  data.metadata.channel_name.trim()
-                    ? data.metadata.channel_name.trim()
-                    : resolveYouTubeChannelFromLink({
-                        url: link.url,
-                        domain: link.domain,
-                        channel_name: data.metadata.channel_name,
-                        description: data.metadata.description,
-                      });
-                if (scrapedChannel) {
-                  setResolvedChannel(scrapedChannel);
-                  if (scrapedChannel !== link.channel_name) {
-                    patch.channel_name = scrapedChannel;
-                  }
+                  const resolvedTitle = String(data.metadata.title).trim();
                   if (
-                    typeof data.metadata.description === 'string' &&
-                    data.metadata.description.trim() &&
-                    data.metadata.description !== link.description
+                    resolvedTitle &&
+                    resolvedTitle !== currentTitle &&
+                    (!isPlaceholderLikeTitle(resolvedTitle, link.domain) ||
+                      !isPlaceholderLikeTitle(currentTitle, link.domain))
                   ) {
-                    patch.description = data.metadata.description;
+                    rawPatch.title = resolvedTitle;
+                    currentTitle = resolvedTitle;
                   }
                 }
-              }
-              if (Object.keys(patch).length > 0) {
-                onUpdateLinkMeta(link.id, patch);
+                const scrapedFavicon = sanitizeFaviconUrl(
+                  typeof data.metadata.favicon === 'string'
+                    ? data.metadata.favicon.trim()
+                    : '',
+                  ''
+                );
+                if (
+                  scrapedFavicon &&
+                  !isGoogleFaviconProxyUrl(scrapedFavicon) &&
+                  scrapedFavicon !== link.favicon &&
+                  (!link.favicon ||
+                    isGoogleFaviconProxyUrl(link.favicon) ||
+                    faviconStageRef.current > 0 ||
+                    link.scrape_status !== 'ok')
+                ) {
+                  rawPatch.favicon = scrapedFavicon;
+                }
+                if (!link.image_url && data.metadata.image_url) {
+                  const safeImageUrl = sanitizeImageUrl(
+                    String(data.metadata.image_url)
+                  );
+                  if (safeImageUrl) {
+                    rawPatch.image_url = safeImageUrl;
+                  }
+                }
+                if (
+                  typeof data.metadata.description === 'string' &&
+                  data.metadata.description.trim() &&
+                  link.scrape_status !== 'ok' &&
+                  data.metadata.scrape_status === 'ok' &&
+                  data.metadata.description !== link.description
+                ) {
+                  rawPatch.description = data.metadata.description;
+                }
+                if (data.metadata.video_duration) {
+                  const dur = String(data.metadata.video_duration);
+                  setResolvedDuration(dur);
+                  rawPatch.video_duration = dur;
+                  if (typeof data.metadata.reading_minutes === 'number') {
+                    rawPatch.reading_minutes = data.metadata.reading_minutes;
+                  }
+                } else if (
+                  link.scrape_status !== 'ok' &&
+                  data.metadata.scrape_status === 'ok' &&
+                  typeof data.metadata.reading_minutes === 'number' &&
+                  data.metadata.reading_minutes > 0 &&
+                  link.reading_minutes <= 0
+                ) {
+                  rawPatch.reading_minutes = data.metadata.reading_minutes;
+                }
+                if (
+                  link.scrape_status !== 'ok' &&
+                  data.metadata.scrape_status === 'ok'
+                ) {
+                  rawPatch.scrape_status = 'ok';
+                }
+                if (ytVideoId) {
+                  const scrapedChannel =
+                    typeof data.metadata.channel_name === 'string' &&
+                    data.metadata.channel_name.trim()
+                      ? data.metadata.channel_name.trim()
+                      : resolveYouTubeChannelFromLink({
+                          url: link.url,
+                          domain: link.domain,
+                          channel_name: data.metadata.channel_name,
+                          description: data.metadata.description,
+                        });
+                  if (scrapedChannel) {
+                    setResolvedChannel(scrapedChannel);
+                    if (scrapedChannel !== link.channel_name) {
+                      rawPatch.channel_name = scrapedChannel;
+                    }
+                    if (
+                      typeof data.metadata.description === 'string' &&
+                      data.metadata.description.trim() &&
+                      data.metadata.description !== link.description
+                    ) {
+                      rawPatch.description = data.metadata.description;
+                    }
+                  }
+                }
+                if (Object.keys(rawPatch).length > 0) {
+                  const safePatch = sanitizeLinkPatch(rawPatch);
+                  if (
+                    rawPatch.title !== undefined &&
+                    !safePatch.title
+                  ) {
+                    delete safePatch.title;
+                  }
+                  if (Object.keys(safePatch).length > 0) {
+                    onUpdateLinkMeta(link.id, safePatch as TabCardMetaPatch);
+                  }
+                }
               }
             }
+          } catch (err) {
+            if (
+              signal.aborted ||
+              (err instanceof Error && err.name === 'AbortError')
+            ) {
+              attemptedScrapeKeys.delete(scrapeKey);
+              return;
+            }
+            scrapeFinished = true;
           }
-        } catch (err) {
-          if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
-            attemptedScrapeKeys.delete(scrapeKey);
-            return;
-          }
-          scrapeFinished = true;
         }
-      }
 
-      if (signal.aborted) return;
-
-      const nextTranslateKey = `${link.id}:${lang}:${currentTitle}`;
-      if (
-        !isPlaceholderLikeTitle(currentTitle, link.domain) &&
-        shouldTranslateCJKTitle(currentTitle) &&
-        !hasAttemptedKey(attemptedTranslateKeys, nextTranslateKey)
-      ) {
-        activeTranslateKey = nextTranslateKey;
-        markAttemptedKey(attemptedTranslateKeys, nextTranslateKey);
-        try {
-          const res = await postJsonWithBackoff(
-            '/api/translate',
-            { title: currentTitle, targetLang: lang },
-            signal
-          );
-          if (signal.aborted) {
-            attemptedTranslateKeys.delete(nextTranslateKey);
-            return;
-          }
-          translateFinished = true;
-          if (!res?.ok) return;
-          const data = await res.json();
-          if (signal.aborted || !data?.translatedTitle) return;
-          const translated = String(data.translatedTitle).trim();
-          if (translated) {
-            markAttemptedKey(
-              attemptedTranslateKeys,
-              `${link.id}:${lang}:${translated}`
-            );
-          }
-          if (translated && translated !== currentTitle) {
-            onUpdateLinkMeta(link.id, { title: translated });
-          }
-        } catch (err) {
-          if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
-            attemptedTranslateKeys.delete(nextTranslateKey);
-            return;
-          }
-          translateFinished = true;
-        }
-      }
-    });
+        await runBatchedTranslation(currentTitle);
+      });
+    } else if (shouldRunTranslate) {
+      // Bypass the 2-slot scrape queue so concurrent CJK cards coalesce in queueBatchCJKTranslation.
+      void runBatchedTranslation(link.title);
+    }
 
     return () => {
       controller.abort();
-      cancelQueue();
+      cancelQueue?.();
       if (scrapeStarted && !scrapeFinished) {
         attemptedScrapeKeys.delete(scrapeKey);
       }
@@ -638,6 +711,7 @@ export const TabCard = React.memo(function TabCard({
     link.reading_minutes,
     link.scrape_status,
     lang,
+    autoTranslateCjk,
     ytVideoId,
     needsTitle,
     wantsScrape,
@@ -881,6 +955,36 @@ export const TabCard = React.memo(function TabCard({
       ? t.board.readingEstimateLabel(link.reading_minutes)
       : null);
 
+  const isReading = link.status === LinkStatus.READING;
+  const isArchived = link.status === LinkStatus.ARCHIVED;
+  const visibleTags = useMemo(() => getVisibleLinkTags(link.tags), [link.tags]);
+  const displayedTags = visibleTags.slice(0, 3);
+  const overflowTagCount = Math.max(0, visibleTags.length - displayedTags.length);
+  const activeTagKey = normalizeTagFilterKey(activeTagFilter);
+  const trimmedDescription = (link.description || '').trim();
+
+  const handleToggleReading = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      dismissHoverPreview();
+      onUpdateLinkMeta(link.id, {
+        status: isReading ? LinkStatus.UNREAD : LinkStatus.READING,
+      });
+    },
+    [dismissHoverPreview, isReading, link.id, onUpdateLinkMeta]
+  );
+
+  const handleToggleArchive = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      dismissHoverPreview();
+      onUpdateLinkMeta(link.id, {
+        status: isArchived ? LinkStatus.UNREAD : LinkStatus.ARCHIVED,
+      });
+    },
+    [dismissHoverPreview, isArchived, link.id, onUpdateLinkMeta]
+  );
+
   const rawPrimaryImageUrl =
     link.image_url ||
     (ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/mqdefault.jpg` : null);
@@ -898,6 +1002,134 @@ export const TabCard = React.memo(function TabCard({
         ? 'tf-card-cv-compact'
         : 'tf-card-cv'
       : '';
+
+  const statusBadge = isReading ? (
+    <span
+      data-testid={`link-status-badge-${link.id}`}
+      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--tf-accent-soft)] border border-[var(--tf-accent)]/40 text-[var(--tf-accent-text)] text-[11px] font-semibold leading-none shrink-0"
+    >
+      {t.filters.readingBadge}
+    </span>
+  ) : isArchived ? (
+    <span
+      data-testid={`link-status-badge-${link.id}`}
+      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--tf-surface)] border border-[var(--tf-border-control)] text-[var(--tf-text-muted)] text-[11px] font-medium leading-none shrink-0"
+    >
+      {t.filters.archivedBadge}
+    </span>
+  ) : null;
+
+  const noteIndicator = trimmedDescription ? (
+    <span
+      data-testid={`link-note-indicator-${link.id}`}
+      title={trimmedDescription.slice(0, 160)}
+      aria-label={t.editModal.descriptionLabel}
+      className="inline-flex items-center text-[var(--tf-text-muted)] shrink-0"
+    >
+      <FileText className="w-3 h-3 opacity-80" aria-hidden="true" />
+    </span>
+  ) : null;
+
+  const handleActionButtonMouseEnter = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      dismissHoverPreview();
+    },
+    [dismissHoverPreview]
+  );
+
+  const handleActionButtonMouseLeave = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      if (
+        e.relatedTarget instanceof Node &&
+        rowRef.current?.contains(e.relatedTarget)
+      ) {
+        scheduleHoverOpen();
+      }
+    },
+    [scheduleHoverOpen]
+  );
+
+  const quickActionsStrip = (
+    <div
+      className={`flex items-center gap-0.5 shrink-0 md:absolute md:right-8 ${
+        density === 'compact'
+          ? 'md:top-1/2 md:-translate-y-1/2'
+          : 'md:top-1.5'
+      } md:z-10 md:px-0.5 md:rounded-[var(--tf-radius-sm)] md:border md:border-[var(--tf-border)] md:bg-[var(--tf-elevated)] md:shadow-sm md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:group-focus-within:opacity-100 md:group-focus-within:pointer-events-auto touch:static touch:translate-y-0 touch:px-0 touch:border-0 touch:bg-transparent touch:shadow-none touch:opacity-100 touch:pointer-events-auto transition-opacity duration-150 ease-out`}
+    >
+      <button
+        type="button"
+        data-testid={`toggle-reading-btn-${link.id}`}
+        aria-pressed={isReading}
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onMouseEnter={handleActionButtonMouseEnter}
+        onMouseLeave={handleActionButtonMouseLeave}
+        onClick={handleToggleReading}
+        aria-label={t.filters.statusCycleAria(
+          link.title,
+          isReading
+            ? t.filters.reading
+            : isArchived
+            ? t.filters.archived
+            : t.filters.unread
+        )}
+        title={isReading ? t.filters.markUnread : t.filters.markReading}
+        className={`min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press ${
+          isReading
+            ? 'text-[var(--tf-accent-text)] bg-[var(--tf-accent-soft)] hover:bg-[var(--tf-accent-soft-hover)]'
+            : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
+        }`}
+      >
+        <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+
+      <button
+        type="button"
+        data-testid={`toggle-archive-btn-${link.id}`}
+        aria-pressed={isArchived}
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onMouseEnter={handleActionButtonMouseEnter}
+        onMouseLeave={handleActionButtonMouseLeave}
+        onClick={handleToggleArchive}
+        aria-label={isArchived ? t.filters.unarchiveTab : t.filters.archiveTab}
+        title={isArchived ? t.filters.unarchiveTab : t.filters.archiveTab}
+        className="min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
+      >
+        {isArchived ? (
+          <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
+        ) : (
+          <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+        )}
+      </button>
+
+      {onEditLink && (
+        <button
+          type="button"
+          data-testid={`edit-link-btn-${link.id}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onMouseEnter={handleActionButtonMouseEnter}
+          onMouseLeave={handleActionButtonMouseLeave}
+          onClick={(e) => {
+            e.stopPropagation();
+            dismissHoverPreview();
+            onEditLink(link);
+          }}
+          aria-label={t.editModal.editLinkAria(link.title)}
+          title={t.editModal.editLinkTitle}
+          className="min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press"
+        >
+          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div style={sortableStyle} className={`relative ${contentVisibilityClass}`}>
@@ -979,6 +1211,7 @@ export const TabCard = React.memo(function TabCard({
         data-dnd-link-wrapper={link.id}
         data-highlighted={isHighlighted ? 'true' : undefined}
         data-selected={isSelected ? 'true' : undefined}
+        data-status={link.status}
         onDragStart={(e) => {
           e.preventDefault();
           clearLongPressTimer();
@@ -1077,34 +1310,14 @@ export const TabCard = React.memo(function TabCard({
               </button>
             )}
 
-            <a
-              href={safeHref || undefined}
-              target={safeHref ? '_blank' : undefined}
-              rel={safeHref ? 'noopener noreferrer' : undefined}
-              draggable={false}
-              aria-describedby={
-                isPreviewOpen && !effectiveIsDragging ? previewCardId : undefined
-              }
-              onFocus={handleLinkFocus}
-              onBlur={handleLinkBlur}
-              onPointerDown={handleLinkPointerDown}
-              onPointerMove={handleLinkPointerMove}
-              onPointerUp={handleLinkPointerUpOrCancel}
-              onPointerCancel={handleLinkPointerUpOrCancel}
-              onTouchCancel={clearLongPressTimer}
-              onClick={handleLinkClick}
-              onContextMenu={handleLinkContextMenu}
-              className={`flex ${
-                density === 'compact'
-                  ? 'items-center gap-2 min-h-[44px] -my-1.5 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-1.5'
-                  : 'items-center gap-2 min-h-[44px] -my-1.5 py-1.5 md:items-start md:min-h-0 md:my-0 md:py-0 touch:items-center touch:min-h-[44px] touch:-my-1.5 touch:py-1.5'
-              } min-w-0 flex-1 rounded-[var(--tf-radius-sm)] focus-visible:underline`}
+            <div
+              className={`relative w-4 h-4 ${
+                density === 'compact' ? '' : 'mt-3 md:mt-[3px] touch:mt-3'
+              } flex items-center justify-center shrink-0`}
             >
               <span
                 data-testid="link-favicon-slot"
-                className={`w-4 h-4 ${
-                  density === 'compact' ? '' : 'md:mt-[1px] touch:mt-0'
-                } flex items-center justify-center shrink-0`}
+                className="w-4 h-4 flex items-center justify-center shrink-0"
               >
                 {activeFaviconUrl ? (
                   <img
@@ -1131,6 +1344,55 @@ export const TabCard = React.memo(function TabCard({
                 )}
               </span>
 
+              {!isSelectionMode && onToggleSelect && (
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isSelected}
+                  aria-label={t.bulk.selectCardAria(link.title)}
+                  data-testid={`select-link-checkbox-${link.id}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onMouseEnter={handleActionButtonMouseEnter}
+                  onMouseLeave={handleActionButtonMouseLeave}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dismissHoverPreview();
+                    onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
+                  }}
+                  className="hidden md:inline-flex touch:hidden absolute -inset-1 items-center justify-center rounded-[var(--tf-radius-xs)] bg-[var(--tf-card)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto transition-opacity duration-150 tf-press"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-4 h-4 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border-strong)] hover:border-[var(--tf-accent)] bg-[var(--tf-card)] inline-flex items-center justify-center"
+                  />
+                </button>
+              )}
+            </div>
+
+            <a
+              href={safeHref || undefined}
+              target={safeHref ? '_blank' : undefined}
+              rel={safeHref ? 'noopener noreferrer' : undefined}
+              draggable={false}
+              aria-describedby={
+                isPreviewOpen && !effectiveIsDragging ? previewCardId : undefined
+              }
+              onFocus={handleLinkFocus}
+              onBlur={handleLinkBlur}
+              onPointerDown={handleLinkPointerDown}
+              onPointerMove={handleLinkPointerMove}
+              onPointerUp={handleLinkPointerUpOrCancel}
+              onPointerCancel={handleLinkPointerUpOrCancel}
+              onTouchCancel={clearLongPressTimer}
+              onClick={handleLinkClick}
+              onContextMenu={handleLinkContextMenu}
+              className={`flex ${
+                density === 'compact'
+                  ? 'items-center gap-1.5 min-h-[44px] -my-1.5 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-1.5'
+                  : 'items-center gap-1.5 min-h-[44px] -my-1.5 py-1.5 md:items-start md:min-h-0 md:my-0 md:py-0 touch:items-center touch:min-h-[44px] touch:-my-1.5 touch:py-1.5'
+              } min-w-0 flex-1 pl-1 rounded-[var(--tf-radius-sm)] focus-visible:underline`}
+            >
               <div className="min-w-0 flex-1">
                 <h3
                   className={
@@ -1142,57 +1404,22 @@ export const TabCard = React.memo(function TabCard({
                   {link.title}
                 </h3>
               </div>
+              {density === 'compact' && (statusBadge || noteIndicator) && (
+                <span className="inline-flex items-center gap-1 shrink-0">
+                  {statusBadge}
+                  {noteIndicator}
+                </span>
+              )}
             </a>
 
             <div className="flex items-center shrink-0">
-              {onEditLink && (
-                <button
-                  type="button"
-                  data-testid={`edit-link-btn-${link.id}`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onTouchStart={(e) => e.stopPropagation()}
-                  onMouseEnter={(e) => {
-                    e.stopPropagation();
-                    dismissHoverPreview();
-                  }}
-                  onMouseLeave={(e) => {
-                    if (
-                      e.relatedTarget instanceof Node &&
-                      rowRef.current?.contains(e.relatedTarget)
-                    ) {
-                      scheduleHoverOpen();
-                    }
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    dismissHoverPreview();
-                    onEditLink(link);
-                  }}
-                  aria-label={t.editModal.editLinkAria(link.title)}
-                  title={t.editModal.editLinkTitle}
-                  className="min-w-[44px] min-h-[44px] -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-1.5 inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 touch:opacity-100 transition-[color,background-color,opacity] duration-150 ease-out tf-press"
-                >
-                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              )}
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
                 onTouchStart={(e) => e.stopPropagation()}
-                onMouseEnter={(e) => {
-                  e.stopPropagation();
-                  dismissHoverPreview();
-                }}
-                onMouseLeave={(e) => {
-                  if (
-                    e.relatedTarget instanceof Node &&
-                    rowRef.current?.contains(e.relatedTarget)
-                  ) {
-                    scheduleHoverOpen();
-                  }
-                }}
+                onMouseEnter={handleActionButtonMouseEnter}
+                onMouseLeave={handleActionButtonMouseLeave}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDelete(link.id);
@@ -1205,25 +1432,90 @@ export const TabCard = React.memo(function TabCard({
             </div>
           </div>
 
-          {density !== 'compact' && (
-            <div className="pl-10 md:pl-6 touch:pl-10 flex items-center justify-between gap-2">
-              <span
-                data-testid="link-domain-pill"
-                title={domainLabel}
-                className="tf-text-sm text-[var(--tf-text-muted)] truncate min-w-0"
-              >
-                {domainLabel}
-              </span>
+          {density !== 'compact' ? (
+            <>
+              <div className="pl-10 md:pl-6 touch:pl-10 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <span
+                    data-testid="link-domain-pill"
+                    title={domainLabel}
+                    className="tf-text-sm text-[var(--tf-text-muted)] truncate min-w-0"
+                  >
+                    {domainLabel}
+                  </span>
+                  {statusBadge}
+                  {noteIndicator}
+                </div>
 
-              {readingEstimateText && (
-                <span
-                  data-testid="link-reading-estimate"
-                  className="inline-flex items-center gap-1 tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
+                <div className="flex items-center gap-1 shrink-0">
+                  {readingEstimateText && (
+                    <span
+                      data-testid="link-reading-estimate"
+                      className="inline-flex items-center gap-1 tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
+                    >
+                      <Clock
+                        className="w-3 h-3 opacity-80 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{readingEstimateText}</span>
+                    </span>
+                  )}
+                  {quickActionsStrip}
+                </div>
+              </div>
+
+              {displayedTags.length > 0 && (
+                <div
+                  data-testid={`link-tags-row-${link.id}`}
+                  className="pl-10 md:pl-6 touch:pl-10 flex flex-wrap items-center gap-1 pt-0.5"
                 >
-                  <Clock className="w-3 h-3 opacity-80 shrink-0" aria-hidden="true" />
-                  <span>{readingEstimateText}</span>
-                </span>
+                  {displayedTags.map((tag) => {
+                    const isTagActive =
+                      Boolean(activeTagKey) &&
+                      tag.toLowerCase() === activeTagKey;
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        data-testid={`card-tag-pill-${link.id}-${tag}`}
+                        aria-pressed={isTagActive}
+                        aria-label={t.filters.filterByTag(tag)}
+                        title={t.filters.filterByTag(tag)}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onMouseEnter={handleActionButtonMouseEnter}
+                        onMouseLeave={handleActionButtonMouseLeave}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          dismissHoverPreview();
+                          onFilterByTag?.(tag);
+                        }}
+                        className="inline-flex items-center min-h-[44px] -my-2.5 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-2.5 max-w-full rounded-[var(--tf-radius-xs)] tf-press"
+                      >
+                        <span
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border text-[11px] font-medium leading-tight max-w-[120px] truncate transition-colors duration-150 ${
+                            isTagActive
+                              ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)]'
+                              : 'border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:border-[var(--tf-border-strong)] hover:text-[var(--tf-text)]'
+                          }`}
+                        >
+                          #{tag}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {overflowTagCount > 0 && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] text-[11px] font-medium text-[var(--tf-text-muted)] tf-tabular leading-tight">
+                      +{overflowTagCount}
+                    </span>
+                  )}
+                </div>
               )}
+            </>
+          ) : (
+            <div className="flex items-center justify-end gap-0.5 pt-1 md:pt-0 md:contents touch:flex touch:pt-1">
+              {quickActionsStrip}
             </div>
           )}
         </div>
@@ -1274,9 +1566,12 @@ export const TabCard = React.memo(function TabCard({
             }`}
           >
             <div className="px-3.5 py-2.5 shrink-0">
-              <p className="tf-text-body font-semibold text-[var(--tf-text)] whitespace-normal break-words line-clamp-4">
-                {link.title}
-              </p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="tf-text-body font-semibold text-[var(--tf-text)] whitespace-normal break-words line-clamp-4 min-w-0">
+                  {link.title}
+                </p>
+                {statusBadge}
+              </div>
               <div className="mt-1.5 flex items-center justify-between gap-2 tf-text-sm text-[var(--tf-text-muted)]">
                 <span className="truncate">
                   {isYt && effectiveChannelName
@@ -1289,6 +1584,36 @@ export const TabCard = React.memo(function TabCard({
                   </span>
                 )}
               </div>
+
+              {trimmedDescription && (
+                <p
+                  data-testid="hover-preview-note"
+                  className="mt-1.5 tf-text-sm text-[var(--tf-text-secondary)] leading-snug line-clamp-2 break-words"
+                >
+                  {trimmedDescription}
+                </p>
+              )}
+
+              {displayedTags.length > 0 && (
+                <div
+                  data-testid="hover-preview-tags"
+                  className="mt-2 flex flex-wrap items-center gap-1"
+                >
+                  {displayedTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[11px] font-medium text-[var(--tf-text-secondary)] leading-tight max-w-[130px] truncate"
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                  {overflowTagCount > 0 && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 text-[11px] font-medium text-[var(--tf-text-muted)] tf-tabular leading-tight">
+                      +{overflowTagCount}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {activePreviewImageUrl && (

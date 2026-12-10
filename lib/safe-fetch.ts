@@ -35,6 +35,8 @@ export interface SafeFetchOptions {
   maxRedirects?: number;
   /** MIME prefixes accepted for 2xx responses, e.g. ['text/html'] or ['application/json']. */
   allowedContentTypes: readonly string[];
+  /** Outbound TCP ports permitted per hop (defaults to [80, 443] to prevent public port scanning). */
+  allowedPorts?: readonly number[];
 }
 
 export interface SafeFetchResult {
@@ -231,19 +233,38 @@ export function createDeflateDecompressor(source: Readable): Readable {
   const output = new PassThrough();
   const buffered: Buffer[] = [];
   let bufferedLen = 0;
+  let canRetryRaw = true;
   let activeDecoder: zlib.Inflate | zlib.InflateRaw | null = null;
   let emittedData = false;
   let usingRaw = false;
   let sourceEnded = false;
 
-  const startDecoder = (raw: boolean) => {
+  const readHeaderBytes = (chunks: readonly Buffer[]): Uint8Array => {
+    const header = new Uint8Array(2);
+    let filled = 0;
+    for (const chunk of chunks) {
+      for (let i = 0; i < chunk.length && filled < 2; i += 1) {
+        header[filled] = chunk[i];
+        filled += 1;
+      }
+      if (filled === 2) break;
+    }
+    return header.subarray(0, filled);
+  };
+
+  const startDecoder = (raw: boolean, initialChunks: readonly Buffer[]) => {
     usingRaw = raw;
+    if (raw) {
+      canRetryRaw = false;
+    }
     const decoder = raw ? zlib.createInflateRaw() : zlib.createInflate();
     activeDecoder = decoder;
 
     decoder.on('data', (chunk: Buffer) => {
       emittedData = true;
+      canRetryRaw = false;
       buffered.length = 0;
+      bufferedLen = 0;
       if (!output.write(chunk)) {
         decoder.pause();
       }
@@ -255,21 +276,27 @@ export function createDeflateDecompressor(source: Readable): Readable {
       output.end();
     });
     decoder.on('error', (err) => {
-      if (!raw && !emittedData && buffered.length > 0) {
+      if (output.destroyed) return;
+      if (!raw && !emittedData && canRetryRaw && buffered.length > 0) {
+        const retryChunks = buffered.slice();
+        canRetryRaw = false;
+        buffered.length = 0;
+        bufferedLen = 0;
         decoder.removeAllListeners();
         decoder.destroy();
-        startDecoder(true);
+        startDecoder(true, retryChunks);
         return;
       }
       output.destroy(err);
     });
 
-    for (const chunk of buffered) {
+    for (const chunk of initialChunks) {
+      if (activeDecoder !== decoder || output.destroyed) return;
       if (!decoder.write(chunk)) {
         source.pause();
       }
     }
-    if (sourceEnded) {
+    if (sourceEnded && activeDecoder === decoder && !output.destroyed) {
       decoder.end();
     }
   };
@@ -283,22 +310,48 @@ export function createDeflateDecompressor(source: Readable): Readable {
   });
 
   source.on('data', (chunk: Buffer) => {
+    if (output.destroyed) return;
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if (!emittedData && !usingRaw) {
+    if (buf.length === 0) return;
+
+    if (!activeDecoder) {
+      if (bufferedLen + buf.length <= MAX_DEFLATE_RETRY_BUFFER_BYTES) {
+        buffered.push(buf);
+        bufferedLen += buf.length;
+        if (bufferedLen >= 2) {
+          const header = readHeaderBytes(buffered);
+          const initial = buffered.slice();
+          const raw = !isZlibHeader(header);
+          if (raw) {
+            buffered.length = 0;
+            bufferedLen = 0;
+          }
+          startDecoder(raw, initial);
+        }
+        return;
+      }
+
+      // Exceeded retry buffer before starting decoder: flush buffered + current chunk immediately.
+      const pending = [...buffered, buf];
+      buffered.length = 0;
+      bufferedLen = 0;
+      canRetryRaw = false;
+      const header = readHeaderBytes(pending);
+      startDecoder(!isZlibHeader(header), pending);
+      return;
+    }
+
+    if (!emittedData && !usingRaw && canRetryRaw) {
       if (bufferedLen + buf.length <= MAX_DEFLATE_RETRY_BUFFER_BYTES) {
         buffered.push(buf);
         bufferedLen += buf.length;
       } else {
+        canRetryRaw = false;
         buffered.length = 0;
+        bufferedLen = 0;
       }
     }
-    if (!activeDecoder) {
-      if (bufferedLen >= 2) {
-        const header = Buffer.concat(buffered, bufferedLen);
-        startDecoder(!isZlibHeader(header));
-      }
-      return;
-    }
+
     if (!activeDecoder.write(buf)) {
       source.pause();
     }
@@ -306,13 +359,20 @@ export function createDeflateDecompressor(source: Readable): Readable {
 
   source.on('end', () => {
     sourceEnded = true;
+    if (output.destroyed) return;
     if (!activeDecoder) {
       if (bufferedLen === 0) {
         output.end();
         return;
       }
-      const header = Buffer.concat(buffered, bufferedLen);
-      startDecoder(!isZlibHeader(header));
+      const header = readHeaderBytes(buffered);
+      const initial = buffered.slice();
+      const raw = !isZlibHeader(header);
+      if (raw) {
+        buffered.length = 0;
+        bufferedLen = 0;
+      }
+      startDecoder(raw, initial);
       return;
     }
     activeDecoder.end();
@@ -569,6 +629,7 @@ export async function safeFetch(
     )
   );
   const maxRedirects = method === 'GET' ? options.maxRedirects ?? DEFAULT_MAX_REDIRECTS : 0;
+  const allowedPorts = new Set<number>(options.allowedPorts ?? [80, 443]);
 
   const controller = new AbortController();
   const { signal } = controller;
@@ -599,6 +660,15 @@ export async function safeFetch(
         current.username ||
         current.password
       ) {
+        throw new SafeFetchError('invalid_url');
+      }
+
+      const effectivePort = current.port
+        ? Number(current.port)
+        : current.protocol === 'https:'
+          ? 443
+          : 80;
+      if (!Number.isInteger(effectivePort) || !allowedPorts.has(effectivePort)) {
         throw new SafeFetchError('invalid_url');
       }
 

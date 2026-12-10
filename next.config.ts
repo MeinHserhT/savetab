@@ -21,7 +21,7 @@ const RECAPTCHA_ORIGINS =
  * break Next hydration). Moving off `'unsafe-inline'` requires per-request nonces in middleware.
  */
 function buildContentSecurityPolicy(isDevServer: boolean): string {
-  return [
+  const directives = [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${isDevServer ? " 'unsafe-eval'" : ''} https://apis.google.com ${RECAPTCHA_ORIGINS}`,
     "style-src 'self' 'unsafe-inline'",
@@ -34,7 +34,11 @@ function buildContentSecurityPolicy(isDevServer: boolean): string {
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-  ].join('; ');
+  ];
+  if (!isDevServer) {
+    directives.push('upgrade-insecure-requests');
+  }
+  return directives.join('; ');
 }
 
 export default function nextConfig(phase: string): NextConfig {
@@ -44,9 +48,6 @@ export default function nextConfig(phase: string): NextConfig {
     distDir: isDevServer ? '.next-dev' : '.next',
     poweredByHeader: false,
     reactStrictMode: true,
-    eslint: {
-      ignoreDuringBuilds: true,
-    },
     typescript: {
       ignoreBuildErrors: false,
     },
@@ -58,6 +59,18 @@ export default function nextConfig(phase: string): NextConfig {
             {
               key: 'Content-Security-Policy',
               value: buildContentSecurityPolicy(isDevServer),
+            },
+            ...(isDevServer
+              ? []
+              : [
+                  {
+                    key: 'Strict-Transport-Security',
+                    value: 'max-age=63072000; includeSubDomains; preload',
+                  },
+                ]),
+            {
+              key: 'Cross-Origin-Opener-Policy',
+              value: 'same-origin-allow-popups',
             },
             {
               key: 'X-Frame-Options',
@@ -82,7 +95,20 @@ export default function nextConfig(phase: string): NextConfig {
           headers: [
             {
               key: 'Cache-Control',
-              value: 'public, max-age=31536000, immutable',
+              value: 'public, max-age=86400, stale-while-revalidate=604800',
+            },
+          ],
+        },
+        {
+          source: '/sw.js',
+          headers: [
+            {
+              key: 'Cache-Control',
+              value: 'no-cache, no-store, must-revalidate',
+            },
+            {
+              key: 'Service-Worker-Allowed',
+              value: '/',
             },
           ],
         },

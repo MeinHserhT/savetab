@@ -57,16 +57,35 @@ service cloud.firestore {
       return !(key in data) || data[key] == null || data[key] == '' || isHttpUrl(data[key]);
     }
 
+    function isValidTagAt(tags, index) {
+      return index >= tags.size() ||
+        (tags[index] is string && tags[index].size() >= 1 && tags[index].size() <= 40);
+    }
+
+    function isValidTagsList(tags) {
+      return tags is list && tags.size() <= 20 &&
+        isValidTagAt(tags, 0) && isValidTagAt(tags, 1) && isValidTagAt(tags, 2) && isValidTagAt(tags, 3) &&
+        isValidTagAt(tags, 4) && isValidTagAt(tags, 5) && isValidTagAt(tags, 6) && isValidTagAt(tags, 7) &&
+        isValidTagAt(tags, 8) && isValidTagAt(tags, 9) && isValidTagAt(tags, 10) && isValidTagAt(tags, 11) &&
+        isValidTagAt(tags, 12) && isValidTagAt(tags, 13) && isValidTagAt(tags, 14) && isValidTagAt(tags, 15) &&
+        isValidTagAt(tags, 16) && isValidTagAt(tags, 17) && isValidTagAt(tags, 18) && isValidTagAt(tags, 19);
+    }
+
     // 3. Validation Blueprints (Anti-Update-Gap)
     function profileKeys() {
+      return ['uid', 'displayName', 'photoURL', 'legacyMigratedAt', 'createdAt', 'updatedAt'];
+    }
+
+    function requiredProfileKeys() {
       return ['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'];
     }
 
     function isValidUserProfile(data, userId) {
-      return data.keys().hasOnly(profileKeys()) && data.keys().hasAll(profileKeys()) &&
+      return data.keys().hasOnly(profileKeys()) && data.keys().hasAll(requiredProfileKeys()) &&
         data.uid == userId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.photoURL is string && (data.photoURL == '' || isHttpUrl(data.photoURL)) &&
+        (!('legacyMigratedAt' in data) || data.legacyMigratedAt == null || data.legacyMigratedAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt == request.time;
     }
@@ -88,7 +107,7 @@ service cloud.firestore {
           (isValidId(data.parent_id) && data.parent_id != folderId)) &&
         data.color in ['crimson', 'red', 'coral', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'mint', 'teal', 'cyan', 'blue', 'ocean', 'indigo', 'violet', 'purple', 'fuchsia', 'rose', 'pink', 'gold', 'bronze', 'slate', 'zinc'] &&
         data.collapsed is bool &&
-        data.order_index is int && data.order_index >= 0 && data.order_index <= 10000 &&
+        data.order_index is number && data.order_index >= 0 && data.order_index <= 1000000000000 &&
         data.createdAt is timestamp &&
         data.updatedAt == request.time;
     }
@@ -136,7 +155,7 @@ service cloud.firestore {
         data.id == linkId &&
         data.user_id == userId &&
         isValidId(data.folder_id) &&
-        data.url is string && data.url.size() >= 1 && data.url.size() <= 2048 &&
+        isHttpUrl(data.url) &&
         data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 255 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
         isOptionalString(data, 'description', 2000) &&
@@ -145,13 +164,13 @@ service cloud.firestore {
           (data.favicon is string && data.favicon.size() <= 2048 &&
             data.favicon.matches('^([hH][tT][tT][pP][sS]?://|/)[^\\s]*$'))) &&
         data.status in ['UNREAD', 'READING', 'ARCHIVED'] &&
-        data.order_index is int && data.order_index >= 0 && data.order_index <= 10000 &&
+        data.order_index is number && data.order_index >= 0 && data.order_index <= 1000000000000 &&
         (!('reading_minutes' in data) ||
           (data.reading_minutes is int && data.reading_minutes >= 0 && data.reading_minutes <= 1000)) &&
         (!('scrape_status' in data) || data.scrape_status in ['ok', 'degraded', 'manual']) &&
         isOptionalString(data, 'channel_name', 200) &&
         isOptionalString(data, 'video_duration', 32) &&
-        (!('tags' in data) || (data.tags is list && data.tags.size() <= 20)) &&
+        (!('tags' in data) || isValidTagsList(data.tags)) &&
         data.createdAt is timestamp &&
         data.updatedAt == request.time;
     }
@@ -174,7 +193,7 @@ service cloud.firestore {
 
       allow update: if canWrite(userId) &&
         isValidUserProfile(incoming(), userId) &&
-        changedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+        changedKeys().hasOnly(['displayName', 'photoURL', 'legacyMigratedAt', 'updatedAt']);
 
       // 4A. User-Scoped Tab Groups Subcollection: /users/{userId}/folders/{folderId}
       match /folders/{folderId} {
@@ -201,12 +220,11 @@ service cloud.firestore {
 
         allow create: if canWrite(userId) && isValidId(linkId) &&
           isValidLink(incoming(), userId, linkId) &&
-          isHttpUrl(incoming().url) &&
           incoming().createdAt == request.time;
 
         allow update: if canWrite(userId) && isValidId(linkId) &&
           isValidLink(incoming(), userId, linkId) &&
-          !changedKeys().hasAny(['url', 'user_id']) &&
+          !changedKeys().hasAny(['user_id']) &&
           keepsCreatedAt();
 
         allow delete: if canWrite(userId) && isValidId(linkId);

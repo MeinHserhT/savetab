@@ -8,6 +8,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   Active,
@@ -58,6 +59,11 @@ interface KeyboardNavTarget {
   slotIndex: number;
 }
 
+interface WorkspaceDndActiveContextValue {
+  activeLink: LinkItem | null;
+  activeFolder: Folder | null;
+}
+
 interface WorkspaceDndContextValue {
   activeLink: LinkItem | null;
   activeFolder: Folder | null;
@@ -69,6 +75,35 @@ interface WorkspaceDndLinkTargetContextValue {
   overLinkId: string | null;
   overPosition: 'before' | 'after';
 }
+
+interface WorkspaceDndHoverSnapshot {
+  activeLinkId: string | null;
+  overFolderId: string | null;
+  overLinkId: string | null;
+  overPosition: 'before' | 'after';
+}
+
+interface WorkspaceDndHoverStore {
+  getSnapshot: () => WorkspaceDndHoverSnapshot;
+  subscribe: (listener: () => void) => () => void;
+}
+
+const DEFAULT_HOVER_SNAPSHOT: WorkspaceDndHoverSnapshot = {
+  activeLinkId: null,
+  overFolderId: null,
+  overLinkId: null,
+  overPosition: 'after',
+};
+
+const NOOP_HOVER_STORE: WorkspaceDndHoverStore = {
+  getSnapshot: () => DEFAULT_HOVER_SNAPSHOT,
+  subscribe: () => () => {},
+};
+
+const WorkspaceDndActiveContext = createContext<WorkspaceDndActiveContextValue>({
+  activeLink: null,
+  activeFolder: null,
+});
 
 const WorkspaceDndContext = createContext<WorkspaceDndContextValue>({
   activeLink: null,
@@ -83,12 +118,75 @@ const WorkspaceDndLinkTargetContext =
     overPosition: 'after',
   });
 
+const WorkspaceDndHoverStoreContext =
+  createContext<WorkspaceDndHoverStore>(NOOP_HOVER_STORE);
+
+export function useWorkspaceDndActive(): {
+  activeLink: LinkItem | null;
+  activeFolder: Folder | null;
+} {
+  return useContext(WorkspaceDndActiveContext);
+}
+
 export function useWorkspaceDnd() {
   return useContext(WorkspaceDndContext);
 }
 
 export function useWorkspaceDndLinkTarget() {
   return useContext(WorkspaceDndLinkTargetContext);
+}
+
+/** Subscribes a single lane to whether an active link drag is currently hovering it. */
+export function useWorkspaceDndIsOverFolder(folderId: string): boolean {
+  const store = useContext(WorkspaceDndHoverStoreContext);
+  return useSyncExternalStore(
+    store.subscribe,
+    () => {
+      const snap = store.getSnapshot();
+      return Boolean(snap.activeLinkId) && snap.overFolderId === folderId;
+    },
+    () => false
+  );
+}
+
+/** Subscribes a single lane to whether a specific link card inside it is the active drop target. */
+export function useWorkspaceDndHasOverLinkInFolder(folderId: string): boolean {
+  const store = useContext(WorkspaceDndHoverStoreContext);
+  return useSyncExternalStore(
+    store.subscribe,
+    () => {
+      const snap = store.getSnapshot();
+      return (
+        Boolean(snap.activeLinkId) &&
+        Boolean(snap.overLinkId) &&
+        snap.activeLinkId !== snap.overLinkId &&
+        snap.overFolderId === folderId
+      );
+    },
+    () => false
+  );
+}
+
+/** Subscribes a single TabCard to its own drop indicator position without re-rendering siblings. */
+export function useWorkspaceDndLinkDropPosition(
+  linkId: string
+): 'before' | 'after' | null {
+  const store = useContext(WorkspaceDndHoverStoreContext);
+  return useSyncExternalStore(
+    store.subscribe,
+    () => {
+      const snap = store.getSnapshot();
+      if (
+        snap.activeLinkId &&
+        snap.activeLinkId !== linkId &&
+        snap.overLinkId === linkId
+      ) {
+        return snap.overPosition;
+      }
+      return null;
+    },
+    () => null
+  );
 }
 
 function getPointerClientY(
@@ -1223,6 +1321,50 @@ export function WorkspaceDndProvider({
   const resolvedActiveFolderLabel =
     activeLinkFolderName || t.board.ungroupedGroupTitle;
 
+  const hoverSnapshotRef = useRef<WorkspaceDndHoverSnapshot>(
+    DEFAULT_HOVER_SNAPSHOT
+  );
+  const hoverListenersRef = useRef<Set<() => void>>(new Set());
+  const [hoverStore] = useState<WorkspaceDndHoverStore>(() => ({
+    getSnapshot: () => hoverSnapshotRef.current,
+    subscribe: (listener) => {
+      hoverListenersRef.current.add(listener);
+      return () => {
+        hoverListenersRef.current.delete(listener);
+      };
+    },
+  }));
+
+  useEffect(() => {
+    const prev = hoverSnapshotRef.current;
+    const nextActiveLinkId = activeLink?.id ?? null;
+    if (
+      prev.activeLinkId === nextActiveLinkId &&
+      prev.overFolderId === overFolderId &&
+      prev.overLinkId === overLinkId &&
+      prev.overPosition === overPosition
+    ) {
+      return;
+    }
+    hoverSnapshotRef.current = {
+      activeLinkId: nextActiveLinkId,
+      overFolderId,
+      overLinkId,
+      overPosition,
+    };
+    for (const listener of hoverListenersRef.current) {
+      listener();
+    }
+  }, [activeLink?.id, overFolderId, overLinkId, overPosition]);
+
+  const activeContextValue = useMemo<WorkspaceDndActiveContextValue>(
+    () => ({
+      activeLink,
+      activeFolder,
+    }),
+    [activeLink, activeFolder]
+  );
+
   const contextValue = useMemo<WorkspaceDndContextValue>(
     () => ({
       activeLink,
@@ -1242,86 +1384,90 @@ export function WorkspaceDndProvider({
   );
 
   return (
-    <WorkspaceDndContext.Provider value={contextValue}>
-      <WorkspaceDndLinkTargetContext.Provider value={linkTargetContextValue}>
-        <DndContext
-          sensors={sensors}
-          collisionDetection={customCollisionDetection}
-          accessibility={accessibility}
-          onDragStart={handleDragStart}
-          onDragMove={handleDragMove}
-          onDragOver={handleDragOver}
-          onDragEnd={handleDragEnd}
-          onDragCancel={resetDragState}
-        >
-          {children}
+    <WorkspaceDndActiveContext.Provider value={activeContextValue}>
+      <WorkspaceDndHoverStoreContext.Provider value={hoverStore}>
+        <WorkspaceDndContext.Provider value={contextValue}>
+          <WorkspaceDndLinkTargetContext.Provider value={linkTargetContextValue}>
+            <DndContext
+              sensors={sensors}
+              collisionDetection={customCollisionDetection}
+              accessibility={accessibility}
+              onDragStart={handleDragStart}
+              onDragMove={handleDragMove}
+              onDragOver={handleDragOver}
+              onDragEnd={handleDragEnd}
+              onDragCancel={resetDragState}
+            >
+              {children}
 
-          <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
-            {activeLink ? (
-              <div
-                ref={overlayCardRef}
-                data-testid="dnd-kit-drag-overlay-card"
-                className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-3 tf-popover pointer-events-none select-none"
-              >
-                <div className="flex items-start gap-2.5">
-                  <GripVertical
-                    className="w-4 h-4 mt-0.5 text-[var(--tf-accent)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
-                    {activeOverlayFaviconUrl ? (
-                      <img
-                        src={activeOverlayFaviconUrl}
-                        alt=""
-                        width={16}
-                        height={16}
-                        loading="eager"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={() => {
-                          setOverlayFaviconStage((prev) =>
-                            prev < activeLinkFaviconCandidates.length
-                              ? prev + 1
-                              : prev
-                          );
-                        }}
-                        className="w-4 h-4 object-contain"
-                      />
-                    ) : (
-                      <Globe
-                        className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+              <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
+                {activeLink ? (
+                  <div
+                    ref={overlayCardRef}
+                    data-testid="dnd-kit-drag-overlay-card"
+                    className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-3 tf-popover pointer-events-none select-none"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <GripVertical
+                        className="w-4 h-4 mt-0.5 text-[var(--tf-accent)] shrink-0"
                         aria-hidden="true"
                       />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
-                      {activeLink.title}
-                    </p>
-                    <p className="flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-muted)] truncate">
-                      <span className="truncate text-[var(--tf-text-secondary)]">
-                        {activeLink.domain}
+                      <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
+                        {activeOverlayFaviconUrl ? (
+                          <img
+                            src={activeOverlayFaviconUrl}
+                            alt=""
+                            width={16}
+                            height={16}
+                            loading="eager"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              setOverlayFaviconStage((prev) =>
+                                prev < activeLinkFaviconCandidates.length
+                                  ? prev + 1
+                                  : prev
+                              );
+                            }}
+                            className="w-4 h-4 object-contain"
+                          />
+                        ) : (
+                          <Globe
+                            className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+                            aria-hidden="true"
+                          />
+                        )}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">
-                        {resolvedActiveFolderLabel}
-                      </span>
-                    </p>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="tf-text-sm font-medium text-[var(--tf-text)] truncate">
+                          {activeLink.title}
+                        </p>
+                        <p className="flex items-center gap-1.5 tf-text-sm text-[var(--tf-text-muted)] truncate">
+                          <span className="truncate text-[var(--tf-text-secondary)]">
+                            {activeLink.domain}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">
+                            {resolvedActiveFolderLabel}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            ) : activeFolder ? (
-              <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
-                <FolderIcon
-                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{activeFolder.name}</span>
-              </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
-      </WorkspaceDndLinkTargetContext.Provider>
-    </WorkspaceDndContext.Provider>
+                ) : activeFolder ? (
+                  <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
+                    <FolderIcon
+                      className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{activeFolder.name}</span>
+                  </div>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
+          </WorkspaceDndLinkTargetContext.Provider>
+        </WorkspaceDndContext.Provider>
+      </WorkspaceDndHoverStoreContext.Provider>
+    </WorkspaceDndActiveContext.Provider>
   );
 }

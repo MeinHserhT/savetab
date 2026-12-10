@@ -216,18 +216,22 @@ export function hasIndexedDbAuthSession(
         Promise.resolve(idb.databases())
           .then((dbs) => {
             if (settled) return;
-            const exists =
-              Array.isArray(dbs) &&
-              dbs.some((info) => info?.name === FIREBASE_IDB_NAME);
+            if (!Array.isArray(dbs)) {
+              probeOpen();
+              return;
+            }
+            const exists = dbs.some((info) => info?.name === FIREBASE_IDB_NAME);
             if (!exists) {
               finish(false);
               return;
             }
             probeOpen();
           })
-          .catch(() => finish(false));
+          .catch(() => {
+            probeOpen();
+          });
       } catch {
-        finish(false);
+        probeOpen();
       }
       return;
     }

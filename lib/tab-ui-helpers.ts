@@ -1,4 +1,4 @@
-import type { TabGroupColor } from './types';
+import { LinkStatus, type LinkItem, type TabGroupColor } from './types';
 
 export function isGoogleFaviconProxyUrl(value: unknown): boolean {
   return (
@@ -233,3 +233,169 @@ export function getFaviconCandidates(
 
   return candidates;
 }
+
+export type BoardStatusFilter = 'active' | 'unread' | 'reading' | 'archived';
+
+export interface BoardStatusCounts {
+  active: number;
+  unread: number;
+  reading: number;
+  archived: number;
+}
+
+export interface TagCountEntry {
+  tag: string;
+  count: number;
+}
+
+const INTERNAL_TAG_KEYS = new Set(['saved-tab']);
+
+/** Normalizes a tag label for case-insensitive matching (strips leading `#`, trims whitespace). */
+export function normalizeTagFilterKey(rawTag: string | null | undefined): string {
+  if (typeof rawTag !== 'string') return '';
+  return rawTag.trim().replace(/^#+/, '').trim().toLowerCase();
+}
+
+/** Returns user-visible tags for a link, excluding blank values and internal default tags (`saved-tab`). */
+export function getVisibleLinkTags(tags?: readonly string[] | null): string[] {
+  if (!Array.isArray(tags) || tags.length === 0) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tags) {
+    if (typeof raw !== 'string') continue;
+    const display = raw.trim().replace(/^#+/, '').trim();
+    const key = display.toLowerCase();
+    if (!key || INTERNAL_TAG_KEYS.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    result.push(display);
+  }
+  return result;
+}
+
+export function countLinksByStatus(
+  links: readonly Pick<LinkItem, 'status'>[]
+): BoardStatusCounts {
+  let unread = 0;
+  let reading = 0;
+  let archived = 0;
+  for (const link of links) {
+    if (link.status === LinkStatus.ARCHIVED) {
+      archived += 1;
+    } else if (link.status === LinkStatus.READING) {
+      reading += 1;
+    } else {
+      unread += 1;
+    }
+  }
+  return {
+    active: unread + reading,
+    unread,
+    reading,
+    archived,
+  };
+}
+
+export function matchesBoardFilters(
+  link: Pick<LinkItem, 'status' | 'tags'>,
+  statusFilter: BoardStatusFilter,
+  tagFilter?: string | null
+): boolean {
+  if (statusFilter === 'active') {
+    if (link.status === LinkStatus.ARCHIVED) return false;
+  } else if (statusFilter === 'unread') {
+    if (link.status === LinkStatus.READING || link.status === LinkStatus.ARCHIVED) {
+      return false;
+    }
+  } else if (statusFilter === 'reading') {
+    if (link.status !== LinkStatus.READING) return false;
+  } else if (statusFilter === 'archived') {
+    if (link.status !== LinkStatus.ARCHIVED) return false;
+  }
+
+  const normalizedTag = normalizeTagFilterKey(tagFilter);
+  if (!normalizedTag) return true;
+
+  const visibleTags = getVisibleLinkTags(link.tags);
+  return visibleTags.some((tag) => tag.toLowerCase() === normalizedTag);
+}
+
+export function filterLinksByBoardFilters<
+  T extends Pick<LinkItem, 'status' | 'tags'>,
+>(
+  links: readonly T[],
+  statusFilter: BoardStatusFilter,
+  tagFilter?: string | null
+): T[] {
+  return links.filter((link) =>
+    matchesBoardFilters(link, statusFilter, tagFilter)
+  );
+}
+
+/** Collects unique visible tags across links with per-link counts, sorted by count desc then A–Z. */
+export function collectAvailableTags(
+  links: readonly Pick<LinkItem, 'tags'>[]
+): TagCountEntry[] {
+  const map = new Map<string, { tag: string; count: number }>();
+  for (const link of links) {
+    const visibleTags = getVisibleLinkTags(link.tags);
+    for (const tag of visibleTags) {
+      const key = tag.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, { tag, count: 1 });
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    return a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' });
+  });
+}
+
+export function formatLinksAsPlainUrls(
+  links: readonly Pick<LinkItem, 'url'>[]
+): string {
+  return links
+    .map((link) => (typeof link.url === 'string' ? link.url.trim() : ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function escapeMarkdownLinkText(text: string): string {
+  return text
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/([\\[\]])/g, '\\$1');
+}
+
+export function escapeMarkdownLinkUrl(url: string): string {
+  return url
+    .trim()
+    .replace(/\s+/g, '%20')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
+}
+
+export function formatLinksAsMarkdown(
+  links: readonly Pick<LinkItem, 'title' | 'url' | 'domain'>[]
+): string {
+  const lines: string[] = [];
+  for (const link of links) {
+    const rawUrl = typeof link.url === 'string' ? link.url.trim() : '';
+    if (!rawUrl) continue;
+    const rawLabel =
+      (typeof link.title === 'string' && link.title.trim()) ||
+      (typeof link.domain === 'string' && link.domain.trim()) ||
+      rawUrl;
+    const escapedTitle = escapeMarkdownLinkText(rawLabel) || rawUrl;
+    const escapedUrl = escapeMarkdownLinkUrl(rawUrl);
+    lines.push(`- [${escapedTitle}](${escapedUrl})`);
+  }
+  return lines.join('\n');
+}
+

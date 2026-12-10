@@ -4,22 +4,45 @@ import React, {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckSquare, ExternalLink, MoreVertical, Plus } from 'lucide-react';
+import {
+  ArrowDownAZ,
+  ArrowLeft,
+  ArrowRight,
+  CheckSquare,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Clock,
+  ExternalLink,
+  FolderInput,
+  Globe,
+  MoreVertical,
+  Pencil,
+  Plus,
+} from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
 import { useLanguageStore } from '@/store/useLanguageStore';
+import { useLinkStore } from '@/store/useLinkStore';
+import {
+  useWorkspaceDndHasOverLinkInFolder,
+  useWorkspaceDndIsOverFolder,
+} from '@/components/WorkspaceDndProvider';
 import {
   MAX_FOLDER_NAME_BYTES,
+  canSetFolderParent,
   clusterGroupLinksBySource,
   sanitizeFolderNameInput,
   truncateUtf8,
 } from '@/lib/kanban-rules';
 import {
   Folder,
+  FolderSortMode,
   LinkItem,
   LinkStatus,
   TabGroupColor,
@@ -90,6 +113,368 @@ function computePopoverPosition(
   };
 }
 
+interface LaneActionsMenuBodyProps {
+  group: Folder;
+  isVirtualUngrouped: boolean;
+  groupLinks: LinkItem[];
+  selectedLinkIds: ReadonlySet<string>;
+  isSelectionMode: boolean;
+  groupStyles?: Record<TabGroupColor, TabGroupStyleEntry>;
+  actionsTriggerRef: React.RefObject<HTMLButtonElement | null>;
+  onClosePopovers: () => void;
+  onStartEditingGroup: (groupId: string) => void;
+  onToggleCollapse?: (groupId: string) => void;
+  onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
+  onOpenAllInGroup: (groupLinks: LinkItem[], groupName: string) => void;
+  onToggleSelectGroup: (groupId: string, groupLinks: LinkItem[]) => void;
+  onSortGroup?: (
+    groupId: string,
+    mode: FolderSortMode,
+    groupName: string
+  ) => void;
+  onMoveFolderStep?: (groupId: string, direction: 'up' | 'down') => void;
+  onReparentFolder?: (groupId: string, targetParentId: string | null) => void;
+  onReparentListToggle?: () => void;
+}
+
+/** Mounted only while the lane actions popover is open so folder subscriptions never break React.memo on closed lanes. */
+function LaneActionsMenuBody({
+  group,
+  isVirtualUngrouped,
+  groupLinks,
+  selectedLinkIds,
+  isSelectionMode,
+  groupStyles,
+  actionsTriggerRef,
+  onClosePopovers,
+  onStartEditingGroup,
+  onToggleCollapse,
+  onOpenAddModal,
+  onOpenAllInGroup,
+  onToggleSelectGroup,
+  onSortGroup,
+  onMoveFolderStep,
+  onReparentFolder,
+  onReparentListToggle,
+}: LaneActionsMenuBodyProps) {
+  const t = useLanguageStore((s) => s.t);
+  const allFolders = useLinkStore((s) => s.folders);
+  const [showReparentList, setShowReparentList] = useState(false);
+
+  const allLaneLinksSelected =
+    groupLinks.length > 0 && groupLinks.every((l) => selectedLinkIds.has(l.id));
+
+  const { canMoveLeft, canMoveRight, reparentCandidates } = useMemo(() => {
+    if (isVirtualUngrouped) {
+      return { canMoveLeft: false, canMoveRight: false, reparentCandidates: [] };
+    }
+    const parentKey = group.parent_id ?? null;
+    const siblings = allFolders
+      .filter((f) => (f.parent_id ?? null) === parentKey)
+      .sort((a, b) => a.order_index - b.order_index);
+    const currentIdx = siblings.findIndex((f) => f.id === group.id);
+
+    const byId = new Map(allFolders.map((f) => [f.id, f]));
+    const buildLabel = (folder: Folder): string => {
+      const parts: string[] = [folder.name];
+      const visited = new Set<string>([folder.id]);
+      let cursor = folder.parent_id;
+      while (cursor && !visited.has(cursor)) {
+        const parent = byId.get(cursor);
+        if (!parent) break;
+        parts.push(parent.name);
+        visited.add(cursor);
+        cursor = parent.parent_id;
+      }
+      return parts.reverse().join(' / ');
+    };
+
+    const candidates = allFolders
+      .filter(
+        (candidate) =>
+          candidate.id !== group.id &&
+          candidate.id !== parentKey &&
+          canSetFolderParent(allFolders, group.id, candidate.id)
+      )
+      .map((candidate) => ({
+        folder: candidate,
+        label: buildLabel(candidate),
+      }));
+
+    return {
+      canMoveLeft: currentIdx > 0,
+      canMoveRight: currentIdx !== -1 && currentIdx < siblings.length - 1,
+      reparentCandidates: candidates,
+    };
+  }, [allFolders, group.id, group.parent_id, isVirtualUngrouped]);
+
+  const itemClass =
+    'w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-50 rounded-[var(--tf-radius-md)] transition-colors duration-150 ease-out tf-press whitespace-nowrap';
+
+  return (
+    <>
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onClosePopovers();
+          onOpenAddModal(
+            LinkStatus.UNREAD,
+            isVirtualUngrouped ? undefined : group.id
+          );
+        }}
+        className={itemClass}
+      >
+        <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>{t.emptyLane.addLink}</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        disabled={groupLinks.length === 0}
+        onClick={() => {
+          // Restore focus to trigger before closing so any confirmation dialog captures it.
+          actionsTriggerRef.current?.focus();
+          onClosePopovers();
+          onOpenAllInGroup(groupLinks, group.name);
+        }}
+        className={itemClass}
+      >
+        <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span className="tf-tabular">
+          {t.board.openAllCount(groupLinks.length)}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        data-testid={`lane-select-tabs-btn-${group.id}`}
+        disabled={groupLinks.length === 0}
+        onClick={() => {
+          onClosePopovers();
+          onToggleSelectGroup(group.id, groupLinks);
+        }}
+        className={itemClass}
+      >
+        <CheckSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          {allLaneLinksSelected
+            ? t.lane.deselectAllInGroup
+            : isSelectionMode
+            ? t.bulk.selectAllInGroup
+            : t.bulk.selectTabsMenu}
+        </span>
+      </button>
+
+      {!isVirtualUngrouped && (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid={`lane-rename-btn-${group.id}`}
+            onClick={() => {
+              onClosePopovers();
+              onStartEditingGroup(group.id);
+            }}
+            className={itemClass}
+          >
+            <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{t.sidebar.renameGroupBtn}</span>
+          </button>
+
+          {onToggleCollapse && (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={`lane-menu-collapse-btn-${group.id}`}
+              onClick={() => {
+                onClosePopovers();
+                onToggleCollapse(group.id);
+              }}
+              className={itemClass}
+            >
+              <ChevronsLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t.lane.collapseLane}</span>
+            </button>
+          )}
+        </>
+      )}
+
+      {onSortGroup && (
+        <>
+          <div role="separator" className="my-1 h-px bg-[var(--tf-border)]" />
+          <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--tf-text-muted)]">
+            {t.lane.sortTabs}
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid={`lane-sort-newest-${group.id}`}
+            disabled={groupLinks.length <= 1}
+            onClick={() => {
+              onClosePopovers();
+              onSortGroup(group.id, 'newest', group.name);
+            }}
+            className={itemClass}
+          >
+            <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{t.lane.sortNewest}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid={`lane-sort-title-${group.id}`}
+            disabled={groupLinks.length <= 1}
+            onClick={() => {
+              onClosePopovers();
+              onSortGroup(group.id, 'title', group.name);
+            }}
+            className={itemClass}
+          >
+            <ArrowDownAZ className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{t.lane.sortTitleAZ}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid={`lane-sort-domain-${group.id}`}
+            disabled={groupLinks.length <= 1}
+            onClick={() => {
+              onClosePopovers();
+              onSortGroup(group.id, 'domain', group.name);
+            }}
+            className={itemClass}
+          >
+            <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{t.lane.sortByDomain}</span>
+          </button>
+        </>
+      )}
+
+      {!isVirtualUngrouped && (onMoveFolderStep || onReparentFolder) && (
+        <>
+          <div role="separator" className="my-1 h-px bg-[var(--tf-border)]" />
+          {onMoveFolderStep && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid={`lane-move-left-${group.id}`}
+                disabled={!canMoveLeft}
+                onClick={() => {
+                  onClosePopovers();
+                  onMoveFolderStep(group.id, 'up');
+                }}
+                className={itemClass}
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t.lane.moveGroupLeft}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid={`lane-move-right-${group.id}`}
+                disabled={!canMoveRight}
+                onClick={() => {
+                  onClosePopovers();
+                  onMoveFolderStep(group.id, 'down');
+                }}
+                className={itemClass}
+              >
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t.lane.moveGroupRight}</span>
+              </button>
+            </>
+          )}
+
+          {onReparentFolder && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid={`lane-reparent-toggle-${group.id}`}
+                aria-expanded={showReparentList}
+                onClick={() => {
+                  setShowReparentList((prev) => !prev);
+                  onReparentListToggle?.();
+                }}
+                className={`${itemClass} justify-between`}
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <FolderInput className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t.lane.moveToParentGroup}</span>
+                </span>
+                <ChevronRight
+                  className={`w-3.5 h-3.5 shrink-0 text-[var(--tf-text-muted)] transition-transform duration-150 ${
+                    showReparentList ? 'rotate-90' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {showReparentList && (
+                <div
+                  data-testid={`lane-reparent-list-${group.id}`}
+                  className="ml-2 pl-2 border-l border-[var(--tf-border)] flex flex-col gap-0.5 py-0.5"
+                >
+                  {group.parent_id !== null && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid={`lane-reparent-root-${group.id}`}
+                      onClick={() => {
+                        onClosePopovers();
+                        onReparentFolder(group.id, null);
+                      }}
+                      className={itemClass}
+                    >
+                      <span className="truncate">{t.lane.moveToRootLevel}</span>
+                    </button>
+                  )}
+
+                  {reparentCandidates.length > 0 ? (
+                    reparentCandidates.map(({ folder: candidate, label }) => {
+                      const dotClass =
+                        groupStyles?.[candidate.color ?? 'blue']?.dot ??
+                        'bg-[var(--tf-accent)]';
+                      return (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          role="menuitem"
+                          data-testid={`lane-reparent-target-${group.id}-${candidate.id}`}
+                          title={label}
+                          onClick={() => {
+                            onClosePopovers();
+                            onReparentFolder(group.id, candidate.id);
+                          }}
+                          className={itemClass}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`}
+                          />
+                          <span className="truncate max-w-[180px]">{label}</span>
+                        </button>
+                      );
+                    })
+                  ) : group.parent_id === null ? (
+                    <span className="px-2.5 py-1.5 tf-text-sm text-[var(--tf-text-muted)]">
+                      {t.lane.noOtherGroups}
+                    </span>
+                  ) : null}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 export interface LaneClusterEntry {
   groupLinks: LinkItem[];
   itemIds: string[];
@@ -101,11 +486,14 @@ export interface LaneColumnProps {
   group: Folder;
   parentPath?: string | null;
   style: TabGroupStyleEntry;
+  groupStyles?: Record<TabGroupColor, TabGroupStyleEntry>;
   groupLinks: LinkItem[];
   groupItemIds: string[];
   clusteredItems: ReturnType<typeof clusterGroupLinksBySource>['items'];
   cardDensity: 'rich' | 'compact';
   isLoading: boolean;
+  isFiltered?: boolean;
+  activeTagFilter?: string | null;
   isFocused: boolean;
   isDropTarget: boolean;
   isDraggingThisGroup: boolean;
@@ -128,12 +516,20 @@ export interface LaneColumnProps {
   onStartEditingGroup: (groupId: string) => void;
   onCommitGroupName: (groupId: string, nextName: string) => void;
   onCancelEditingGroup: (groupId: string) => void;
+  onToggleCollapse?: (groupId: string) => void;
   onToggleColorPicker: (groupId: string) => void;
   onSelectColor: (groupId: string, color: TabGroupColor) => void;
   onToggleActionsMenu: (groupId: string) => void;
   onClosePopovers: () => void;
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
   onOpenAllInGroup: (groupLinks: LinkItem[], groupName: string) => void;
+  onSortGroup?: (
+    groupId: string,
+    mode: FolderSortMode,
+    groupName: string
+  ) => void;
+  onMoveFolderStep?: (groupId: string, direction: 'up' | 'down') => void;
+  onReparentFolder?: (groupId: string, targetParentId: string | null) => void;
   onQuickSaveUrl: (url: string, folderId: string) => Promise<boolean>;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDeleteLink: (linkId: string) => void;
@@ -142,6 +538,8 @@ export interface LaneColumnProps {
     opts: { shiftKey: boolean; groupId: string }
   ) => void;
   onToggleSelectGroup: (groupId: string, groupLinks: LinkItem[]) => void;
+  onFilterByTag?: (tag: string) => void;
+  onClearFilters?: () => void;
   onEditLink?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
@@ -159,11 +557,14 @@ export const LaneColumn = React.memo(function LaneColumn({
   group,
   parentPath,
   style,
+  groupStyles,
   groupLinks,
   groupItemIds,
   clusteredItems,
   cardDensity,
   isLoading,
+  isFiltered = false,
+  activeTagFilter = null,
   isFocused,
   isDropTarget,
   isDraggingThisGroup,
@@ -186,17 +587,23 @@ export const LaneColumn = React.memo(function LaneColumn({
   onStartEditingGroup,
   onCommitGroupName,
   onCancelEditingGroup,
+  onToggleCollapse,
   onToggleColorPicker,
   onSelectColor,
   onToggleActionsMenu,
   onClosePopovers,
   onOpenAddModal,
   onOpenAllInGroup,
+  onSortGroup,
+  onMoveFolderStep,
+  onReparentFolder,
   onQuickSaveUrl,
   onUpdateLinkMeta,
   onDeleteLink,
   onToggleSelectLink,
   onToggleSelectGroup,
+  onFilterByTag,
+  onClearFilters,
   onEditLink,
   onDragOverLink,
   onDropOnLink,
@@ -206,16 +613,24 @@ export const LaneColumn = React.memo(function LaneColumn({
     id: `folder-col:${group.id}`,
     data: { type: 'folder', folderId: group.id, folder: group },
   });
+  const isDndOverThisLane = useWorkspaceDndIsOverFolder(group.id);
+  const hasDndOverLinkInLane = useWorkspaceDndHasOverLinkInFolder(group.id);
+  const effectiveIsDropTarget = isDropTarget || isDndOverThisLane;
 
   const isVirtualUngrouped = group.id === '__ungrouped__';
-  const showColorPicker = isColorPickerOpen && !isVirtualUngrouped;
+  const isCollapsed = Boolean(group.collapsed) && !isVirtualUngrouped;
+  const showColorPicker = isColorPickerOpen && !isVirtualUngrouped && !isCollapsed;
+  const showActionsMenu = isActionsMenuOpen && !isCollapsed;
   const colorPopoverPresence = useAnimatedPresence(showColorPicker, 140);
-  const actionsPopoverPresence = useAnimatedPresence(isActionsMenuOpen, 140);
+  const actionsPopoverPresence = useAnimatedPresence(showActionsMenu, 140);
 
   // Local rename draft keeps typing strictly inside this lane (zero board/sibling re-renders).
   const [draftName, setDraftName] = useState(group.name);
   const cancelledEditRef = useRef(false);
   const wasEditingRef = useRef(false);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const titleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [reparentMeasureNonce, setReparentMeasureNonce] = useState(0);
 
   const colorTriggerRef = useRef<HTMLButtonElement | null>(null);
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -231,6 +646,12 @@ export const LaneColumn = React.memo(function LaneColumn({
     if (isEditingName && !wasEditingRef.current) {
       setDraftName(group.name);
       cancelledEditRef.current = false;
+      requestAnimationFrame(() => {
+        if (titleInputRef.current?.isConnected) {
+          titleInputRef.current.focus();
+          titleInputRef.current.select();
+        }
+      });
     }
     wasEditingRef.current = isEditingName;
   }, [isEditingName, group.name]);
@@ -273,10 +694,10 @@ export const LaneColumn = React.memo(function LaneColumn({
 
   // Measure and clamp portaled ActionsMenu position against viewport edges.
   useLayoutEffect(() => {
-    if (!isActionsMenuOpen || !actionsTriggerRef.current) {
+    if (!showActionsMenu || !actionsTriggerRef.current) {
       return;
     }
-    const initial = computePopoverPosition(actionsTriggerRef.current, 196, 108);
+    const initial = computePopoverPosition(actionsTriggerRef.current, 224, 300);
     setActionsPopoverPos(initial);
 
     const frame = requestAnimationFrame(() => {
@@ -292,18 +713,26 @@ export const LaneColumn = React.memo(function LaneColumn({
           );
         }
       }
-      const firstItem =
-        actionsPopoverRef.current?.querySelector<HTMLButtonElement>(
-          '[role="menuitem"]:not([disabled])'
-        );
-      firstItem?.focus();
+      if (reparentMeasureNonce === 0) {
+        const firstItem =
+          actionsPopoverRef.current?.querySelector<HTMLButtonElement>(
+            '[role="menuitem"]:not([disabled])'
+          );
+        firstItem?.focus();
+      }
     });
     return () => cancelAnimationFrame(frame);
-  }, [isActionsMenuOpen]);
+  }, [showActionsMenu, reparentMeasureNonce]);
+
+  useEffect(() => {
+    if (!showActionsMenu) {
+      setReparentMeasureNonce(0);
+    }
+  }, [showActionsMenu]);
 
   // Close open lane popover on outside click, Escape (when no modal dialog is open), Ctrl+K, scroll, resize, or modal open.
   useEffect(() => {
-    if (!showColorPicker && !isActionsMenuOpen) return;
+    if (!showColorPicker && !showActionsMenu) return;
 
     const activeTrigger = showColorPicker
       ? colorTriggerRef.current
@@ -376,7 +805,7 @@ export const LaneColumn = React.memo(function LaneColumn({
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('tabflow:external-modal', handleExternalModal);
     };
-  }, [showColorPicker, isActionsMenuOpen, onClosePopovers]);
+  }, [showColorPicker, showActionsMenu, onClosePopovers]);
 
   const handleActionsMenuKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -419,10 +848,90 @@ export const LaneColumn = React.memo(function LaneColumn({
     [onOpenAddModal]
   );
 
+  const handleReparentListToggle = useCallback(() => {
+    setReparentMeasureNonce((prev) => prev + 1);
+  }, []);
+
   const colorKey: TabGroupColor = group.color ?? 'blue';
   const isGroupReorderTarget = reorderPosition !== null;
   const laneAriaName = parentPath ? `${parentPath} / ${group.name}` : group.name;
   const colorPopoverId = `lane-color-picker-${group.id}`;
+
+  if (isCollapsed) {
+    return (
+      <section
+        ref={setNodeRef}
+        id={`tab-group-col-${group.id}`}
+        tabIndex={-1}
+        draggable
+        onDragStart={(e) => onHeaderDragStart(e, group)}
+        onDragEnd={onHeaderDragEnd}
+        style={getTabGroupCssVars(style)}
+        data-testid={`lane-collapsed-${group.id}`}
+        data-collapsed="true"
+        data-focused={
+          isFocused &&
+          !isDraggingThisGroup &&
+          !isGroupReorderTarget &&
+          !effectiveIsDropTarget
+            ? 'true'
+            : undefined
+        }
+        aria-label={t.board.tabGroupAria(laneAriaName)}
+        onClick={() => onFocusGroup(group.id)}
+        onDragOver={(e) => onDragOverLane(e, group.id)}
+        onDragLeave={(e) => onDragLeaveLane(e, group.id)}
+        onDrop={(e) => onDropOnLane(e, group.id)}
+        className={`tf-lane-collapsed min-h-[188px] max-h-full focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-2 ${
+          isDraggingThisGroup
+            ? 'opacity-50 scale-[0.98] border-dashed border-[var(--tf-accent)]'
+            : isGroupReorderTarget
+            ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)]'
+            : effectiveIsDropTarget
+            ? 'border-dashed border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)]/40'
+            : ''
+        }`}
+      >
+        {reorderPosition === 'before' && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 w-1.5 rounded-l-[var(--tf-radius-lg)] bg-[var(--tf-accent)] z-30"
+          />
+        )}
+        {reorderPosition === 'after' && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-1.5 rounded-r-[var(--tf-radius-lg)] bg-[var(--tf-accent)] z-30"
+          />
+        )}
+
+        <div
+          aria-hidden="true"
+          className={`h-1 w-full shrink-0 ${style.topBar}`}
+        />
+
+        <button
+          type="button"
+          data-testid={`expand-lane-btn-${group.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleCollapse?.(group.id);
+          }}
+          aria-label={t.lane.expandLaneAria(laneAriaName)}
+          title={`${laneAriaName} — ${t.lane.expandLane}`}
+          className="w-full min-h-[44px] flex-1 flex flex-col items-center gap-2.5 py-2.5 px-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--tf-accent)] tf-press"
+        >
+          <ChevronsRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span className="tf-lane-collapsed-count shrink-0">
+            {groupLinks.length}
+          </span>
+          <span className="tf-lane-collapsed-title flex-1 min-h-0">
+            {group.name}
+          </span>
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -434,7 +943,7 @@ export const LaneColumn = React.memo(function LaneColumn({
         isFocused &&
         !isDraggingThisGroup &&
         !isGroupReorderTarget &&
-        !isDropTarget
+        !effectiveIsDropTarget
           ? 'true'
           : undefined
       }
@@ -448,7 +957,7 @@ export const LaneColumn = React.memo(function LaneColumn({
           ? 'opacity-50 scale-[0.98] border-dashed border-[var(--tf-accent)]'
           : isGroupReorderTarget
           ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)]'
-          : isDropTarget
+          : effectiveIsDropTarget
           ? 'border-dashed border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)]/40'
           : ''
       }`}
@@ -505,63 +1014,96 @@ export const LaneColumn = React.memo(function LaneColumn({
                       {parentPath} /
                     </span>
                   )}
-                  <input
-                    id={`tab-group-title-input-${group.id}`}
-                    type="text"
-                    maxLength={MAX_FOLDER_NAME_BYTES}
-                    value={isEditingName ? draftName : group.name}
-                    onFocus={() => {
-                      if (!isEditingName) {
-                        setDraftName(group.name);
-                        cancelledEditRef.current = false;
+                  {isEditingName ? (
+                    <input
+                      ref={titleInputRef}
+                      id={`tab-group-title-input-${group.id}`}
+                      type="text"
+                      autoFocus
+                      maxLength={MAX_FOLDER_NAME_BYTES}
+                      value={draftName}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if ((e.nativeEvent as InputEvent).isComposing) {
+                          setDraftName(raw);
+                        } else {
+                          setDraftName(truncateUtf8(raw, MAX_FOLDER_NAME_BYTES));
+                        }
+                      }}
+                      onCompositionEnd={(e) => {
+                        setDraftName(
+                          truncateUtf8(
+                            e.currentTarget.value,
+                            MAX_FOLDER_NAME_BYTES
+                          )
+                        );
+                      }}
+                      onBlur={() => {
+                        if (cancelledEditRef.current) {
+                          cancelledEditRef.current = false;
+                          return;
+                        }
+                        const sanitized = sanitizeFolderNameInput(
+                          draftName,
+                          MAX_FOLDER_NAME_BYTES
+                        );
+                        onCommitGroupName(group.id, sanitized);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                          return;
+                        }
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                          requestAnimationFrame(() => {
+                            if (titleButtonRef.current?.isConnected) {
+                              titleButtonRef.current.focus();
+                            }
+                          });
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          cancelledEditRef.current = true;
+                          setDraftName(group.name);
+                          onCancelEditingGroup(group.id);
+                          requestAnimationFrame(() => {
+                            if (titleButtonRef.current?.isConnected) {
+                              titleButtonRef.current.focus();
+                            }
+                          });
+                        }
+                      }}
+                      aria-label={t.sidebar.editGroupNameAria(group.name)}
+                      className={`tf-lane-title w-full min-w-0 flex-1 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] bg-[var(--tf-card)] text-[var(--tf-text)] tf-text-body font-semibold truncate rounded-[var(--tf-radius-sm)] px-1.5 py-0.5 -mx-1 border border-[var(--tf-border-control)] focus:border-[var(--tf-accent)] transition-colors duration-150 ease-out cursor-text`}
+                    />
+                  ) : (
+                    <button
+                      ref={titleButtonRef}
+                      type="button"
+                      data-testid={`lane-title-btn-${group.id}`}
+                      onClick={() => onFocusGroup(group.id)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
                         onStartEditingGroup(group.id);
-                      }
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if ((e.nativeEvent as InputEvent).isComposing) {
-                        setDraftName(raw);
-                      } else {
-                        setDraftName(truncateUtf8(raw, MAX_FOLDER_NAME_BYTES));
-                      }
-                    }}
-                    onCompositionEnd={(e) => {
-                      setDraftName(
-                        truncateUtf8(e.currentTarget.value, MAX_FOLDER_NAME_BYTES)
-                      );
-                    }}
-                    onBlur={() => {
-                      if (cancelledEditRef.current) {
-                        cancelledEditRef.current = false;
-                        return;
-                      }
-                      const sanitized = sanitizeFolderNameInput(
-                        draftName,
-                        MAX_FOLDER_NAME_BYTES
-                      );
-                      onCommitGroupName(group.id, sanitized);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) {
-                        return;
-                      }
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        cancelledEditRef.current = true;
-                        setDraftName(group.name);
-                        onCancelEditingGroup(group.id);
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    aria-label={t.sidebar.editGroupNameAria(group.name)}
-                    title={t.board.editGroupTitle}
-                    className={`tf-lane-title w-full min-w-0 flex-1 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] bg-transparent tf-text-body font-semibold truncate rounded-[var(--tf-radius-sm)] px-1.5 py-0.5 ${
-                      parentPath && !isEditingName ? '-mr-1' : '-mx-1'
-                    } border border-transparent focus:border-[var(--tf-border-control)] focus:bg-[var(--tf-card)] focus:text-[var(--tf-text)] transition-colors duration-150 ease-out cursor-text`}
-                  />
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'F2') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onStartEditingGroup(group.id);
+                        }
+                      }}
+                      aria-label={t.sidebar.editGroupNameAria(group.name)}
+                      title={t.board.editGroupTitle}
+                      className={`tf-lane-title w-full min-w-0 flex-1 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] text-left bg-transparent tf-text-body font-semibold truncate rounded-[var(--tf-radius-sm)] px-1.5 py-0.5 ${
+                        parentPath ? '-mr-1' : '-mx-1'
+                      } border border-transparent hover:border-[var(--tf-border)] transition-colors duration-150 ease-out [cursor:inherit]`}
+                    >
+                      {group.name}
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -637,6 +1179,26 @@ export const LaneColumn = React.memo(function LaneColumn({
                 document.body
               )}
 
+            {!isVirtualUngrouped && onToggleCollapse && (
+              <button
+                type="button"
+                data-testid={`collapse-lane-btn-${group.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClosePopovers();
+                  onToggleCollapse(group.id);
+                }}
+                title={t.lane.collapseLane}
+                aria-label={t.lane.collapseLaneAria(group.name)}
+                className="tf-lane-action hidden md:inline-flex min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press"
+              >
+                <ChevronsLeft
+                  className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4"
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={(e) => {
@@ -664,7 +1226,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                 e.stopPropagation();
                 onToggleActionsMenu(group.id);
               }}
-              aria-expanded={isActionsMenuOpen}
+              aria-expanded={showActionsMenu}
               aria-haspopup="menu"
               aria-label={t.board.groupActionsAria(group.name)}
               className="tf-lane-action min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors duration-150 ease-out tf-press"
@@ -695,7 +1257,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                       : { top: `${actionsPopoverPos.top}px` }),
                     maxHeight: `${actionsPopoverPos.maxHeight}px`,
                   }}
-                  className={`z-40 overflow-y-auto min-w-[176px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop flex flex-col gap-0.5 ${
+                  className={`z-40 overflow-y-auto min-w-[200px] max-w-[calc(100vw-1rem)] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop flex flex-col gap-0.5 ${
                     actionsPopoverPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
                   } ${
                     actionsPopoverPos.placeAbove
@@ -703,58 +1265,25 @@ export const LaneColumn = React.memo(function LaneColumn({
                       : 'origin-top-right'
                   }`}
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onClosePopovers();
-                      onOpenAddModal(
-                        LinkStatus.UNREAD,
-                        isVirtualUngrouped ? undefined : group.id
-                      );
-                    }}
-                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-md)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{t.emptyLane.addLink}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={groupLinks.length === 0}
-                    onClick={() => {
-                      // Restore focus to trigger before closing so any confirmation dialog captures it.
-                      actionsTriggerRef.current?.focus();
-                      onClosePopovers();
-                      onOpenAllInGroup(groupLinks, group.name);
-                    }}
-                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-50 rounded-[var(--tf-radius-md)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="tf-tabular">
-                      {t.board.openAllCount(groupLinks.length)}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid={`lane-select-tabs-btn-${group.id}`}
-                    disabled={groupLinks.length === 0}
-                    onClick={() => {
-                      onClosePopovers();
-                      onToggleSelectGroup(group.id, groupLinks);
-                    }}
-                    className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center gap-2 px-2.5 py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] disabled:opacity-50 rounded-[var(--tf-radius-md)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
-                  >
-                    <CheckSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {isSelectionMode
-                        ? t.bulk.selectAllInGroup
-                        : t.bulk.selectTabsMenu}
-                    </span>
-                  </button>
+                  <LaneActionsMenuBody
+                    group={group}
+                    isVirtualUngrouped={isVirtualUngrouped}
+                    groupLinks={groupLinks}
+                    selectedLinkIds={selectedLinkIds}
+                    isSelectionMode={isSelectionMode}
+                    groupStyles={groupStyles}
+                    actionsTriggerRef={actionsTriggerRef}
+                    onClosePopovers={onClosePopovers}
+                    onStartEditingGroup={onStartEditingGroup}
+                    onToggleCollapse={onToggleCollapse}
+                    onOpenAddModal={onOpenAddModal}
+                    onOpenAllInGroup={onOpenAllInGroup}
+                    onToggleSelectGroup={onToggleSelectGroup}
+                    onSortGroup={onSortGroup}
+                    onMoveFolderStep={onMoveFolderStep}
+                    onReparentFolder={onReparentFolder}
+                    onReparentListToggle={handleReparentListToggle}
+                  />
                 </div>,
                 document.body
               )}
@@ -769,7 +1298,7 @@ export const LaneColumn = React.memo(function LaneColumn({
         className={`tf-lane-body p-2 rounded-b-[calc(var(--tf-radius-lg)-1px)] ${
           cardDensity === 'compact' ? 'space-y-1' : 'space-y-1.5'
         } flex-1 min-h-0 overflow-y-auto overscroll-contain transition-colors duration-150 ease-out ${
-          isDropTarget ? 'bg-[var(--tf-accent-soft)]' : ''
+          effectiveIsDropTarget ? 'bg-[var(--tf-accent-soft)]' : ''
         }`}
       >
         {isLoading ? (
@@ -799,12 +1328,35 @@ export const LaneColumn = React.memo(function LaneColumn({
             />
           </div>
         ) : groupLinks.length === 0 ? (
-          <EmptyLaneState
-            group={group}
-            isDragOver={isDropTarget}
-            onAddViaModal={handleAddViaModal}
-            onQuickSaveUrl={onQuickSaveUrl}
-          />
+          isFiltered ? (
+            <div
+              data-testid={`filtered-empty-lane-${group.id}`}
+              className="px-2.5 py-4 text-center space-y-2"
+            >
+              <p className="tf-text-sm text-[var(--tf-text-muted)]">
+                {t.filters.noMatchingTabsInGroup}
+              </p>
+              {onClearFilters && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClearFilters();
+                  }}
+                  className="inline-flex items-center justify-center min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors duration-150 tf-press"
+                >
+                  {t.filters.clearFilters}
+                </button>
+              )}
+            </div>
+          ) : (
+            <EmptyLaneState
+              group={group}
+              isDragOver={effectiveIsDropTarget}
+              onAddViaModal={handleAddViaModal}
+              onQuickSaveUrl={onQuickSaveUrl}
+            />
+          )
         ) : (
           <SortableContext
             items={groupItemIds}
@@ -830,11 +1382,13 @@ export const LaneColumn = React.memo(function LaneColumn({
                     highlightedLinkId={subHighlightedLinkId}
                     selectedLinkIds={selectedLinkIds}
                     isSelectionMode={isSelectionMode}
+                    activeTagFilter={activeTagFilter}
                     activeDropLinkId={subHasDrop ? activeGroupDropLinkId : null}
                     activeDropPosition={subHasDrop ? activeGroupDropPosition : null}
                     onUpdateLinkMeta={onUpdateLinkMeta}
                     onDelete={onDeleteLink}
                     onToggleSelectLink={onToggleSelectLink}
+                    onFilterByTag={onFilterByTag}
                     onEditLink={onEditLink}
                     onDragOverLink={onDragOverLink}
                     onDropOnLink={onDropOnLink}
@@ -851,6 +1405,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                   isHighlighted={laneHighlightedLinkId === entry.link.id}
                   isSelected={selectedLinkIds.has(entry.link.id)}
                   isSelectionMode={isSelectionMode}
+                  activeTagFilter={activeTagFilter}
                   dropPosition={
                     activeGroupDropLinkId === entry.link.id
                       ? activeGroupDropPosition
@@ -859,6 +1414,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                   onUpdateLinkMeta={onUpdateLinkMeta}
                   onDelete={onDeleteLink}
                   onToggleSelect={onToggleSelectLink}
+                  onFilterByTag={onFilterByTag}
                   onEditLink={onEditLink}
                   onDragOverLink={onDragOverLink}
                   onDropOnLink={onDropOnLink}
@@ -866,11 +1422,13 @@ export const LaneColumn = React.memo(function LaneColumn({
               );
             })}
 
-            {isDropTarget && !activeGroupDropLinkId && (
-              <div className="rounded-[var(--tf-radius-md)] border border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] px-3 py-2.5 text-center tf-text-sm font-medium text-[var(--tf-accent-text)]">
-                {t.board.dropToAdd(group.name)}
-              </div>
-            )}
+            {effectiveIsDropTarget &&
+              !activeGroupDropLinkId &&
+              !hasDndOverLinkInLane && (
+                <div className="rounded-[var(--tf-radius-md)] border border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] px-3 py-2.5 text-center tf-text-sm font-medium text-[var(--tf-accent-text)]">
+                  {t.board.dropToAdd(group.name)}
+                </div>
+              )}
           </SortableContext>
         )}
       </div>

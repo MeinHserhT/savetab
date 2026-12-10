@@ -582,24 +582,30 @@ export function AuthDialogModal({
             </div>
 
             <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
+              <div
+                className={`flex items-center justify-between gap-2 ${
+                  authMode === 'login' ? 'mb-1' : 'mb-1.5'
+                }`}
+              >
                 <label
                   htmlFor="auth-password"
                   className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
                 >
                   {t.auth.passwordLabel}
                 </label>
-                <button
-                  type="button"
-                  onClick={handleForgotPassword}
-                  disabled={isSubmitting}
-                  aria-busy={submittingAction === 'forgot'}
-                  className="min-h-[44px] md:min-h-0 touch:min-h-[44px] px-1 -mr-1 inline-flex items-center tf-text-sm font-medium text-[var(--tf-accent-text)] hover:underline tf-press disabled:opacity-50"
-                >
-                  {submittingAction === 'forgot'
-                    ? t.auth.loading
-                    : t.auth.forgotPasswordBtn}
-                </button>
+                {authMode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    disabled={isSubmitting}
+                    aria-busy={submittingAction === 'forgot'}
+                    className="min-h-[44px] md:min-h-0 touch:min-h-[44px] px-1 -mr-1 inline-flex items-center tf-text-sm font-medium text-[var(--tf-accent-text)] hover:underline tf-press disabled:opacity-50"
+                  >
+                    {submittingAction === 'forgot'
+                      ? t.auth.loading
+                      : t.auth.forgotPasswordBtn}
+                  </button>
+                )}
               </div>
               <div className="relative">
                 <Lock
@@ -897,6 +903,7 @@ export function AuthAccountMenu({
   const [menuBusyAction, setMenuBusyAction] = useState<
     'save-password' | 'reset-link' | null
   >(null);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
 
   const setPasswordToggleRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
@@ -1054,7 +1061,7 @@ export function AuthAccountMenu({
       }`}
     >
       <div className="flex items-start gap-3 pb-3 border-b border-[var(--tf-border)]">
-        {authUser.photoURL ? (
+        {authUser.photoURL && failedAvatarUrl !== authUser.photoURL ? (
           <img
             src={getSizedAvatarUrl(authUser.photoURL, 34)}
             alt=""
@@ -1063,6 +1070,7 @@ export function AuthAccountMenu({
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
+            onError={() => setFailedAvatarUrl(authUser.photoURL)}
             className="w-[34px] h-[34px] rounded-full object-cover shrink-0"
           />
         ) : (

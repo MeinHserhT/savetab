@@ -29,6 +29,8 @@ export function HeaderToolsMenu({
 }: HeaderToolsMenuProps) {
   const cardDensity = useLinkStore((s) => s.cardDensity);
   const setCardDensity = useLinkStore((s) => s.setCardDensity);
+  const autoTranslateCjk = useLinkStore((s) => s.autoTranslateCjk);
+  const setAutoTranslateCjk = useLinkStore((s) => s.setAutoTranslateCjk);
   const mode = useThemeStore((s) => s.mode);
   const { t } = useLanguageStore();
   const bgKind = useBackgroundStore((s) => s.config.kind);
@@ -273,6 +275,53 @@ export function HeaderToolsMenu({
                 {t.header.languageLabel}
               </span>
               <LanguageSwitcher />
+            </div>
+
+            <div className="px-2.5 py-1.5 pt-2 border-t border-[var(--tf-border)] flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <span
+                  id="header-auto-cjk-label"
+                  className="block tf-text-sm font-medium text-[var(--tf-text)] leading-snug"
+                >
+                  {t.header.autoTranslateCjk}
+                </span>
+                <p
+                  id="header-auto-cjk-desc"
+                  className="tf-text-sm text-[var(--tf-text-muted)] leading-snug"
+                >
+                  {t.header.autoTranslateCjkDesc}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="auto-translate-cjk-switch"
+                aria-checked={autoTranslateCjk}
+                aria-labelledby="header-auto-cjk-label"
+                aria-describedby="header-auto-cjk-desc"
+                onClick={() => setAutoTranslateCjk(!autoTranslateCjk)}
+                className="inline-flex items-center gap-2 min-w-[44px] min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2 py-1 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press shrink-0"
+              >
+                <span className="tf-text-sm font-medium text-[var(--tf-text)]">
+                  {autoTranslateCjk
+                    ? t.header.autoTranslateCjkOn
+                    : t.header.autoTranslateCjkOff}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex items-center w-9 h-5 rounded-full p-0.5 transition-colors duration-150 ui-ease shrink-0 ${
+                    autoTranslateCjk
+                      ? 'bg-[var(--tf-accent)]'
+                      : 'bg-[var(--tf-border-control)]'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full bg-[var(--tf-accent-fg)] transition-transform duration-150 ease-out ui-ease ${
+                      autoTranslateCjk ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
           </div>
 
