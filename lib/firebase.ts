@@ -1663,6 +1663,53 @@ async function readDocExists(
   }
 }
 
+async function repairLinkDocInFirestore(
+  safeUid: string,
+  link: LinkItem,
+  docId: string,
+  safeFolderId: string,
+  safeOrderIndex: number,
+  options?: { allowCreateIfMissing?: boolean }
+): Promise<boolean> {
+  const linkRef = doc(db, 'users', safeUid, 'links', docId);
+  const fields: Record<string, unknown> = {
+    ...buildCloudLinkFields(link, {
+      id: docId,
+      userId: safeUid,
+      folderId: safeFolderId,
+    }),
+    order_index: safeOrderIndex,
+    updatedAt: serverTimestamp(),
+  };
+  const snap = await getDoc(linkRef);
+  if (snap.exists()) {
+    // Full overwrite (without `{ merge: true }`) strips unknown legacy keys so
+    // `data.keys().hasOnly(linkKeys())` in firestore.rules succeeds while preserving `createdAt`.
+    const existingData = snap.data();
+    const existingUrl = toHttpUrlOrEmpty(existingData?.url) || fields.url;
+    const existingCreatedAt = snap.get('createdAt');
+    const createdAt =
+      existingCreatedAt instanceof Timestamp
+        ? existingCreatedAt
+        : serverTimestamp();
+    await setDoc(linkRef, {
+      ...fields,
+      id: docId,
+      user_id: safeUid,
+      url: existingUrl,
+      createdAt,
+    });
+  } else if (options?.allowCreateIfMissing) {
+    await setDoc(linkRef, { ...fields, createdAt: serverTimestamp() });
+  } else {
+    return false;
+  }
+  knownCloudLinkIds.add(docId);
+  knownCloudLinkIds.add(link.id);
+  cloudDocIdByLinkId.set(link.id, docId);
+  return true;
+}
+
 /**
  * Syncs the moved link first, then batches any rebalanced siblings in ≤500-op writes;
  * only creates missing links when `mayCreateMovedLink` is true.
@@ -1742,42 +1789,20 @@ export async function syncReorderedLinksInFirestore(
     const safeOrderIndex = clampOrderIndex(movedLink.order_index, 0);
 
     const writeFullValidLinkDoc = async () => {
-      const fields: Record<string, unknown> = {
-        ...buildCloudLinkFields(movedLink, {
-          id: movedDocId,
-          userId: safeUid,
-          folderId: safeFolderId,
-        }),
-        order_index: safeOrderIndex,
-        updatedAt: serverTimestamp(),
-      };
-      const snap = await getDoc(movedRef);
-      if (snap.exists()) {
-        // Full overwrite (without `{ merge: true }`) strips unknown legacy keys so
-        // `data.keys().hasOnly(linkKeys())` in firestore.rules succeeds while preserving `createdAt`.
-        const existingData = snap.data();
-        const existingUrl =
-          typeof existingData?.url === 'string' && toHttpUrlOrEmpty(existingData.url)
-            ? existingData.url
-            : fields.url;
-        const existingCreatedAt = snap.get('createdAt');
-        const createdAt =
-          existingCreatedAt instanceof Timestamp
-            ? existingCreatedAt
-            : serverTimestamp();
-        await setDoc(movedRef, {
-          ...fields,
-          id: movedDocId,
-          user_id: safeUid,
-          url: existingUrl,
-          createdAt,
-        });
-      } else {
-        await setDoc(movedRef, { ...fields, createdAt: serverTimestamp() });
+      const repaired = await repairLinkDocInFirestore(
+        safeUid,
+        movedLink,
+        movedDocId,
+        safeFolderId,
+        safeOrderIndex,
+        { allowCreateIfMissing: mayCreateMovedLink }
+      );
+      if (!repaired) {
+        movedLinkMissing = true;
+        knownCloudLinkIds.delete(movedDocId);
+        knownCloudLinkIds.delete(movedLink.id);
+        cloudDocIdByLinkId.delete(movedLink.id);
       }
-      knownCloudLinkIds.add(movedDocId);
-      knownCloudLinkIds.add(movedLink.id);
-      cloudDocIdByLinkId.set(movedLink.id, movedDocId);
     };
 
     if (knownCloudLinkIds.has(movedDocId) || !mayCreateMovedLink) {
@@ -1829,17 +1854,31 @@ export async function syncReorderedLinksInFirestore(
     }
   }
 
-  // Batch re-index any rebalanced siblings atomically; handles concurrent deletions via `not-found` fallback.
-  const remainingOps: Array<{ docId: string; orderIndex: number }> = [];
+  // Batch re-index any rebalanced siblings atomically; handles concurrent deletions via `not-found` fallback
+  // and legacy schema repairs via `permission-denied` fallback.
+  const remainingOps: Array<{
+    docId: string;
+    rawId: string;
+    folderId: string;
+    orderIndex: number;
+    link: LinkItem;
+  }> = [];
   const seenRemainingIds = new Set<string>();
   for (const item of changedLinks) {
     const docId = cloudDocIdByLinkId.get(item.id) ?? sanitizeId(item.id, 'lnk');
     if (item.id === movedLinkId || docId === safeMovedLinkId) continue;
     if (seenRemainingIds.has(docId)) continue;
     seenRemainingIds.add(docId);
+    const rawFid =
+      !item.folder_id || item.folder_id === '__ungrouped__'
+        ? defaultFolderId
+        : item.folder_id;
     remainingOps.push({
       docId,
+      rawId: item.id,
+      folderId: sanitizeId(rawFid, 'fld'),
       orderIndex: clampOrderIndex(item.order_index, 0),
+      link: item,
     });
   }
 
@@ -1854,8 +1893,9 @@ export async function syncReorderedLinksInFirestore(
     try {
       await batch.commit();
     } catch (batchError) {
-      if (extractErrorCode(batchError) === 'not-found') {
-        // A sibling was concurrently deleted elsewhere: update surviving docs individually.
+      const batchCode = extractErrorCode(batchError);
+      if (batchCode === 'not-found' || batchCode === 'permission-denied') {
+        // A sibling was concurrently deleted elsewhere or has legacy fields failing `isValidLink`: handle per-doc.
         for (const op of chunk) {
           try {
             await updateDoc(doc(db, 'users', safeUid, 'links', op.docId), {
@@ -1863,9 +1903,37 @@ export async function syncReorderedLinksInFirestore(
               updatedAt: serverTimestamp(),
             });
           } catch (singleError) {
-            if (extractErrorCode(singleError) === 'not-found') {
+            const singleCode = extractErrorCode(singleError);
+            if (singleCode === 'not-found') {
               knownCloudLinkIds.delete(op.docId);
+              knownCloudLinkIds.delete(op.rawId);
+              cloudDocIdByLinkId.delete(op.rawId);
+              cloudDocIdByLinkId.delete(op.docId);
               continue;
+            }
+            if (singleCode === 'permission-denied') {
+              try {
+                const repaired = await repairLinkDocInFirestore(
+                  safeUid,
+                  op.link,
+                  op.docId,
+                  op.folderId,
+                  op.orderIndex
+                );
+                if (!repaired) {
+                  knownCloudLinkIds.delete(op.docId);
+                  knownCloudLinkIds.delete(op.rawId);
+                  cloudDocIdByLinkId.delete(op.rawId);
+                  cloudDocIdByLinkId.delete(op.docId);
+                }
+                continue;
+              } catch (repairError) {
+                handleFirestoreError(
+                  repairError,
+                  OperationType.UPDATE,
+                  `users/${safeUid}/links/${op.docId}`
+                );
+              }
             }
             handleFirestoreError(
               singleError,
@@ -1950,7 +2018,13 @@ export async function batchMoveLinksInFirestore(
   const ensuredFolderIds = new Set<string>();
   const resolvedOpsByDocId = new Map<
     string,
-    { docId: string; rawId: string; folderId: string; orderIndex: number }
+    {
+      docId: string;
+      rawId: string;
+      folderId: string;
+      orderIndex: number;
+      link: LinkItem;
+    }
   >();
 
   for (const item of movedLinks) {
@@ -1984,6 +2058,7 @@ export async function batchMoveLinksInFirestore(
       rawId: item.id,
       folderId: safeFolderId,
       orderIndex: clampOrderIndex(item.order_index, 0),
+      link: item,
     });
   }
 
@@ -2005,7 +2080,8 @@ export async function batchMoveLinksInFirestore(
         knownCloudLinkIds.add(op.docId);
       }
     } catch (batchError) {
-      if (extractErrorCode(batchError) === 'not-found') {
+      const batchCode = extractErrorCode(batchError);
+      if (batchCode === 'not-found' || batchCode === 'permission-denied') {
         for (const op of chunk) {
           try {
             await updateDoc(doc(db, 'users', safeUid, 'links', op.docId), {
@@ -2015,12 +2091,37 @@ export async function batchMoveLinksInFirestore(
             });
             knownCloudLinkIds.add(op.docId);
           } catch (singleError) {
-            if (extractErrorCode(singleError) === 'not-found') {
+            const singleCode = extractErrorCode(singleError);
+            if (singleCode === 'not-found') {
               knownCloudLinkIds.delete(op.docId);
               knownCloudLinkIds.delete(op.rawId);
               cloudDocIdByLinkId.delete(op.rawId);
               cloudDocIdByLinkId.delete(op.docId);
               continue;
+            }
+            if (singleCode === 'permission-denied') {
+              try {
+                const repaired = await repairLinkDocInFirestore(
+                  safeUid,
+                  op.link,
+                  op.docId,
+                  op.folderId,
+                  op.orderIndex
+                );
+                if (!repaired) {
+                  knownCloudLinkIds.delete(op.docId);
+                  knownCloudLinkIds.delete(op.rawId);
+                  cloudDocIdByLinkId.delete(op.rawId);
+                  cloudDocIdByLinkId.delete(op.docId);
+                }
+                continue;
+              } catch (repairError) {
+                handleFirestoreError(
+                  repairError,
+                  OperationType.UPDATE,
+                  `users/${safeUid}/links/${op.docId}`
+                );
+              }
             }
             handleFirestoreError(
               singleError,
