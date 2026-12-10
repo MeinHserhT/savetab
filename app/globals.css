@@ -18,10 +18,12 @@
 @custom-variant touch (@media (pointer: coarse));
 
 :root {
-  /* Strict 3-size body scale (exempt masthead wordmark lives in --text-wordmark). */
+  /* Strict 3-size body scale (exempt masthead wordmark and dense tab-card scale live in dedicated tokens). */
   --text-heading: 1.125rem;
   --text-body: 0.9375rem;
   --text-sm: 0.8125rem;
+  --text-card-title: 0.75rem;
+  --text-card-meta: 0.6875rem;
   --text-wordmark: clamp(1.3125rem, 1.2rem + 0.45vw, 1.5625rem);
 
   --tf-radius-xs: 2px;
@@ -290,6 +292,16 @@ body {
   line-height: 1.4;
 }
 
+.tf-card-title {
+  font-size: var(--text-card-title);
+  line-height: 1.35;
+}
+
+.tf-card-meta {
+  font-size: var(--text-card-meta);
+  line-height: 1.3;
+}
+
 .tf-tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -545,12 +557,12 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
   /* Skip off-screen card layout/paint in tall lanes; toggled off by TabCard while dragging, highlighted, or previewing. */
   .tf-card-cv {
     content-visibility: auto;
-    contain-intrinsic-size: auto 74px;
+    contain-intrinsic-size: auto 62px;
   }
 
   .tf-card-cv-compact {
     content-visibility: auto;
-    contain-intrinsic-size: auto 38px;
+    contain-intrinsic-size: auto 36px;
   }
 
   .tf-lane-subgroup {

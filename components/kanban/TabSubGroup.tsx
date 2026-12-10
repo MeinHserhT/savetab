@@ -72,14 +72,14 @@ export const TabSubGroup = React.memo(function TabSubGroup({
     <div
       data-testid={`tab-subgroup-${subGroup.key}`}
       data-dnd-group-container="true"
-      className="tf-lane-subgroup rounded-[var(--tf-radius-sm)] p-1.5 transition-colors duration-150 ease-out"
+      className="tf-lane-subgroup rounded-[var(--tf-radius-sm)] p-1 transition-colors duration-150 ease-out"
     >
-      <div className="px-1.5 pb-1.5 mb-1.5 border-b border-[var(--tf-lane-subgroup-border,var(--tf-border))] flex items-center justify-between gap-2">
+      <div className="px-1 pb-1 mb-1 border-b border-[var(--tf-lane-subgroup-border,var(--tf-border))] flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           {subGroup.kind === 'youtube-channel' ? (
             <Play
               aria-hidden="true"
-              className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
+              className="w-3 h-3 text-[var(--tf-text-muted)] shrink-0"
             />
           ) : activeIconUrl ? (
             <img
@@ -101,22 +101,28 @@ export const TabSubGroup = React.memo(function TabSubGroup({
           ) : (
             <Globe
               aria-hidden="true"
-              className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
+              className="w-3 h-3 text-[var(--tf-text-muted)] shrink-0"
             />
           )}
           <span
             title={subGroup.label}
-            className="tf-text-sm font-semibold text-[var(--tf-text-secondary)] truncate"
+            className="tf-card-title font-semibold text-[var(--tf-text-secondary)] truncate"
           >
             {subGroup.label}
           </span>
         </div>
-        <span className="tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0">
+        <span className="tf-card-meta tf-tabular text-[var(--tf-text-muted)] shrink-0">
           {subGroup.links.length}
         </span>
       </div>
 
-      <div className={density === 'compact' ? 'space-y-1' : 'space-y-1.5'}>
+      <div
+        className={
+          density === 'compact'
+            ? 'space-y-1 md:space-y-0.5 touch:space-y-1'
+            : 'space-y-1'
+        }
+      >
         {subGroup.links.map((link) => (
           <TabCard
             key={link.id}

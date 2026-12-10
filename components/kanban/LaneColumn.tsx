@@ -1296,7 +1296,9 @@ export const LaneColumn = React.memo(function LaneColumn({
         onDragOver={(e) => onDragOverTabList(e, group.id)}
         onDrop={(e) => onDropOnLane(e, group.id)}
         className={`tf-lane-body p-2 rounded-b-[calc(var(--tf-radius-lg)-1px)] ${
-          cardDensity === 'compact' ? 'space-y-1' : 'space-y-1.5'
+          cardDensity === 'compact'
+            ? 'space-y-1 md:space-y-0.5 touch:space-y-1'
+            : 'space-y-1'
         } flex-1 min-h-0 overflow-y-auto overscroll-contain transition-colors duration-150 ease-out ${
           effectiveIsDropTarget ? 'bg-[var(--tf-accent-soft)]' : ''
         }`}
@@ -1307,8 +1309,8 @@ export const LaneColumn = React.memo(function LaneColumn({
             aria-live="polite"
             className={
               cardDensity === 'compact'
-                ? 'space-y-1 py-0.5'
-                : 'space-y-1.5 py-0.5'
+                ? 'space-y-1 md:space-y-0.5 touch:space-y-1 py-0.5'
+                : 'space-y-1 py-0.5'
             }
           >
             <p className="px-1 tf-text-sm text-[var(--tf-text-muted)]">
@@ -1317,13 +1319,13 @@ export const LaneColumn = React.memo(function LaneColumn({
             <div
               aria-hidden="true"
               className={`${
-                cardDensity === 'compact' ? 'h-10' : 'h-14'
+                cardDensity === 'compact' ? 'h-9' : 'h-12'
               } rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)] animate-pulse`}
             />
             <div
               aria-hidden="true"
               className={`${
-                cardDensity === 'compact' ? 'h-10' : 'h-14'
+                cardDensity === 'compact' ? 'h-9' : 'h-12'
               } rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)] animate-pulse`}
             />
           </div>
