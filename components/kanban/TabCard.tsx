@@ -1003,14 +1003,14 @@ export const TabCard = React.memo(function TabCard({
   const statusBadge = isReading ? (
     <span
       data-testid={`link-status-badge-${link.id}`}
-      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--tf-accent-soft)] border border-[var(--tf-accent)]/40 text-[var(--tf-accent-text)] text-[11px] font-semibold leading-none shrink-0"
+      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--tf-accent-soft)] border border-[var(--tf-accent)]/40 text-[var(--tf-accent-text)] tf-text-sm font-semibold leading-tight whitespace-nowrap shrink-0"
     >
       {t.filters.readingBadge}
     </span>
   ) : isArchived ? (
     <span
       data-testid={`link-status-badge-${link.id}`}
-      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--tf-surface)] border border-[var(--tf-border-control)] text-[var(--tf-text-muted)] text-[11px] font-medium leading-none shrink-0"
+      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--tf-surface)] border border-[var(--tf-border-control)] text-[var(--tf-text-muted)] tf-text-sm font-medium leading-tight whitespace-nowrap shrink-0"
     >
       {t.filters.archivedBadge}
     </span>
@@ -1393,27 +1393,24 @@ export const TabCard = React.memo(function TabCard({
                   {statusBadge}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  {readingEstimateText && (
-                    <span
-                      data-testid="link-reading-estimate"
-                      className="inline-flex items-center gap-1 tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
-                    >
-                      <Clock
-                        className="w-3 h-3 opacity-80 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span>{readingEstimateText}</span>
-                    </span>
-                  )}
-                  {quickActionsStrip}
-                </div>
+                {readingEstimateText && (
+                  <span
+                    data-testid="link-reading-estimate"
+                    className="inline-flex items-center gap-1 tf-text-sm tf-tabular text-[var(--tf-text-muted)] shrink-0"
+                  >
+                    <Clock
+                      className="w-3 h-3 opacity-80 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{readingEstimateText}</span>
+                  </span>
+                )}
               </div>
 
               {displayedTags.length > 0 && (
                 <div
                   data-testid={`link-tags-row-${link.id}`}
-                  className="pl-10 md:pl-6 touch:pl-10 flex flex-wrap items-center gap-1 pt-0.5"
+                  className="pl-10 md:pl-6 touch:pl-10 flex flex-wrap items-center gap-x-1 gap-y-1.5 md:gap-1 touch:gap-x-1 touch:gap-y-1.5 pt-0.5"
                 >
                   {displayedTags.map((tag) => {
                     const isTagActive =
@@ -1437,10 +1434,10 @@ export const TabCard = React.memo(function TabCard({
                           dismissHoverPreview();
                           onFilterByTag?.(tag);
                         }}
-                        className="inline-flex items-center min-h-[44px] -my-2.5 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-2.5 max-w-full rounded-[var(--tf-radius-xs)] tf-press"
+                        className="inline-flex items-center min-h-[44px] -my-2 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-2 max-w-full rounded-[var(--tf-radius-xs)] tf-press"
                       >
                         <span
-                          className={`inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border text-[11px] font-medium leading-tight max-w-[120px] truncate transition-colors duration-150 ${
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border tf-text-sm font-medium leading-tight max-w-[130px] truncate transition-colors duration-150 ${
                             isTagActive
                               ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)]'
                               : 'border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:border-[var(--tf-border-strong)] hover:text-[var(--tf-text)]'
@@ -1452,12 +1449,16 @@ export const TabCard = React.memo(function TabCard({
                     );
                   })}
                   {overflowTagCount > 0 && (
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] text-[11px] font-medium text-[var(--tf-text-muted)] tf-tabular leading-tight">
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] tf-text-sm font-medium text-[var(--tf-text-muted)] tf-tabular leading-tight">
                       +{overflowTagCount}
                     </span>
                   )}
                 </div>
               )}
+
+              <div className="flex items-center justify-end gap-0.5 pt-1 md:pt-0 md:contents touch:flex touch:pt-1">
+                {quickActionsStrip}
+              </div>
             </>
           ) : (
             <div className="flex items-center justify-end gap-0.5 pt-1 md:pt-0 md:contents touch:flex touch:pt-1">
@@ -1548,13 +1549,13 @@ export const TabCard = React.memo(function TabCard({
                   {displayedTags.map((tag) => (
                     <span
                       key={tag}
-                      className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[11px] font-medium text-[var(--tf-text-secondary)] leading-tight max-w-[130px] truncate"
+                      className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border)] bg-[var(--tf-surface)] tf-text-sm font-medium text-[var(--tf-text-secondary)] leading-tight max-w-[140px] truncate"
                     >
                       #{tag}
                     </span>
                   ))}
                   {overflowTagCount > 0 && (
-                    <span className="inline-flex items-center px-1.5 py-0.5 text-[11px] font-medium text-[var(--tf-text-muted)] tf-tabular leading-tight">
+                    <span className="inline-flex items-center px-1.5 py-0.5 tf-text-sm font-medium text-[var(--tf-text-muted)] tf-tabular leading-tight">
                       +{overflowTagCount}
                     </span>
                   )}

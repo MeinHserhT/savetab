@@ -305,7 +305,7 @@ function LaneActionsMenuBody({
       {onSortGroup && (
         <>
           <div role="separator" className="my-1 h-px bg-[var(--tf-border)]" />
-          <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--tf-text-muted)]">
+          <div className="px-2.5 py-1 tf-text-sm font-medium text-[var(--tf-text-muted)]">
             {t.lane.sortTabs}
           </div>
           <button

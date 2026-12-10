@@ -13,7 +13,6 @@ import {
 const MAX_FROZEN_CANVAS_EDGE = 2560;
 
 export function WorkspaceBackgroundLayer() {
-  const initialized = useBackgroundStore((s) => s.initialized);
   const kind = useBackgroundStore((s) => s.config.kind);
   const presetId = useBackgroundStore((s) => s.config.presetId);
   const customUrl = useBackgroundStore((s) => s.config.customUrl);
@@ -56,7 +55,8 @@ export function WorkspaceBackgroundLayer() {
     { kind, presetId, customUrl },
     uploadedObjectUrl
   );
-  const showMedia = initialized && Boolean(activeSrc) && !imageLoadError;
+  // Render default preset in SSR HTML for instant LCP discovery; html[data-bg-pending="true"] hides it pre-paint for custom backgrounds.
+  const showMedia = Boolean(activeSrc) && !imageLoadError;
   const isVideo = showMedia && mediaType === 'video';
   const shouldPauseMotion = motionPaused || prefersReducedMotion;
   const canBeAnimatedImage = showMedia && !isVideo && kind !== 'preset';
