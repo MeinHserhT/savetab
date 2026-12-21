@@ -7,15 +7,18 @@ import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { LinkStatus } from '@/lib/types';
 import { validateUserUrlInput } from '@/lib/kanban-rules';
+import { cleanTrackingUrl } from '@/lib/url-cleaner';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { snapshotDataTransfer } from '@/components/kanban/board-drop-utils';
+import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
 
 interface AddLinkModalProps {
   isOpen: boolean;
   defaultStatus?: LinkStatus;
   defaultFolderId?: string | null;
   onClose: () => void;
+  onHandoffToImportModal?: (prefill: ImportModalPrefill) => void;
 }
 
 export function AddLinkModal({
@@ -23,6 +26,7 @@ export function AddLinkModal({
   defaultStatus = LinkStatus.UNREAD,
   defaultFolderId = null,
   onClose,
+  onHandoffToImportModal,
 }: AddLinkModalProps) {
   const folders = useLinkStore((s) => s.folders);
   const activeFolderId = useLinkStore((s) => s.activeFolderId);
@@ -126,7 +130,8 @@ export function AddLinkModal({
         }
       }
 
-      const validated = validateUserUrlInput(urlToSave);
+      const cleanedUrl = cleanTrackingUrl(urlToSave).url;
+      const validated = validateUserUrlInput(cleanedUrl);
       if (!validated.ok) {
         setValidationError(
           validated.reason === 'empty'
@@ -184,6 +189,62 @@ export function AddLinkModal({
     await saveUrl(url);
   };
 
+  const handleInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const rawText = e.clipboardData.getData('text/plain');
+    const rawHtml = e.clipboardData.getData('text/html');
+    if (!rawText && !rawHtml) return;
+
+    const urlTokenCount = rawText.match(/https?:\/\//gi)?.length ?? 0;
+    const htmlAnchorCount = rawHtml
+      ? rawHtml.match(/<a\b[^>]*href=/gi)?.length ?? 0
+      : 0;
+    const needsFullParse =
+      rawText.length > 512 ||
+      /\r?\n/.test(rawText) ||
+      urlTokenCount >= 2 ||
+      htmlAnchorCount >= 2 ||
+      /\s/.test(rawText.trim());
+
+    if (!needsFullParse) {
+      const cleaned = cleanTrackingUrl(rawText.trim());
+      if (cleaned.changed) {
+        e.preventDefault();
+        setUrl(cleaned.url.slice(0, 2048));
+        if (validationError) setValidationError(null);
+        if (errorMessage) clearError();
+      }
+      return;
+    }
+
+    e.preventDefault();
+    void (async () => {
+      const { parseTabGroupFromTextOrHtml } = await import(
+        '@/lib/tab-group-drop'
+      );
+      if (!isOpenRef.current) return;
+      const parsed = parseTabGroupFromTextOrHtml(rawText, rawHtml || undefined);
+      if (parsed.tabs.length >= 2 && onHandoffToImportModal) {
+        setUrl('');
+        onHandoffToImportModal({
+          initialText: rawText,
+          initialHtml: rawHtml || undefined,
+          defaultFolderId:
+            targetFolderId && targetFolderId !== '__ungrouped__'
+              ? targetFolderId
+              : null,
+        });
+        return;
+      }
+      if (parsed.tabs.length === 1) {
+        setUrl(parsed.tabs[0].url.slice(0, 2048));
+        if (validationError) setValidationError(null);
+        if (errorMessage) clearError();
+        return;
+      }
+      setUrl(rawText.slice(0, 2048));
+    })();
+  };
+
   const handleDrop = async (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -198,6 +259,17 @@ export function AddLinkModal({
     const dropped =
       await parseTabGroupFromDataTransferAsync(dataTransferSnapshot);
     if (!isOpenRef.current) return;
+    if (dropped.tabs.length >= 2 && onHandoffToImportModal) {
+      setUrl('');
+      onHandoffToImportModal({
+        initialText: dropped.tabs.map((tab) => tab.url).join('\n'),
+        defaultFolderId:
+          targetFolderId && targetFolderId !== '__ungrouped__'
+            ? targetFolderId
+            : null,
+      });
+      return;
+    }
     const droppedTab = dropped.tabs[0];
     if (!droppedTab?.url) {
       setValidationError(t.addModal.errInvalidDrop);
@@ -285,6 +357,7 @@ export function AddLinkModal({
                 type="text"
                 maxLength={2048}
                 value={url}
+                onPaste={handleInputPaste}
                 onChange={(e) => {
                   setUrl(e.target.value.slice(0, 2048));
                   if (validationError) setValidationError(null);

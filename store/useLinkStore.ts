@@ -53,6 +53,7 @@ import {
   validateUserUrlInput,
 } from '@/lib/kanban-rules';
 import type { ParsedTabFlowBackup } from '@/lib/tab-group-drop';
+import { cleanTrackingUrl } from '@/lib/url-cleaner';
 import {
   isGoogleFaviconProxyUrl,
   resolveOriginFaviconUrl,
@@ -105,6 +106,12 @@ export type CloudSyncStatus = 'idle' | 'connecting' | 'synced' | 'paused';
 
 export interface AddLinkOptions {
   signal?: AbortSignal;
+  preserveRawUrl?: boolean;
+}
+
+export interface AddLinksBatchOptions {
+  preserveRawUrl?: boolean;
+  notifyOnAdd?: boolean;
 }
 
 export interface AuthUserSummary {
@@ -235,7 +242,8 @@ export interface LinkStoreState {
   ) => Promise<LinkItem | null>;
   addLinksBatchToFolder: (
     folderId: string,
-    tabs: BatchLinkInput[]
+    tabs: BatchLinkInput[],
+    options?: AddLinksBatchOptions
   ) => Promise<AddLinksBatchResult>;
   updateLink: (
     id: string,
@@ -287,6 +295,7 @@ export interface LinkStoreState {
     parentId?: string | null;
     tabs: BatchLinkInput[];
     focusInlineRename?: boolean;
+    preserveRawUrl?: boolean;
   }) => Promise<Folder | null>;
   importWorkspaceBackup: (
     backup: ParsedTabFlowBackup
@@ -1002,7 +1011,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       if (externalSignal?.aborted) {
         return null;
       }
-      const validation = validateUserUrlInput(payload.url);
+      const rawInputUrl = options?.preserveRawUrl
+        ? payload.url
+        : cleanTrackingUrl(payload.url).url;
+      const validation = validateUserUrlInput(rawInputUrl);
       if (!validation.ok) {
         set({
           errorMessage:
@@ -1518,7 +1530,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       return taskPromise;
     },
 
-    addLinksBatchToFolder: async (folderId, tabs) => {
+    addLinksBatchToFolder: async (folderId, tabs, options) => {
       if (
         !folderId ||
         folderId === '__ungrouped__' ||
@@ -1528,6 +1540,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         return { added: [], skippedDuplicates: 0 };
       }
 
+      const preserveRawUrl = options?.preserveRawUrl === true;
+      const notifyOnAdd = options?.notifyOnAdd === true;
       const currentFolders = get().folders;
       const targetFolder = currentFolders.find((f) => f.id === folderId);
       if (!targetFolder) {
@@ -1564,9 +1578,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       for (let i = 0; i < tabs.length; i++) {
         const tab = tabs[i];
         if (!tab?.url || !tab.url.trim()) continue;
+        const candidateUrl = preserveRawUrl
+          ? tab.url
+          : cleanTrackingUrl(tab.url).url;
         let parsedUrl: URL;
         try {
-          parsedUrl = parseHttpUrl(tab.url);
+          parsedUrl = parseHttpUrl(candidateUrl);
         } catch {
           continue;
         }
@@ -1679,7 +1696,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       }
 
       const nextNotice: WorkspaceNotice | null =
-        skippedDuplicates > 0
+        skippedDuplicates > 0 || notifyOnAdd
           ? {
               id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
               kind: 'bulk-import-summary',
@@ -3124,6 +3141,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       parentId = null,
       tabs,
       focusInlineRename = true,
+      preserveRawUrl = false,
     }) => {
       const sessionUid = get().authUser?.uid;
       const sessionToken = authSessionToken;
@@ -3173,9 +3191,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         for (let i = 0; i < tabs.length; i++) {
           const tab = tabs[i];
           if (!tab.url || !tab.url.trim()) continue;
+          const candidateUrl = preserveRawUrl
+            ? tab.url
+            : cleanTrackingUrl(tab.url).url;
           let parsedUrl: URL;
           try {
-            parsedUrl = parseHttpUrl(tab.url);
+            parsedUrl = parseHttpUrl(candidateUrl);
           } catch {
             continue;
           }

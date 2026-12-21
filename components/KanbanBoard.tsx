@@ -70,11 +70,12 @@ import {
   PendingOpenAllState,
 } from '@/components/kanban/OpenAllConfirmModal';
 import { snapshotDataTransfer } from '@/components/kanban/board-drop-utils';
+import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
 
 export interface KanbanBoardProps {
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
   onEditLink?: (link: LinkItem) => void;
-  onOpenImportModal?: () => void;
+  onOpenImportModal?: (prefill?: ImportModalPrefill) => void;
   isMobileDrawerOpen?: boolean;
   onOpenMobileDrawer?: () => void;
   mobileDrawerTriggerRef?: React.RefObject<HTMLButtonElement | null>;
@@ -249,7 +250,7 @@ interface NewGroupDropZoneProps {
   onDragOver: (e: React.DragEvent<HTMLElement>) => void;
   onDragLeave: (e: React.DragEvent<HTMLElement>) => void;
   onDrop: (e: React.DragEvent<HTMLElement>) => void;
-  onOpenImportModal?: () => void;
+  onOpenImportModal?: (prefill?: ImportModalPrefill) => void;
 }
 
 /** Isolates `@dnd-kit` `useDroppable` hover updates to the drop card instead of re-rendering KanbanBoard. */
@@ -325,7 +326,7 @@ const NewGroupDropZone = React.memo(function NewGroupDropZone({
       {onOpenImportModal && (
         <button
           type="button"
-          onClick={onOpenImportModal}
+          onClick={() => onOpenImportModal()}
           className="mt-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3.5 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
         >
           <FolderPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1099,13 +1100,32 @@ export function KanbanBoard({
           customJson
         );
         if (!parsed.backup && parsed.tabs.length === 0) return;
+        if (
+          onOpenImportModal &&
+          !parsed.backup &&
+          !bookmarkDropAssist &&
+          parsed.tabs.length >= 2
+        ) {
+          const activeId = useLinkStore.getState().activeFolderId;
+          onOpenImportModal({
+            initialText: rawText,
+            initialHtml: rawHtml || undefined,
+            defaultFolderId:
+              activeId && activeId !== '__ungrouped__' ? activeId : null,
+          });
+          return;
+        }
         await populateOrCreateFromParsedPayload(parsed);
       })();
     };
 
     window.addEventListener('paste', handleGlobalPaste);
     return () => window.removeEventListener('paste', handleGlobalPaste);
-  }, [populateOrCreateFromParsedPayload]);
+  }, [
+    populateOrCreateFromParsedPayload,
+    onOpenImportModal,
+    bookmarkDropAssist,
+  ]);
 
   const folderIdSet = useMemo(
     () => new Set(folders.map((f) => f.id)),
@@ -1760,16 +1780,11 @@ export function KanbanBoard({
 
   const handleAssistPasteFromClipboard = async () => {
     try {
-      const clipText = await navigator.clipboard.readText();
-      if (clipText && clipText.trim()) {
-        const isHtml = /<a\b[^>]*href=/i.test(clipText);
-        const { parseTabGroupFromTextOrHtml } = await import(
-          '@/lib/tab-group-drop'
-        );
-        const parsed = parseTabGroupFromTextOrHtml(
-          clipText,
-          isHtml ? clipText : undefined
-        );
+      const { parseTabGroupFromTextOrHtml, readClipboardTextAndHtml } =
+        await import('@/lib/tab-group-drop');
+      const clip = await readClipboardTextAndHtml();
+      if (clip && (clip.text.trim() || clip.html?.trim())) {
+        const parsed = parseTabGroupFromTextOrHtml(clip.text, clip.html);
         if (parsed.backup || parsed.tabs.length > 0) {
           await populateOrCreateFromParsedPayload(parsed);
           return;
@@ -2828,7 +2843,7 @@ export function KanbanBoard({
                   {onOpenImportModal && (
                     <button
                       type="button"
-                      onClick={onOpenImportModal}
+                      onClick={() => onOpenImportModal()}
                       className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
                     >
                       <FolderPlus
@@ -2912,6 +2927,7 @@ export function KanbanBoard({
               onToggleActionsMenu={handleToggleActionsMenu}
               onClosePopovers={handleClosePopovers}
               onOpenAddModal={onOpenAddModal}
+              onOpenImportModal={onOpenImportModal}
               onOpenAllInGroup={handleOpenAllInGroup}
               onSortGroup={handleSortGroup}
               onMoveFolderStep={handleMoveFolderStep}
