@@ -53,6 +53,13 @@ const AuthAccountMenu = createRetryableModal(
   }),
   { variant: 'popover' }
 );
+const DeleteAccountConfirmModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/AuthModals'))
+      .DeleteAccountConfirmModal,
+  }),
+  { variant: 'modal' }
+);
 
 function getSafeLocalStorage(): Storage | null {
   if (typeof window === 'undefined') return null;
@@ -67,6 +74,9 @@ export function AuthControl() {
   const authUser = useLinkStore((s) => s.authUser);
   const syncAuthUser = useLinkStore((s) => s.syncAuthUser);
   const reconnectCloudSync = useLinkStore((s) => s.reconnectCloudSync);
+  const prepareForAccountDeletion = useLinkStore(
+    (s) => s.prepareForAccountDeletion
+  );
   const { t } = useLanguageStore();
 
   const [isResumingSession, setIsResumingSession] = useState(false);
@@ -76,6 +86,8 @@ export function AuthControl() {
     useState(false);
   const [hasOpenedGuestSignOutConfirm, setHasOpenedGuestSignOutConfirm] =
     useState(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
+  const [hasOpenedDeleteAccount, setHasOpenedDeleteAccount] = useState(false);
   const [modalInitialMode, setModalInitialMode] = useState<AuthMode>('login');
   const [modalInitialError, setModalInitialError] = useState<string | null>(
     null
@@ -90,6 +102,7 @@ export function AuthControl() {
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const modalReturnFocusRef = useRef<HTMLElement | null>(null);
   const guestConfirmReturnFocusRef = useRef<HTMLElement | null>(null);
+  const deleteAccountReturnFocusRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
   const isModalOpenRef = useRef(false);
   const modalCloseCountRef = useRef(0);
@@ -111,6 +124,8 @@ export function AuthControl() {
     if (!authUser) {
       setIsMenuOpen(false);
       setHasOpenedMenu(false);
+      setIsDeleteAccountOpen(false);
+      setHasOpenedDeleteAccount(false);
     }
   }, [authUser]);
 
@@ -201,6 +216,7 @@ export function AuthControl() {
   const preloadAccountMenu = useCallback(() => {
     void AuthAccountMenu.preload();
     void GuestSignOutConfirmModal.preload();
+    void DeleteAccountConfirmModal.preload();
     void AuthDialogModal.preload();
   }, []);
 
@@ -359,6 +375,37 @@ export function AuthControl() {
     setHasOpenedGuestSignOutConfirm(false);
     closeGuestSignOutConfirm(true);
   }, [closeGuestSignOutConfirm]);
+
+  const closeDeleteAccountModal = useCallback((restoreFocus = true) => {
+    setIsDeleteAccountOpen(false);
+    const target = deleteAccountReturnFocusRef.current;
+    deleteAccountReturnFocusRef.current = null;
+    if (restoreFocus && target) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (target.isConnected) {
+            target.focus();
+          }
+        });
+      });
+    }
+  }, []);
+
+  const abortDeleteAccountModal = useCallback(() => {
+    setHasOpenedDeleteAccount(false);
+    closeDeleteAccountModal(true);
+  }, [closeDeleteAccountModal]);
+
+  const handleDeleteAccountClick = useCallback(() => {
+    deleteAccountReturnFocusRef.current =
+      menuTriggerRef.current ??
+      (document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null);
+    setIsMenuOpen(false);
+    setHasOpenedDeleteAccount(true);
+    setIsDeleteAccountOpen(true);
+  }, []);
 
   const handleGuestSignIn = useCallback(async () => {
     if (guestSubmittingRef.current) return;
@@ -539,6 +586,7 @@ export function AuthControl() {
                     openModal('login');
                   }}
                   onSignOutClick={handleSignOutClick}
+                  onDeleteAccountClick={handleDeleteAccountClick}
                 />
               </ModalErrorBoundary>
             )}
@@ -628,6 +676,20 @@ export function AuthControl() {
             isSigningOut={isSigningOut}
             onClose={closeGuestSignOutConfirm}
             onConfirmSignOut={performSignOut}
+          />
+        </ModalErrorBoundary>
+      )}
+
+      {hasOpenedDeleteAccount && authUser && (
+        <ModalErrorBoundary onClose={abortDeleteAccountModal}>
+          <DeleteAccountConfirmModal
+            isOpen={isDeleteAccountOpen}
+            authUser={authUser}
+            ensureAuthSubscribed={ensureAuthSubscribed}
+            prepareForAccountDeletion={prepareForAccountDeletion}
+            reconnectCloudSync={reconnectCloudSync}
+            syncAuthUser={syncAuthUser}
+            onClose={closeDeleteAccountModal}
           />
         </ModalErrorBoundary>
       )}

@@ -3,7 +3,6 @@ import {
   clampDimOpacity,
   clampGroupTransparency,
   DEFAULT_BACKGROUND_CONFIG,
-  isBackgroundPresetId,
   normalizeBackgroundFit,
   normalizeBackgroundMediaType,
   validateCustomBackgroundUrl,
@@ -25,9 +24,6 @@ export function parseStoredBackgroundConfig(
       return { ...DEFAULT_BACKGROUND_CONFIG };
     }
     const obj = parsed as Record<string, unknown>;
-    const presetId = isBackgroundPresetId(obj.presetId)
-      ? obj.presetId
-      : DEFAULT_BACKGROUND_CONFIG.presetId;
     const dimOpacity = clampDimOpacity(obj.dimOpacity);
     const blurPx = clampBlurPx(obj.blurPx);
     const groupTransparency = clampGroupTransparency(obj.groupTransparency);
@@ -38,26 +34,11 @@ export function parseStoredBackgroundConfig(
         ? obj.customFileName.trim().slice(0, 120)
         : null;
 
-    if (obj.kind === 'none') {
-      return {
-        kind: 'none',
-        presetId,
-        customUrl: null,
-        customFileName: null,
-        mediaType: 'image',
-        dimOpacity,
-        blurPx,
-        groupTransparency,
-        fit,
-      };
-    }
-
     if (obj.kind === 'custom-url' && typeof obj.customUrl === 'string') {
       const checked = validateCustomBackgroundUrl(obj.customUrl);
       if (checked.ok) {
         return {
           kind: 'custom-url',
-          presetId,
           customUrl: checked.url,
           customFileName: null,
           mediaType,
@@ -72,7 +53,6 @@ export function parseStoredBackgroundConfig(
     if (obj.kind === 'custom-upload') {
       return {
         kind: 'custom-upload',
-        presetId,
         customUrl: null,
         customFileName,
         mediaType,
@@ -83,9 +63,9 @@ export function parseStoredBackgroundConfig(
       };
     }
 
+    // Legacy 'preset' configs and unrecognized kinds fall back cleanly to solid canvas.
     return {
-      kind: 'preset',
-      presetId,
+      kind: 'none',
       customUrl: null,
       customFileName: null,
       mediaType: 'image',

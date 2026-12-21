@@ -59,9 +59,13 @@ import {
 } from '@/lib/tab-ui-helpers';
 import {
   GUEST_WORKSPACE_KEY,
+  SEEDED_GUEST_IDS_KEY_PREFIX,
+  clearAllWorkspacesFromIndexedDB,
+  clearLocalTabFlowStorageKeys,
   loadSeededGuestIds,
   loadWorkspaceWithMigration,
 } from '@/lib/workspace-storage';
+import { useBackgroundStore } from './useBackgroundStore';
 import { loadFirebase } from '@/lib/firebase-loader';
 import {
   canCreateUnconfirmedLink,
@@ -208,6 +212,8 @@ export interface LinkStoreState {
   fetchInitialData: () => Promise<void>;
   syncAuthUser: (user: AuthUserSummary | null) => Promise<void>;
   reconnectCloudSync: () => Promise<void>;
+  prepareForAccountDeletion: () => void;
+  clearLocalWorkspaceData: () => Promise<void>;
   setActiveFolderId: (folderId: string | null) => void;
   initCardDensity: () => void;
   setCardDensity: (density: 'rich' | 'compact') => void;
@@ -837,6 +843,54 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           errorMessage: storeErr().cloudSyncFailed,
         });
       }
+    },
+
+    prepareForAccountDeletion: () => {
+      const prevUid = get().authUser?.uid;
+      authSessionToken += 1;
+      stopFirestoreSubscription();
+      workspacePersister.cancel();
+      workspacePersister.setSignedInCacheTracking(null, null);
+      resetSessionState();
+      clearVideoMetaCache();
+      if (prevUid) {
+        removeSignedInCache(prevUid);
+        const storage = getBrowserStorage();
+        try {
+          storage?.removeItem?.(`${SEEDED_GUEST_IDS_KEY_PREFIX}${prevUid}`);
+        } catch {
+          // Ignore storage cleanup failure
+        }
+      }
+    },
+
+    clearLocalWorkspaceData: async () => {
+      workspacePersister.cancel();
+      workspacePersister.clearHiddenGuestDuplicates();
+      workspacePersister.invalidateGuestRead();
+      clearVideoMetaCache();
+      resetSessionState();
+
+      const storage = getBrowserStorage();
+      clearLocalTabFlowStorageKeys(storage);
+      await clearAllWorkspacesFromIndexedDB();
+      await useBackgroundStore.getState().resetLocalBackground();
+
+      if (get().authUser) return;
+      set({
+        folders: [],
+        links: [],
+        activeFolderId: null,
+        cardDensity: 'rich',
+        autoTranslateCjk: true,
+        workspaceNotice: null,
+        highlightedLinkId: null,
+        newlyCreatedGroupId: null,
+        errorMessage: null,
+        ...deriveUndoStackState([]),
+      });
+      // Cancel the debounced persist triggered by resetting folders/links so storage stays empty.
+      workspacePersister.cancel();
     },
 
     setActiveFolderId: (folderId) => set({ activeFolderId: folderId }),

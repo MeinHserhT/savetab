@@ -30,6 +30,13 @@ export interface Translations {
     autoTranslateCjkDesc: string;
     autoTranslateCjkOn: string;
     autoTranslateCjkOff: string;
+    privacyPolicy: string;
+    termsOfService: string;
+    clearLocalDataBtn: string;
+    clearLocalDataTitle: string;
+    clearLocalDataWarning: string;
+    clearLocalDataConfirmBtn: string;
+    clearingLocalData: string;
   };
   theme: {
     selectorAria: string;
@@ -370,6 +377,23 @@ export interface Translations {
     creatingAccount: string;
     signingOut: string;
     savingPasswordBtn: string;
+    consentAgeAndTermsPrefix: string;
+    consentAnd: string;
+    consentSuffix: string;
+    signInLegalNoticePrefix: string;
+    errMustAcceptTerms: string;
+    deleteAccountBtn: string;
+    deleteAccountTitle: string;
+    deleteAccountWarning: string;
+    deleteAccountGuestWarning: string;
+    deleteAccountPasswordLabel: string;
+    deleteAccountPasswordPlaceholder: string;
+    deleteAccountGoogleHint: string;
+    deleteAccountConfirmBtn: string;
+    deleteAccountWithGoogleBtn: string;
+    deletingAccount: string;
+    errDeleteMissingPassword: string;
+    errDeleteAccountFailed: string;
   };
   storeErrors: {
     invalidUrl: string;
@@ -451,10 +475,6 @@ export interface Translations {
     closeAria: string;
     previewAria: string;
     previewSolidLabel: string;
-    presetsLabel: string;
-    presetWhiteDragon: string;
-    presetShadowDragon: string;
-    presetRainReflection: string;
     presetNone: string;
     customSectionLabel: string;
     uploadBtn: string;

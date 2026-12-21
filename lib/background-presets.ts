@@ -1,9 +1,4 @@
-export type BackgroundPresetId =
-  | 'white-dragon'
-  | 'shadow-dragon'
-  | 'rain-reflection';
-
-export type BackgroundKind = 'preset' | 'custom-url' | 'custom-upload' | 'none';
+export type BackgroundKind = 'custom-url' | 'custom-upload' | 'none';
 
 export type BackgroundFit = 'cover' | 'contain';
 
@@ -11,7 +6,6 @@ export type BackgroundMediaType = 'image' | 'video';
 
 export interface WorkspaceBackgroundConfig {
   kind: BackgroundKind;
-  presetId: BackgroundPresetId;
   customUrl: string | null;
   customFileName: string | null;
   mediaType: BackgroundMediaType;
@@ -19,16 +13,6 @@ export interface WorkspaceBackgroundConfig {
   blurPx: number;
   groupTransparency: number;
   fit: BackgroundFit;
-}
-
-export interface BackgroundPreset {
-  id: BackgroundPresetId;
-  src: string;
-  thumbSrc: string;
-  width: number;
-  height: number;
-  thumbWidth: number;
-  thumbHeight: number;
 }
 
 export const WORKSPACE_BACKGROUND_STORAGE_KEY = 'tabflow_workspace_background_v1';
@@ -70,39 +54,8 @@ export const ACCEPTED_BG_INPUT_ACCEPT = [
   '.webm',
 ].join(',');
 
-export const WORKSPACE_BACKGROUND_PRESETS: readonly BackgroundPreset[] = [
-  {
-    id: 'white-dragon',
-    src: '/assets/backgrounds/white-dragon.webp',
-    thumbSrc: '/assets/backgrounds/white-dragon-thumb.webp',
-    width: 1024,
-    height: 573,
-    thumbWidth: 480,
-    thumbHeight: 270,
-  },
-  {
-    id: 'shadow-dragon',
-    src: '/assets/backgrounds/shadow-dragon.webp',
-    thumbSrc: '/assets/backgrounds/shadow-dragon-thumb.webp',
-    width: 1024,
-    height: 573,
-    thumbWidth: 480,
-    thumbHeight: 270,
-  },
-  {
-    id: 'rain-reflection',
-    src: '/assets/backgrounds/rain-reflection.webp',
-    thumbSrc: '/assets/backgrounds/rain-reflection-thumb.webp',
-    width: 1024,
-    height: 573,
-    thumbWidth: 480,
-    thumbHeight: 270,
-  },
-] as const;
-
 export const DEFAULT_BACKGROUND_CONFIG: WorkspaceBackgroundConfig = {
-  kind: 'preset',
-  presetId: 'white-dragon',
+  kind: 'none',
   customUrl: null,
   customFileName: null,
   mediaType: 'image',
@@ -111,22 +64,6 @@ export const DEFAULT_BACKGROUND_CONFIG: WorkspaceBackgroundConfig = {
   groupTransparency: DEFAULT_GROUP_TRANSPARENCY,
   fit: 'cover',
 };
-
-export function isBackgroundPresetId(value: unknown): value is BackgroundPresetId {
-  return (
-    typeof value === 'string' &&
-    WORKSPACE_BACKGROUND_PRESETS.some((preset) => preset.id === value)
-  );
-}
-
-export function getBackgroundPreset(
-  presetId: BackgroundPresetId
-): BackgroundPreset {
-  return (
-    WORKSPACE_BACKGROUND_PRESETS.find((preset) => preset.id === presetId) ??
-    WORKSPACE_BACKGROUND_PRESETS[0]
-  );
-}
 
 function clampNumber(
   value: unknown,
@@ -160,21 +97,6 @@ export function clampGroupTransparency(value: unknown): number {
     MAX_GROUP_TRANSPARENCY,
     DEFAULT_GROUP_TRANSPARENCY
   );
-}
-
-export interface BackgroundPresetLabelCopy {
-  presetWhiteDragon: string;
-  presetShadowDragon: string;
-  presetRainReflection: string;
-}
-
-export function getBackgroundPresetLabel(
-  presetId: BackgroundPresetId,
-  bgCopy: BackgroundPresetLabelCopy
-): string {
-  if (presetId === 'white-dragon') return bgCopy.presetWhiteDragon;
-  if (presetId === 'shadow-dragon') return bgCopy.presetShadowDragon;
-  return bgCopy.presetRainReflection;
 }
 
 export interface BackgroundScrimStyle {
@@ -370,7 +292,6 @@ export function isDefaultBackgroundConfig(
 ): boolean {
   return (
     config.kind === DEFAULT_BACKGROUND_CONFIG.kind &&
-    config.presetId === DEFAULT_BACKGROUND_CONFIG.presetId &&
     config.dimOpacity === DEFAULT_BACKGROUND_CONFIG.dimOpacity &&
     config.blurPx === DEFAULT_BACKGROUND_CONFIG.blurPx &&
     config.groupTransparency === DEFAULT_BACKGROUND_CONFIG.groupTransparency &&

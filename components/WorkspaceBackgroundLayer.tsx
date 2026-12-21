@@ -14,7 +14,6 @@ const MAX_FROZEN_CANVAS_EDGE = 2560;
 
 export function WorkspaceBackgroundLayer() {
   const kind = useBackgroundStore((s) => s.config.kind);
-  const presetId = useBackgroundStore((s) => s.config.presetId);
   const customUrl = useBackgroundStore((s) => s.config.customUrl);
   const mediaType = useBackgroundStore((s) => s.config.mediaType);
   const dimOpacity = useBackgroundStore((s) => s.config.dimOpacity);
@@ -52,14 +51,13 @@ export function WorkspaceBackgroundLayer() {
   }, []);
 
   const activeSrc = resolveActiveBackgroundSrc(
-    { kind, presetId, customUrl },
+    { kind, customUrl },
     uploadedObjectUrl
   );
-  // Render default preset in SSR HTML for instant LCP discovery; html[data-bg-pending="true"] hides it pre-paint for custom backgrounds.
   const showMedia = Boolean(activeSrc) && !imageLoadError;
   const isVideo = showMedia && mediaType === 'video';
   const shouldPauseMotion = motionPaused || prefersReducedMotion;
-  const canBeAnimatedImage = showMedia && !isVideo && kind !== 'preset';
+  const canBeAnimatedImage = showMedia && !isVideo;
   const shouldFreezeImage = canBeAnimatedImage && shouldPauseMotion;
 
   const drawFirstFrameToCanvas = useCallback(
@@ -138,7 +136,6 @@ export function WorkspaceBackgroundLayer() {
       data-testid="workspace-background-layer"
       data-bg-kind={kind}
       data-bg-media={mediaType}
-      data-bg-preset={kind === 'preset' ? presetId : undefined}
       data-motion-paused={shouldPauseMotion ? 'true' : 'false'}
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none bg-[var(--tf-canvas)]"
     >
@@ -193,7 +190,6 @@ export function WorkspaceBackgroundLayer() {
             width={1024}
             height={573}
             decoding="async"
-            fetchPriority={kind === 'preset' ? 'high' : 'auto'}
             referrerPolicy="no-referrer"
             onLoad={(e) => {
               setImageLoadError(false);

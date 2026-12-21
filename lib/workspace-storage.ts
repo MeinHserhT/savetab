@@ -811,3 +811,77 @@ export async function saveWorkspaceWithFallback(options: {
 
   return { ok: false, target: 'none' };
 }
+
+const PRESERVED_LOCAL_PREF_KEYS = new Set([
+  'tabflow_theme_mode',
+  'tabflow_language',
+]);
+
+/**
+ * Removes all local TabFlow workspace, cache, and background keys from `localStorage`
+ * while preserving theme and language preferences and unrelated host keys.
+ */
+export function clearLocalTabFlowStorageKeys(
+  storage: KeyValueStorage | null | undefined
+): number {
+  if (!storage || typeof storage.removeItem !== 'function') return 0;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (
+        key &&
+        key.startsWith('tabflow_') &&
+        !PRESERVED_LOCAL_PREF_KEYS.has(key)
+      ) {
+        keysToRemove.push(key);
+      }
+    }
+    let removed = 0;
+    for (const key of keysToRemove) {
+      try {
+        storage.removeItem(key);
+        removed += 1;
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+    return removed;
+  } catch {
+    return 0;
+  }
+}
+
+/** Clears every workspace record stored in IndexedDB (`tabflow_workspace_db_v1`). */
+export async function clearAllWorkspacesFromIndexedDB(
+  idb?: IDBFactory | null
+): Promise<boolean> {
+  const resolvedIdb = resolveIndexedDB(idb);
+  inFlightMigrationLoads.length = 0;
+  const db = await openWorkspaceDb(resolvedIdb);
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      safeCloseDb(db);
+      resolve(ok);
+    };
+
+    try {
+      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+        finish(true);
+        return;
+      }
+      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readwrite');
+      tx.objectStore(WORKSPACE_IDB_STORE).clear();
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
+    } catch {
+      finish(false);
+    }
+  });
+}

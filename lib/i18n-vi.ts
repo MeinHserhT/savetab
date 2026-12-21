@@ -29,6 +29,14 @@ export const VI_TRANSLATIONS: Translations = {
     autoTranslateCjkDesc: 'Tự động dịch tiêu đề tiếng Trung, Nhật, Hàn sang tiếng Anh',
     autoTranslateCjkOn: 'Bật',
     autoTranslateCjkOff: 'Tắt',
+    privacyPolicy: 'Quyền riêng tư',
+    termsOfService: 'Điều khoản',
+    clearLocalDataBtn: 'Xóa dữ liệu cục bộ',
+    clearLocalDataTitle: 'Xóa toàn bộ dữ liệu cục bộ?',
+    clearLocalDataWarning:
+      'Thao tác này sẽ xóa vĩnh viễn mọi nhóm tab, liên kết, hình nền đã tải lên và bộ đệm lưu trên trình duyệt này. Hãy xuất bản sao lưu trước nếu cần giữ lại.',
+    clearLocalDataConfirmBtn: 'Xóa dữ liệu cục bộ',
+    clearingLocalData: 'Đang xóa...',
   },
   theme: {
     selectorAria: 'Giao diện tối',
@@ -436,6 +444,29 @@ export const VI_TRANSLATIONS: Translations = {
     creatingAccount: 'Đang tạo tài khoản...',
     signingOut: 'Đang đăng xuất...',
     savingPasswordBtn: 'Đang lưu...',
+    consentAgeAndTermsPrefix:
+      'Tôi từ 13 tuổi trở lên (hoặc đủ độ tuổi tối thiểu theo quy định tại quốc gia của tôi) và đồng ý với',
+    consentAnd: 'và',
+    consentSuffix: '.',
+    signInLegalNoticePrefix: 'Khi tiếp tục, bạn đồng ý với',
+    errMustAcceptTerms:
+      'Vui lòng xác nhận bạn đủ độ tuổi quy định và đồng ý với Điều khoản và Chính sách Quyền riêng tư.',
+    deleteAccountBtn: 'Xóa tài khoản & dữ liệu',
+    deleteAccountTitle: 'Xóa tài khoản và dữ liệu đám mây?',
+    deleteAccountWarning:
+      'Thao tác này sẽ xóa vĩnh viễn tài khoản cùng toàn bộ nhóm tab và liên kết đang đồng bộ trên đám mây. Hãy xuất bản sao lưu trước nếu cần giữ lại. Không thể hoàn tác.',
+    deleteAccountGuestWarning:
+      'Thao tác này sẽ xóa vĩnh viễn phiên tạm đám mây này cùng toàn bộ nhóm tab và liên kết đã lưu trong phiên. Không thể hoàn tác.',
+    deleteAccountPasswordLabel: 'Xác nhận bằng mật khẩu hiện tại',
+    deleteAccountPasswordPlaceholder: 'Mật khẩu hiện tại',
+    deleteAccountGoogleHint:
+      'Bạn sẽ được yêu cầu xác minh lại bằng tài khoản Google trước khi bắt đầu xóa.',
+    deleteAccountConfirmBtn: 'Xóa vĩnh viễn',
+    deleteAccountWithGoogleBtn: 'Xác minh Google & xóa',
+    deletingAccount: 'Đang xóa tài khoản...',
+    errDeleteMissingPassword: 'Nhập mật khẩu hiện tại để xác nhận xóa tài khoản.',
+    errDeleteAccountFailed:
+      'Không thể xóa tài khoản lúc này. Vui lòng thử lại.',
   },
   storeErrors: {
     invalidUrl: 'URL không hợp lệ. Kiểm tra lại và thử lại.',
@@ -526,10 +557,6 @@ export const VI_TRANSLATIONS: Translations = {
     closeAria: 'Đóng tùy chỉnh hình nền',
     previewAria: 'Xem trước hình nền',
     previewSolidLabel: 'Đang dùng màu nền trơn',
-    presetsLabel: 'Bộ hình nền có sẵn',
-    presetWhiteDragon: 'Thiếu nữ & Bạch Long',
-    presetShadowDragon: 'Chiến binh & Hắc Long',
-    presetRainReflection: 'Ánh mắt dưới mưa',
     presetNone: 'Nền trơn',
     customSectionLabel: 'Dùng ảnh hoặc video của riêng bạn',
     uploadBtn: 'Tải ảnh hoặc video từ máy',
@@ -556,7 +583,7 @@ export const VI_TRANSLATIONS: Translations = {
     saveBtn: 'Lưu',
     acknowledgeCloseBtn: 'Đã hiểu, đóng',
     commandLabel: 'Tùy chỉnh hình nền',
-    commandDesc: 'Chọn hình nền có sẵn, tải ảnh/video từ máy hoặc dán URL',
+    commandDesc: 'Tải ảnh/video từ máy, dán URL HTTPS hoặc dùng màu nền trơn',
     errInvalidFileType:
       'Chỉ hỗ trợ ảnh JPG, PNG, WebP, AVIF, GIF hoặc video MP4, WebM.',
     errFileTooLarge:

@@ -25,3 +25,17 @@ export const OG_IMAGE_PATH = '/assets/og-image.png';
 export const GOOGLE_SITE_VERIFICATION =
   process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim() ||
   DEFAULT_GOOGLE_SITE_VERIFICATION;
+
+function resolveContactEmail(): string | null {
+  const raw = process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim();
+  if (!raw || raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+    return null;
+  }
+  return raw;
+}
+
+export const OPERATOR_NAME = 'MeinHserhT';
+export const REPO_URL = 'https://github.com/MeinHserhT/savetab';
+export const CONTACT_ISSUES_URL = 'https://github.com/MeinHserhT/savetab/issues';
+export const CONTACT_EMAIL = resolveContactEmail();
+export const LEGAL_EFFECTIVE_DATE = '2026-12-21';

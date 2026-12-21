@@ -633,10 +633,6 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     );
   }
 
-  html[data-bg-pending="true"] .tf-workspace-bg-img {
-    opacity: 0;
-  }
-
   /* Slim ~44px vertical collapsed Kanban lane spine (matching .tf-lane tint, glass, and focus tokens). */
   .tf-lane-collapsed {
     --tf-lane-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 11%, var(--tf-surface));

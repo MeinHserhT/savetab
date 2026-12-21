@@ -116,11 +116,11 @@ export default function RootLayout({
       className={`dark ${hankenGrotesk.variable} ${newsreader.variable}`}
     >
       <head>
-        {/* Pre-paint theme, language & custom-backdrop sync (runs under static 'unsafe-inline' CSP, no hash). */}
+        {/* Pre-paint theme & language sync (runs under static 'unsafe-inline' CSP, no hash). */}
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(function(){try{var m=localStorage.getItem('tabflow_theme_mode');var r=document.documentElement;var isLight=m==='light';if(isLight){r.setAttribute('data-theme','light');r.classList.remove('dark');r.classList.add('light');}else{r.setAttribute('data-theme','dark');r.classList.add('dark');r.classList.remove('light');}var c=isLight?'#f7f4ee':'#13110f';var tcs=document.querySelectorAll('meta[name=\"theme-color\"]');if(tcs.length>0){tcs[0].removeAttribute('media');tcs[0].setAttribute('content',c);for(var i=1;i<tcs.length;i+=1){tcs[i].remove();}}else if(document.head){var tc=document.createElement('meta');tc.setAttribute('name','theme-color');tc.setAttribute('content',c);document.head.appendChild(tc);}var l=localStorage.getItem('tabflow_language');if(l==='en'||l==='vi'){r.lang=l;}var bg=localStorage.getItem('tabflow_workspace_background_v1');if(bg){var p=JSON.parse(bg);if(p&&(p.kind!=='preset'||p.presetId!=='white-dragon')){r.setAttribute('data-bg-pending','true');}}}catch(e){}})();",
+              "(function(){try{var m=localStorage.getItem('tabflow_theme_mode');var r=document.documentElement;var isLight=m==='light';if(isLight){r.setAttribute('data-theme','light');r.classList.remove('dark');r.classList.add('light');}else{r.setAttribute('data-theme','dark');r.classList.add('dark');r.classList.remove('light');}var c=isLight?'#f7f4ee':'#13110f';var tcs=document.querySelectorAll('meta[name=\"theme-color\"]');if(tcs.length>0){tcs[0].removeAttribute('media');tcs[0].setAttribute('content',c);for(var i=1;i<tcs.length;i+=1){tcs[i].remove();}}else if(document.head){var tc=document.createElement('meta');tc.setAttribute('name','theme-color');tc.setAttribute('content',c);document.head.appendChild(tc);}var l=localStorage.getItem('tabflow_language');if(l==='en'||l==='vi'){r.lang=l;}}catch(e){}})();",
           }}
         />
         <script

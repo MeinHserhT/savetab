@@ -8,6 +8,7 @@ import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
   GoogleAuthProvider,
+  EmailAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signInAnonymously,
@@ -20,6 +21,9 @@ import {
   signOut,
   linkWithPopup,
   signInWithCredential,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  deleteUser,
   type Auth,
 } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -79,6 +83,7 @@ export const auth = initClientAuth();
 export {
   browserPopupRedirectResolver,
   GoogleAuthProvider,
+  EmailAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signInAnonymously,
@@ -91,6 +96,9 @@ export {
   signOut,
   linkWithPopup,
   signInWithCredential,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  deleteUser,
 };
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

@@ -2382,3 +2382,73 @@ export async function batchDeleteLinksInFirestore(
     handleFirestoreError(error, OperationType.DELETE, `users/${safeUid}/links`);
   }
 }
+
+/**
+ * Permanently deletes all Firestore documents owned by `uid` (links, folders, any remaining
+ * legacy root docs, and `/users/{uid}` profile) in <=500-op batches before `deleteUser()`.
+ */
+export async function deleteAllUserDataFromFirestore(uid: string): Promise<void> {
+  if (!canSyncWithFirestore()) {
+    throw new FirestoreOperationError(OperationType.DELETE, 'unauthenticated');
+  }
+  const safeUid = sanitizeId(uid, 'usr');
+  const keyPrefix = `${safeUid}:`;
+
+  const pendingCreates: Promise<unknown>[] = [];
+  for (const [key, promise] of inFlightFolderCreates.entries()) {
+    if (key.startsWith(keyPrefix)) pendingCreates.push(promise.catch(() => {}));
+  }
+  for (const [key, promise] of inFlightLinkCreates.entries()) {
+    if (key.startsWith(keyPrefix)) pendingCreates.push(promise.catch(() => {}));
+  }
+  if (pendingCreates.length > 0) {
+    await Promise.all(pendingCreates);
+  }
+
+  try {
+    const [linksSnap, foldersSnap, legacyLinksSnap, legacyFoldersSnap] =
+      await Promise.all([
+        getDocs(collection(db, 'users', safeUid, 'links')),
+        getDocs(collection(db, 'users', safeUid, 'folders')),
+        getDocs(
+          query(collection(db, 'links'), where('user_id', '==', safeUid))
+        ).catch(() => null),
+        getDocs(
+          query(collection(db, 'folders'), where('user_id', '==', safeUid))
+        ).catch(() => null),
+      ]);
+
+    const refs = [
+      ...linksSnap.docs.map((d) => d.ref),
+      ...foldersSnap.docs.map((d) => d.ref),
+      ...(legacyLinksSnap ? legacyLinksSnap.docs.map((d) => d.ref) : []),
+      ...(legacyFoldersSnap ? legacyFoldersSnap.docs.map((d) => d.ref) : []),
+      doc(db, 'users', safeUid),
+    ];
+
+    for (const chunk of chunkWrites(refs)) {
+      const batch = writeBatch(db);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    knownCloudFolderIds.clear();
+    knownCloudLinkIds.clear();
+    cloudDocIdByLinkId.clear();
+    latestCloudLinks = [];
+    hasLoadedCloudFolders = false;
+    hasLoadedCloudLinks = false;
+    migratedUserIds.delete(safeUid);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(`${LEGACY_MIGRATED_KEY_PREFIX}${safeUid}`);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${safeUid}`);
+  }
+}
