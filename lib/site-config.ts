@@ -1,3 +1,5 @@
+import type { Metadata } from 'next';
+
 const DEFAULT_SITE_URL = 'https://savetab.vercel.app';
 
 function resolveSiteUrl(): string {
@@ -39,3 +41,46 @@ export const REPO_URL = 'https://github.com/MeinHserhT/savetab';
 export const CONTACT_ISSUES_URL = 'https://github.com/MeinHserhT/savetab/issues';
 export const CONTACT_EMAIL = resolveContactEmail();
 export const LEGAL_EFFECTIVE_DATE = '2026-12-21';
+
+export function buildPageMetadata({
+  title,
+  description,
+  path,
+}: {
+  title: string;
+  description: string;
+  path: string;
+}): Metadata {
+  const images = [
+    {
+      url: OG_IMAGE_PATH,
+      width: 1200,
+      height: 630,
+      alt: title,
+    },
+  ];
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: path,
+    },
+    openGraph: {
+      title,
+      description,
+      url: path,
+      siteName: SITE_NAME,
+      locale: 'vi_VN',
+      alternateLocale: ['en_US'],
+      type: 'website',
+      images,
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images,
+    },
+  };
+}

@@ -34,8 +34,8 @@ const JSON_CONTENT_TYPES = ['application/json', 'text/javascript'];
 const YOUTUBE_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 
 // Disjoint branches prevent ReDoS; 4096-step bound guards against unclosed malformed tags.
-const META_TAG_REGEX = /<meta\b(?:[^>"']|"[^"]*"|'[^']*'){0,4096}>/gi;
-const LINK_TAG_REGEX = /<link\b(?:[^>"']|"[^"]*"|'[^']*'){0,4096}>/gi;
+const META_TAG_REGEX = /<meta\b(?:[^<>"']|"[^"]*"|'[^']*'){0,4096}>/gi;
+const LINK_TAG_REGEX = /<link\b(?:[^<>"']|"[^"]*"|'[^']*'){0,4096}>/gi;
 const HTML_ATTR_REGEX =
   /([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
@@ -163,7 +163,7 @@ export function estimateReadingMinutes(htmlOrText: string): number {
   const strippedBody = htmlOrText
     .replace(/<script\b[\s\S]*?(?:<\/script\s*>|$)/gi, ' ')
     .replace(/<style\b[\s\S]*?(?:<\/style\s*>|$)/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(/<[^<>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -232,16 +232,25 @@ export function humanizeFallbackTitle(url: URL): string {
 }
 
 function extractYouTubePlayerTitle(html: string): string | null {
-  const playerTitleMatch = html.match(
-    /"videoDetails"\s*:\s*\{[^}]*?"title"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/i
-  );
-  if (playerTitleMatch?.[1]) {
-    try {
-      const unescaped = JSON.parse(`"${playerTitleMatch[1]}"`) as string;
-      return cleanScrapedTitle(unescaped);
-    } catch {
-      return cleanScrapedTitle(playerTitleMatch[1]);
+  let searchFrom = 0;
+  while (searchFrom < html.length) {
+    const idx = html.indexOf('"videoDetails"', searchFrom);
+    if (idx === -1) return null;
+    const slice = html.slice(idx, idx + 1400);
+    if (slice.indexOf('"title"') !== -1) {
+      const playerTitleMatch = slice.match(
+        /^"videoDetails"\s*:\s*\{[^}]{0,1200}?"title"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/i
+      );
+      if (playerTitleMatch?.[1]) {
+        try {
+          const unescaped = JSON.parse(`"${playerTitleMatch[1]}"`) as string;
+          return cleanScrapedTitle(unescaped);
+        } catch {
+          return cleanScrapedTitle(playerTitleMatch[1]);
+        }
+      }
     }
+    searchFrom = idx + 14;
   }
   return null;
 }
@@ -582,7 +591,9 @@ function extractYouTubeAuthorFromHtml(
     }
   }
 
-  const authorSpanMatch = html.match(/<span\b[^>]+itemprop\s*=\s*(?:"author"|'author'|author\b)[\s\S]{0,400}/i);
+  const authorSpanMatch = html.match(
+    /<span\b[^<>]{1,512}itemprop\s*=\s*(?:"author"|'author'|author\b)[\s\S]{0,400}/i
+  );
   if (authorSpanMatch) {
     const scopedAuthor = extractItempropNameFromLinks(authorSpanMatch[0]);
     if (scopedAuthor) return scopedAuthor;
@@ -601,20 +612,106 @@ function extractYouTubeAuthorFromHtml(
   return null;
 }
 
+const MAX_TITLE_OPEN_TAG_SCAN = 512;
+const MAX_TITLE_BODY_SCAN = 4096;
+
+function isTitleTagBoundary(ch: string | undefined): boolean {
+  return (
+    ch === '>' ||
+    ch === '/' ||
+    ch === ' ' ||
+    ch === '\t' ||
+    ch === '\n' ||
+    ch === '\r' ||
+    ch === '\f'
+  );
+}
+
+function findNextClosingTitle(lower: string, from: number): number {
+  let idx = from;
+  while (idx < lower.length) {
+    const close = lower.indexOf('</title', idx);
+    if (close === -1) return -1;
+    const after = lower[close + 7];
+    if (
+      after === '>' ||
+      after === ' ' ||
+      after === '\t' ||
+      after === '\n' ||
+      after === '\r' ||
+      after === '\f'
+    ) {
+      return close;
+    }
+    idx = close + 7;
+  }
+  return -1;
+}
+
+function extractTitleTag(html: string): string | null {
+  if (!html) return null;
+  const lower = html.toLowerCase();
+  let nextClose = findNextClosingTitle(lower, 0);
+  if (nextClose === -1) return null;
+
+  let pos = 0;
+  while (pos < lower.length) {
+    const start = lower.indexOf('<title', pos);
+    if (start === -1) return null;
+    if (!isTitleTagBoundary(lower[start + 6])) {
+      pos = start + 6;
+      continue;
+    }
+
+    const headWindow = lower.slice(start + 6, start + 6 + MAX_TITLE_OPEN_TAG_SCAN);
+    const relEnd = headWindow.indexOf('>');
+    const relLt = headWindow.indexOf('<');
+    if (relEnd === -1 || (relLt !== -1 && relLt < relEnd)) {
+      pos = start + 6;
+      continue;
+    }
+
+    const openEnd = start + 6 + relEnd;
+    if (html[openEnd - 1] === '/') {
+      pos = openEnd + 1;
+      continue;
+    }
+
+    const bodyStart = openEnd + 1;
+    if (nextClose < bodyStart) {
+      nextClose = findNextClosingTitle(lower, bodyStart);
+      if (nextClose === -1) return null;
+    }
+
+    if (nextClose - bodyStart > MAX_TITLE_BODY_SCAN) {
+      // Jump directly to the earliest position that could still pair with nextClose.
+      pos = Math.max(
+        openEnd + 1,
+        nextClose - MAX_TITLE_BODY_SCAN - MAX_TITLE_OPEN_TAG_SCAN - 6
+      );
+      continue;
+    }
+
+    return html.slice(bodyStart, nextClose);
+  }
+  return null;
+}
+
 export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata {
   const parsedUrl = validateAndNormalizeUrl(rawUrl);
   const domain = clampText(parsedUrl.hostname.replace(/^www\./i, ''), MAX_LINK_DOMAIN_LENGTH);
   const metaTags = collectMetaTags(html);
+  const ytVideoId = extractYouTubeVideoId(parsedUrl);
 
   const ogTitle = pickMetaContent(metaTags, ['og:title', 'twitter:title', 'title']);
   let cleanedTitle = cleanScrapedTitle(ogTitle);
   if (!cleanedTitle) {
-    const ytPlayerTitle = extractYouTubePlayerTitle(html);
+    const ytPlayerTitle = ytVideoId ? extractYouTubePlayerTitle(html) : null;
     if (ytPlayerTitle) {
       cleanedTitle = ytPlayerTitle;
     } else {
-      const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-      const fallbackTagTitle = titleTagMatch?.[1] ? decodeHtmlEntities(titleTagMatch[1]) : null;
+      const rawTitleTag = extractTitleTag(html);
+      const fallbackTagTitle = rawTitleTag ? decodeHtmlEntities(rawTitleTag) : null;
       cleanedTitle = cleanScrapedTitle(fallbackTagTitle);
     }
   }
@@ -625,7 +722,6 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
     'description',
   ]);
 
-  const ytVideoId = extractYouTubeVideoId(parsedUrl);
   const ytChannelName = ytVideoId ? extractYouTubeAuthorFromHtml(html, metaTags) : null;
   const rawImage = pickMetaContent(metaTags, ['og:image', 'twitter:image', 'twitter:image:src']);
   const resolvedImage =

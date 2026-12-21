@@ -207,6 +207,61 @@ describe('parseHtmlMetadata', () => {
     const clampedTranslated = sanitizeTranslatedTitle(longViDesc, longCjkTitle);
     assert.ok(Buffer.byteLength(clampedTranslated, 'utf8') <= MAX_LINK_TITLE_LENGTH);
   });
+
+  it('handles 60KB+ adversarial unclosed HTML, title, meta, link, span, and videoDetails payloads in linear time', () => {
+    const payloads: Array<{ name: string; url: string; html: string }> = [
+      {
+        name: 'unclosed <title',
+        url: 'https://example.com/redos-title-open',
+        html: '<title '.repeat(10000),
+      },
+      {
+        name: 'unclosed <title>',
+        url: 'https://example.com/redos-title-body',
+        html: '<title>'.repeat(10000) + '</title>',
+      },
+      {
+        name: 'unclosed <meta and <link',
+        url: 'https://example.com/redos-meta-link',
+        html: '<meta '.repeat(6000) + '<link '.repeat(6000),
+      },
+      {
+        name: 'repeated videoDetails on non-YouTube',
+        url: 'https://example.com/redos-vd',
+        html: '"videoDetails":{'.repeat(4500),
+      },
+      {
+        name: 'repeated videoDetails and <span on YouTube',
+        url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        html: '"videoDetails":{'.repeat(2500) + '<span '.repeat(6000),
+      },
+      {
+        name: 'repeated unclosed angle brackets',
+        url: 'https://example.com/redos-angles',
+        html: '<'.repeat(65000),
+      },
+    ];
+
+    for (const { name, url, html } of payloads) {
+      assert.ok(html.length >= 60_000, `${name} payload must be >= 60KB`);
+      const started = performance.now();
+      const meta = parseHtmlMetadata(html, url);
+      const elapsedMs = performance.now() - started;
+      assert.ok(
+        elapsedMs < 100,
+        `${name} took ${elapsedMs.toFixed(1)}ms (expected < 100ms)`
+      );
+      assert.ok(meta.domain.length > 0);
+    }
+
+    // Valid case-insensitive <TITLE ...> extraction remains intact.
+    const valid = parseHtmlMetadata(
+      '<html><head><title-widget>Ignored</title-widget><TITLE data-x="1">Linear &amp; Safe</TITLE></head></html>',
+      'https://example.com/valid-title'
+    );
+    assert.equal(valid.scrape_status, 'ok');
+    assert.equal(valid.title, 'Linear & Safe');
+  });
 });
 
 describe('estimateReadingMinutes', () => {
@@ -218,6 +273,10 @@ describe('estimateReadingMinutes', () => {
 
     assert.equal(estimateReadingMinutes(truncatedScriptHtml), 0);
     assert.equal(estimateReadingMinutes(truncatedStyleHtml), 0);
+
+    const started = performance.now();
+    assert.equal(estimateReadingMinutes('<'.repeat(65000)), 0);
+    assert.ok(performance.now() - started < 100);
   });
 });
 
@@ -439,6 +498,7 @@ describe('readJsonBody & isAllowedApiOrigin', () => {
       })
     );
     assert.equal(wrongType.error?.status, 415);
+    assert.equal(wrongType.error?.headers.get('cache-control'), 'no-store');
 
     const declaredTooLarge = await readJsonBody(
       new Request('https://savetab.vercel.app/api/scrape', {
@@ -628,13 +688,15 @@ describe('readJsonBody & isAllowedApiOrigin', () => {
     }
   });
 
-  it('honors x-forwarded-host only under trusted proxy env flags without weakening cross-site checks', () => {
+  it('honors x-forwarded-host and x-forwarded-proto only under trusted proxy env flags without weakening cross-site checks', () => {
     const env = process.env as Record<string, string | undefined>;
     const savedEnv = {
       NODE_ENV: env.NODE_ENV,
       VERCEL: env.VERCEL,
       FLY_APP_NAME: env.FLY_APP_NAME,
       CF_PAGES: env.CF_PAGES,
+      K_SERVICE: env.K_SERVICE,
+      RENDER: env.RENDER,
       TRUST_CF_CONNECTING_IP: env.TRUST_CF_CONNECTING_IP,
       TRUST_X_REAL_IP: env.TRUST_X_REAL_IP,
       TRUST_PROXY: env.TRUST_PROXY,
@@ -646,6 +708,8 @@ describe('readJsonBody & isAllowedApiOrigin', () => {
       delete env.VERCEL;
       delete env.FLY_APP_NAME;
       delete env.CF_PAGES;
+      delete env.K_SERVICE;
+      delete env.RENDER;
       delete env.TRUST_CF_CONNECTING_IP;
       delete env.TRUST_X_REAL_IP;
       delete env.TRUST_PROXY;
@@ -662,8 +726,27 @@ describe('readJsonBody & isAllowedApiOrigin', () => {
         },
       });
 
-      // Untrusted deployment: spoofable x-forwarded-host is ignored
+      // Untrusted deployment: spoofable x-forwarded-host and x-forwarded-proto are ignored
       assert.equal(isAllowedApiOrigin(proxiedReq), false);
+      assert.equal(
+        isAllowedApiOrigin(
+          new Request('https://tabs.selfhosted.example/api/scrape', {
+            method: 'POST',
+            headers: {
+              host: 'tabs.selfhosted.example',
+              'x-forwarded-proto': 'http',
+              origin: 'http://tabs.selfhosted.example',
+              'sec-fetch-site': 'same-origin',
+            },
+          })
+        ),
+        false
+      );
+
+      // Cloud Run (K_SERVICE) is auto-detected as a trusted proxy
+      env.K_SERVICE = 'savetab';
+      assert.equal(isAllowedApiOrigin(proxiedReq), true);
+      delete env.K_SERVICE;
 
       // Trusted reverse proxy: matching Origin + X-Forwarded-Host is allowed
       env.TRUST_PROXY = '1';
@@ -991,53 +1074,108 @@ describe('queueBatchCJKTranslation & CJK server warnings', () => {
 });
 
 describe('clientIpFromHeaders', () => {
-  it('blocks x-vercel-forwarded-for spoofing when VERCEL is unset and trusts it when VERCEL=1', () => {
-    const prevVercel = process.env.VERCEL;
-    const prevFly = process.env.FLY_APP_NAME;
-    const prevCf = process.env.CF_PAGES;
-    const prevTrustCf = process.env.TRUST_CF_CONNECTING_IP;
-    const prevTrustReal = process.env.TRUST_X_REAL_IP;
+  it('ignores untrusted forwarded headers, enforces platform/proxy gates, respects TRUST_PROXY_HOPS, and validates IPs', () => {
+    const env = process.env as Record<string, string | undefined>;
+    const savedEnv = {
+      VERCEL: env.VERCEL,
+      FLY_APP_NAME: env.FLY_APP_NAME,
+      CF_PAGES: env.CF_PAGES,
+      K_SERVICE: env.K_SERVICE,
+      RENDER: env.RENDER,
+      TRUST_PROXY: env.TRUST_PROXY,
+      TRUST_PROXY_HOPS: env.TRUST_PROXY_HOPS,
+      TRUST_CF_CONNECTING_IP: env.TRUST_CF_CONNECTING_IP,
+      TRUST_X_REAL_IP: env.TRUST_X_REAL_IP,
+    };
+
+    const clearProxyEnv = () => {
+      for (const key of Object.keys(savedEnv)) {
+        delete env[key];
+      }
+    };
 
     try {
-      delete process.env.VERCEL;
-      delete process.env.FLY_APP_NAME;
-      delete process.env.CF_PAGES;
-      delete process.env.TRUST_CF_CONNECTING_IP;
-      delete process.env.TRUST_X_REAL_IP;
+      clearProxyEnv();
 
       const headers = new Headers({
         'x-vercel-forwarded-for': '203.0.113.99',
         'cf-connecting-ip': '203.0.113.88',
         'fly-client-ip': '203.0.113.77',
-        'x-forwarded-for': '198.51.100.1, 198.51.100.2',
+        'x-forwarded-for': '198.51.100.1, 198.51.100.2, 10.0.0.1',
         'x-real-ip': '198.51.100.3',
       });
+
+      // Untrusted generic deployment: reject spoofed x-real-ip, x-forwarded-for, and platform headers.
+      assert.equal(clientIpFromHeaders(headers), 'unknown');
+      assert.equal(
+        clientIpFromHeaders(new Headers({ 'x-real-ip': '198.51.100.3' })),
+        'unknown'
+      );
+
+      // Explicit TRUST_X_REAL_IP trusts x-real-ip.
+      env.TRUST_X_REAL_IP = '1';
+      assert.equal(clientIpFromHeaders(headers), '198.51.100.3');
+      delete env.TRUST_X_REAL_IP;
+
+      // TRUST_PROXY trusts x-forwarded-for with default 1 hop, multi-hop TRUST_PROXY_HOPS, and parts[0] fallback.
+      env.TRUST_PROXY = '1';
+      assert.equal(clientIpFromHeaders(headers), '10.0.0.1');
+
+      env.TRUST_PROXY_HOPS = '2';
       assert.equal(clientIpFromHeaders(headers), '198.51.100.2');
 
-      process.env.TRUST_X_REAL_IP = '1';
-      assert.equal(clientIpFromHeaders(headers), '198.51.100.3');
+      env.TRUST_PROXY_HOPS = '5';
+      assert.equal(clientIpFromHeaders(headers), '198.51.100.1');
+      delete env.TRUST_PROXY_HOPS;
 
-      process.env.FLY_APP_NAME = 'tabflow';
+      // Strips IPv4 :port and bracketed IPv6 :port cleanly and lowercases IPv6.
+      assert.equal(
+        clientIpFromHeaders(new Headers({ 'x-forwarded-for': '198.51.100.4:54321' })),
+        '198.51.100.4'
+      );
+      assert.equal(
+        clientIpFromHeaders(new Headers({ 'x-forwarded-for': '[2001:DB8::1]:443' })),
+        '2001:db8::1'
+      );
+
+      // Rejects forged/invalid non-IP values so attackers cannot evict the LRU map.
+      assert.equal(
+        clientIpFromHeaders(new Headers({ 'x-forwarded-for': 'not-an-ip' })),
+        'unknown'
+      );
+      assert.equal(
+        clientIpFromHeaders(
+          new Headers({ 'x-forwarded-for': '198.51.100.1, forged-junk-key' })
+        ),
+        'unknown'
+      );
+      assert.equal(
+        clientIpFromHeaders(new Headers({ 'x-forwarded-for': '[198.51.100.1]' })),
+        'unknown'
+      );
+      delete env.TRUST_PROXY;
+
+      // Cloud Run (K_SERVICE) trusts x-forwarded-for.
+      env.K_SERVICE = 'savetab';
+      assert.equal(clientIpFromHeaders(headers), '10.0.0.1');
+      delete env.K_SERVICE;
+
+      // Platform-specific edge headers retain priority when their platform flag is active.
+      env.FLY_APP_NAME = 'tabflow';
       assert.equal(clientIpFromHeaders(headers), '203.0.113.77');
 
-      process.env.TRUST_CF_CONNECTING_IP = '1';
+      env.TRUST_CF_CONNECTING_IP = '1';
       assert.equal(clientIpFromHeaders(headers), '203.0.113.88');
 
-      process.env.VERCEL = '1';
+      env.VERCEL = '1';
       assert.equal(clientIpFromHeaders(headers), '203.0.113.99');
 
       assert.equal(clientIpFromHeaders(new Headers()), 'unknown');
     } finally {
-      if (prevVercel === undefined) delete process.env.VERCEL;
-      else process.env.VERCEL = prevVercel;
-      if (prevFly === undefined) delete process.env.FLY_APP_NAME;
-      else process.env.FLY_APP_NAME = prevFly;
-      if (prevCf === undefined) delete process.env.CF_PAGES;
-      else process.env.CF_PAGES = prevCf;
-      if (prevTrustCf === undefined) delete process.env.TRUST_CF_CONNECTING_IP;
-      else process.env.TRUST_CF_CONNECTING_IP = prevTrustCf;
-      if (prevTrustReal === undefined) delete process.env.TRUST_X_REAL_IP;
-      else process.env.TRUST_X_REAL_IP = prevTrustReal;
+      for (const [key, val] of Object.entries(savedEnv)) {
+        if (val === undefined) delete env[key];
+        else env[key] = val;
+      }
     }
   });
 });

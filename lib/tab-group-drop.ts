@@ -18,6 +18,7 @@ import {
   sanitizeFolderHierarchy,
   sanitizeFolderNameInput,
   toHttpUrlOrEmpty,
+  truncateUtf8,
 } from './kanban-rules';
 import {
   mapChromeColorToTabGroupColor,
@@ -324,14 +325,22 @@ function parseTabFlowBackupObject(
         ? Math.max(0, Math.min(1000, Math.round(rec.reading_minutes)))
         : undefined;
 
+    let derivedDomain: string | undefined;
+    try {
+      derivedDomain =
+        truncateUtf8(
+          new URL(candidateUrl).hostname.replace(/^www\./i, ''),
+          MAX_LINK_DOMAIN_LENGTH
+        ).trim() || undefined;
+    } catch {
+      derivedDomain = undefined;
+    }
+
     links.push({
       id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : undefined,
       folder_id: folderId,
       url: candidateUrl,
-      domain:
-        typeof rec.domain === 'string' && rec.domain.trim()
-          ? rec.domain.trim().slice(0, MAX_LINK_DOMAIN_LENGTH)
-          : undefined,
+      domain: derivedDomain,
       title:
         typeof rec.title === 'string' && rec.title.trim()
           ? rec.title.trim().slice(0, MAX_LINK_TITLE_LENGTH)
@@ -762,6 +771,11 @@ function tryParseJsonGroupPayload(
   return null;
 }
 
+const HTML_ANCHOR_HREF_REGEX = /<a\b[^<>]{0,2048}href=/i;
+// Single-pass tag matcher: excluding '<' keeps scanning O(N) while allowing long base64 bookmark ICON attrs.
+const HTML_BOOKMARK_TAG_REGEX = /<(\/?)(h[1-4]|dl|a)\b([^<>]{0,65536})>/gi;
+const MAX_HTML_TAG_INNER_LEN = 16384;
+
 function extractHttpHrefFromAttrs(attrs: string): string | null {
   // Match double-quoted, single-quoted, or unquoted href separately so apostrophes inside "..." stay intact.
   const match = attrs.match(
@@ -799,11 +813,15 @@ function parseHtmlBookmarkOrAnchors(
     ? mapChromeColorToTabGroupColor(rawColorAttr)
     : undefined;
 
+  const dlOpenMatch = /<dl\b[^<>]{0,2048}>/i.exec(html);
+  const hasDlWithDt =
+    dlOpenMatch !== null &&
+    /<dt\b/i.test(html.slice(dlOpenMatch.index + dlOpenMatch[0].length));
   const isNetscapeBookmarkMarkup =
     /NETSCAPE-Bookmark-file/i.test(html) ||
-    /<dl\b[^>]*>[\s\S]*?<dt\b/i.test(html) ||
-    /<h3\b[^>]*add_date=/i.test(html) ||
-    /<a\b[^>]*add_date=/i.test(html);
+    hasDlWithDt ||
+    /<h3\b[^<>]{0,2048}add_date=/i.test(html) ||
+    /<a\b[^<>]{0,2048}add_date=/i.test(html);
 
   interface MutableFolderSection {
     id: string;
@@ -852,7 +870,7 @@ function parseHtmlBookmarkOrAnchors(
     }
     if (resolved.kind !== 'ok') return false;
     const rawTitle = decodeHtmlEntities(
-      (anchorInner ?? '').replace(/<[^>]+>/g, '')
+      (anchorInner ?? '').replace(/<[^<>]+>/g, '')
     ).trim();
 
     if (pendingHeading !== undefined) {
@@ -904,88 +922,111 @@ function parseHtmlBookmarkOrAnchors(
     return false;
   };
 
-  const tokenRegex =
-    /<h[1-4]\b[^>]*>([\s\S]*?)<\/h[1-4]>|(<dl\b[^>]*>)|(<\/dl>)|<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  const nestedAnchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  HTML_BOOKMARK_TAG_REGEX.lastIndex = 0;
+  let openHeading: {
+    tag: string;
+    contentStart: number;
+    foundNestedLink: boolean;
+  } | null = null;
+  let openAnchor: { attrs: string; contentStart: number } | null = null;
 
   let match: RegExpExecArray | null;
-  while ((match = tokenRegex.exec(html)) !== null) {
-    const headingInner = match[1];
-    const dlOpen = match[2];
-    const dlClose = match[3];
-    const anchorAttrs = match[4];
-    const anchorInner = match[5];
+  while ((match = HTML_BOOKMARK_TAG_REGEX.exec(html)) !== null) {
+    const isClose = match[1] === '/';
+    const tag = match[2].toLowerCase();
+    const attrs = match[3];
+    const tagStart = match.index;
+    const tagEnd = tagStart + match[0].length;
 
-    if (headingInner !== undefined) {
-      // Extract <a href> links nested inside headings instead of turning linked headlines into folder names.
-      let foundNestedLink = false;
-      nestedAnchorRegex.lastIndex = 0;
-      let nestedMatch: RegExpExecArray | null;
-      while ((nestedMatch = nestedAnchorRegex.exec(headingInner)) !== null) {
-        if (pushAnchorTab(nestedMatch[1], nestedMatch[2])) {
-          foundNestedLink = true;
-        }
-      }
-      if (foundNestedLink) {
-        continue;
-      }
-
-      const cleanedHeading = decodeHtmlEntities(
-        headingInner.replace(/<[^>]+>/g, '')
-      ).trim();
-      if (cleanedHeading) {
-        if (!firstHeadingName) {
-          firstHeadingName = cleanedHeading;
-        }
-        pendingHeading = cleanedHeading;
-      }
-      continue;
-    }
-
-    if (dlOpen !== undefined) {
-      if (pendingHeading !== undefined) {
-        const sec = createSection(pendingHeading, defaultColor);
-        folderStack.push({
-          sectionId: sec.id,
-          name: pendingHeading,
-          viaDl: true,
-        });
-        pendingHeading = undefined;
-      } else {
-        const top = folderStack[folderStack.length - 1];
-        if (top) {
-          folderStack.push({ ...top, viaDl: true });
-        } else {
-          const sec = createSection(groupAttrName, defaultColor);
+    if (tag === 'dl') {
+      openAnchor = null;
+      openHeading = null;
+      if (!isClose) {
+        if (pendingHeading !== undefined) {
+          const sec = createSection(pendingHeading, defaultColor);
           folderStack.push({
             sectionId: sec.id,
-            name: groupAttrName,
+            name: pendingHeading,
             viaDl: true,
           });
+          pendingHeading = undefined;
+        } else {
+          const top = folderStack[folderStack.length - 1];
+          if (top) {
+            folderStack.push({ ...top, viaDl: true });
+          } else {
+            const sec = createSection(groupAttrName, defaultColor);
+            folderStack.push({
+              sectionId: sec.id,
+              name: groupAttrName,
+              viaDl: true,
+            });
+          }
+        }
+      } else {
+        while (
+          folderStack.length > 0 &&
+          !folderStack[folderStack.length - 1].viaDl
+        ) {
+          folderStack.pop();
+        }
+        if (
+          folderStack.length > 0 &&
+          folderStack[folderStack.length - 1].viaDl
+        ) {
+          folderStack.pop();
+        }
+        pendingHeading = undefined;
+      }
+      continue;
+    }
+
+    if (tag === 'a') {
+      if (!isClose) {
+        openAnchor = { attrs, contentStart: tagEnd };
+      } else if (openAnchor) {
+        const anchorInner = html.slice(
+          openAnchor.contentStart,
+          Math.min(tagStart, openAnchor.contentStart + MAX_HTML_TAG_INNER_LEN)
+        );
+        const pushed = pushAnchorTab(openAnchor.attrs, anchorInner);
+        if (pushed && openHeading) {
+          openHeading.foundNestedLink = true;
+        }
+        openAnchor = null;
+      }
+      continue;
+    }
+
+    // h1-h4
+    if (!isClose) {
+      // Ignore headings wrapped inside an active <a>...<h3>Title</h3>...</a> card link.
+      if (
+        openAnchor &&
+        tagStart - openAnchor.contentStart <= MAX_HTML_TAG_INNER_LEN
+      ) {
+        continue;
+      }
+      openAnchor = null;
+      openHeading = { tag, contentStart: tagEnd, foundNestedLink: false };
+    } else if (openHeading && openHeading.tag === tag) {
+      openAnchor = null;
+      if (!openHeading.foundNestedLink) {
+        const headingInner = html.slice(
+          openHeading.contentStart,
+          Math.min(tagStart, openHeading.contentStart + MAX_HTML_TAG_INNER_LEN)
+        );
+        const cleanedHeading = decodeHtmlEntities(
+          headingInner.replace(/<[^<>]+>/g, '')
+        ).trim();
+        if (cleanedHeading) {
+          if (!firstHeadingName) {
+            firstHeadingName = cleanedHeading;
+          }
+          pendingHeading = cleanedHeading;
         }
       }
-      continue;
-    }
-
-    if (dlClose !== undefined) {
-      while (
-        folderStack.length > 0 &&
-        !folderStack[folderStack.length - 1].viaDl
-      ) {
-        folderStack.pop();
-      }
-      if (
-        folderStack.length > 0 &&
-        folderStack[folderStack.length - 1].viaDl
-      ) {
-        folderStack.pop();
-      }
-      pendingHeading = undefined;
-      continue;
-    }
-
-    if (anchorAttrs !== undefined) {
-      pushAnchorTab(anchorAttrs, anchorInner ?? '');
+      openHeading = null;
     }
   }
 
@@ -1077,7 +1118,7 @@ function extractUrlsFromText(
   let skippedTruncatedCount = 0;
   // Matches `[label](url)` and `[label](<url>)`, preserving balanced parens and bracket query params like `c[0]=...`.
   const mdLinkRegex =
-    /\[([^\]]+)\]\(<?(https?:\/\/(?:[^\s()<>]+|\([^\s()<>]*\))+)>?\)/gi;
+    /\[([^\[\]]+)\]\(<?(https?:\/\/[^\s()<>]+(?:\([^\s()<>]*\)[^\s()<>]*)*)>?\)/gi;
 
   const lines = text.split(/\r?\n/);
   for (const rawLine of lines) {
@@ -1200,7 +1241,7 @@ export function parseTabGroupFromTextOrHtml(
     : null;
 
   // Deduplicate across MIME types since browsers populate multiple text/URL fields per dragged tab.
-  const isRawTextHtml = Boolean(rawText && /<a\b[^>]*href=/i.test(rawText));
+  const isRawTextHtml = Boolean(rawText && HTML_ANCHOR_HREF_REGEX.test(rawText));
   const mozTabs = mozUrl ? parseMozUrlPayload(mozUrl, cleanUrls) : [];
   const textExtract = extractUrlsFromText(
     [uriList || '', isRawTextHtml ? '' : rawText || '', directUrl || '']
@@ -1255,7 +1296,7 @@ export function parseTabGroupFromTextOrHtml(
   }
 
   // Fallback for HTML bookmark markup pasted into plain text or read from a file.
-  if (rawText && /<a\b[^>]*href=/i.test(rawText)) {
+  if (rawText && HTML_ANCHOR_HREF_REGEX.test(rawText)) {
     const pastedHtmlResult = parseHtmlBookmarkOrAnchors(rawText, cleanUrls);
     if (pastedHtmlResult.tabs.length > 0) {
       const isFolder =
@@ -1698,7 +1739,7 @@ export function isHtmlBookmarkFile(file: File, content: string): boolean {
   return (
     /\.html?$/i.test(file.name) ||
     file.type.includes('html') ||
-    /<a\b[^>]*href=/i.test(content)
+    HTML_ANCHOR_HREF_REGEX.test(content)
   );
 }
 
@@ -1873,7 +1914,7 @@ export async function readClipboardTextAndHtml(): Promise<{
     const clipText = await navigator.clipboard.readText();
     const trimmed = clipText?.trim() ?? '';
     if (!trimmed) return { text: '' };
-    const isHtml = /<a\b[^>]*href=/i.test(trimmed);
+    const isHtml = HTML_ANCHOR_HREF_REGEX.test(trimmed);
     return { text: trimmed, html: isHtml ? trimmed : undefined };
   }
   return null;

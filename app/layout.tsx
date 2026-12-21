@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from 'next';
-import { Hanken_Grotesk, Newsreader } from 'next/font/google';
+import localFont from 'next/font/local';
 import { ServiceWorkerRegistrar } from '@/components/ServiceWorkerRegistrar';
 import {
   GOOGLE_SITE_VERIFICATION,
   OG_IMAGE_PATH,
+  OPERATOR_NAME,
+  REPO_URL,
   SITE_DESCRIPTION,
   SITE_NAME,
   SITE_TITLE,
@@ -11,27 +13,37 @@ import {
 } from '@/lib/site-config';
 import './globals.css';
 
-const hankenGrotesk = Hanken_Grotesk({
-  subsets: ['latin', 'vietnamese'],
+const hankenGrotesk = localFont({
+  src: './fonts/hanken-grotesk-var.woff2',
+  weight: '100 900',
+  style: 'normal',
   variable: '--font-ui-sans',
   display: 'swap',
+  fallback: [
+    'system-ui',
+    '-apple-system',
+    'BlinkMacSystemFont',
+    'Segoe UI',
+    'sans-serif',
+  ],
+  adjustFontFallback: 'Arial',
 });
 
-const newsreader = Newsreader({
-  subsets: ['latin', 'vietnamese'],
+const newsreader = localFont({
+  src: './fonts/newsreader-var.woff2',
+  weight: '200 800',
+  style: 'normal',
   variable: '--font-ui-serif',
   display: 'swap',
   // Used only for wordmark and dialog headings; keep preload budget for body sans font.
   preload: false,
+  fallback: ['Georgia', 'Times New Roman', 'serif'],
+  adjustFontFallback: 'Times New Roman',
 });
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f7f4ee' },
-    { media: '(prefers-color-scheme: dark)', color: '#13110f' },
-  ],
 };
 
 export const metadata: Metadata = {
@@ -89,19 +101,48 @@ export const metadata: Metadata = {
 
 const WEB_APP_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
-  '@type': 'WebApplication',
-  name: SITE_NAME,
-  url: SITE_URL,
-  description: SITE_DESCRIPTION,
-  applicationCategory: 'ProductivityApplication',
-  operatingSystem: 'Any',
-  inLanguage: ['vi', 'en'],
-  image: `${SITE_URL}${OG_IMAGE_PATH}`,
-  offers: {
-    '@type': 'Offer',
-    price: '0',
-    priceCurrency: 'USD',
-  },
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      '@id': `${SITE_URL}/#website`,
+      name: SITE_NAME,
+      url: `${SITE_URL}/`,
+      description: SITE_DESCRIPTION,
+      inLanguage: ['vi', 'en'],
+      publisher: {
+        '@id': `${SITE_URL}/#operator`,
+      },
+    },
+    {
+      '@type': 'Person',
+      '@id': `${SITE_URL}/#operator`,
+      name: OPERATOR_NAME,
+      url: REPO_URL,
+      sameAs: [REPO_URL],
+    },
+    {
+      '@type': 'WebApplication',
+      '@id': `${SITE_URL}/#app`,
+      name: SITE_NAME,
+      url: `${SITE_URL}/`,
+      description: SITE_DESCRIPTION,
+      applicationCategory: 'ProductivityApplication',
+      operatingSystem: 'Any',
+      inLanguage: ['vi', 'en'],
+      image: `${SITE_URL}${OG_IMAGE_PATH}`,
+      isPartOf: {
+        '@id': `${SITE_URL}/#website`,
+      },
+      publisher: {
+        '@id': `${SITE_URL}/#operator`,
+      },
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+      },
+    },
+  ],
 }).replace(/</g, '\\u003c');
 
 export default function RootLayout({
@@ -120,7 +161,7 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(function(){try{var m=localStorage.getItem('tabflow_theme_mode');var r=document.documentElement;var isLight=m==='light';if(isLight){r.setAttribute('data-theme','light');r.classList.remove('dark');r.classList.add('light');}else{r.setAttribute('data-theme','dark');r.classList.add('dark');r.classList.remove('light');}var c=isLight?'#f7f4ee':'#13110f';var tcs=document.querySelectorAll('meta[name=\"theme-color\"]');if(tcs.length>0){tcs[0].removeAttribute('media');tcs[0].setAttribute('content',c);for(var i=1;i<tcs.length;i+=1){tcs[i].remove();}}else if(document.head){var tc=document.createElement('meta');tc.setAttribute('name','theme-color');tc.setAttribute('content',c);document.head.appendChild(tc);}var l=localStorage.getItem('tabflow_language');if(l==='en'||l==='vi'){r.lang=l;}}catch(e){}})();",
+              "(function(){try{var m=localStorage.getItem('tabflow_theme_mode');var r=document.documentElement;var isLight=m==='light';if(isLight){r.setAttribute('data-theme','light');r.classList.remove('dark');r.classList.add('light');}else{r.setAttribute('data-theme','dark');r.classList.add('dark');r.classList.remove('light');}var c=isLight?'#f7f4ee':'#13110f';var tc=document.querySelector('meta[name=\"theme-color\"][data-tf-theme-color=\"true\"]');if(tc){tc.setAttribute('content',c);}else if(document.head){tc=document.createElement('meta');tc.setAttribute('name','theme-color');tc.setAttribute('data-tf-theme-color','true');tc.setAttribute('content',c);document.head.appendChild(tc);}var l=localStorage.getItem('tabflow_language');if(l==='en'||l==='vi'){r.lang=l;}}catch(e){}})();",
           }}
         />
         <script
@@ -130,7 +171,7 @@ export default function RootLayout({
       </head>
       <body
         suppressHydrationWarning
-        className="min-h-screen bg-[var(--tf-canvas)] font-sans text-[var(--tf-text)] antialiased"
+        className="min-h-dvh bg-[var(--tf-canvas)] font-sans text-[var(--tf-text)] antialiased"
       >
         {children}
         <ServiceWorkerRegistrar />

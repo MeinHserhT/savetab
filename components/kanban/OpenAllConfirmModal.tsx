@@ -84,6 +84,7 @@ export function OpenAllConfirmModal({
       role={presence.isClosing ? undefined : 'dialog'}
       aria-modal={presence.isClosing ? undefined : 'true'}
       aria-hidden={presence.isClosing || undefined}
+      inert={presence.isClosing}
       aria-labelledby="confirm-open-all-title"
       aria-describedby="confirm-open-all-desc"
       data-testid="confirm-open-all-modal"

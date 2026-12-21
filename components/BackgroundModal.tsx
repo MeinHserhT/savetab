@@ -291,6 +291,7 @@ function FreezablePreviewImage({
         alt=""
         width={width}
         height={height}
+        decoding="async"
         referrerPolicy={referrerPolicy}
         onLoad={(e) => {
           if (freeze) {
@@ -838,7 +839,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
           </button>
         </div>
 
-        {/* Pinned live workspace stage preview — stays visible while scrolling to display sliders */}
+        {/* Pinned live workspace stage preview: stays visible while scrolling to display sliders */}
         <div className="shrink-0 px-4 sm:px-5 py-3 border-b border-[var(--tf-border)] bg-[var(--tf-surface)]/65">
           <div
             ref={previewStageRef}

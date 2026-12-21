@@ -5,7 +5,11 @@ import {
   TAB_GROUP_COLORS,
   TabGroupColor,
 } from './types';
-import { isLinkStatus, sanitizeLinkTags } from './kanban-rules';
+import {
+  createRandomSuffix,
+  isLinkStatus,
+  sanitizeLinkTags,
+} from './kanban-rules';
 
 /**
  * Browser-side persistence for workspaces (guest = source of truth, signed-in = cache).
@@ -796,7 +800,7 @@ export async function saveWorkspaceWithFallback(options: {
       if (isGuest) {
         storage?.setItem(
           GUEST_WORKSPACE_IDB_SYNC_KEY,
-          `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+          `${Date.now()}-${createRandomSuffix()}`
         );
       }
     } catch {

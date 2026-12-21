@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ExternalLink,
   FileCode2,
@@ -16,7 +17,6 @@ import {
   Plus,
   PlusCircle,
   Search,
-  Sparkles,
   Sun,
   Upload,
   X,
@@ -35,6 +35,7 @@ import {
   pickNextTabGroupColor,
   scrollToBoardColumn,
 } from '@/lib/tab-ui-helpers';
+import { switchThemeInstant } from '@/lib/theme-dom';
 import { LinkStatus } from '@/lib/types';
 import {
   createWorkspaceSearchIndex,
@@ -648,7 +649,11 @@ function CommandPaletteBody({
           onOpenBackgroundModal?.();
           return;
         case 'toggle-theme':
-          setMode(mode === 'dark' ? 'light' : 'dark');
+          switchThemeInstant(() => {
+            flushSync(() => {
+              setMode(mode === 'dark' ? 'light' : 'dark');
+            });
+          });
           closeAndRestoreFocus();
           return;
         case 'toggle-density':
@@ -752,7 +757,7 @@ function CommandPaletteBody({
       case 'toggle-language':
         return <Languages className={cls} aria-hidden="true" />;
       case 'toggle-auto-cjk':
-        return <Sparkles className={cls} aria-hidden="true" />;
+        return <Languages className={cls} aria-hidden="true" />;
       case 'export-bookmarks':
         return <FileCode2 className={cls} aria-hidden="true" />;
       case 'export-json':
@@ -855,7 +860,7 @@ function CommandPaletteBody({
           closeAndRestoreFocus();
         }
       }}
-      className={`fixed inset-0 z-[60] flex items-start justify-center px-3 sm:px-4 pt-[6vh] sm:pt-[12vh] bg-[var(--tf-scrim)] ${
+      className={`fixed inset-0 z-[60] flex items-start justify-center px-3 sm:px-4 pt-[6svh] sm:pt-[12svh] bg-[var(--tf-scrim)] ${
         isClosing ? 'tf-fade-out' : 'tf-fade-in'
       }`}
     >

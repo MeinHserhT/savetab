@@ -27,6 +27,8 @@ function isTrustedProxyEnv(): boolean {
     process.env.VERCEL ||
       process.env.FLY_APP_NAME ||
       process.env.CF_PAGES ||
+      process.env.K_SERVICE ||
+      process.env.RENDER ||
       process.env.TRUST_CF_CONNECTING_IP ||
       process.env.TRUST_X_REAL_IP ||
       process.env.TRUST_PROXY ||
@@ -77,11 +79,13 @@ function collectAllowedHostOrigins(request: Request): Set<string> {
     }
   }
 
-  const forwardedProto = request.headers
-    .get('x-forwarded-proto')
-    ?.split(',')[0]
-    ?.trim()
-    .toLowerCase();
+  const forwardedProto = trustedProxy
+    ? request.headers
+        .get('x-forwarded-proto')
+        ?.split(',')[0]
+        ?.trim()
+        .toLowerCase()
+    : undefined;
 
   addOriginsForHost(allowed, rawHost, forwardedProto, requestUrlProto);
   if (forwardedHost) {
@@ -175,5 +179,8 @@ export async function readJsonBody(
 /** Generic client error; the real cause is only logged server-side. */
 export function apiError(status: number, message: string, cause?: unknown): NextResponse {
   if (cause !== undefined) console.error(`[api] ${message}`, cause);
-  return NextResponse.json({ error: message }, { status });
+  return NextResponse.json(
+    { error: message },
+    { status, headers: { 'Cache-Control': 'no-store' } }
+  );
 }

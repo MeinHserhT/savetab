@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
           return apiError(400, 'Every item in "titles" must be a string.');
         }
         // Rejected, not truncated: the caller compares each result with the stored title.
-        if (item.length > MAX_LINK_TITLE_LENGTH) {
+        if (Buffer.byteLength(item, 'utf8') > MAX_LINK_TITLE_LENGTH) {
           return apiError(400, 'Title is too long.');
         }
       }
@@ -60,18 +60,24 @@ export async function POST(request: NextRequest) {
         return tooManyRequests();
       }
       const translatedTitles = await translateCJKTitlesIfNeeded(titles, targetLang);
-      return NextResponse.json({ translatedTitles });
+      return NextResponse.json(
+        { translatedTitles },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     if (typeof title !== 'string') {
       return apiError(400, 'Provide "title" (string) or "titles" (string[]).');
     }
     // Rejected, not truncated: the caller compares the result with the stored title.
-    if (title.length > MAX_LINK_TITLE_LENGTH) {
+    if (Buffer.byteLength(title, 'utf8') > MAX_LINK_TITLE_LENGTH) {
       return apiError(400, 'Title is too long.');
     }
     const translatedTitle = await translateCJKTitleIfNeeded(title, targetLang);
-    return NextResponse.json({ translatedTitle });
+    return NextResponse.json(
+      { translatedTitle },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (error) {
     return apiError(500, 'Failed to translate CJK tab titles.', error);
   }

@@ -145,6 +145,9 @@ html, body {
   .tf-ge-btn {
     transition-duration: 0.01ms !important;
   }
+  .tf-ge-btn:active {
+    scale: none;
+  }
 }
 `;
 

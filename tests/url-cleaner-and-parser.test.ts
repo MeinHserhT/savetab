@@ -314,4 +314,78 @@ Check out OpenAI Cookbook at https://github.com/openai/openai-cookbook?gclid=123
     // Even in bookmarks.html, a raw URL used as anchor text is ignored so TabCard scrapes the real title.
     assert.equal(parsed.tabs[1].title, undefined);
   });
+
+  it('handles 60KB+ adversarial Markdown and unclosed HTML bookmark payloads in linear time without breaking valid imports', () => {
+    const adversarialCases: Array<{ name: string; text: string; html?: string }> = [
+      {
+        name: 'unclosed markdown URL',
+        text: `[a](https://${'a'.repeat(65000)}`,
+      },
+      {
+        name: 'repeated markdown open brackets',
+        text: `${'[a'.repeat(32000)}](https://example.com`,
+      },
+      {
+        name: 'unclosed <a attributes',
+        text: '',
+        html: '<a '.repeat(22000),
+      },
+      {
+        name: 'unclosed <a> tags',
+        text: '',
+        html: '<a>'.repeat(22000),
+      },
+      {
+        name: 'repeated <dl> without <dt>',
+        text: '',
+        html: '<dl>'.repeat(16000),
+      },
+      {
+        name: 'unclosed <h3 attributes',
+        text: '',
+        html: '<h3 '.repeat(16000),
+      },
+      {
+        name: 'repeated angle brackets',
+        text: '',
+        html: '<'.repeat(65000),
+      },
+    ];
+
+    for (const { name, text, html } of adversarialCases) {
+      const payloadSize = text.length + (html?.length ?? 0);
+      assert.ok(payloadSize >= 60_000, `${name} payload must be >= 60KB`);
+      const started = performance.now();
+      parseTabGroupFromTextOrHtml(text, html);
+      const elapsedMs = performance.now() - started;
+      assert.ok(
+        elapsedMs < 100,
+        `${name} took ${elapsedMs.toFixed(1)}ms (expected < 100ms)`
+      );
+    }
+
+    // Valid Chrome/Edge bookmark with a >4KB inline base64 ICON attribute and nested heading/anchor forms still parse.
+    const bigIcon = `data:image/png;base64,${'A'.repeat(5000)}`;
+    const validBookmarks = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+  <DT><H3 ADD_DATE="1700000000">Chrome Export</H3>
+  <DL><p>
+    <DT><A HREF="https://example.com/docs" ADD_DATE="1700000001" ICON="${bigIcon}">Docs Home</A>
+    <DT><H2><A HREF="https://example.com/nested">Nested Heading Link</A></H2>
+    <DT><A HREF="https://example.com/card"><h3>Card Wrapped Heading</h3></A>
+  </DL><p>
+</DL><p>`;
+
+    const parsed = parseTabGroupFromTextOrHtml(validBookmarks, validBookmarks);
+    assert.equal(parsed.isStructuredBookmark, true);
+    assert.equal(parsed.groupName, 'Chrome Export');
+    assert.deepEqual(
+      parsed.tabs.map((tab) => [tab.url, tab.title]),
+      [
+        ['https://example.com/docs', 'Docs Home'],
+        ['https://example.com/nested', 'Nested Heading Link'],
+        ['https://example.com/card', 'Card Wrapped Heading'],
+      ]
+    );
+  });
 });

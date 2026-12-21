@@ -132,7 +132,7 @@ export function ModalLoadingFallback({
       }}
       className={
         isPalette
-          ? 'fixed inset-0 z-[70] flex items-start justify-center px-3 sm:px-4 pt-[6vh] sm:pt-[12vh] bg-[var(--tf-scrim)] tf-fade-in'
+          ? 'fixed inset-0 z-[70] flex items-start justify-center px-3 sm:px-4 pt-[6svh] sm:pt-[12svh] bg-[var(--tf-scrim)] tf-fade-in'
           : 'fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[var(--tf-scrim)] tf-fade-in'
       }
     >

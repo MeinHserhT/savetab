@@ -2,6 +2,7 @@
 
 import React, { useRef } from 'react';
 import { flushSync } from 'react-dom';
+import { switchThemeInstant } from '@/lib/theme-dom';
 import { ThemeMode } from '@/lib/types';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -59,16 +60,11 @@ export function ThemeSwitcher() {
     ).matches;
     if (reduceMotion || typeof document.startViewTransition !== 'function') {
       activeTransition.current = null;
-      root.dataset.themeSwitching = 'instant';
-      try {
-        flushSync(() => setMode(nextMode));
-        // Commit new styles while transitions are frozen so unfreezing triggers no staggered fades.
-        void getComputedStyle(document.body).color;
-      } finally {
-        requestAnimationFrame(() => {
-          delete root.dataset.themeSwitching;
+      switchThemeInstant(() => {
+        flushSync(() => {
+          setMode(nextMode);
         });
-      }
+      });
       return;
     }
 

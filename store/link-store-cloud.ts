@@ -15,6 +15,7 @@ import {
   MAX_FOLDER_NAME_BYTES,
   ConsolidateLinksResult,
   consolidateLinksAcrossGroups,
+  createRandomSuffix,
   extractYouTubeVideoIdFromUrl,
   isLinkStatus,
   normalizeLinkUrlKey,
@@ -706,11 +707,7 @@ export async function runBackupImport(
         user_id: userId,
         folder_id: mappedFolderId,
         url: linkUrl,
-        domain:
-          truncateUtf8(
-            (bl.domain || fallbackDomain).trim(),
-            MAX_LINK_DOMAIN_LENGTH
-          ).trim() || fallbackDomain,
+        domain: fallbackDomain,
         title:
           sanitizeLinkTitle(bl.title || '', fallbackDomain, MAX_LINK_TITLE_LENGTH) ||
           fallbackDomain,
@@ -750,7 +747,7 @@ export async function runBackupImport(
     );
 
     const backupNotice: WorkspaceNotice = {
-      id: `backup-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      id: `backup-${Date.now()}-${createRandomSuffix()}`,
       kind: 'backup-imported',
       addedFolders: newFolders.length,
       addedLinks: newLinks.length,

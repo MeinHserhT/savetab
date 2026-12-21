@@ -15,6 +15,7 @@ import {
   MAX_FOLDER_NAME_BYTES,
   computeSparseOrderIndex,
   consolidateLinksAcrossGroups,
+  createRandomSuffix,
   extractYouTubeVideoIdFromUrl,
   isLinkStatus,
   normalizeLinkUrlKey,
@@ -83,7 +84,7 @@ export function removeSignedInCache(uid: string): void {
 }
 
 export function makeUniqueId(prefix: string, index = 0): string {
-  return `${prefix}-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`;
+  return `${prefix}-${Date.now()}-${index}-${createRandomSuffix()}`;
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -192,7 +193,7 @@ export function buildFolder(
       : null;
   const { orderIndex } = computeSparseOrderIndex(maxOrder, null);
   return {
-    id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    id: `fld-${Date.now()}-${createRandomSuffix()}`,
     user_id: userId,
     name: trimmed,
     parent_id: parentId,
@@ -332,6 +333,12 @@ export interface CachedVideoMeta {
   channel_name?: string;
 }
 
+const FORBIDDEN_CACHE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function createEmptyVideoMetaCache(): Record<string, CachedVideoMeta> {
+  return Object.create(null) as Record<string, CachedVideoMeta>;
+}
+
 let videoMetaMemoryCache: Record<string, CachedVideoMeta> | null = null;
 
 export function invalidateVideoMetaMemoryCache(): void {
@@ -339,22 +346,33 @@ export function invalidateVideoMetaMemoryCache(): void {
 }
 
 export function readVideoMetaCache(): Record<string, CachedVideoMeta> {
-  if (typeof window === 'undefined') return {};
+  if (typeof window === 'undefined') return createEmptyVideoMetaCache();
   if (videoMetaMemoryCache !== null) return videoMetaMemoryCache;
   try {
     const raw = window.localStorage.getItem(VIDEO_META_STORAGE_KEY);
     if (!raw) {
-      videoMetaMemoryCache = {};
+      videoMetaMemoryCache = createEmptyVideoMetaCache();
       return videoMetaMemoryCache;
     }
-    const parsed = JSON.parse(raw);
-    videoMetaMemoryCache =
-      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, CachedVideoMeta>)
-        : {};
+    const parsed: unknown = JSON.parse(raw);
+    const safeCache = createEmptyVideoMetaCache();
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+        if (
+          FORBIDDEN_CACHE_KEYS.has(key) ||
+          !val ||
+          typeof val !== 'object' ||
+          Array.isArray(val)
+        ) {
+          continue;
+        }
+        safeCache[key] = val as CachedVideoMeta;
+      }
+    }
+    videoMetaMemoryCache = safeCache;
     return videoMetaMemoryCache;
   } catch {
-    videoMetaMemoryCache = {};
+    videoMetaMemoryCache = createEmptyVideoMetaCache();
     return videoMetaMemoryCache;
   }
 }
@@ -377,7 +395,7 @@ function persistVideoMetaCache(cache: Record<string, CachedVideoMeta>): void {
 }
 
 export function clearVideoMetaCache(): void {
-  videoMetaMemoryCache = {};
+  videoMetaMemoryCache = createEmptyVideoMetaCache();
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(VIDEO_META_STORAGE_KEY);
