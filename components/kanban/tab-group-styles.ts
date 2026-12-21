@@ -4,6 +4,7 @@ import { TabGroupColor, ThemeMode } from '@/lib/types';
 export interface TabGroupStyleEntry {
   hex: string;
   textHex: string;
+  checkInk: string;
   dot: string;
   topBar: string;
 }
@@ -13,76 +14,78 @@ const GROUP_TOP_BAR_CLASS = 'bg-[var(--tf-group-color)]';
 function createGroupStyle(
   hex: string,
   textHex: string,
+  checkInk: string,
   dot: string
 ): TabGroupStyleEntry {
   return {
     hex,
     textHex,
+    checkInk,
     dot,
     topBar: GROUP_TOP_BAR_CLASS,
   };
 }
 
-// Dark editorial pigment palette calibrated against espresso charcoal surfaces (#13110F..#2A2520).
+// Dark Vivid Pop palette calibrated against espresso charcoal surfaces (#13110F..#2A2520).
 const TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
-  crimson: createGroupStyle('#E05F70', '#FCD2D7', 'bg-[#E05F70]'),
-  red: createGroupStyle('#F07265', '#FDD6D1', 'bg-[#F07265]'),
-  coral: createGroupStyle('#F28D68', '#FDDDCE', 'bg-[#F28D68]'),
-  orange: createGroupStyle('#F09E4C', '#FCE3C5', 'bg-[#F09E4C]'),
-  amber: createGroupStyle('#EBB644', '#FBEAC0', 'bg-[#EBB644]'),
-  yellow: createGroupStyle('#E2CC54', '#F8F1C5', 'bg-[#E2CC54]'),
+  crimson: createGroupStyle('#F5496E', '#FFD6DF', '#13110F', 'bg-[#F5496E]'),
+  red: createGroupStyle('#FF6262', '#FFD9D9', '#13110F', 'bg-[#FF6262]'),
+  coral: createGroupStyle('#FF7F5E', '#FFE0D8', '#13110F', 'bg-[#FF7F5E]'),
+  orange: createGroupStyle('#FF9633', '#FFE5CC', '#13110F', 'bg-[#FF9633]'),
+  amber: createGroupStyle('#FFBA24', '#FFF0C7', '#13110F', 'bg-[#FFBA24]'),
+  yellow: createGroupStyle('#F7E042', '#FCF7C7', '#13110F', 'bg-[#F7E042]'),
 
-  lime: createGroupStyle('#A8CE58', '#E4F3C3', 'bg-[#A8CE58]'),
-  green: createGroupStyle('#6ACA84', '#CFF3D8', 'bg-[#6ACA84]'),
-  emerald: createGroupStyle('#58C99D', '#C9F3E1', 'bg-[#58C99D]'),
-  mint: createGroupStyle('#5AC9BA', '#C8F3ED', 'bg-[#5AC9BA]'),
-  teal: createGroupStyle('#5DBCC7', '#CBEFF3', 'bg-[#5DBCC7]'),
-  cyan: createGroupStyle('#62BEE3', '#CDECF8', 'bg-[#62BEE3]'),
+  lime: createGroupStyle('#A4E630', '#E3F8BA', '#13110F', 'bg-[#A4E630]'),
+  green: createGroupStyle('#40E078', '#C6FAD7', '#13110F', 'bg-[#40E078]'),
+  emerald: createGroupStyle('#28DEA2', '#C1FAE7', '#13110F', 'bg-[#28DEA2]'),
+  mint: createGroupStyle('#2AE0CE', '#C1FAF4', '#13110F', 'bg-[#2AE0CE]'),
+  teal: createGroupStyle('#30CAE0', '#C4F3FA', '#13110F', 'bg-[#30CAE0]'),
+  cyan: createGroupStyle('#36CCF7', '#C7F2FE', '#13110F', 'bg-[#36CCF7]'),
 
-  blue: createGroupStyle('#70B2ED', '#D0E7FB', 'bg-[#70B2ED]'),
-  ocean: createGroupStyle('#7FA4F2', '#D6E3FD', 'bg-[#7FA4F2]'),
-  indigo: createGroupStyle('#9996F5', '#E0DFFD', 'bg-[#9996F5]'),
-  violet: createGroupStyle('#B591F5', '#EADDFD', 'bg-[#B591F5]'),
-  purple: createGroupStyle('#CA8AED', '#F1DBFB', 'bg-[#CA8AED]'),
-  fuchsia: createGroupStyle('#E380C5', '#FAD7EF', 'bg-[#E380C5]'),
+  blue: createGroupStyle('#59A4FF', '#D1E7FF', '#13110F', 'bg-[#59A4FF]'),
+  ocean: createGroupStyle('#6E8EFF', '#D7E1FF', '#13110F', 'bg-[#6E8EFF]'),
+  indigo: createGroupStyle('#9087FF', '#E1DEFF', '#13110F', 'bg-[#9087FF]'),
+  violet: createGroupStyle('#B280FF', '#ECDCFF', '#13110F', 'bg-[#B280FF]'),
+  purple: createGroupStyle('#D27AFF', '#F4DBFF', '#13110F', 'bg-[#D27AFF]'),
+  fuchsia: createGroupStyle('#F266EC', '#FDD6FB', '#13110F', 'bg-[#F266EC]'),
 
-  rose: createGroupStyle('#EF7594', '#FDD5DF', 'bg-[#EF7594]'),
-  pink: createGroupStyle('#F08CBA', '#FDDDEC', 'bg-[#F08CBA]'),
-  gold: createGroupStyle('#DCB85C', '#F7EAC7', 'bg-[#DCB85C]'),
-  bronze: createGroupStyle('#D1946B', '#F5DED0', 'bg-[#D1946B]'),
-  slate: createGroupStyle('#91A5BA', '#DDE7F1', 'bg-[#91A5BA]'),
-  zinc: createGroupStyle('#AFA69A', '#EAE4DD', 'bg-[#AFA69A]'),
+  rose: createGroupStyle('#FF618A', '#FFD6E1', '#13110F', 'bg-[#FF618A]'),
+  pink: createGroupStyle('#FF82C4', '#FFDDF0', '#13110F', 'bg-[#FF82C4]'),
+  gold: createGroupStyle('#D9B248', '#F9EFC7', '#13110F', 'bg-[#D9B248]'),
+  bronze: createGroupStyle('#DE8E5C', '#FADFD0', '#13110F', 'bg-[#DE8E5C]'),
+  slate: createGroupStyle('#8AA5C2', '#DAE6F2', '#13110F', 'bg-[#8AA5C2]'),
+  zinc: createGroupStyle('#ACA49A', '#EAE5DF', '#13110F', 'bg-[#ACA49A]'),
 };
 
-// Light editorial print-ink palette calibrated against warm cotton paper surfaces (#EFEAE0..#FCFBF8).
+// Light Vivid Pop palette calibrated against warm cotton paper surfaces (#EFEAE0..#FCFBF8) and wallpapers.
 const LIGHT_TAB_GROUP_STYLES: Record<TabGroupColor, TabGroupStyleEntry> = {
-  crimson: createGroupStyle('#8F1D2C', '#61101C', 'bg-[#8F1D2C]'),
-  red: createGroupStyle('#C22F28', '#7D1B16', 'bg-[#C22F28]'),
-  coral: createGroupStyle('#CC4E31', '#7F2B17', 'bg-[#CC4E31]'),
-  orange: createGroupStyle('#BF5B14', '#753408', 'bg-[#BF5B14]'),
-  amber: createGroupStyle('#A66A08', '#663E04', 'bg-[#A66A08]'),
-  yellow: createGroupStyle('#8E7406', '#564503', 'bg-[#8E7406]'),
+  crimson: createGroupStyle('#BE123C', '#680A20', '#FFFFFF', 'bg-[#BE123C]'),
+  red: createGroupStyle('#E62E2E', '#7A1212', '#FFFFFF', 'bg-[#E62E2E]'),
+  coral: createGroupStyle('#F95D42', '#7E1F0F', '#1C1917', 'bg-[#F95D42]'),
+  orange: createGroupStyle('#F56C0A', '#753002', '#1C1917', 'bg-[#F56C0A]'),
+  amber: createGroupStyle('#E59200', '#613C00', '#1C1917', 'bg-[#E59200]'),
+  yellow: createGroupStyle('#D4A800', '#574300', '#1C1917', 'bg-[#D4A800]'),
 
-  lime: createGroupStyle('#5E7F12', '#3A5009', 'bg-[#5E7F12]'),
-  green: createGroupStyle('#267D41', '#164E28', 'bg-[#267D41]'),
-  emerald: createGroupStyle('#147D5B', '#0B4F39', 'bg-[#147D5B]'),
-  mint: createGroupStyle('#157D73', '#0B4F49', 'bg-[#157D73]'),
-  teal: createGroupStyle('#155961', '#0E3E44', 'bg-[#155961]'),
-  cyan: createGroupStyle('#12718C', '#0B495C', 'bg-[#12718C]'),
+  lime: createGroupStyle('#76BD10', '#325204', '#1C1917', 'bg-[#76BD10]'),
+  green: createGroupStyle('#18B052', '#095024', '#1C1917', 'bg-[#18B052]'),
+  emerald: createGroupStyle('#0AA878', '#044F38', '#1C1917', 'bg-[#0AA878]'),
+  mint: createGroupStyle('#0EB8A8', '#065049', '#1C1917', 'bg-[#0EB8A8]'),
+  teal: createGroupStyle('#0885A6', '#054456', '#FFFFFF', 'bg-[#0885A6]'),
+  cyan: createGroupStyle('#06A8D4', '#044C62', '#1C1917', 'bg-[#06A8D4]'),
 
-  blue: createGroupStyle('#1E69A6', '#12426B', 'bg-[#1E69A6]'),
-  ocean: createGroupStyle('#2652B3', '#183475', 'bg-[#2652B3]'),
-  indigo: createGroupStyle('#4B46B0', '#2E2B75', 'bg-[#4B46B0]'),
-  violet: createGroupStyle('#6E3FB3', '#462578', 'bg-[#6E3FB3]'),
-  purple: createGroupStyle('#873AA3', '#57226B', 'bg-[#873AA3]'),
-  fuchsia: createGroupStyle('#A82E86', '#6D1A56', 'bg-[#A82E86]'),
+  blue: createGroupStyle('#2563EB', '#103482', '#FFFFFF', 'bg-[#2563EB]'),
+  ocean: createGroupStyle('#2B44C9', '#132370', '#FFFFFF', 'bg-[#2B44C9]'),
+  indigo: createGroupStyle('#5544E8', '#281E82', '#FFFFFF', 'bg-[#5544E8]'),
+  violet: createGroupStyle('#803AED', '#411785', '#FFFFFF', 'bg-[#803AED]'),
+  purple: createGroupStyle('#AE42F0', '#551882', '#FFFFFF', 'bg-[#AE42F0]'),
+  fuchsia: createGroupStyle('#DB2ED4', '#6B1068', '#1C1917', 'bg-[#DB2ED4]'),
 
-  rose: createGroupStyle('#B8284E', '#781630', 'bg-[#B8284E]'),
-  pink: createGroupStyle('#B53A74', '#732148', 'bg-[#B53A74]'),
-  gold: createGroupStyle('#8F6A16', '#59400B', 'bg-[#8F6A16]'),
-  bronze: createGroupStyle('#8C4F2B', '#593018', 'bg-[#8C4F2B]'),
-  slate: createGroupStyle('#48586B', '#2C3745', 'bg-[#48586B]'),
-  zinc: createGroupStyle('#615B53', '#3D3832', 'bg-[#615B53]'),
+  rose: createGroupStyle('#F23064', '#78102C', '#1C1917', 'bg-[#F23064]'),
+  pink: createGroupStyle('#F25CA2', '#781B49', '#1C1917', 'bg-[#F25CA2]'),
+  gold: createGroupStyle('#C28C16', '#583E04', '#1C1917', 'bg-[#C28C16]'),
+  bronze: createGroupStyle('#BD6230', '#5C2B10', '#FFFFFF', 'bg-[#BD6230]'),
+  slate: createGroupStyle('#4A5C72', '#222E3D', '#FFFFFF', 'bg-[#4A5C72]'),
+  zinc: createGroupStyle('#66615B', '#34312D', '#FFFFFF', 'bg-[#66615B]'),
 };
 
 export function getTabGroupStyles(

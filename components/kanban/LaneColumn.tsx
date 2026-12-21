@@ -685,8 +685,8 @@ export const LaneColumn = React.memo(function LaneColumn({
     const isDesktop = window.innerWidth >= 768;
     const initial = computePopoverPosition(
       colorTriggerRef.current,
-      isDesktop ? 196 : 282,
-      isDesktop ? 132 : 190
+      isDesktop ? 256 : 312,
+      isDesktop ? 196 : 248
     );
     setColorPopoverPos(initial);
 
@@ -1151,7 +1151,7 @@ export const LaneColumn = React.memo(function LaneColumn({
               >
                 <span
                   aria-hidden="true"
-                  className="tf-lane-swatch w-3.5 h-3.5 rounded-full"
+                  className="tf-lane-swatch w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 rounded-full"
                 />
               </button>
             )}
@@ -1174,7 +1174,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                       : { top: `${colorPopoverPos.top}px` }),
                     maxHeight: `${colorPopoverPos.maxHeight}px`,
                   }}
-                  className={`z-40 overflow-y-auto p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop w-max max-w-[calc(100vw-1rem)] ${
+                  className={`z-40 overflow-y-auto p-3 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop w-max max-w-[calc(100vw-1rem)] ${
                     colorPopoverPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
                   } ${
                     colorPopoverPos.placeAbove
@@ -1194,7 +1194,8 @@ export const LaneColumn = React.memo(function LaneColumn({
                     }}
                     getColorLabel={(cKey) => t.board.colors[cKey]}
                     groupAriaLabel={t.chromeImport.colorLabel}
-                    ringOffsetClass="ring-offset-[var(--tf-elevated)]"
+                    headerLabel={t.board.changeColorTitle}
+                    surfaceBgVar="var(--tf-elevated)"
                   />
                 </div>,
                 document.body

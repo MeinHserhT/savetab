@@ -1913,8 +1913,9 @@ export function Sidebar({
                 onSelect={setNewGroupColor}
                 getColorLabel={(color) => t.board.colors[color]}
                 groupAriaLabel={t.chromeImport.colorLabel}
-                ringOffsetClass="ring-offset-[var(--tf-surface)]"
-                columnsClass="grid-cols-6 gap-0.5 md:gap-1 touch:gap-0"
+                surfaceBgVar="var(--tf-surface)"
+                headerLabel={t.chromeImport.colorLabel}
+                columnsClass="grid-cols-6 gap-0.5 md:gap-1 touch:gap-0.5 justify-items-center"
               />
               <button
                 type="submit"
