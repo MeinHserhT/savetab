@@ -26,7 +26,6 @@ import {
   DEFAULT_DIM_OPACITY,
   DEFAULT_GROUP_TRANSPARENCY,
   drawImageFirstFrameToCanvas,
-  getBackgroundPresetLabel,
   getLaneTransparencyCssVars,
   isDefaultBackgroundConfig,
   MAX_BLUR_PX,
@@ -37,7 +36,6 @@ import {
   MIN_DIM_OPACITY,
   MIN_GROUP_TRANSPARENCY,
   validateCustomBackgroundUrl,
-  WORKSPACE_BACKGROUND_PRESETS,
   WorkspaceBackgroundConfig,
 } from '@/lib/background-presets';
 import {
@@ -150,7 +148,6 @@ function configsEqual(
 ): boolean {
   return (
     a.kind === b.kind &&
-    a.presetId === b.presetId &&
     a.customUrl === b.customUrl &&
     a.customFileName === b.customFileName &&
     a.mediaType === b.mediaType &&
@@ -487,7 +484,6 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   const hasWallpaper = draftConfig.kind !== 'none' && Boolean(activeSrc);
   const isShowingCommittedSource =
     draftConfig.kind === config.kind &&
-    draftConfig.presetId === config.presetId &&
     draftConfig.customUrl === config.customUrl &&
     !pendingUpload &&
     !pendingRemoveUpload;
@@ -898,7 +894,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                     src={activeSrc}
                     width={1024}
                     height={573}
-                    freeze={draftConfig.kind !== 'preset' && shouldPauseMotion}
+                    freeze={shouldPauseMotion}
                     referrerPolicy="no-referrer"
                     canvasTestId="bg-preview-frozen-canvas"
                     style={
@@ -1184,124 +1180,52 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               </button>
             </div>
           </section>
-          {/* Preset gallery */}
-          <section
-            aria-labelledby="bg-presets-heading"
-            className="pt-4 border-t border-[var(--tf-border)] space-y-2.5"
-          >
-            <h3
-              id="bg-presets-heading"
-              className="tf-text-sm font-semibold text-[var(--tf-text)]"
+          {/* Solid canvas background option */}
+          <section className="pt-4 border-t border-[var(--tf-border)]">
+            <button
+              type="button"
+              data-testid="bg-preset-none"
+              aria-pressed={draftConfig.kind === 'none'}
+              onClick={() => {
+                cancelPendingUrlCheck();
+                cancelPendingUpload();
+                setFeedbackError(null);
+                setDraftConfig((prev) => ({
+                  ...prev,
+                  kind: 'none',
+                  mediaType: 'image',
+                }));
+              }}
+              className={`w-full min-h-[44px] px-3 py-2 rounded-[var(--tf-radius-md)] border flex items-center justify-between gap-2.5 text-left transition-colors duration-150 tf-press bg-[var(--tf-card)] ${
+                draftConfig.kind === 'none'
+                  ? 'border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
+                  : 'border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)]'
+              }`}
             >
-              {t.background.presetsLabel}
-            </h3>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {WORKSPACE_BACKGROUND_PRESETS.map((preset) => {
-                const isSelected =
-                  draftConfig.kind === 'preset' &&
-                  draftConfig.presetId === preset.id;
-                const label = getBackgroundPresetLabel(preset.id, t.background);
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-testid={`bg-preset-${preset.id}`}
-                    aria-pressed={isSelected}
-                    onClick={() => {
-                      cancelPendingUrlCheck();
-                      cancelPendingUpload();
-                      setFeedbackError(null);
-                      setDraftConfig((prev) => ({
-                        ...prev,
-                        kind: 'preset',
-                        presetId: preset.id,
-                        mediaType: 'image',
-                      }));
-                    }}
-                    className={`group relative flex flex-col rounded-[var(--tf-radius-md)] border overflow-hidden text-left transition-colors duration-150 tf-press bg-[var(--tf-card)] ${
-                      isSelected
-                        ? 'border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
-                        : 'border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)]'
-                    }`}
-                  >
-                    <div className="relative w-full aspect-video bg-[var(--tf-canvas)] overflow-hidden">
-                      <img
-                        src={preset.thumbSrc}
-                        alt=""
-                        width={preset.thumbWidth}
-                        height={preset.thumbHeight}
-                        decoding="async"
-                        className="w-full h-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
-                      />
-                      {isSelected && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] inline-flex items-center justify-center"
-                        >
-                          <Check className="w-3 h-3 stroke-[2.75]" />
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      title={label}
-                      className={`px-2 py-2 tf-text-sm truncate min-h-[36px] flex items-center ${
-                        isSelected
-                          ? 'font-semibold text-[var(--tf-text)]'
-                          : 'font-medium text-[var(--tf-text-secondary)] group-hover:text-[var(--tf-text)]'
-                      }`}
-                    >
-                      {label}
-                    </span>
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                data-testid="bg-preset-none"
-                aria-pressed={draftConfig.kind === 'none'}
-                onClick={() => {
-                  cancelPendingUrlCheck();
-                  cancelPendingUpload();
-                  setFeedbackError(null);
-                  setDraftConfig((prev) => ({
-                    ...prev,
-                    kind: 'none',
-                    mediaType: 'image',
-                  }));
-                }}
-                className={`group relative flex flex-col rounded-[var(--tf-radius-md)] border overflow-hidden text-left transition-colors duration-150 tf-press bg-[var(--tf-card)] ${
-                  draftConfig.kind === 'none'
-                    ? 'border-[var(--tf-accent)] ring-1 ring-[var(--tf-accent)]'
-                    : 'border-[var(--tf-border-control)] hover:border-[var(--tf-border-strong)]'
-                }`}
-              >
-                <div className="relative w-full aspect-video bg-[var(--tf-canvas)] flex items-center justify-center border-b border-[var(--tf-border)]">
-                  <span
-                    aria-hidden="true"
-                    className="w-7 h-7 rounded-full border border-[var(--tf-border-strong)] bg-[var(--tf-surface)]"
-                  />
-                  {draftConfig.kind === 'none' && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] inline-flex items-center justify-center"
-                    >
-                      <Check className="w-3 h-3 stroke-[2.75]" />
-                    </span>
-                  )}
-                </div>
+              <span className="inline-flex items-center gap-2.5 min-w-0">
                 <span
-                  className={`px-2 py-2 tf-text-sm truncate min-h-[36px] flex items-center ${
+                  aria-hidden="true"
+                  className="w-6 h-6 rounded-full border border-[var(--tf-border-strong)] bg-[var(--tf-canvas)] shrink-0"
+                />
+                <span
+                  className={`tf-text-sm truncate ${
                     draftConfig.kind === 'none'
                       ? 'font-semibold text-[var(--tf-text)]'
-                      : 'font-medium text-[var(--tf-text-secondary)] group-hover:text-[var(--tf-text)]'
+                      : 'font-medium text-[var(--tf-text-secondary)]'
                   }`}
                 >
                   {t.background.presetNone}
                 </span>
-              </button>
-            </div>
+              </span>
+              {draftConfig.kind === 'none' && (
+                <span
+                  aria-hidden="true"
+                  className="w-5 h-5 rounded-full bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] inline-flex items-center justify-center shrink-0"
+                >
+                  <Check className="w-3 h-3 stroke-[2.75]" />
+                </span>
+              )}
+            </button>
           </section>
 
           {/* Custom image upload & HTTPS URL */}
@@ -1471,7 +1395,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
                         setDraftConfig((prev) => ({
                           ...prev,
                           kind:
-                            prev.kind === 'custom-upload' ? 'preset' : prev.kind,
+                            prev.kind === 'custom-upload' ? 'none' : prev.kind,
                           customFileName: null,
                           mediaType:
                             prev.kind === 'custom-upload'

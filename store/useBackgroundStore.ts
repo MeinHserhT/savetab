@@ -7,8 +7,8 @@ import {
   clampDimOpacity,
   clampGroupTransparency,
   DEFAULT_BACKGROUND_CONFIG,
-  getBackgroundPreset,
   normalizeBackgroundFit,
+  WORKSPACE_BACKGROUND_STORAGE_KEY,
   WorkspaceBackgroundConfig,
 } from '@/lib/background-presets';
 import {
@@ -64,12 +64,6 @@ function replaceActiveUploadUrl(nextBlob: Blob | null): string | null {
   return null;
 }
 
-function clearPendingDocumentFlag() {
-  if (typeof document !== 'undefined') {
-    document.documentElement.removeAttribute('data-bg-pending');
-  }
-}
-
 function inferBlobMediaType(
   blob: Blob,
   fallback: BackgroundMediaType = 'image'
@@ -81,13 +75,12 @@ function inferBlobMediaType(
 }
 
 export function resolveActiveBackgroundSrc(
-  config: Pick<WorkspaceBackgroundConfig, 'kind' | 'presetId' | 'customUrl'>,
+  config: Pick<WorkspaceBackgroundConfig, 'kind' | 'customUrl'>,
   uploadedObjectUrl: string | null
 ): string | null {
-  if (config.kind === 'none') return null;
   if (config.kind === 'custom-url') return config.customUrl;
   if (config.kind === 'custom-upload') return uploadedObjectUrl;
-  return getBackgroundPreset(config.presetId).src;
+  return null;
 }
 
 export interface PendingBackgroundUpload {
@@ -118,6 +111,7 @@ interface BackgroundState {
     nextConfig: WorkspaceBackgroundConfig,
     options?: ApplyBackgroundSettingsOptions
   ) => Promise<{ persisted: boolean }>;
+  resetLocalBackground: () => Promise<void>;
 }
 
 export const useBackgroundStore = create<BackgroundState>((set, get) => ({
@@ -142,7 +136,6 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
           if (!get().initialized) {
             set({ initialized: true });
           }
-          clearPendingDocumentFlag();
           return;
         }
 
@@ -159,7 +152,6 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
             uploadedMediaType: stored.mediaType,
             imageLoadError: false,
           });
-          clearPendingDocumentFlag();
           return;
         }
 
@@ -176,7 +168,6 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
           if (!get().initialized) {
             set({ initialized: true });
           }
-          clearPendingDocumentFlag();
           return;
         }
 
@@ -196,10 +187,10 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
             imageLoadError: false,
           });
         } else {
-          // Stored metadata referenced a local upload whose blob was evicted: fall back cleanly to preset.
+          // Stored metadata referenced a local upload whose blob was evicted: fall back cleanly to solid canvas.
           const fallback: WorkspaceBackgroundConfig = {
             ...stored,
-            kind: 'preset',
+            kind: 'none',
             customFileName: null,
             mediaType: 'image',
           };
@@ -217,7 +208,6 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
         if (!get().initialized) {
           set({ initialized: true });
         }
-        clearPendingDocumentFlag();
       }
     })();
 
@@ -302,7 +292,6 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     if (options?.motionPaused !== undefined) {
       saveStoredMotionPaused(nextMotionPaused);
     }
-    clearPendingDocumentFlag();
 
     const persisted = savedBlob && savedMeta;
     set({
@@ -316,5 +305,31 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       storageWarning: persisted ? null : 'session-only',
     });
     return { persisted };
+  },
+
+  resetLocalBackground: async () => {
+    const myGeneration = ++mutationGeneration;
+    replaceActiveUploadUrl(null);
+    storedUploadChecked = true;
+    await deleteCustomBackgroundBlob();
+    if (myGeneration !== mutationGeneration) return;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(WORKSPACE_BACKGROUND_STORAGE_KEY);
+        window.localStorage.removeItem(BACKGROUND_MOTION_PAUSED_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    set({
+      initialized: true,
+      config: { ...DEFAULT_BACKGROUND_CONFIG },
+      motionPaused: false,
+      uploadedObjectUrl: null,
+      uploadedFileName: null,
+      uploadedMediaType: 'image',
+      imageLoadError: false,
+      storageWarning: null,
+    });
   },
 }));

@@ -29,6 +29,14 @@ export const EN_TRANSLATIONS: Translations = {
     autoTranslateCjkDesc: 'Translate Chinese, Japanese & Korean tab titles to English',
     autoTranslateCjkOn: 'On',
     autoTranslateCjkOff: 'Off',
+    privacyPolicy: 'Privacy',
+    termsOfService: 'Terms',
+    clearLocalDataBtn: 'Clear local data',
+    clearLocalDataTitle: 'Clear all local browser data?',
+    clearLocalDataWarning:
+      'This will permanently remove all saved tab groups, links, uploaded backgrounds, and local caches stored in this browser. Export a backup first if you want to keep them.',
+    clearLocalDataConfirmBtn: 'Clear local data',
+    clearingLocalData: 'Clearing...',
   },
   theme: {
     selectorAria: 'Dark theme',
@@ -441,6 +449,29 @@ export const EN_TRANSLATIONS: Translations = {
     creatingAccount: 'Creating account...',
     signingOut: 'Signing out...',
     savingPasswordBtn: 'Saving...',
+    consentAgeAndTermsPrefix:
+      'I am at least 13 years old (or the minimum age required in my country) and agree to the',
+    consentAnd: 'and',
+    consentSuffix: '.',
+    signInLegalNoticePrefix: 'By continuing, you agree to our',
+    errMustAcceptTerms:
+      'Confirm that you meet the minimum age requirement and agree to the Terms and Privacy Policy.',
+    deleteAccountBtn: 'Delete account & data',
+    deleteAccountTitle: 'Delete account and cloud data?',
+    deleteAccountWarning:
+      'This will permanently delete your account and all tab groups and links synced to the cloud. Export a backup first if you want to keep them. This cannot be undone.',
+    deleteAccountGuestWarning:
+      'This will permanently delete this temporary cloud session and all tab groups and links stored in it. This cannot be undone.',
+    deleteAccountPasswordLabel: 'Confirm with your current password',
+    deleteAccountPasswordPlaceholder: 'Current password',
+    deleteAccountGoogleHint:
+      'You will be asked to confirm with your Google account before deletion starts.',
+    deleteAccountConfirmBtn: 'Delete permanently',
+    deleteAccountWithGoogleBtn: 'Verify with Google & delete',
+    deletingAccount: 'Deleting account...',
+    errDeleteMissingPassword: 'Enter your current password to confirm deletion.',
+    errDeleteAccountFailed:
+      'Could not delete your account right now. Please try again.',
   },
   storeErrors: {
     invalidUrl: 'Invalid URL. Check the address and try again.',
@@ -533,10 +564,6 @@ export const EN_TRANSLATIONS: Translations = {
     closeAria: 'Close background settings',
     previewAria: 'Background preview',
     previewSolidLabel: 'Using solid color',
-    presetsLabel: 'Built-in backgrounds',
-    presetWhiteDragon: 'White Dragon',
-    presetShadowDragon: 'Shadow Dragon',
-    presetRainReflection: 'Rain Reflections',
     presetNone: 'Solid color',
     customSectionLabel: 'Use your own image or video',
     uploadBtn: 'Upload image or video',
@@ -563,7 +590,7 @@ export const EN_TRANSLATIONS: Translations = {
     saveBtn: 'Save',
     acknowledgeCloseBtn: 'Got it, close',
     commandLabel: 'Customize background',
-    commandDesc: 'Switch presets, upload an image or video, or paste a URL',
+    commandDesc: 'Upload an image or video, paste an HTTPS URL, or use solid color',
     errInvalidFileType:
       'Only JPG, PNG, WebP, AVIF, GIF images or MP4, WebM videos are supported.',
     errFileTooLarge:

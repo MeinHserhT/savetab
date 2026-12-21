@@ -185,7 +185,7 @@ service cloud.firestore {
     // 4. Primary User Namespace & Subcollections: /users/{userId}
     match /users/{userId} {
       allow get: if isOwner(userId);
-      allow list, delete: if false;
+      allow list: if false;
 
       allow create: if canWrite(userId) &&
         isValidUserProfile(incoming(), userId) &&
@@ -194,6 +194,8 @@ service cloud.firestore {
       allow update: if canWrite(userId) &&
         isValidUserProfile(incoming(), userId) &&
         changedKeys().hasOnly(['displayName', 'photoURL', 'legacyMigratedAt', 'updatedAt']);
+
+      allow delete: if canWrite(userId);
 
       // 4A. User-Scoped Tab Groups Subcollection: /users/{userId}/folders/{folderId}
       match /folders/{folderId} {

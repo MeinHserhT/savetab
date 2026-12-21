@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
+import Link from 'next/link';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
 import {
   AlertCircle,
@@ -15,11 +16,16 @@ import {
   LogOut,
   Mail,
   RefreshCw,
+  Trash2,
   User as UserIcon,
   UserPlus,
   X,
 } from 'lucide-react';
 import { MAX_DISPLAY_NAME_LENGTH } from '@/lib/types';
+import {
+  clearStaleSignedInSnapshotCaches,
+  setAuthSessionHint,
+} from '@/lib/auth-session';
 import {
   type AuthMode,
   authErrorCode,
@@ -75,6 +81,7 @@ export function AuthDialogModal({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [submittingAction, setSubmittingAction] = useState<
     'google' | 'email' | 'forgot' | null
   >(null);
@@ -111,6 +118,7 @@ export function AuthDialogModal({
     setAuthSuccess(null);
     setPassword('');
     setConfirmPassword('');
+    setAcceptedTerms(false);
     const frame = requestAnimationFrame(() => {
       const targetId =
         initialMode === 'register' ? 'auth-display-name' : 'auth-email';
@@ -137,10 +145,16 @@ export function AuthDialogModal({
     setAuthSuccess(null);
     setPassword('');
     setConfirmPassword('');
+    setAcceptedTerms(false);
   };
 
   const handleGoogleSignIn = async () => {
     if (isSubmitting) return;
+    if (authMode === 'register' && !acceptedTerms) {
+      setAuthError(t.auth.errMustAcceptTerms);
+      document.getElementById('auth-terms-consent')?.focus();
+      return;
+    }
     setSubmittingAction('google');
     setAuthError(null);
     setAuthSuccess(null);
@@ -271,6 +285,11 @@ export function AuthDialogModal({
       }
       if (password !== confirmPassword) {
         setAuthError(t.auth.errPasswordMismatch);
+        return;
+      }
+      if (!acceptedTerms) {
+        setAuthError(t.auth.errMustAcceptTerms);
+        document.getElementById('auth-terms-consent')?.focus();
         return;
       }
     }
@@ -654,6 +673,48 @@ export function AuthDialogModal({
               </div>
             )}
 
+            {authMode === 'register' && (
+              <label
+                htmlFor="auth-terms-consent"
+                className="flex items-start gap-2.5 min-h-[44px] py-1 cursor-pointer select-none"
+              >
+                <input
+                  id="auth-terms-consent"
+                  data-testid="auth-terms-consent-checkbox"
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => {
+                    setAcceptedTerms(e.target.checked);
+                    if (e.target.checked && authError === t.auth.errMustAcceptTerms) {
+                      setAuthError(null);
+                    }
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border-strong)] accent-[var(--tf-accent)] shrink-0"
+                />
+                <span className="tf-text-sm text-[var(--tf-text-secondary)] leading-snug">
+                  {t.auth.consentAgeAndTermsPrefix}{' '}
+                  <Link
+                    href="/terms"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--tf-accent-text)] hover:underline font-medium"
+                  >
+                    {t.header.termsOfService}
+                  </Link>{' '}
+                  {t.auth.consentAnd}{' '}
+                  <Link
+                    href="/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--tf-accent-text)] hover:underline font-medium"
+                  >
+                    {t.header.privacyPolicy}
+                  </Link>
+                  {t.auth.consentSuffix}
+                </span>
+              </label>
+            )}
+
             {authError && (
               <div
                 key={authError}
@@ -717,6 +778,30 @@ export function AuthDialogModal({
                   : t.auth.submitRegister}
               </span>
             </button>
+
+            {authMode === 'login' && (
+              <p className="tf-text-sm text-[var(--tf-text-muted)] text-center leading-snug pt-0.5">
+                {t.auth.signInLegalNoticePrefix}{' '}
+                <Link
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--tf-accent-text)] hover:underline"
+                >
+                  {t.header.termsOfService}
+                </Link>{' '}
+                {t.auth.consentAnd}{' '}
+                <Link
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--tf-accent-text)] hover:underline"
+                >
+                  {t.header.privacyPolicy}
+                </Link>
+                {t.auth.consentSuffix}
+              </p>
+            )}
           </form>
         </div>
       </div>
@@ -876,6 +961,7 @@ export interface AuthAccountMenuProps {
   onCloseMenu: (restoreFocus?: boolean) => void;
   onOpenSwitchAccount: () => void;
   onSignOutClick: () => Promise<void>;
+  onDeleteAccountClick: () => void;
 }
 
 export function AuthAccountMenu({
@@ -889,6 +975,7 @@ export function AuthAccountMenu({
   onCloseMenu,
   onOpenSwitchAccount,
   onSignOutClick,
+  onDeleteAccountClick,
 }: AuthAccountMenuProps) {
   const cloudSyncStatus = useLinkStore((s) => s.cloudSyncStatus);
   const { t } = useLanguageStore();
@@ -1304,7 +1391,395 @@ export function AuthAccountMenu({
         />
         <span>{isSigningOut ? t.auth.signingOut : t.auth.signOut}</span>
       </button>
+
+      <div className="pt-2 border-t border-[var(--tf-border)]">
+        <button
+          type="button"
+          data-testid="auth-delete-account-btn"
+          onClick={onDeleteAccountClick}
+          disabled={isSigningOut}
+          className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center justify-center gap-2 px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] border border-transparent hover:border-[var(--tf-danger-border)] transition-colors tf-press disabled:opacity-50"
+        >
+          <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t.auth.deleteAccountBtn}</span>
+        </button>
+      </div>
     </div>
+  );
+}
+
+export interface DeleteAccountConfirmModalProps {
+  isOpen: boolean;
+  authUser: AuthUserSummary;
+  ensureAuthSubscribed: () => Promise<FirebaseAuthModule>;
+  prepareForAccountDeletion: () => void;
+  reconnectCloudSync: () => Promise<void>;
+  syncAuthUser: (user: AuthUserSummary | null) => Promise<void>;
+  onClose: (restoreFocus?: boolean) => void;
+}
+
+export function DeleteAccountConfirmModal({
+  isOpen,
+  authUser,
+  ensureAuthSubscribed,
+  prepareForAccountDeletion,
+  reconnectCloudSync,
+  syncAuthUser,
+  onClose,
+}: DeleteAccountConfirmModalProps) {
+  const { t } = useLanguageStore();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(isOpen, 140);
+
+  const [password, setPassword] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletingMethod, setDeletingMethod] = useState<
+    'password' | 'google' | 'direct' | null
+  >(null);
+  const [providerFlags, setProviderFlags] = useState<{
+    hasPassword: boolean;
+    hasGoogle: boolean;
+  }>({ hasPassword: false, hasGoogle: false });
+
+  const isDeleting = deletingMethod !== null;
+  const isAnonymous = Boolean(authUser.isAnonymous);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setPassword('');
+    setDeleteError(null);
+    setDeletingMethod(null);
+
+    let cancelled = false;
+    const syncProviders = (fb: FirebaseAuthModule) => {
+      const providers = fb.auth.currentUser?.providerData ?? [];
+      setProviderFlags({
+        hasPassword: providers.some((p) => p.providerId === 'password'),
+        hasGoogle: providers.some((p) => p.providerId === 'google.com'),
+      });
+    };
+
+    const cached = getLoadedFirebaseAuth();
+    if (cached) {
+      syncProviders(cached);
+    } else {
+      void ensureAuthSubscribed()
+        .then((fb) => {
+          if (!cancelled && mountedRef.current) {
+            syncProviders(fb);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const frame = requestAnimationFrame(() => {
+      cancelBtnRef.current?.focus();
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [isOpen, ensureAuthSubscribed]);
+
+  useModalFocusTrap({
+    isOpen,
+    dialogRef,
+    onClose: () => {
+      if (!isDeleting) {
+        onClose(true);
+      }
+    },
+    emitExternalModal: true,
+  });
+
+  const runAccountDeletion = async (
+    method: 'password' | 'google' | 'direct'
+  ) => {
+    if (isDeleting) return;
+    setDeleteError(null);
+
+    if (method === 'password' && !password) {
+      setDeleteError(t.auth.errDeleteMissingPassword);
+      document.getElementById('delete-account-password')?.focus();
+      return;
+    }
+
+    setDeletingMethod(method);
+    let didPrepareDeletion = false;
+    let deletedAuthUser = false;
+
+    try {
+      const fb = await ensureAuthSubscribed();
+      const currentUser = fb.auth.currentUser;
+      if (!currentUser || currentUser.uid !== authUser.uid) {
+        throw new Error('auth/no-current-user');
+      }
+
+      // Re-authenticate before deleting any Firestore data so wrong password / closed popup never wipes data.
+      if (!currentUser.isAnonymous) {
+        if (method === 'password') {
+          if (!currentUser.email) {
+            throw new Error('auth/missing-email');
+          }
+          const credential = fb.EmailAuthProvider.credential(
+            currentUser.email,
+            password
+          );
+          await fb.reauthenticateWithCredential(currentUser, credential);
+        } else if (method === 'google') {
+          await fb.reauthenticateWithPopup(
+            currentUser,
+            fb.googleProvider,
+            fb.browserPopupRedirectResolver
+          );
+        }
+      }
+
+      didPrepareDeletion = true;
+      prepareForAccountDeletion();
+
+      const cloudFb = await loadFirebase();
+      await cloudFb.deleteAllUserDataFromFirestore(currentUser.uid);
+
+      try {
+        await fb.deleteUser(currentUser);
+      } catch (deleteUserErr) {
+        if (
+          currentUser.isAnonymous &&
+          authErrorCode(deleteUserErr) === 'auth/requires-recent-login'
+        ) {
+          await fb.signOut(fb.auth);
+        } else {
+          throw deleteUserErr;
+        }
+      }
+      deletedAuthUser = true;
+
+      if (typeof window !== 'undefined') {
+        try {
+          setAuthSessionHint(window.localStorage, false);
+          clearStaleSignedInSnapshotCaches(window.localStorage);
+        } catch {
+          // Ignore storage access errors
+        }
+      }
+
+      await syncAuthUser(null);
+      if (mountedRef.current) {
+        onClose(false);
+      }
+    } catch (err: unknown) {
+      if (didPrepareDeletion && !deletedAuthUser) {
+        void reconnectCloudSync();
+      }
+      if (mountedRef.current) {
+        setDeleteError(
+          mapAuthError(err, t.auth, t.auth.errDeleteAccountFailed)
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDeletingMethod(null);
+      }
+    }
+  };
+
+  if (!shouldRender || typeof document === 'undefined') return null;
+
+  const showPasswordInput = !isAnonymous && providerFlags.hasPassword;
+  const showGoogleOnly =
+    !isAnonymous && !providerFlags.hasPassword && providerFlags.hasGoogle;
+  const primaryMethod: 'password' | 'google' | 'direct' = showPasswordInput
+    ? 'password'
+    : showGoogleOnly
+    ? 'google'
+    : 'direct';
+
+  return createPortal(
+    <div
+      role={isClosing ? undefined : 'dialog'}
+      aria-modal={isClosing ? undefined : true}
+      aria-labelledby="auth-delete-account-title"
+      aria-hidden={isClosing || undefined}
+      inert={isClosing}
+      data-testid="delete-account-confirm-modal"
+      data-state={dataState}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isDeleting) {
+          onClose(true);
+        }
+      }}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] ${
+        isClosing ? 'tf-fade-out pointer-events-none' : 'tf-fade-in'
+      }`}
+    >
+      <div
+        ref={dialogRef}
+        onAnimationEnd={handleAnimationEnd}
+        className={`w-full max-w-md rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
+          isClosing ? 'tf-pop-out' : 'tf-pop-in'
+        }`}
+      >
+        <div className="px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
+          <h2
+            id="auth-delete-account-title"
+            className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
+          >
+            <AlertTriangle
+              className="w-4 h-4 text-[var(--tf-danger)] shrink-0"
+              aria-hidden="true"
+            />
+            <span className="truncate">{t.auth.deleteAccountTitle}</span>
+          </h2>
+          <button
+            type="button"
+            disabled={isDeleting}
+            onClick={() => onClose(true)}
+            aria-label={t.auth.closeModalAria}
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press shrink-0 disabled:opacity-50"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runAccountDeletion(primaryMethod);
+          }}
+          className="p-5 space-y-4"
+        >
+          <p className="tf-text-body text-[var(--tf-text-secondary)]">
+            {isAnonymous
+              ? t.auth.deleteAccountGuestWarning
+              : t.auth.deleteAccountWarning}
+          </p>
+
+          {showPasswordInput && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="delete-account-password"
+                className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+              >
+                {t.auth.deleteAccountPasswordLabel}
+              </label>
+              <div className="relative">
+                <Lock
+                  className="w-4 h-4 text-[var(--tf-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="delete-account-password"
+                  type="password"
+                  autoComplete="current-password"
+                  disabled={isDeleting}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={t.auth.deleteAccountPasswordPlaceholder}
+                  className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] pl-9 pr-3 py-2 md:py-1.5 touch:py-2 tf-text-body rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors disabled:opacity-50"
+                />
+              </div>
+            </div>
+          )}
+
+          {showGoogleOnly && (
+            <p className="tf-text-sm text-[var(--tf-text-muted)]">
+              {t.auth.deleteAccountGoogleHint}
+            </p>
+          )}
+
+          {deleteError && (
+            <div
+              key={deleteError}
+              role="alert"
+              className="p-3 rounded-[var(--tf-radius-md)] bg-[var(--tf-danger-soft)] border border-[var(--tf-danger-border)] text-[var(--tf-danger)] tf-text-sm flex items-start gap-2 tf-shake"
+            >
+              <AlertCircle
+                className="w-4 h-4 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span>{deleteError}</span>
+            </div>
+          )}
+
+          {showPasswordInput && providerFlags.hasGoogle && (
+            <button
+              type="button"
+              disabled={isDeleting}
+              aria-busy={deletingMethod === 'google'}
+              onClick={() => void runAccountDeletion('google')}
+              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-danger-border)] bg-[var(--tf-danger-soft)] text-[var(--tf-danger)] hover:opacity-90 tf-text-sm font-medium flex items-center justify-center gap-2 transition-opacity tf-press disabled:opacity-50"
+            >
+              <IconSwap
+                active={deletingMethod === 'google'}
+                idle={<GoogleMark />}
+                busy={
+                  <Loader2
+                    className={`w-4 h-4 ${
+                      deletingMethod === 'google' ? 'animate-spin' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                }
+              />
+              <span>
+                {deletingMethod === 'google'
+                  ? t.auth.deletingAccount
+                  : t.auth.deleteAccountWithGoogleBtn}
+              </span>
+            </button>
+          )}
+
+          <div className="pt-1 flex items-center justify-end gap-2">
+            <button
+              ref={cancelBtnRef}
+              type="button"
+              disabled={isDeleting}
+              onClick={() => onClose(true)}
+              className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-50"
+            >
+              {t.sidebar.cancel}
+            </button>
+            <button
+              type="submit"
+              data-testid="confirm-delete-account-btn"
+              disabled={isDeleting}
+              aria-busy={isDeleting}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity tf-press disabled:opacity-50"
+            >
+              <IconSwap
+                active={isDeleting}
+                idle={<Trash2 className="w-4 h-4" aria-hidden="true" />}
+                busy={
+                  <Loader2
+                    className={`w-4 h-4 ${isDeleting ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                }
+              />
+              <span>
+                {isDeleting
+                  ? t.auth.deletingAccount
+                  : showGoogleOnly
+                  ? t.auth.deleteAccountWithGoogleBtn
+                  : t.auth.deleteAccountConfirmBtn}
+              </span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body
   );
 }
 

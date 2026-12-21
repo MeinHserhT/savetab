@@ -418,7 +418,6 @@ export function KanbanBoard({
   const t = useLanguageStore((s) => s.t);
   const isMac = useIsMacPlatform();
   const bgKind = useBackgroundStore((s) => s.config.kind);
-  const bgPresetId = useBackgroundStore((s) => s.config.presetId);
   const bgCustomUrl = useBackgroundStore((s) => s.config.customUrl);
   const bgGroupTransparency = useBackgroundStore(
     (s) => s.config.groupTransparency
@@ -429,7 +428,7 @@ export function KanbanBoard({
     !bgImageLoadError &&
     Boolean(
       resolveActiveBackgroundSrc(
-        { kind: bgKind, presetId: bgPresetId, customUrl: bgCustomUrl },
+        { kind: bgKind, customUrl: bgCustomUrl },
         bgUploadedObjectUrl
       )
     );

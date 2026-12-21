@@ -1,18 +1,26 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, FolderPlus, Image as ImageIcon } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import {
-  getBackgroundPreset,
-  getBackgroundPresetLabel,
-} from '@/lib/background-presets';
+  AlertTriangle,
+  ChevronRight,
+  FolderPlus,
+  Image as ImageIcon,
+  Loader2,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useAnimatedPresence } from '@/lib/usePresence';
+import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useBackgroundStore } from '@/store/useBackgroundStore';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { IconSwap } from '@/components/IconSwap';
 
 interface HeaderToolsMenuProps {
   onOpenImportModal: () => void;
@@ -27,22 +35,38 @@ export function HeaderToolsMenu({
   onPreloadImportModal,
   onPreloadBackgroundModal,
 }: HeaderToolsMenuProps) {
+  const authUser = useLinkStore((s) => s.authUser);
   const cardDensity = useLinkStore((s) => s.cardDensity);
   const setCardDensity = useLinkStore((s) => s.setCardDensity);
   const autoTranslateCjk = useLinkStore((s) => s.autoTranslateCjk);
   const setAutoTranslateCjk = useLinkStore((s) => s.setAutoTranslateCjk);
+  const clearLocalWorkspaceData = useLinkStore(
+    (s) => s.clearLocalWorkspaceData
+  );
   const mode = useThemeStore((s) => s.mode);
   const { t } = useLanguageStore();
   const bgKind = useBackgroundStore((s) => s.config.kind);
-  const bgPresetId = useBackgroundStore((s) => s.config.presetId);
 
   const [isOpen, setIsOpen] = useState(false);
+  const [isClearLocalOpen, setIsClearLocalOpen] = useState(false);
+  const [isClearingLocal, setIsClearingLocal] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const clearDialogRef = useRef<HTMLDivElement>(null);
+  const clearCancelBtnRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
   const { shouldRender, isClosing, dataState, handleAnimationEnd } =
     useAnimatedPresence(isOpen, 140);
+  const clearPresence = useAnimatedPresence(isClearLocalOpen, 140);
 
   const isCompact = cardDensity === 'compact';
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const closeMenu = useCallback((restoreFocus = false) => {
     setIsOpen(false);
@@ -54,6 +78,38 @@ export function HeaderToolsMenu({
       });
     }
   }, []);
+
+  const closeClearLocalModal = useCallback((restoreFocus = true) => {
+    setIsClearLocalOpen(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (triggerRef.current?.isConnected) {
+            triggerRef.current.focus();
+          }
+        });
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isClearLocalOpen) return;
+    const frame = requestAnimationFrame(() => {
+      clearCancelBtnRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isClearLocalOpen]);
+
+  useModalFocusTrap({
+    isOpen: isClearLocalOpen,
+    dialogRef: clearDialogRef,
+    onClose: () => {
+      if (!isClearingLocal) {
+        closeClearLocalModal(true);
+      }
+    },
+    emitExternalModal: true,
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -98,14 +154,7 @@ export function HeaderToolsMenu({
   }, [isOpen, closeMenu]);
 
   const activeBackdropSummary =
-    bgKind === 'none'
-      ? t.background.presetNone
-      : bgKind === 'preset'
-      ? getBackgroundPresetLabel(bgPresetId, t.background)
-      : t.header.backgroundCustomHint;
-
-  const activePreset =
-    bgKind === 'preset' ? getBackgroundPreset(bgPresetId) : null;
+    bgKind === 'none' ? t.background.presetNone : t.header.backgroundCustomHint;
 
   const handlePreloadMenuModals = () => {
     onPreloadBackgroundModal?.();
@@ -123,6 +172,27 @@ export function HeaderToolsMenu({
     triggerRef.current?.focus();
     setIsOpen(false);
     onOpenBackgroundModal();
+  };
+
+  const handleOpenClearLocalModal = () => {
+    triggerRef.current?.focus();
+    setIsOpen(false);
+    setIsClearLocalOpen(true);
+  };
+
+  const handleConfirmClearLocal = async () => {
+    if (isClearingLocal) return;
+    setIsClearingLocal(true);
+    try {
+      await clearLocalWorkspaceData();
+      if (mountedRef.current) {
+        closeClearLocalModal(true);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsClearingLocal(false);
+      }
+    }
   };
 
   return (
@@ -177,21 +247,10 @@ export function HeaderToolsMenu({
             >
               <span className="inline-flex items-center gap-2.5 min-w-0 flex-1">
                 <span className="w-10 h-7 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-canvas)] overflow-hidden shrink-0 inline-flex items-center justify-center">
-                  {activePreset ? (
-                    <img
-                      src={activePreset.thumbSrc}
-                      alt=""
-                      width={40}
-                      height={28}
-                      decoding="async"
-                      className="w-full h-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.04]"
-                    />
-                  ) : (
-                    <ImageIcon
-                      className="w-4 h-4 text-[var(--tf-accent-text)]"
-                      aria-hidden="true"
-                    />
-                  )}
+                  <ImageIcon
+                    className="w-4 h-4 text-[var(--tf-accent-text)]"
+                    aria-hidden="true"
+                  />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block tf-text-sm font-semibold text-[var(--tf-text)] leading-tight truncate">
@@ -210,7 +269,6 @@ export function HeaderToolsMenu({
           </div>
 
           <div className="space-y-1">
-
             <div className="px-2.5 py-1.5 flex items-center justify-between gap-3">
               <span className="tf-text-sm font-medium text-[var(--tf-text)] min-w-0 truncate">
                 {t.header.cardDensityAria}
@@ -325,7 +383,7 @@ export function HeaderToolsMenu({
             </div>
           </div>
 
-          <div className="pt-1 mt-1 border-t border-[var(--tf-border)]">
+          <div className="pt-1 mt-1 border-t border-[var(--tf-border)] space-y-1">
             <button
               type="button"
               data-testid="header-menu-import-btn"
@@ -341,9 +399,140 @@ export function HeaderToolsMenu({
               />
               <span className="truncate">{t.header.importTabGroupBtn}</span>
             </button>
+
+            {!authUser && (
+              <button
+                type="button"
+                data-testid="header-clear-local-data-btn"
+                onClick={handleOpenClearLocalModal}
+                className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] border border-transparent hover:border-[var(--tf-danger-border)] flex items-center justify-center gap-1.5 tf-text-sm font-medium transition-colors tf-press"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t.header.clearLocalDataBtn}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="pt-1 border-t border-[var(--tf-border)] px-2 flex items-center justify-center gap-3">
+            <Link
+              href="/privacy"
+              onClick={() => closeMenu(false)}
+              className="inline-flex items-center min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-1 tf-text-sm text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:underline transition-colors"
+            >
+              {t.header.privacyPolicy}
+            </Link>
+            <span aria-hidden="true" className="text-[var(--tf-border-strong)]">
+              ·
+            </span>
+            <Link
+              href="/terms"
+              onClick={() => closeMenu(false)}
+              className="inline-flex items-center min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-1 tf-text-sm text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:underline transition-colors"
+            >
+              {t.header.termsOfService}
+            </Link>
           </div>
         </div>
       )}
+
+      {clearPresence.shouldRender &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role={clearPresence.isClosing ? undefined : 'dialog'}
+            aria-modal={clearPresence.isClosing ? undefined : true}
+            aria-labelledby="clear-local-data-title"
+            aria-hidden={clearPresence.isClosing || undefined}
+            inert={clearPresence.isClosing}
+            data-testid="clear-local-data-modal"
+            data-state={clearPresence.dataState}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !isClearingLocal) {
+                closeClearLocalModal(true);
+              }
+            }}
+            className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tf-scrim)] ${
+              clearPresence.isClosing
+                ? 'tf-fade-out pointer-events-none'
+                : 'tf-fade-in'
+            }`}
+          >
+            <div
+              ref={clearDialogRef}
+              onAnimationEnd={clearPresence.handleAnimationEnd}
+              className={`w-full max-w-sm rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
+                clearPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
+              }`}
+            >
+              <div className="px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-2">
+                <h2
+                  id="clear-local-data-title"
+                  className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
+                >
+                  <AlertTriangle
+                    className="w-4 h-4 text-[var(--tf-danger)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{t.header.clearLocalDataTitle}</span>
+                </h2>
+                <button
+                  type="button"
+                  disabled={isClearingLocal}
+                  onClick={() => closeClearLocalModal(true)}
+                  aria-label={t.auth.closeModalAria}
+                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press shrink-0 disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="tf-text-body text-[var(--tf-text-secondary)]">
+                  {t.header.clearLocalDataWarning}
+                </p>
+
+                <div className="pt-1 flex items-center justify-end gap-2">
+                  <button
+                    ref={clearCancelBtnRef}
+                    type="button"
+                    disabled={isClearingLocal}
+                    onClick={() => closeClearLocalModal(true)}
+                    className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-50"
+                  >
+                    {t.sidebar.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="confirm-clear-local-data-btn"
+                    disabled={isClearingLocal}
+                    aria-busy={isClearingLocal}
+                    onClick={() => void handleConfirmClearLocal()}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity tf-press disabled:opacity-50"
+                  >
+                    <IconSwap
+                      active={isClearingLocal}
+                      idle={<Trash2 className="w-4 h-4" aria-hidden="true" />}
+                      busy={
+                        <Loader2
+                          className={`w-4 h-4 ${
+                            isClearingLocal ? 'animate-spin' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      }
+                    />
+                    <span>
+                      {isClearingLocal
+                        ? t.header.clearingLocalData
+                        : t.header.clearLocalDataConfirmBtn}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
