@@ -2972,6 +2972,8 @@ export function KanbanBoard({
           <div
             role="status"
             aria-live="polite"
+            aria-hidden={noticePresence.isClosing || undefined}
+            inert={noticePresence.isClosing}
             data-testid="workspace-notice-banner"
             data-state={noticePresence.dataState}
             onAnimationEnd={noticePresence.handleAnimationEnd}

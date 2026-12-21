@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import {
   ArrowDown,
   ArrowUp,
@@ -54,6 +55,7 @@ import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
 const SIDEBAR_COLLAPSED_TREE_STORAGE_KEY = 'tabflow_sidebar_collapsed_tree_v1';
 const SIDEBAR_NEW_GROUP_DROP_DATA = { type: 'new-group' } as const;
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 interface ReparentTargetOption {
   id: string;
@@ -78,15 +80,20 @@ interface FolderTreeIndex {
 }
 
 function readPersistedCollapsedTreeIds(): Record<string, boolean> {
-  if (typeof window === 'undefined') return {};
+  const empty = Object.create(null) as Record<string, boolean>;
+  if (typeof window === 'undefined') return empty;
   try {
     const raw = window.localStorage.getItem(SIDEBAR_COLLAPSED_TREE_STORAGE_KEY);
-    if (!raw) return {};
+    if (!raw) return empty;
     const parsed: unknown = JSON.parse(raw);
-    const result: Record<string, boolean> = {};
+    const result = Object.create(null) as Record<string, boolean>;
     if (Array.isArray(parsed)) {
       for (const item of parsed) {
-        if (typeof item === 'string' && item.trim()) {
+        if (
+          typeof item === 'string' &&
+          item.trim() &&
+          !FORBIDDEN_RECORD_KEYS.has(item)
+        ) {
           result[item] = true;
         }
       }
@@ -96,23 +103,23 @@ function readPersistedCollapsedTreeIds(): Record<string, boolean> {
       for (const [key, val] of Object.entries(
         parsed as Record<string, unknown>
       )) {
-        if (key.trim() && val === true) {
+        if (key.trim() && !FORBIDDEN_RECORD_KEYS.has(key) && val === true) {
           result[key] = true;
         }
       }
     }
     return result;
   } catch {
-    return {};
+    return Object.create(null) as Record<string, boolean>;
   }
 }
 
 function writePersistedCollapsedTreeIds(map: Record<string, boolean>): void {
   if (typeof window === 'undefined') return;
   try {
-    const compact: Record<string, true> = {};
+    const compact = Object.create(null) as Record<string, true>;
     for (const [key, val] of Object.entries(map)) {
-      if (key.trim() && val === true) {
+      if (key.trim() && !FORBIDDEN_RECORD_KEYS.has(key) && val === true) {
         compact[key] = true;
       }
     }
@@ -1939,7 +1946,7 @@ export function Sidebar({
             className={`w-full shrink-0 flex items-center ${
               isCollapsed
                 ? 'justify-center h-[var(--tf-ctl-lg)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 border'
-                : 'justify-between min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-2 md:py-1.5 touch:py-2 border-l-2'
+                : 'justify-between min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] pl-2.5 pr-[calc(44px+6px)] md:pr-[calc(var(--tf-ctl-sm)+6px)] touch:pr-[calc(44px+6px)] py-2 md:py-1.5 touch:py-2 border-l-2'
             } rounded-[var(--tf-radius-md)] tf-text-sm transition-colors duration-150 tf-press ${
               activeFolderId === null
                 ? isCollapsed
@@ -2051,7 +2058,7 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-[var(--tf-border)] p-2">
+      <div className="shrink-0 border-t border-[var(--tf-border)] p-2 space-y-1">
         <button
           ref={exportTriggerRef}
           type="button"
@@ -2093,6 +2100,39 @@ export function Sidebar({
           <span role="status" className="sr-only">
             {t.exportWorkspace.exportedSuccess}
           </span>
+        )}
+        {!isCollapsed && (
+          <nav
+            aria-label={`${t.header.privacyPolicy} & ${t.header.termsOfService}`}
+            data-testid="sidebar-legal-links"
+            className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 pt-0.5 px-1"
+          >
+            <Link
+              href="/privacy"
+              onClick={() => {
+                if (showMobileDrawerPortal) {
+                  onMobileDrawerOpenChange(false);
+                }
+              }}
+              className="inline-flex items-center min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-1.5 rounded-[var(--tf-radius-sm)] tf-text-sm text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:underline transition-colors"
+            >
+              {t.header.privacyPolicy}
+            </Link>
+            <span aria-hidden="true" className="text-[var(--tf-border-strong)]">
+              ·
+            </span>
+            <Link
+              href="/terms"
+              onClick={() => {
+                if (showMobileDrawerPortal) {
+                  onMobileDrawerOpenChange(false);
+                }
+              }}
+              className="inline-flex items-center min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-1.5 rounded-[var(--tf-radius-sm)] tf-text-sm text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:underline transition-colors"
+            >
+              {t.header.termsOfService}
+            </Link>
+          </nav>
         )}
       </div>
     </>

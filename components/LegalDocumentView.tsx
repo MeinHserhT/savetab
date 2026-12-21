@@ -32,6 +32,17 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
     initLanguage();
   }, [initTheme, initLanguage]);
 
+  useEffect(() => {
+    document.title =
+      doc === 'privacy'
+        ? lang === 'en'
+          ? `Privacy & Storage Policy | ${SITE_NAME}`
+          : `Chính sách quyền riêng tư & lưu trữ | ${SITE_NAME}`
+        : lang === 'en'
+        ? `Terms of Service | ${SITE_NAME}`
+        : `Điều khoản dịch vụ | ${SITE_NAME}`;
+  }, [doc, lang]);
+
   const isEn = lang === 'en';
   const isPrivacy = doc === 'privacy';
 
@@ -42,7 +53,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
       </a>
 
       <header className="sticky top-0 z-20 border-b border-[var(--tf-border)] bg-[var(--tf-surface)]">
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="mx-auto max-w-[42rem] px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Link
               href="/"
@@ -63,16 +74,16 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
       <main
         id="legal-content"
         tabIndex={-1}
-        className="flex-1 mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 sm:py-10 space-y-6"
+        className="flex-1 mx-auto w-full max-w-[42rem] px-4 sm:px-6 py-8 sm:py-10 space-y-6"
       >
         <nav
           aria-label={isEn ? 'Legal documents' : 'Tài liệu pháp lý'}
-          className="flex flex-wrap items-center gap-2"
+          className="grid grid-cols-2 sm:inline-flex items-stretch sm:items-center gap-2"
         >
           <Link
             href="/privacy"
             aria-current={isPrivacy ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 rounded-[var(--tf-radius-md)] border tf-text-sm font-medium transition-colors tf-press ${
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 sm:px-3 py-1.5 sm:py-0 rounded-[var(--tf-radius-md)] border tf-text-sm text-center leading-snug font-medium transition-colors tf-press ${
               isPrivacy
                 ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] font-semibold'
                 : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
@@ -85,7 +96,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
           <Link
             href="/terms"
             aria-current={!isPrivacy ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 rounded-[var(--tf-radius-md)] border tf-text-sm font-medium transition-colors tf-press ${
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 sm:px-3 py-1.5 sm:py-0 rounded-[var(--tf-radius-md)] border tf-text-sm text-center leading-snug font-medium transition-colors tf-press ${
               !isPrivacy
                 ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] font-semibold'
                 : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
@@ -96,7 +107,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
           </Link>
         </nav>
 
-        <article className="rounded-[var(--tf-radius-lg)] border border-[var(--tf-border)] bg-[var(--tf-surface)] p-5 sm:p-7 space-y-6">
+        <article className="rounded-[var(--tf-radius-lg)] border border-[var(--tf-border)] bg-[var(--tf-surface)] p-5 sm:p-7 space-y-6 [&_p]:max-w-[65ch] [&_ul]:max-w-[65ch]">
           {isPrivacy ? (
             isEn ? (
               <PrivacyPolicyEn />
@@ -112,7 +123,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
       </main>
 
       <footer className="border-t border-[var(--tf-border)] bg-[var(--tf-surface)]">
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 tf-text-sm text-[var(--tf-text-muted)]">
+        <div className="mx-auto max-w-[42rem] px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 tf-text-sm text-[var(--tf-text-muted)]">
           <span>
             {SITE_NAME} · {isEn ? 'Operated by' : 'Vận hành bởi'}{' '}
             <strong className="font-medium text-[var(--tf-text-secondary)]">
@@ -152,7 +163,7 @@ function ContactLinks({ isEn }: { isEn: boolean }) {
           href={CONTACT_ISSUES_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[var(--tf-accent-text)] hover:underline break-all"
+          className="text-[var(--tf-accent-text)] underline underline-offset-4 decoration-current/55 hover:decoration-current break-all"
         >
           {CONTACT_ISSUES_URL}
         </a>
@@ -162,7 +173,7 @@ function ContactLinks({ isEn }: { isEn: boolean }) {
           <strong className="text-[var(--tf-text)]">Email:</strong>{' '}
           <a
             href={`mailto:${CONTACT_EMAIL}`}
-            className="text-[var(--tf-accent-text)] hover:underline break-all"
+            className="text-[var(--tf-accent-text)] underline underline-offset-4 decoration-current/55 hover:decoration-current break-all"
           >
             {CONTACT_EMAIL}
           </a>
@@ -176,7 +187,7 @@ function PrivacyPolicyEn() {
   return (
     <>
       <header className="space-y-1.5 pb-4 border-b border-[var(--tf-border)]">
-        <h1 className="tf-heading text-[var(--tf-text)]">
+        <h1 className="font-serif [font-optical-sizing:auto] text-2xl sm:text-[1.75rem] font-medium tracking-[-0.025em] leading-tight text-balance text-[var(--tf-text)]">
           Privacy, Cookies &amp; Storage Policy
         </h1>
         <p className="tf-text-sm text-[var(--tf-text-muted)]">
@@ -350,7 +361,7 @@ function PrivacyPolicyVi() {
   return (
     <>
       <header className="space-y-1.5 pb-4 border-b border-[var(--tf-border)]">
-        <h1 className="tf-heading text-[var(--tf-text)]">
+        <h1 className="font-serif [font-optical-sizing:auto] text-2xl sm:text-[1.75rem] font-medium tracking-[-0.025em] leading-tight text-balance text-[var(--tf-text)]">
           Chính sách Quyền riêng tư, Cookie &amp; Lưu trữ
         </h1>
         <p className="tf-text-sm text-[var(--tf-text-muted)]">
@@ -528,13 +539,13 @@ function TermsOfServiceEn() {
   return (
     <>
       <header className="space-y-1.5 pb-4 border-b border-[var(--tf-border)]">
-        <h1 className="tf-heading text-[var(--tf-text)]">Terms of Service</h1>
+        <h1 className="font-serif [font-optical-sizing:auto] text-2xl sm:text-[1.75rem] font-medium tracking-[-0.025em] leading-tight text-balance text-[var(--tf-text)]">Terms of Service</h1>
         <p className="tf-text-sm text-[var(--tf-text-muted)]">
           Last updated: {LEGAL_EFFECTIVE_DATE}
         </p>
         <p className="tf-text-body text-[var(--tf-text-secondary)] pt-1">
           By accessing or using {SITE_NAME}, you agree to these Terms of Service and our{' '}
-          <Link href="/privacy" className="text-[var(--tf-accent-text)] hover:underline">
+          <Link href="/privacy" className="text-[var(--tf-accent-text)] underline underline-offset-4 decoration-current/55 hover:decoration-current">
             Privacy, Cookies &amp; Storage Policy
           </Link>
           .
@@ -544,8 +555,8 @@ function TermsOfServiceEn() {
       <section className="space-y-2">
         <h2 className="tf-heading text-[var(--tf-text)]">1. Eligibility</h2>
         <p className="tf-text-body text-[var(--tf-text-secondary)]">
-          You must be at least 13 years old — or meet the minimum age required to consent to
-          online services in your country — to create an account on {SITE_NAME}.
+          You must be at least 13 years old (or meet the minimum age required to consent to
+          online services in your country) to create an account on {SITE_NAME}.
         </p>
       </section>
 
@@ -561,7 +572,7 @@ function TermsOfServiceEn() {
             href={REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[var(--tf-accent-text)] hover:underline"
+            className="text-[var(--tf-accent-text)] underline underline-offset-4 decoration-current/55 hover:decoration-current"
           >
             GitHub
           </a>
@@ -623,7 +634,7 @@ function TermsOfServiceEn() {
           at any time from inside the app (see{' '}
           <Link
             href="/privacy#deletion"
-            className="text-[var(--tf-accent-text)] hover:underline"
+            className="text-[var(--tf-accent-text)] underline underline-offset-4 decoration-current/55 hover:decoration-current"
           >
             Exporting &amp; Deleting Your Data
           </Link>
@@ -643,13 +654,13 @@ function TermsOfServiceVi() {
   return (
     <>
       <header className="space-y-1.5 pb-4 border-b border-[var(--tf-border)]">
-        <h1 className="tf-heading text-[var(--tf-text)]">Điều khoản sử dụng</h1>
+        <h1 className="font-serif [font-optical-sizing:auto] text-2xl sm:text-[1.75rem] font-medium tracking-[-0.025em] leading-tight text-balance text-[var(--tf-text)]">Điều khoản sử dụng</h1>
         <p className="tf-text-sm text-[var(--tf-text-muted)]">
           Cập nhật lần cuối: {LEGAL_EFFECTIVE_DATE}
         </p>
         <p className="tf-text-body text-[var(--tf-text-secondary)] pt-1">
           Khi truy cập hoặc sử dụng {SITE_NAME}, bạn đồng ý với Điều khoản sử dụng này và{' '}
-          <Link href="/privacy" className="text-[var(--tf-accent-text)] hover:underline">
+          <Link href="/privacy" className="text-[var(--tf-accent-text)] underline underline-offset-4 decoration-current/55 hover:decoration-current">
             Chính sách Quyền riêng tư, Cookie &amp; Lưu trữ
           </Link>
           .
@@ -659,8 +670,8 @@ function TermsOfServiceVi() {
       <section className="space-y-2">
         <h2 className="tf-heading text-[var(--tf-text)]">1. Độ tuổi sử dụng</h2>
         <p className="tf-text-body text-[var(--tf-text-secondary)]">
-          Bạn phải từ 13 tuổi trở lên — hoặc đủ độ tuổi tối thiểu để đồng ý sử dụng dịch vụ trực
-          tuyến theo pháp luật tại quốc gia của bạn — để tạo tài khoản trên {SITE_NAME}.
+          Bạn phải từ 13 tuổi trở lên (hoặc đủ độ tuổi tối thiểu để đồng ý sử dụng dịch vụ trực
+          tuyến theo pháp luật tại quốc gia của bạn) để tạo tài khoản trên {SITE_NAME}.
         </p>
       </section>
 
@@ -676,7 +687,7 @@ function TermsOfServiceVi() {
             href={REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[var(--tf-accent-text)] hover:underline"
+            className="text-[var(--tf-accent-text)] underline underline-offset-4 decoration-current/55 hover:decoration-current"
           >
             GitHub
           </a>
@@ -736,7 +747,7 @@ function TermsOfServiceVi() {
           đám mây bất cứ lúc nào ngay trong ứng dụng (xem mục{' '}
           <Link
             href="/privacy#deletion"
-            className="text-[var(--tf-accent-text)] hover:underline"
+            className="text-[var(--tf-accent-text)] underline underline-offset-4 decoration-current/55 hover:decoration-current"
           >
             Xuất &amp; Xóa dữ liệu của bạn
           </Link>

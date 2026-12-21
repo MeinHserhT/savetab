@@ -8,6 +8,7 @@ import {
   clusterGroupLinksBySource,
   computeSparseOrderIndex,
   consolidateLinksAcrossGroups,
+  createRandomSuffix,
   deduplicateLinks,
   moveAndReorderGroupLinks,
   normalizeLinkUrlKey,
@@ -16,6 +17,7 @@ import {
   rebalanceSparseOrders,
   sanitizeChannelName,
   sanitizeDisplayName,
+  sanitizeFolderNameInput,
   sanitizeLinkDescription,
   sanitizeLinkPatch,
   sanitizeLinkTags,
@@ -387,6 +389,33 @@ describe('validateLinkPatch & sanitizeLinkPatch', () => {
     assert.equal(tags.length, 2);
     assert.ok(utf8Bytes(tags[0]) <= MAX_TAG_LENGTH);
     assert.equal(tags[1], 'react');
+  });
+
+  it('strips Unicode BiDi controls and NFKC-normalizes displayName before UTF-8 byte truncation', () => {
+    const bidiPayload = '\u202Egpj.exe\u202C\u2066\u200E\u200F\u061C\u2069';
+    assert.equal(sanitizeFolderNameInput(`Work ${bidiPayload}`), 'Work gpj.exe');
+    assert.equal(sanitizeLinkTitle(`Doc ${bidiPayload}`, 'Fallback'), 'Doc gpj.exe');
+    assert.equal(sanitizeLinkTitle('\u202E\u2066\u2069', 'Safe \u202EFallback'), 'Safe Fallback');
+    assert.equal(sanitizeDisplayName(`Ａｄｍｉｎ \u202Eﬁle\u202C`), 'Admin file');
+    assert.equal(sanitizeDisplayName('\u202E\u200F   ', 'Fallback \u202AUser'), 'Fallback User');
+
+    // NFKC expands compatibility ligatures before enforcing the UTF-8 byte cap.
+    const fullwidthLong = 'Ａ'.repeat(90);
+    const normalized = sanitizeDisplayName(fullwidthLong);
+    assert.equal(normalized, 'A'.repeat(MAX_DISPLAY_NAME_LENGTH));
+    assert.ok(utf8Bytes(normalized) <= MAX_DISPLAY_NAME_LENGTH);
+  });
+
+  it('generates CSPRNG lowercase hex suffixes compatible with Firestore isValidId', () => {
+    const defaultSuffix = createRandomSuffix();
+    assert.match(defaultSuffix, /^[0-9a-f]{8}$/);
+    assert.match(defaultSuffix, /^[a-zA-Z0-9_-]+$/);
+
+    const customSuffix = createRandomSuffix(12);
+    assert.match(customSuffix, /^[0-9a-f]{12}$/);
+
+    const samples = new Set(Array.from({ length: 16 }, () => createRandomSuffix()));
+    assert.ok(samples.size > 1, 'expected distinct CSPRNG suffixes across calls');
   });
 });
 

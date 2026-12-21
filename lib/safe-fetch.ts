@@ -530,7 +530,7 @@ function detectHeaderCharset(contentType: string): string | null {
 
 function detectHtmlMetaCharset(buffer: Buffer): string | null {
   const head = buffer.subarray(0, 4096).toString('latin1');
-  const metaTags = head.match(/<meta\b(?:[^>"']|"[^"]*"|'[^']*'){0,1024}>/gi);
+  const metaTags = head.match(/<meta\b(?:[^<>"']|"[^"]*"|'[^']*'){0,1024}>/gi);
   if (!metaTags) return null;
 
   for (const tag of metaTags) {

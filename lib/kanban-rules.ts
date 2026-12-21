@@ -163,11 +163,35 @@ export function truncateUtf8(input: string, maxBytes: number): string {
   return input.slice(0, end);
 }
 
+// Strips Unicode BiDi overrides, isolates, and directional marks to prevent visual spoofing.
+const BIDI_CONTROL_REGEX = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+function stripBidiControls(value: string): string {
+  return value.replace(BIDI_CONTROL_REGEX, '');
+}
+
+/** Generates a CSPRNG lowercase hex suffix matching `firestore.rules` `isValidId`. */
+export function createRandomSuffix(length = 8): string {
+  const safeLength = Math.max(1, Math.min(32, Math.floor(length)));
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === 'function') {
+    return cryptoApi.randomUUID().replace(/-/g, '').slice(0, safeLength);
+  }
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(Math.ceil(safeLength / 2));
+    cryptoApi.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, safeLength);
+  }
+  return Date.now().toString(16).padStart(safeLength, '0').slice(-safeLength);
+}
+
 export function sanitizeFolderNameInput(
   name: string,
   maxBytes = MAX_FOLDER_NAME_BYTES
 ): string {
-  return truncateUtf8(name.trim(), maxBytes).trim();
+  return truncateUtf8(stripBidiControls(name).trim(), maxBytes).trim();
 }
 
 export function sanitizeLinkTitle(
@@ -175,9 +199,9 @@ export function sanitizeLinkTitle(
   fallback = '',
   maxBytes = MAX_LINK_TITLE_LENGTH
 ): string {
-  const clean = truncateUtf8((title || '').trim(), maxBytes).trim();
+  const clean = truncateUtf8(stripBidiControls(title || '').trim(), maxBytes).trim();
   if (clean) return clean;
-  return truncateUtf8((fallback || '').trim(), maxBytes).trim();
+  return truncateUtf8(stripBidiControls(fallback || '').trim(), maxBytes).trim();
 }
 
 export function sanitizeLinkDescription(
@@ -210,9 +234,13 @@ export function sanitizeDisplayName(
   fallback = 'TabFlow User',
   maxBytes = MAX_DISPLAY_NAME_LENGTH
 ): string {
-  const clean = truncateUtf8((displayName || '').trim(), maxBytes).trim();
+  const normalized = stripBidiControls((displayName || '').normalize('NFKC')).trim();
+  const clean = truncateUtf8(normalized, maxBytes).trim();
   if (clean) return clean;
-  return truncateUtf8((fallback || 'TabFlow User').trim(), maxBytes).trim();
+  const normalizedFallback = stripBidiControls(
+    (fallback || 'TabFlow User').normalize('NFKC')
+  ).trim();
+  return truncateUtf8(normalizedFallback, maxBytes).trim();
 }
 
 /** Trims, UTF-8 byte-truncates to `MAX_TAG_LENGTH`, deduplicates, and caps link tags at `MAX_LINK_TAGS`. */

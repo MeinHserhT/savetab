@@ -162,7 +162,7 @@ service cloud.firestore {
         isOptionalHttpUrl(data, 'image_url') &&
         (!('favicon' in data) || data.favicon == null || data.favicon == '' ||
           (data.favicon is string && data.favicon.size() <= 2048 &&
-            data.favicon.matches('^([hH][tT][tT][pP][sS]?://|/)[^\\s]*$'))) &&
+            data.favicon.matches('^([hH][tT][tT][pP][sS]?://[^\\s]+|/([^/\\\\\\s][^\\s]*)?)$'))) &&
         data.status in ['UNREAD', 'READING', 'ARCHIVED'] &&
         data.order_index is number && data.order_index >= 0 && data.order_index <= 1000000000000 &&
         (!('reading_minutes' in data) ||

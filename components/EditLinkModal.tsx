@@ -554,6 +554,8 @@ function EditLinkModalBody({
                       alt=""
                       width={16}
                       height={16}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() => {
                         setFaviconStage((prev) =>
@@ -578,7 +580,7 @@ function EditLinkModalBody({
                       href={safeHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 max-w-full tf-text-sm text-[var(--tf-text-muted)] hover:text-[var(--tf-accent-text)] transition-colors"
+                      className="inline-flex items-center gap-1 max-w-full min-h-[44px] md:min-h-0 touch:min-h-[44px] tf-text-sm text-[var(--tf-text-muted)] hover:text-[var(--tf-accent-text)] transition-colors"
                     >
                       <span className="truncate">{previewUrl}</span>
                       <ExternalLink

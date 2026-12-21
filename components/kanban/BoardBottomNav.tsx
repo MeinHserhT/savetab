@@ -61,7 +61,7 @@ const BottomNavFolderButton = React.memo(function BottomNavFolderButton({
       onDragOver={(e) => onDragOverGroup(e, group.id)}
       onDragLeave={(e) => onDragLeaveGroup(e, group.id)}
       onDrop={(e) => onDropOnGroup(e, group.id)}
-      className={`tf-bottom-nav-group inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] tf-text-sm tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
+      className={`tf-bottom-nav-group inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm tf-press whitespace-nowrap shrink-0 border transition-[color,background-color,border-color,scale] duration-150 ease-out ${
         isDropTarget
           ? 'border-dashed border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)] font-medium scale-[1.02] ring-1 ring-[var(--tf-accent)]'
           : isSelected
@@ -156,7 +156,7 @@ export function BoardBottomNav({
             aria-label={`${t.sidebar.expandSidebar} (${t.commandPalette.sectionGroups}: ${folders.length})`}
             title={t.sidebar.expandSidebar}
             onClick={onOpenMobileDrawer}
-            className="md:hidden min-w-[44px] min-h-[44px] px-2.5 inline-flex items-center justify-center gap-1.5 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium transition-colors duration-150 ease-out tf-press shrink-0"
+            className="md:hidden min-w-[44px] min-h-[44px] px-2.5 inline-flex items-center justify-center gap-1.5 rounded-[var(--tf-radius-md)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium transition-colors duration-150 ease-out tf-press shrink-0"
           >
             <PanelLeftOpen
               className={`w-4 h-4 shrink-0 ${
@@ -179,7 +179,7 @@ export function BoardBottomNav({
           title={t.board.scrollLeftTitle}
           className={`${
             onOpenMobileDrawer ? 'hidden md:inline-flex' : 'inline-flex'
-          } min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0`}
+          } min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 items-center justify-center rounded-[var(--tf-radius-md)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0`}
         >
           <ChevronLeft className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -228,7 +228,7 @@ export function BoardBottomNav({
           onClick={() => onScrollBoardBy(320)}
           aria-label={t.board.scrollRightAria}
           title={t.board.scrollRightTitle}
-          className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
+          className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-[var(--tf-radius-md)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press shrink-0"
         >
           <ChevronRight className="w-4 h-4" aria-hidden="true" />
         </button>

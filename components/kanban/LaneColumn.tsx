@@ -939,7 +939,7 @@ export const LaneColumn = React.memo(function LaneColumn({
             onToggleCollapse?.(group.id);
           }}
           aria-label={t.lane.expandLaneAria(laneAriaName)}
-          title={`${laneAriaName} — ${t.lane.expandLane}`}
+          title={`${laneAriaName}: ${t.lane.expandLane}`}
           className="w-full min-h-[44px] flex-1 flex flex-col items-center gap-2.5 py-2.5 px-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--tf-accent)] tf-press"
         >
           <ChevronsRight className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1163,6 +1163,8 @@ export const LaneColumn = React.memo(function LaneColumn({
                 <div
                   ref={colorPopoverRef}
                   id={colorPopoverId}
+                  aria-hidden={colorPopoverPresence.isClosing || undefined}
+                  inert={colorPopoverPresence.isClosing}
                   data-state={colorPopoverPresence.dataState}
                   onAnimationEnd={colorPopoverPresence.handleAnimationEnd}
                   onClick={(e) => e.stopPropagation()}
@@ -1266,6 +1268,8 @@ export const LaneColumn = React.memo(function LaneColumn({
                   ref={actionsPopoverRef}
                   role="menu"
                   aria-label={t.board.groupActionsAria(group.name)}
+                  aria-hidden={actionsPopoverPresence.isClosing || undefined}
+                  inert={actionsPopoverPresence.isClosing}
                   data-state={actionsPopoverPresence.dataState}
                   onAnimationEnd={actionsPopoverPresence.handleAnimationEnd}
                   onClick={(e) => e.stopPropagation()}

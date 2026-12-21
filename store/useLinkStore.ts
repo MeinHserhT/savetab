@@ -23,6 +23,7 @@ import {
   computeSparseOrderIndex,
   consolidateLinksAcrossGroups,
   ConsolidateLinksResult,
+  createRandomSuffix,
   extractYouTubeVideoIdFromUrl,
   findDuplicateLinkByUrl,
   findExistingGroupForLinkSource,
@@ -1639,7 +1640,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               ? curr.highlightNonce + 1
               : curr.highlightNonce,
             workspaceNotice: {
-              id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              id: `import-${Date.now()}-${createRandomSuffix()}`,
               kind: 'bulk-import-summary',
               addedCount: 0,
               skippedCount: skippedDuplicates,
@@ -1698,7 +1699,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const nextNotice: WorkspaceNotice | null =
         skippedDuplicates > 0 || notifyOnAdd
           ? {
-              id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              id: `import-${Date.now()}-${createRandomSuffix()}`,
               kind: 'bulk-import-summary',
               addedCount: placedNewLinks.length,
               skippedCount: skippedDuplicates,
@@ -2163,7 +2164,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const previousLinks = get().links;
       const deletedLink = previousLinks.find((item) => item.id === id) ?? null;
       const noticeId = deletedLink
-        ? `del-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
+        ? `del-${Date.now()}-${createRandomSuffix()}`
         : null;
 
       if (deletedLink) {
@@ -2349,7 +2350,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const nextNotice: WorkspaceNotice | null =
         !originalFolderExists && fallbackFolderName
           ? {
-              id: `restored-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              id: `restored-${Date.now()}-${createRandomSuffix()}`,
               kind: 'link-restored-fallback',
               linkTitle:
                 placedLink.title || placedLink.domain || placedLink.url,
@@ -3260,7 +3261,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               ? curr.highlightNonce + 1
               : curr.highlightNonce,
             workspaceNotice: {
-              id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              id: `import-${Date.now()}-${createRandomSuffix()}`,
               kind: 'bulk-import-summary',
               addedCount: 0,
               skippedCount: skippedDuplicateCount,
@@ -3280,7 +3281,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         const nextNotice: WorkspaceNotice | null =
           skippedDuplicateCount > 0
             ? {
-                id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                id: `import-${Date.now()}-${createRandomSuffix()}`,
                 kind: 'bulk-import-summary',
                 addedCount: newLinks.length,
                 skippedCount: skippedDuplicateCount,

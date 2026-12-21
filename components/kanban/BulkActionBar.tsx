@@ -424,6 +424,8 @@ export function BulkActionBar({
             role="menu"
             data-testid="bulk-move-menu"
             aria-label={t.bulk.moveToGroupAria}
+            aria-hidden={moveMenuPresence.isClosing || undefined}
+            inert={moveMenuPresence.isClosing}
             data-state={moveMenuPresence.dataState}
             onAnimationEnd={moveMenuPresence.handleAnimationEnd}
             onKeyDown={handleMenuKeyDown}
@@ -483,8 +485,10 @@ export function BulkActionBar({
         createPortal(
           <div
             ref={activePopover === 'tag' ? activePopoverRef : undefined}
-            role="dialog"
-            aria-label={t.bulk.addTag}
+            role={tagPopoverPresence.isClosing ? undefined : 'dialog'}
+            aria-labelledby="bulk-tag-popover-label"
+            aria-hidden={tagPopoverPresence.isClosing || undefined}
+            inert={tagPopoverPresence.isClosing}
             data-testid="bulk-tag-popover"
             data-state={tagPopoverPresence.dataState}
             onAnimationEnd={tagPopoverPresence.handleAnimationEnd}
@@ -497,36 +501,45 @@ export function BulkActionBar({
               tagPopoverPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
             }`}
           >
-            <form onSubmit={handleTagSubmit} className="flex items-center gap-1.5">
-              <input
-                ref={tagInputRef}
-                type="text"
-                data-testid="bulk-tag-input"
-                maxLength={MAX_TAG_LENGTH}
-                value={tagDraft}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  if ((e.nativeEvent as InputEvent).isComposing) {
-                    setTagDraft(raw);
-                  } else {
-                    setTagDraft(truncateUtf8(raw, MAX_TAG_LENGTH));
-                  }
-                }}
-                onCompositionEnd={(e) => {
-                  setTagDraft(truncateUtf8(e.currentTarget.value, MAX_TAG_LENGTH));
-                }}
-                placeholder={t.bulk.addTagPlaceholder}
-                aria-label={t.bulk.addTag}
-                className="flex-1 min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] tf-text-sm focus:border-[var(--tf-accent)] transition-colors duration-150"
-              />
-              <button
-                type="submit"
-                data-testid="bulk-tag-submit-btn"
-                disabled={!tagDraft.trim().replace(/^#+/, '').trim() || isBusy}
-                className="min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 tf-text-sm font-semibold transition-opacity duration-150 tf-press whitespace-nowrap shrink-0"
+            <form onSubmit={handleTagSubmit} className="space-y-1.5">
+              <label
+                id="bulk-tag-popover-label"
+                htmlFor="bulk-tag-input"
+                className="block px-0.5 tf-text-sm font-medium text-[var(--tf-text-secondary)]"
               >
-                {t.bulk.applyTag}
-              </button>
+                {t.bulk.addTag}
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="bulk-tag-input"
+                  ref={tagInputRef}
+                  type="text"
+                  data-testid="bulk-tag-input"
+                  maxLength={MAX_TAG_LENGTH}
+                  value={tagDraft}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if ((e.nativeEvent as InputEvent).isComposing) {
+                      setTagDraft(raw);
+                    } else {
+                      setTagDraft(truncateUtf8(raw, MAX_TAG_LENGTH));
+                    }
+                  }}
+                  onCompositionEnd={(e) => {
+                    setTagDraft(truncateUtf8(e.currentTarget.value, MAX_TAG_LENGTH));
+                  }}
+                  placeholder={t.bulk.addTagPlaceholder}
+                  className="flex-1 min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] tf-text-sm focus:border-[var(--tf-accent)] transition-colors duration-150"
+                />
+                <button
+                  type="submit"
+                  data-testid="bulk-tag-submit-btn"
+                  disabled={!tagDraft.trim().replace(/^#+/, '').trim() || isBusy}
+                  className="min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 tf-text-sm font-semibold transition-opacity duration-150 tf-press whitespace-nowrap shrink-0"
+                >
+                  {t.bulk.applyTag}
+                </button>
+              </div>
             </form>
           </div>,
           document.body
@@ -541,6 +554,8 @@ export function BulkActionBar({
             role="menu"
             data-testid="bulk-more-menu"
             aria-label={t.bulk.moreActionsAria}
+            aria-hidden={moreMenuPresence.isClosing || undefined}
+            inert={moreMenuPresence.isClosing}
             data-state={moreMenuPresence.dataState}
             onAnimationEnd={moreMenuPresence.handleAnimationEnd}
             onKeyDown={handleMenuKeyDown}

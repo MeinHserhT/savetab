@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import type { Translations } from '@/lib/i18n';
+import { sanitizeImageUrl } from '@/lib/kanban-rules';
 import type { AuthUserSummary } from '@/store/useLinkStore';
 
 export type AuthMode = 'login' | 'register';
@@ -16,7 +17,9 @@ export function getSizedAvatarUrl(rawUrl: string, displayPx: number): string {
 
 export function toAuthUserSummary(firebaseUser: User): AuthUserSummary {
   const providerPhoto =
-    firebaseUser.providerData?.find((p) => p.photoURL)?.photoURL ?? null;
+    firebaseUser.providerData
+      ?.map((p) => sanitizeImageUrl(p.photoURL))
+      .find(Boolean) ?? null;
   const providerName =
     firebaseUser.providerData?.find((p) => p.displayName)?.displayName ?? null;
   return {
@@ -26,7 +29,7 @@ export function toAuthUserSummary(firebaseUser: User): AuthUserSummary {
       firebaseUser.displayName ||
       providerName ||
       (firebaseUser.isAnonymous ? 'Guest User' : null),
-    photoURL: firebaseUser.photoURL || providerPhoto,
+    photoURL: sanitizeImageUrl(firebaseUser.photoURL) ?? providerPhoto,
     emailVerified: firebaseUser.emailVerified,
     isAnonymous: firebaseUser.isAnonymous,
   };

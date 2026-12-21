@@ -16,7 +16,9 @@ let languageRequestToken = 0;
 function applyLangToDocument(lang: LanguageCode, translations: Translations) {
   if (typeof document === 'undefined') return;
   document.documentElement.lang = lang;
-  document.title = translations.meta.title;
+  if (typeof window === 'undefined' || window.location.pathname === '/') {
+    document.title = translations.meta.title;
+  }
 }
 
 function persistLanguage(lang: LanguageCode) {

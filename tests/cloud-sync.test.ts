@@ -13,6 +13,7 @@ import {
   sanitizeFavicon,
   sanitizeTags,
 } from '../lib/cloud-sync';
+import { parseTabFlowBackupJson } from '../lib/tab-group-drop';
 import {
   Folder,
   LinkItem,
@@ -450,5 +451,45 @@ describe('planWorkspaceSeed', () => {
     );
     assert.equal(secondPlan.folders.length, 0);
     assert.equal(secondPlan.links.length, 0);
+  });
+});
+
+describe('parseTabFlowBackupJson domain spoofing protection', () => {
+  it('ignores spoofed backup domain fields and derives canonical hostname from URL (including IDN Punycode)', () => {
+    const backupJson = JSON.stringify({
+      folders: [{ id: 'f1', name: 'Imported', parent_id: null, order_index: 0 }],
+      links: [
+        {
+          id: 'l1',
+          folder_id: 'f1',
+          url: 'https://www.attacker.example/phish',
+          domain: 'accounts.google.com',
+          title: 'Login',
+        },
+        {
+          id: 'l2',
+          folder_id: 'f1',
+          url: 'https://münchen.example/guide',
+          domain: 'bank.example',
+          title: 'Guide',
+        },
+      ],
+    });
+
+    const parsed = parseTabFlowBackupJson(backupJson);
+    assert.ok(parsed);
+    assert.equal(parsed.links.length, 2);
+    assert.equal(parsed.links[0].domain, 'attacker.example');
+    assert.equal(parsed.links[1].domain, 'xn--mnchen-3ya.example');
+
+    const cloudFields = buildCloudLinkFields(
+      makeLink({
+        id: 'l1',
+        url: parsed.links[0].url,
+        domain: parsed.links[0].domain ?? 'example.com',
+      }),
+      { id: 'l1', userId: 'u1', folderId: 'f1' }
+    );
+    assert.equal(cloudFields.domain, 'attacker.example');
   });
 });

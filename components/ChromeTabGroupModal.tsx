@@ -13,8 +13,8 @@ import {
   FolderPlus,
   Globe,
   GripVertical,
+  Link2,
   Loader2,
-  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -1012,7 +1012,7 @@ function ChromeTabGroupModalBody({
                     onChange={(e) => setCleanUrls(e.target.checked)}
                     className="w-4 h-4 rounded accent-[var(--tf-accent)] shrink-0 cursor-pointer"
                   />
-                  <Sparkles
+                  <Link2
                     className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
                     aria-hidden="true"
                   />
@@ -1036,19 +1036,19 @@ function ChromeTabGroupModalBody({
                       {t.chromeImport.reviewListLabel}
                     </h3>
                     {cleanedCount > 0 && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] tf-tabular">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full tf-text-sm font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] tf-tabular">
                         {t.chromeImport.cleanedSummaryPill(cleanedCount)}
                       </span>
                     )}
                     {inTextDuplicateCount > 0 && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] tf-tabular">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full tf-text-sm font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] tf-tabular">
                         {t.chromeImport.inTextDuplicatesPill(
                           inTextDuplicateCount
                         )}
                       </span>
                     )}
                     {skippedTruncatedCount > 0 && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-muted)] tf-tabular">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full tf-text-sm font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-muted)] tf-tabular">
                         {t.chromeImport.truncatedSkippedPill(
                           skippedTruncatedCount
                         )}
@@ -1058,7 +1058,7 @@ function ChromeTabGroupModalBody({
 
                   {selectableItems.length > 0 && (
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs tf-tabular text-[var(--tf-text-muted)]">
+                      <span className="tf-text-sm tf-tabular text-[var(--tf-text-muted)]">
                         {t.chromeImport.selectedCountLabel(
                           selectedItems.length,
                           selectableItems.length
@@ -1068,7 +1068,7 @@ function ChromeTabGroupModalBody({
                         type="button"
                         data-testid="chrome-import-toggle-all-btn"
                         onClick={handleToggleSelectAll}
-                        className="min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] text-xs font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
+                        className="min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
                       >
                         {allSelectableChecked
                           ? t.chromeImport.deselectAllBtn
@@ -1122,7 +1122,7 @@ function ChromeTabGroupModalBody({
                             {item.isExisting ? (
                               <span
                                 data-testid="chrome-import-existing-badge"
-                                className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--tf-elevated)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] max-w-[14rem] truncate"
+                                className="inline-flex items-center px-2 py-0.5 rounded-full tf-text-sm font-medium bg-[var(--tf-elevated)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] max-w-[14rem] truncate"
                               >
                                 {t.chromeImport.alreadySavedInBadge(
                                   item.existingGroupName
@@ -1131,7 +1131,7 @@ function ChromeTabGroupModalBody({
                             ) : (
                               <>
                                 {unwrappedHost && (
-                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] whitespace-nowrap">
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded tf-text-sm font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] whitespace-nowrap">
                                     {t.chromeImport.unwrappedBadge(
                                       unwrappedHost
                                     )}
@@ -1140,7 +1140,7 @@ function ChromeTabGroupModalBody({
                                 {removedParams.length > 0 && (
                                   <span
                                     title={removedParams.join(', ')}
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-muted)] whitespace-nowrap"
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded tf-text-sm font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-muted)] whitespace-nowrap"
                                   >
                                     {t.chromeImport.strippedParamsBadge(
                                       removedParams
@@ -1180,7 +1180,7 @@ function ChromeTabGroupModalBody({
                         onClick={() => setDestinationMode('existing')}
                         className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm font-medium transition-colors duration-150 tf-press ${
                           effectiveDestinationMode === 'existing'
-                            ? 'bg-[var(--tf-card)] text-[var(--tf-text)] border border-[var(--tf-border-strong)] shadow-xs'
+                            ? 'bg-[var(--tf-card)] text-[var(--tf-text)] border border-[var(--tf-border-strong)]'
                             : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] border border-transparent'
                         }`}
                       >
@@ -1199,7 +1199,7 @@ function ChromeTabGroupModalBody({
                         onClick={() => setDestinationMode('new')}
                         className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm font-medium transition-colors duration-150 tf-press ${
                           effectiveDestinationMode === 'new'
-                            ? 'bg-[var(--tf-card)] text-[var(--tf-text)] border border-[var(--tf-border-strong)] shadow-xs'
+                            ? 'bg-[var(--tf-card)] text-[var(--tf-text)] border border-[var(--tf-border-strong)]'
                             : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] border border-transparent'
                         }`}
                       >

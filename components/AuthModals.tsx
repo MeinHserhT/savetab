@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { MAX_DISPLAY_NAME_LENGTH } from '@/lib/types';
+import { truncateUtf8 } from '@/lib/kanban-rules';
 import {
   clearStaleSignedInSnapshotCaches,
   setAuthSessionHint,
@@ -267,7 +268,10 @@ export function AuthDialogModal({
     setAuthSuccess(null);
 
     const trimmedEmail = email.trim();
-    const trimmedName = displayName.trim().slice(0, MAX_DISPLAY_NAME_LENGTH);
+    const trimmedName = truncateUtf8(
+      displayName.trim(),
+      MAX_DISPLAY_NAME_LENGTH
+    ).trim();
 
     if (!trimmedEmail || !password) {
       setAuthError(t.auth.errMissingEmailPass);
@@ -592,6 +596,7 @@ export function AuthDialogModal({
                   type="email"
                   autoFocus={authMode === 'login'}
                   autoComplete="email"
+                  maxLength={254}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={t.auth.emailPlaceholder}
@@ -639,6 +644,7 @@ export function AuthDialogModal({
                       ? 'new-password'
                       : 'current-password'
                   }
+                  maxLength={256}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -664,6 +670,7 @@ export function AuthDialogModal({
                     id="auth-confirm-password"
                     type="password"
                     autoComplete="new-password"
+                    maxLength={256}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="••••••••"
@@ -1289,6 +1296,7 @@ export function AuthAccountMenu({
                 id="auth-new-password"
                 type="password"
                 autoComplete="new-password"
+                maxLength={256}
                 value={newPasswordInput}
                 onChange={(e) => setNewPasswordInput(e.target.value)}
                 placeholder={t.auth.newPasswordPlaceholder}
@@ -1682,6 +1690,7 @@ export function DeleteAccountConfirmModal({
                   id="delete-account-password"
                   type="password"
                   autoComplete="current-password"
+                  maxLength={256}
                   disabled={isDeleting}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

@@ -49,7 +49,10 @@ export async function POST(request: NextRequest) {
     const targetLang = normalizeTranslateTargetLang(body.targetLang);
     const translateCjk = typeof body.translateCjk === 'boolean' ? body.translateCjk : true;
     const metadata = await scrapeUrlMetadata(normalizedUrl, { targetLang, translateCjk });
-    return NextResponse.json({ metadata });
+    return NextResponse.json(
+      { metadata },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (error) {
     return apiError(500, 'Scraper inspection failed.', error);
   }

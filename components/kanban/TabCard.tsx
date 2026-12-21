@@ -1383,12 +1383,12 @@ export const TabCard = React.memo(function TabCard({
 
           {density !== 'compact' ? (
             <>
-              <div className="pl-10 md:pl-5 touch:pl-10 flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <div className="pl-10 md:pl-5 touch:pl-10 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0 max-w-full">
                   <span
                     data-testid="link-domain-pill"
                     title={domainLabel}
-                    className="tf-card-meta text-[var(--tf-text-muted)] truncate min-w-0"
+                    className="tf-card-meta text-[var(--tf-text-muted)] truncate max-w-full"
                   >
                     {domainLabel}
                   </span>
@@ -1398,7 +1398,7 @@ export const TabCard = React.memo(function TabCard({
                 {readingEstimateText && (
                   <span
                     data-testid="link-reading-estimate"
-                    className="inline-flex items-center gap-0.5 tf-card-meta tf-tabular text-[var(--tf-text-muted)] shrink-0"
+                    className="inline-flex items-center gap-1 tf-card-meta tf-tabular text-[var(--tf-text-muted)] shrink-0 whitespace-nowrap"
                   >
                     <Clock
                       className="w-2.5 h-2.5 opacity-80 shrink-0"

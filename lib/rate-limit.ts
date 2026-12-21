@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { NextResponse } from 'next/server';
 
 export interface TokenBucketOptions {
@@ -39,6 +40,8 @@ export function createTokenBucket({
   );
 }
 
+const MAX_TRUST_PROXY_HOPS = 10;
+
 const PLATFORM_IP_HEADERS: ReadonlyArray<{
   header: string;
   isTrusted: () => boolean;
@@ -56,35 +59,87 @@ const PLATFORM_IP_HEADERS: ReadonlyArray<{
   },
 ];
 
-function extractLastHeaderValue(raw: string | null): string | null {
+function isTrustedForwardedForEnv(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.FLY_APP_NAME ||
+      process.env.CF_PAGES ||
+      process.env.K_SERVICE ||
+      process.env.RENDER ||
+      process.env.TRUST_PROXY
+  );
+}
+
+function parseTrustProxyHops(): number {
+  const raw = process.env.TRUST_PROXY_HOPS?.trim();
+  if (!raw) return 1;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(parsed, MAX_TRUST_PROXY_HOPS);
+}
+
+function extractHeaderValueFromRight(raw: string | null, hops: number): string | null {
   if (!raw) return null;
   const parts = raw
     .split(',')
     .map((part) => part.trim())
     .filter(Boolean);
-  return parts.at(-1) ?? null;
+  if (parts.length === 0) return null;
+  return parts.length >= hops ? (parts.at(-hops) ?? null) : (parts[0] ?? null);
+}
+
+function normalizeClientIp(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx <= 1) return null;
+    const rest = trimmed.slice(closeIdx + 1);
+    if (rest && !/^:\d{1,5}$/.test(rest)) return null;
+    const ipv6 = trimmed.slice(1, closeIdx);
+    return isIP(ipv6) === 6 ? ipv6.toLowerCase() : null;
+  }
+
+  if (isIP(trimmed) !== 0) return trimmed.toLowerCase();
+
+  const colonIdx = trimmed.lastIndexOf(':');
+  if (colonIdx > 0 && trimmed.indexOf(':') === colonIdx) {
+    const host = trimmed.slice(0, colonIdx);
+    const port = trimmed.slice(colonIdx + 1);
+    if (/^\d{1,5}$/.test(port) && isIP(host) === 4) {
+      return host;
+    }
+  }
+
+  return null;
 }
 
 /**
- * Extracts client IP for rate limiting only (never auth). Only trusts platform-specific edge headers
- * when running on that platform so callers cannot spoof them on generic proxy/Docker deployments.
+ * Extracts client IP for rate limiting only (never auth). Only trusts platform-specific or
+ * forwarded headers when running behind a known/configured trusted proxy, and validates IPs
+ * via `node:net` `isIP` so forged headers cannot bypass limits or evict the LRU bucket map.
  */
 export function clientIpFromHeaders(headers: Headers): string {
   for (const { header, isTrusted } of PLATFORM_IP_HEADERS) {
     if (!isTrusted()) continue;
-    const value = extractLastHeaderValue(headers.get(header));
-    if (value) return value;
+    const candidate = normalizeClientIp(extractHeaderValueFromRight(headers.get(header), 1));
+    if (candidate) return candidate;
   }
-  return (
-    extractLastHeaderValue(headers.get('x-forwarded-for')) ??
-    extractLastHeaderValue(headers.get('x-real-ip')) ??
-    'unknown'
-  );
+  if (isTrustedForwardedForEnv()) {
+    const hops = parseTrustProxyHops();
+    const candidate = normalizeClientIp(
+      extractHeaderValueFromRight(headers.get('x-forwarded-for'), hops)
+    );
+    if (candidate) return candidate;
+  }
+  return 'unknown';
 }
 
 export function tooManyRequests(): NextResponse {
   return NextResponse.json(
     { error: 'Too many requests.' },
-    { status: 429, headers: { 'Retry-After': '10' } }
+    { status: 429, headers: { 'Retry-After': '10', 'Cache-Control': 'no-store' } }
   );
 }
