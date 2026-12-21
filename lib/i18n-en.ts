@@ -134,7 +134,9 @@ export const EN_TRANSLATIONS: Translations = {
       `Original group was deleted. Restored "${title}" into "${folderName}".`,
     bulkImportSummaryNotice: (addedCount, skippedCount, groupName) =>
       addedCount > 0
-        ? `Added ${addedCount} tab${addedCount === 1 ? '' : 's'} to "${groupName}" (skipped ${skippedCount} already saved elsewhere).`
+        ? skippedCount > 0
+          ? `Added ${addedCount} tab${addedCount === 1 ? '' : 's'} to "${groupName}" (skipped ${skippedCount} already saved elsewhere).`
+          : `Added ${addedCount} tab${addedCount === 1 ? '' : 's'} to "${groupName}".`
         : `All ${skippedCount} tab${skippedCount === 1 ? ' is' : 's are'} already saved and kept in their original groups.`,
     backupImportedNotice: (addedFolders, addedLinks, skippedCount) =>
       skippedCount > 0
@@ -223,22 +225,43 @@ export const EN_TRANSLATIONS: Translations = {
     moveToParentGroup: 'Move into group...',
     moveToRootLevel: 'Move to top level',
     noOtherGroups: 'No other groups available',
+    extractLinksToGroup: 'Extract links from text',
   },
   chromeImport: {
-    modalTitle: 'Import a tab group',
-    closeAria: 'Close import dialog',
+    modalTitle: 'Import & extract links',
+    closeAria: 'Close import and link extraction dialog',
+    destinationLabel: 'Destination',
+    destExistingGroup: 'Existing tab group',
+    destNewGroup: 'New tab group',
+    existingGroupLabel: 'Target tab group',
     groupNameOptionalLabel:
       'Group name (optional, you can rename it after)',
     groupNameOptionalPlaceholder: 'e.g., UI research',
     colorLabel: 'Color',
-    pasteInputLabel: 'URLs or exported bookmarks',
+    pasteInputLabel: 'Paste a paragraph, URLs, or bookmarks',
     pasteInputPlaceholder:
-      'https://github.com/...\nhttps://figma.com/...\n(or drop bookmarks.html or a TabFlow backup (.json) here)',
+      'Paste any paragraph with links, a list of URLs (fbclid, gclid, l.facebook.com/... are cleaned automatically), or drop bookmarks.html / a TabFlow backup (.json)',
     pasteDropHint:
       'You can also drop tabs, a bookmark folder, bookmarks.html, or a TabFlow backup (.json) into the box.',
     pasteFromClipboardBtn: 'Paste from clipboard',
     uploadBookmarkFileBtn: 'Upload bookmarks or a backup',
-    detectedTabsCount: (count) => `${count} tab${count === 1 ? '' : 's'} found`,
+    cleanUrlsToggleLabel:
+      'Strip tracking tokens & unwrap redirects (fbclid, gclid, utm_*, l.facebook.com…)',
+    reviewListLabel: 'Extracted links',
+    selectAllBtn: 'Select all',
+    deselectAllBtn: 'Deselect all',
+    selectedCountLabel: (selected, total) => `${selected} of ${total} selected`,
+    cleanedSummaryPill: (count) => `${count} cleaned`,
+    inTextDuplicatesPill: (count) =>
+      `${count} duplicate${count === 1 ? '' : 's'} merged`,
+    truncatedSkippedPill: (count) => `${count} truncated skipped`,
+    alreadySavedInBadge: (groupName) => `Already in ${groupName}`,
+    unwrappedBadge: (host) => `From ${host}`,
+    strippedParamsBadge: (params) =>
+      params.length === 1
+        ? `-${params[0]}`
+        : `-${params[0]} +${params.length - 1}`,
+    detectedTabsCount: (count) => `${count} link${count === 1 ? '' : 's'} found`,
     detectedFoldersCount: (count) =>
       `${count} ${count === 1 ? 'bookmark folder' : 'bookmark folders'}`,
     detectedGroupName: (name) => `Group: ${name}`,
@@ -246,16 +269,23 @@ export const EN_TRANSLATIONS: Translations = {
       `TabFlow backup: ${folderCount} group${folderCount === 1 ? '' : 's'}, ${linkCount} tab${linkCount === 1 ? '' : 's'}`,
     createGroupSubmit: (count) =>
       count > 0 ? `Create group with ${count} tab${count === 1 ? '' : 's'}` : 'Create group',
+    addToGroupSubmit: (count, groupName) =>
+      count > 0
+        ? `Add ${count} tab${count === 1 ? '' : 's'} to "${groupName}"`
+        : `Add to "${groupName}"`,
     restoreBackupSubmit: 'Restore backup',
     creatingBtn: 'Creating group...',
+    addingBtn: 'Adding tabs...',
     errNoValidUrls:
-      'No http:// or https:// URLs found. Paste at least one URL.',
+      'No http:// or https:// URLs found. Paste a paragraph or at least one URL.',
+    errNoLinksSelected: 'Select at least one new link to add.',
     errClipboardBlocked:
       'Browser clipboard access was blocked. Press {mod}+V directly inside the box below.',
     errChromeFolderBlocked:
       'Chrome does not share bookmarks inside a folder dragged from the bookmarks bar. Press {bookmarkManager}, select the folder, press {mod}+A then {mod}+C, and click "Paste from clipboard". Or export bookmarks.html (⋮ menu, top right) and click "Upload bookmarks or a backup".',
     duplicateBatchAlert: (count, groupName) =>
       `${count} tab${count === 1 ? ' is' : 's are'} already saved (in "${groupName}" or repeated in the list) and will be skipped.`,
+    moreImportToolsSummary: 'Chrome bookmark tips & one-click Bookmarklet',
     extBookmarkTipTitle: 'Importing a Chrome bookmark folder',
     extBookmarkTipDesc:
       'Single folder: open Bookmark Manager ({bookmarkManager}), click the folder, press {mod}+A then {mod}+C, and press {mod}+V on the board. Every folder at once: in Bookmark Manager choose ⋮, Export bookmarks, then drop the bookmarks.html file onto the board.',

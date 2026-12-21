@@ -29,6 +29,7 @@ import {
   toHttpUrlOrEmpty,
   validateUserUrlInput,
 } from '@/lib/kanban-rules';
+import { cleanTrackingUrl } from '@/lib/url-cleaner';
 import {
   getFaviconCandidates,
   pickNextTabGroupColor,
@@ -107,11 +108,16 @@ function detectQuickAddUrl(
   if (!hasExplicitScheme && /^localhost$/i.test(trimmed)) {
     return null;
   }
-  const check = validateUserUrlInput(trimmed);
+  const cleaned = cleanTrackingUrl(trimmed).url;
+  const check = validateUserUrlInput(cleaned);
   if (!check.ok) return null;
+  const displaySource = check.url.replace(/^https?:\/\//i, '');
   return {
     url: check.url,
-    displayUrl: trimmed.length > 72 ? `${trimmed.slice(0, 69)}...` : trimmed,
+    displayUrl:
+      displaySource.length > 72
+        ? `${displaySource.slice(0, 69)}...`
+        : displaySource,
   };
 }
 

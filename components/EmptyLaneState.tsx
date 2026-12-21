@@ -12,12 +12,14 @@ import {
 import { Folder } from '@/lib/types';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { IconSwap } from '@/components/IconSwap';
+import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
 
 interface EmptyLaneStateProps {
   group: Folder;
   isDragOver?: boolean;
   onAddViaModal: (folderId: string) => void;
   onQuickSaveUrl: (url: string, folderId: string) => Promise<boolean>;
+  onOpenImportModal?: (prefill?: ImportModalPrefill) => void;
 }
 
 export function EmptyLaneState({
@@ -25,6 +27,7 @@ export function EmptyLaneState({
   isDragOver = false,
   onAddViaModal,
   onQuickSaveUrl,
+  onOpenImportModal,
 }: EmptyLaneStateProps) {
   const [showInlineInput, setShowInlineInput] = useState(false);
   const [inlineUrl, setInlineUrl] = useState('');
@@ -37,39 +40,89 @@ export function EmptyLaneState({
 
   const { t } = useLanguageStore();
   const quickInputId = `empty-lane-url-${group.id}`;
+  const targetFolderId = group.id === '__ungrouped__' ? null : group.id;
 
   const handleClipboardPaste = async () => {
     setFeedbackError(null);
     try {
-      if (navigator.clipboard && navigator.clipboard.readText) {
-        const clipText = await navigator.clipboard.readText();
-        const trimmed = clipText?.trim() ?? '';
-        const parsedTabs = trimmed
-          ? (await import('@/lib/tab-group-drop')).parseTabGroupFromTextOrHtml(
-              trimmed
-            ).tabs
-          : [];
-        const firstValidUrl = parsedTabs[0]?.url;
-        if (firstValidUrl && parsedTabs.length === 1) {
-          setSavingSource('paste');
-          let ok = false;
-          try {
-            ok = await onQuickSaveUrl(firstValidUrl, group.id);
-          } finally {
-            setSavingSource(null);
-          }
-          if (ok) return;
-          setInlineUrl(firstValidUrl);
-        } else if (firstValidUrl) {
-          setInlineUrl(firstValidUrl);
-        } else if (trimmed) {
-          setInlineUrl(trimmed);
+      const { parseTabGroupFromTextOrHtml, readClipboardTextAndHtml } =
+        await import('@/lib/tab-group-drop');
+      const clip = await readClipboardTextAndHtml();
+      const trimmed = clip?.text?.trim() ?? '';
+      const parsed =
+        trimmed || clip?.html
+          ? parseTabGroupFromTextOrHtml(trimmed, clip?.html)
+          : null;
+      const parsedTabs = parsed?.tabs ?? [];
+      if (parsedTabs.length >= 2 && onOpenImportModal) {
+        onOpenImportModal({
+          initialText: trimmed,
+          initialHtml: clip?.html,
+          defaultFolderId: targetFolderId,
+        });
+        return;
+      }
+      const firstValidUrl = parsedTabs[0]?.url;
+      if (firstValidUrl && parsedTabs.length === 1) {
+        setSavingSource('paste');
+        let ok = false;
+        try {
+          ok = await onQuickSaveUrl(firstValidUrl, group.id);
+        } finally {
+          setSavingSource(null);
         }
+        if (ok) return;
+        setInlineUrl(firstValidUrl);
+      } else if (firstValidUrl) {
+        setInlineUrl(firstValidUrl);
+      } else if (trimmed) {
+        setInlineUrl(trimmed);
       }
     } catch {
       // Clipboard permission blocked; fall back to manual URL input.
     }
     setShowInlineInput(true);
+  };
+
+  const handleInlinePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const rawText = e.clipboardData.getData('text/plain');
+    const rawHtml = e.clipboardData.getData('text/html');
+    if (!rawText && !rawHtml) return;
+    const urlCount = rawText.match(/https?:\/\//gi)?.length ?? 0;
+    const htmlCount = rawHtml
+      ? rawHtml.match(/<a\b[^>]*href=/gi)?.length ?? 0
+      : 0;
+    if (
+      rawText.length <= 512 &&
+      !/\r?\n/.test(rawText) &&
+      urlCount < 2 &&
+      htmlCount < 2
+    ) {
+      return;
+    }
+    e.preventDefault();
+    void (async () => {
+      const { parseTabGroupFromTextOrHtml } = await import(
+        '@/lib/tab-group-drop'
+      );
+      const parsed = parseTabGroupFromTextOrHtml(rawText, rawHtml || undefined);
+      if (parsed.tabs.length >= 2 && onOpenImportModal) {
+        setInlineUrl('');
+        setShowInlineInput(false);
+        onOpenImportModal({
+          initialText: rawText,
+          initialHtml: rawHtml || undefined,
+          defaultFolderId: targetFolderId,
+        });
+        return;
+      }
+      if (parsed.tabs.length === 1) {
+        setInlineUrl(parsed.tabs[0].url);
+        if (feedbackError) setFeedbackError(null);
+        return;
+      }
+      setInlineUrl(rawText);
+    })();
   };
 
   const handleInlineSubmit = async (e: React.FormEvent) => {
@@ -87,7 +140,17 @@ export function EmptyLaneState({
       const { parseTabGroupFromTextOrHtml } = await import(
         '@/lib/tab-group-drop'
       );
-      const extractedUrl = parseTabGroupFromTextOrHtml(candidate).tabs[0]?.url;
+      const parsed = parseTabGroupFromTextOrHtml(candidate);
+      if (parsed.tabs.length >= 2 && onOpenImportModal) {
+        setInlineUrl('');
+        setShowInlineInput(false);
+        onOpenImportModal({
+          initialText: candidate,
+          defaultFolderId: targetFolderId,
+        });
+        return;
+      }
+      const extractedUrl = parsed.tabs[0]?.url;
       const urlToSave = extractedUrl || candidate;
       ok = await onQuickSaveUrl(urlToSave, group.id);
     } finally {
@@ -193,6 +256,7 @@ export function EmptyLaneState({
               id={quickInputId}
               type="text"
               value={inlineUrl}
+              onPaste={handleInlinePaste}
               onChange={(e) => {
                 setInlineUrl(e.target.value);
                 if (feedbackError) setFeedbackError(null);

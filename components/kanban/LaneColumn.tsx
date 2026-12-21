@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ClipboardPaste,
   Clock,
   ExternalLink,
   FolderInput,
@@ -50,6 +51,7 @@ import {
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
 import { EmptyLaneState } from '@/components/EmptyLaneState';
+import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
 import {
   getTabGroupCssVars,
   TabGroupStyleEntry,
@@ -125,6 +127,7 @@ interface LaneActionsMenuBodyProps {
   onStartEditingGroup: (groupId: string) => void;
   onToggleCollapse?: (groupId: string) => void;
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
+  onOpenImportModal?: (prefill?: ImportModalPrefill) => void;
   onOpenAllInGroup: (groupLinks: LinkItem[], groupName: string) => void;
   onToggleSelectGroup: (groupId: string, groupLinks: LinkItem[]) => void;
   onSortGroup?: (
@@ -150,6 +153,7 @@ function LaneActionsMenuBody({
   onStartEditingGroup,
   onToggleCollapse,
   onOpenAddModal,
+  onOpenImportModal,
   onOpenAllInGroup,
   onToggleSelectGroup,
   onSortGroup,
@@ -228,6 +232,21 @@ function LaneActionsMenuBody({
         <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         <span>{t.emptyLane.addLink}</span>
       </button>
+
+      {!isVirtualUngrouped && onOpenImportModal && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClosePopovers();
+            onOpenImportModal({ defaultFolderId: group.id });
+          }}
+          className={itemClass}
+        >
+          <ClipboardPaste className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t.lane.extractLinksToGroup}</span>
+        </button>
+      )}
 
       <button
         type="button"
@@ -522,6 +541,7 @@ export interface LaneColumnProps {
   onToggleActionsMenu: (groupId: string) => void;
   onClosePopovers: () => void;
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
+  onOpenImportModal?: (prefill?: ImportModalPrefill) => void;
   onOpenAllInGroup: (groupLinks: LinkItem[], groupName: string) => void;
   onSortGroup?: (
     groupId: string,
@@ -593,6 +613,7 @@ export const LaneColumn = React.memo(function LaneColumn({
   onToggleActionsMenu,
   onClosePopovers,
   onOpenAddModal,
+  onOpenImportModal,
   onOpenAllInGroup,
   onSortGroup,
   onMoveFolderStep,
@@ -1277,6 +1298,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                     onStartEditingGroup={onStartEditingGroup}
                     onToggleCollapse={onToggleCollapse}
                     onOpenAddModal={onOpenAddModal}
+                    onOpenImportModal={onOpenImportModal}
                     onOpenAllInGroup={onOpenAllInGroup}
                     onToggleSelectGroup={onToggleSelectGroup}
                     onSortGroup={onSortGroup}
@@ -1357,6 +1379,7 @@ export const LaneColumn = React.memo(function LaneColumn({
               isDragOver={effectiveIsDropTarget}
               onAddViaModal={handleAddViaModal}
               onQuickSaveUrl={onQuickSaveUrl}
+              onOpenImportModal={onOpenImportModal}
             />
           )
         ) : (

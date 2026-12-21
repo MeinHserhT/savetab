@@ -15,6 +15,11 @@ import {
   ORDER_INDEX_STEP,
 } from './types';
 import { isGoogleFaviconProxyUrl } from './tab-ui-helpers';
+import {
+  isTrackingQueryParam,
+  isUrlLikeLabel,
+  unwrapRedirectUrl,
+} from './url-cleaner';
 
 export { isGoogleFaviconProxyUrl, MAX_ORDER_INDEX, ORDER_INDEX_STEP };
 
@@ -583,29 +588,6 @@ export interface ClusteredGroupResult {
   items: ClusteredGroupItem[];
 }
 
-// Cross-site trackers only (plus `utm_*`); site params like `ref`/`source` can select content.
-// YouTube's si/feature/pp are omitted because YouTube URLs are keyed by video id first.
-const TRACKING_QUERY_PARAMS = new Set([
-  'fbclid',
-  'gclid',
-  'dclid',
-  'gbraid',
-  'wbraid',
-  'msclkid',
-  'yclid',
-  'igshid',
-  'mc_cid',
-  'mc_eid',
-  '_hsenc',
-  '_hsmi',
-  'mkt_tok',
-]);
-
-function isTrackingQueryParam(key: string): boolean {
-  const lowerKey = key.toLowerCase();
-  return lowerKey.startsWith('utm_') || TRACKING_QUERY_PARAMS.has(lowerKey);
-}
-
 const YOUTUBE_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 
 function extractCanonicalYouTubeVideoId(parsed: URL, host: string): string | null {
@@ -1040,7 +1022,7 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
       return `${trimmed.slice(0, colon).toLowerCase()}${trimmed.slice(colon)}`;
     }
     const candidate = hasScheme ? trimmed : `https://${trimmed}`;
-    const parsed = new URL(candidate);
+    const { url: parsed } = unwrapRedirectUrl(new URL(candidate));
     const host = parsed.hostname
       .replace(/^(www|m|mobile)\./i, '')
       .toLowerCase();
@@ -1058,7 +1040,7 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
     const path = parsed.pathname.replace(/\/+$/, '') || '/';
     const keptParams: Array<[string, string]> = [];
     parsed.searchParams.forEach((value, key) => {
-      if (!isTrackingQueryParam(key)) {
+      if (!isTrackingQueryParam(key, parsed.hostname)) {
         keptParams.push([key, value]);
       }
     });
@@ -1171,7 +1153,8 @@ export function isPlaceholderLikeTitle(
   if (
     GENERIC_PLACEHOLDER_TITLES.has(trimmed) ||
     trimmed.startsWith('youtube clip (') ||
-    trimmed.startsWith('youtube video (')
+    trimmed.startsWith('youtube video (') ||
+    isUrlLikeLabel(trimmed)
   ) {
     return true;
   }

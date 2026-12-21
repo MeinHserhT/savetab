@@ -17,8 +17,13 @@ import {
   ModalErrorBoundary,
 } from '@/components/ModalErrorBoundary';
 import { validateUserUrlInput } from '@/lib/kanban-rules';
+import {
+  cleanTrackingUrl,
+  stripTrailingUrlPunctuation,
+} from '@/lib/url-cleaner';
 import { pickNextTabGroupColor } from '@/lib/tab-ui-helpers';
 import { LinkItem, LinkStatus } from '@/lib/types';
+import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
 import {
   formatShortcutCopy,
   getModKey,
@@ -36,61 +41,22 @@ const HANDLED_QUERY_PARAMS = [
 
 const URL_IN_TEXT_REGEX = /https?:\/\/[^\s<>"'`]+/gi;
 
-function stripTrailingUrlPunctuation(raw: string): string {
-  let value = raw;
-  while (value.length > 0) {
-    const last = value[value.length - 1];
-    if (
-      last === '.' ||
-      last === ',' ||
-      last === ';' ||
-      last === ':' ||
-      last === '!' ||
-      last === '?'
-    ) {
-      value = value.slice(0, -1);
-      continue;
-    }
-    if (
-      last === ')' &&
-      (value.match(/\(/g)?.length ?? 0) < (value.match(/\)/g)?.length ?? 0)
-    ) {
-      value = value.slice(0, -1);
-      continue;
-    }
-    if (
-      last === ']' &&
-      (value.match(/\[/g)?.length ?? 0) < (value.match(/\]/g)?.length ?? 0)
-    ) {
-      value = value.slice(0, -1);
-      continue;
-    }
-    if (
-      last === '}' &&
-      (value.match(/\{/g)?.length ?? 0) < (value.match(/\}/g)?.length ?? 0)
-    ) {
-      value = value.slice(0, -1);
-      continue;
-    }
-    break;
-  }
-  return value;
-}
-
 function extractFirstHttpUrl(raw: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
   if (/^https?:\/\//i.test(trimmed) && !/\s/.test(trimmed)) {
-    const directCheck = validateUserUrlInput(trimmed);
+    const cleanedDirect = cleanTrackingUrl(trimmed).url;
+    const directCheck = validateUserUrlInput(cleanedDirect);
     if (directCheck.ok) return directCheck.url;
   }
 
   const matches = trimmed.match(URL_IN_TEXT_REGEX);
   if (!matches) return null;
   for (const match of matches) {
-    const cleaned = stripTrailingUrlPunctuation(match);
+    const stripped = stripTrailingUrlPunctuation(match);
+    const cleaned = cleanTrackingUrl(stripped).url;
     const check = validateUserUrlInput(cleaned);
     if (check.ok) return check.url;
   }
@@ -196,6 +162,8 @@ export default function HomePage() {
     string | null
   >(null);
   const [editingLink, setEditingLink] = useState<LinkItem | null>(null);
+  const [importPrefill, setImportPrefill] =
+    useState<ImportModalPrefill | null>(null);
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
   const [shareToastTitle, setShareToastTitle] = useState<string | null>(null);
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -211,8 +179,40 @@ export default function HomePage() {
     open: openCommandPalette,
     close: handleCloseCommandPalette,
   } = commandPalette;
-  const { open: openAddModal } = addModal;
+  const { open: openAddModal, close: closeAddModal } = addModal;
+  const {
+    open: openImportModalRaw,
+    close: closeImportModalRaw,
+    abort: abortImportModalRaw,
+  } = importModal;
   const { open: openEditModal } = editModal;
+
+  const handleOpenImportModal = useCallback(
+    (prefill?: ImportModalPrefill) => {
+      setImportPrefill(prefill ?? null);
+      openImportModalRaw();
+    },
+    [openImportModalRaw]
+  );
+
+  const handleCloseImportModal = useCallback(() => {
+    setImportPrefill(null);
+    closeImportModalRaw();
+  }, [closeImportModalRaw]);
+
+  const handleAbortImportModal = useCallback(() => {
+    setImportPrefill(null);
+    abortImportModalRaw();
+  }, [abortImportModalRaw]);
+
+  const handleHandoffAddToImport = useCallback(
+    (prefill: ImportModalPrefill) => {
+      closeAddModal(false);
+      setImportPrefill(prefill);
+      openImportModalRaw();
+    },
+    [closeAddModal, openImportModalRaw]
+  );
 
   const shortcutHint = `${getModKey(isMac)}+K`;
 
@@ -506,7 +506,7 @@ export default function HomePage() {
         <div className="order-2 sm:order-4 flex items-center gap-1.5 sm:gap-2 shrink-0">
           <AuthControl />
           <HeaderToolsMenu
-            onOpenImportModal={importModal.open}
+            onOpenImportModal={() => handleOpenImportModal()}
             onOpenBackgroundModal={backgroundModal.open}
             onPreloadImportModal={preloadImportModal}
             onPreloadBackgroundModal={preloadBackgroundModal}
@@ -529,7 +529,7 @@ export default function HomePage() {
           <KanbanBoard
             onOpenAddModal={handleOpenAddModal}
             onEditLink={handleOpenEditModal}
-            onOpenImportModal={importModal.open}
+            onOpenImportModal={handleOpenImportModal}
             isMobileDrawerOpen={isMobileDrawerOpen}
             onOpenMobileDrawer={handleOpenMobileDrawer}
             mobileDrawerTriggerRef={mobileDrawerTriggerRef}
@@ -571,6 +571,7 @@ export default function HomePage() {
             defaultStatus={modalDefaultStatus}
             defaultFolderId={modalDefaultFolderId}
             onClose={addModal.close}
+            onHandoffToImportModal={handleHandoffAddToImport}
           />
         </ModalErrorBoundary>
       )}
@@ -586,10 +587,13 @@ export default function HomePage() {
       )}
 
       {importModal.hasOpened && (
-        <ModalErrorBoundary onClose={importModal.abort}>
+        <ModalErrorBoundary onClose={handleAbortImportModal}>
           <ChromeTabGroupModal
             isOpen={importModal.isOpen}
-            onClose={importModal.close}
+            initialText={importPrefill?.initialText}
+            initialHtml={importPrefill?.initialHtml}
+            defaultFolderId={importPrefill?.defaultFolderId}
+            onClose={handleCloseImportModal}
           />
         </ModalErrorBoundary>
       )}
@@ -601,7 +605,7 @@ export default function HomePage() {
             onClose={handleCloseCommandPalette}
             onOpenBackgroundModal={backgroundModal.open}
             onOpenAddModal={handleOpenAddModalFromPalette}
-            onOpenImportModal={importModal.open}
+            onOpenImportModal={() => handleOpenImportModal()}
             onFilterByTag={handleFilterByTag}
           />
         </ModalErrorBoundary>

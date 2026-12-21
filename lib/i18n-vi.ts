@@ -134,7 +134,9 @@ export const VI_TRANSLATIONS: Translations = {
       `Nhóm cũ đã bị xóa. Đã khôi phục "${title}" vào "${folderName}".`,
     bulkImportSummaryNotice: (addedCount, skippedCount, groupName) =>
       addedCount > 0
-        ? `Đã thêm ${addedCount} tab vào "${groupName}" (bỏ qua ${skippedCount} tab đã lưu ở nhóm khác).`
+        ? skippedCount > 0
+          ? `Đã thêm ${addedCount} tab vào "${groupName}" (bỏ qua ${skippedCount} tab đã lưu ở nhóm khác).`
+          : `Đã thêm ${addedCount} tab vào "${groupName}".`
         : `Tất cả ${skippedCount} tab đều đã được lưu trước đó và được giữ nguyên ở nhóm cũ.`,
     backupImportedNotice: (addedFolders, addedLinks, skippedCount) =>
       skippedCount > 0
@@ -223,38 +225,65 @@ export const VI_TRANSLATIONS: Translations = {
     moveToParentGroup: 'Chuyển vào nhóm...',
     moveToRootLevel: 'Đưa ra cấp cao nhất',
     noOtherGroups: 'Không có nhóm đích khác',
+    extractLinksToGroup: 'Trích xuất liên kết từ văn bản',
   },
   chromeImport: {
-    modalTitle: 'Nhập nhóm tab vào TabFlow',
-    closeAria: 'Đóng hộp thoại nhập nhóm tab',
+    modalTitle: 'Nhập & trích xuất liên kết',
+    closeAria: 'Đóng hộp thoại nhập và trích xuất liên kết',
+    destinationLabel: 'Đích lưu tab',
+    destExistingGroup: 'Thêm vào nhóm có sẵn',
+    destNewGroup: 'Tạo nhóm mới',
+    existingGroupLabel: 'Chọn nhóm tab',
     groupNameOptionalLabel:
       'Tên nhóm (tùy chọn, có thể đổi tên ngay sau khi tạo)',
     groupNameOptionalPlaceholder: 'VD: Nghiên cứu giao diện',
     colorLabel: 'Màu sắc nhóm',
-    pasteInputLabel: 'URL hoặc dấu trang đã xuất',
+    pasteInputLabel: 'Dán đoạn văn bản, URL hoặc dấu trang',
     pasteInputPlaceholder:
-      'https://github.com/...\nhttps://figma.com/...\n(Hoặc kéo thả tệp bookmarks.html hay bản sao lưu TabFlow (.json) vào đây)',
+      'Dán đoạn văn bản chứa nhiều liên kết, danh sách URL (tự động lọc fbclid, gclid, l.facebook.com/...), hoặc kéo thả bookmarks.html / bản sao lưu TabFlow (.json)',
     pasteDropHint:
       'Kéo thả trực tiếp tab, thư mục dấu trang, tệp bookmarks.html hoặc bản sao lưu TabFlow (.json) vào ô trên.',
     pasteFromClipboardBtn: 'Dán từ clipboard',
     uploadBookmarkFileBtn: 'Chọn tệp dấu trang hoặc bản sao lưu',
-    detectedTabsCount: (count) => `Phát hiện ${count} tab hợp lệ`,
+    cleanUrlsToggleLabel:
+      'Lọc mã theo dõi & mở liên kết chuyển hướng (fbclid, gclid, utm_*, l.facebook.com…)',
+    reviewListLabel: 'Liên kết tìm thấy',
+    selectAllBtn: 'Chọn tất cả',
+    deselectAllBtn: 'Bỏ chọn',
+    selectedCountLabel: (selected, total) => `Đã chọn ${selected}/${total}`,
+    cleanedSummaryPill: (count) => `Đã làm sạch ${count} liên kết`,
+    inTextDuplicatesPill: (count) => `Gộp ${count} liên kết lặp`,
+    truncatedSkippedPill: (count) => `Bỏ qua ${count} liên kết bị cắt ngắn`,
+    alreadySavedInBadge: (groupName) => `Đã có trong ${groupName}`,
+    unwrappedBadge: (host) => `Mở từ ${host}`,
+    strippedParamsBadge: (params) =>
+      params.length === 1
+        ? `-${params[0]}`
+        : `-${params[0]} +${params.length - 1}`,
+    detectedTabsCount: (count) => `Phát hiện ${count} liên kết hợp lệ`,
     detectedFoldersCount: (count) => `${count} thư mục dấu trang`,
     detectedGroupName: (name) => `Tên nhóm nhận diện: ${name}`,
     detectedBackupSummary: (folderCount, linkCount) =>
       `Bản sao lưu TabFlow: ${folderCount} nhóm, ${linkCount} tab`,
     createGroupSubmit: (count) =>
       count > 0 ? `Tạo nhóm tab mới (${count} tab)` : 'Tạo nhóm tab mới',
+    addToGroupSubmit: (count, groupName) =>
+      count > 0
+        ? `Thêm ${count} tab vào "${groupName}"`
+        : `Thêm vào "${groupName}"`,
     restoreBackupSubmit: 'Khôi phục bản sao lưu',
     creatingBtn: 'Đang tạo nhóm...',
+    addingBtn: 'Đang thêm tab...',
     errNoValidUrls:
-      'Chưa tìm thấy URL hợp lệ (http:// hoặc https://). Dán ít nhất 1 URL.',
+      'Chưa tìm thấy URL hợp lệ (http:// hoặc https://). Dán đoạn văn bản hoặc ít nhất 1 URL.',
+    errNoLinksSelected: 'Chọn ít nhất 1 liên kết mới để thêm.',
     errClipboardBlocked:
       'Trình duyệt không cho phép đọc clipboard tự động. Dán trực tiếp bằng {mod}+V vào ô bên dưới.',
     errChromeFolderBlocked:
       'Chrome không gửi danh sách URL khi kéo nguyên thư mục đóng từ thanh dấu trang. Nhấn {bookmarkManager}, chọn thư mục, nhấn {mod}+A rồi {mod}+C và bấm "Dán từ clipboard", hoặc xuất tệp bookmarks.html (nút ⋮ góc phải) rồi bấm "Chọn tệp dấu trang hoặc bản sao lưu".',
     duplicateBatchAlert: (count, groupName) =>
       `Phát hiện ${count} tab trùng lặp (đã có trong nhóm "${groupName}" hoặc lặp lại trong danh sách). Các bản trùng lặp sẽ được bỏ qua và tab đã lưu vẫn giữ nguyên.`,
+    moreImportToolsSummary: 'Mẹo nhập dấu trang Chrome & Bookmarklet lưu nhanh',
     extBookmarkTipTitle: '2 cách nhập thư mục dấu trang từ Chrome:',
     extBookmarkTipDesc:
       'Cách 1: Mở trình quản lý dấu trang ({bookmarkManager}), chọn thư mục, nhấn {mod}+A rồi {mod}+C và nhấn {mod}+V vào bảng. Cách 2 (tách mọi thư mục): Trong trình quản lý dấu trang ({bookmarkManager}), bấm nút ⋮ ở góc trên bên phải, chọn "Xuất dấu trang", rồi kéo thả tệp bookmarks.html vào bảng.',

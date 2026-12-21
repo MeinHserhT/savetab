@@ -6,11 +6,15 @@ import {
   AlertTriangle,
   Bookmark,
   Check,
+  ChevronDown,
   ClipboardPaste,
   Copy,
+  FolderInput,
   FolderPlus,
+  Globe,
   GripVertical,
   Loader2,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -23,18 +27,30 @@ import { formatShortcutCopy, useIsMacPlatform } from '@/lib/platform';
 import {
   createFoldersFromParsedDrop,
   ParsedTabGroupDrop,
+  ParsedTabItem,
   parseTabFlowBackupJson,
   parseTabGroupFromDataTransferAsync,
   parseTabGroupFromTextOrHtml,
   pickNextTabGroupColor,
   readBookmarkFileText,
+  readClipboardTextAndHtml,
+  scrollToBoardColumn,
 } from '@/lib/tab-group-drop';
-import { TabGroupColor } from '@/lib/types';
+import { Folder, LinkStatus, TabGroupColor } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
+export interface ImportModalPrefill {
+  initialText?: string;
+  initialHtml?: string;
+  defaultFolderId?: string | null;
+}
+
 export interface ChromeTabGroupModalProps {
   isOpen: boolean;
+  initialText?: string;
+  initialHtml?: string;
+  defaultFolderId?: string | null;
   onClose: () => void;
 }
 
@@ -45,8 +61,74 @@ function buildSaveToTabFlowBookmarklet(origin: string): string {
   )}+'/?add_url='+encodeURIComponent(location.href)+'&add_title='+encodeURIComponent(document.title),'_blank','noopener');})();`;
 }
 
+function formatDisplayUrlParts(rawUrl: string): {
+  host: string;
+  pathAndQuery: string;
+} {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const path = parsed.pathname === '/' ? '' : parsed.pathname;
+    const rest = `${path}${parsed.search}${parsed.hash}`;
+    return { host, pathAndQuery: rest };
+  } catch {
+    return { host: rawUrl, pathAndQuery: '' };
+  }
+}
+
+function buildOrderedFolderOptions(
+  folders: Folder[],
+  linkCountsByFolderId: Map<string, number>
+): Array<{ id: string; label: string; name: string; count: number }> {
+  const byId = new Map<string, Folder>();
+  const childrenByParent = new Map<string | null, Folder[]>();
+  for (const folder of folders) {
+    byId.set(folder.id, folder);
+  }
+  for (const folder of folders) {
+    const parentKey =
+      folder.parent_id && byId.has(folder.parent_id) ? folder.parent_id : null;
+    const list = childrenByParent.get(parentKey) ?? [];
+    list.push(folder);
+    childrenByParent.set(parentKey, list);
+  }
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => a.order_index - b.order_index);
+  }
+
+  const result: Array<{
+    id: string;
+    label: string;
+    name: string;
+    count: number;
+  }> = [];
+  const visited = new Set<string>();
+
+  const walk = (parentId: string | null, prefix: string[]) => {
+    const children = childrenByParent.get(parentId) ?? [];
+    for (const folder of children) {
+      if (visited.has(folder.id)) continue;
+      visited.add(folder.id);
+      const pathParts = [...prefix, folder.name];
+      result.push({
+        id: folder.id,
+        name: folder.name,
+        label: pathParts.join(' / '),
+        count: linkCountsByFolderId.get(folder.id) ?? 0,
+      });
+      walk(folder.id, pathParts);
+    }
+  };
+
+  walk(null, []);
+  return result;
+}
+
 export function ChromeTabGroupModal({
   isOpen,
+  initialText,
+  initialHtml,
+  defaultFolderId,
   onClose,
 }: ChromeTabGroupModalProps) {
   const { shouldRender, isClosing, dataState, handleAnimationEnd } =
@@ -60,6 +142,9 @@ export function ChromeTabGroupModal({
       isClosing={isClosing}
       dataState={dataState}
       handleAnimationEnd={handleAnimationEnd}
+      initialText={initialText}
+      initialHtml={initialHtml}
+      defaultFolderId={defaultFolderId}
       onClose={onClose}
     />
   );
@@ -70,7 +155,20 @@ interface ChromeTabGroupModalBodyProps {
   isClosing: boolean;
   dataState: 'open' | 'closing';
   handleAnimationEnd: (e: React.AnimationEvent<HTMLElement>) => void;
+  initialText?: string;
+  initialHtml?: string;
+  defaultFolderId?: string | null;
   onClose: () => void;
+}
+
+interface ReviewLinkItem {
+  tab: ParsedTabItem;
+  urlKey: string;
+  host: string;
+  pathAndQuery: string;
+  isExisting: boolean;
+  existingGroupName: string;
+  checked: boolean;
 }
 
 function ChromeTabGroupModalBody({
@@ -78,25 +176,73 @@ function ChromeTabGroupModalBody({
   isClosing,
   dataState,
   handleAnimationEnd,
+  initialText,
+  initialHtml,
+  defaultFolderId,
   onClose,
 }: ChromeTabGroupModalBodyProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
+  const activeFolderId = useLinkStore((s) => s.activeFolderId);
   const isImportingGroup = useLinkStore((s) => s.isImportingGroup);
   const errorMessage = useLinkStore((s) => s.errorMessage);
   const clearError = useLinkStore((s) => s.clearError);
   const cancelActiveImport = useLinkStore((s) => s.cancelActiveImport);
   const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
+  const addLinksBatchToFolder = useLinkStore((s) => s.addLinksBatchToFolder);
+  const updateFolder = useLinkStore((s) => s.updateFolder);
   const importWorkspaceBackup = useLinkStore((s) => s.importWorkspaceBackup);
   const { t } = useLanguageStore();
   const isMac = useIsMacPlatform();
 
+  const resolveInitialFolderId = useCallback(
+    (
+      requestedFolderId: string | null | undefined,
+      currentFolders: Folder[],
+      currentActiveFolderId: string | null
+    ): string | null => {
+      if (
+        requestedFolderId &&
+        requestedFolderId !== '__ungrouped__' &&
+        currentFolders.some((f) => f.id === requestedFolderId)
+      ) {
+        return requestedFolderId;
+      }
+      if (
+        currentActiveFolderId &&
+        currentActiveFolderId !== '__ungrouped__' &&
+        currentFolders.some((f) => f.id === currentActiveFolderId)
+      ) {
+        return currentActiveFolderId;
+      }
+      return null;
+    },
+    []
+  );
+
+  const initialTargetFolder = resolveInitialFolderId(
+    defaultFolderId,
+    folders,
+    activeFolderId
+  );
+
+  const [destinationMode, setDestinationMode] = useState<'existing' | 'new'>(
+    () => (initialTargetFolder ? 'existing' : 'new')
+  );
+  const [selectedFolderId, setSelectedFolderId] = useState<string>(
+    () => initialTargetFolder ?? folders[0]?.id ?? ''
+  );
   const [groupName, setGroupName] = useState('');
   const [selectedColor, setSelectedColor] = useState<TabGroupColor>(() =>
     pickNextTabGroupColor(useLinkStore.getState().folders.length)
   );
-  const [rawInput, setRawInput] = useState('');
-  const [rawHtml, setRawHtml] = useState<string | undefined>(undefined);
+  const [rawInput, setRawInput] = useState(() => initialText ?? '');
+  const [rawHtml, setRawHtml] = useState<string | undefined>(() => initialHtml);
+  const [cleanUrls, setCleanUrls] = useState(true);
+  const [excludedKeys, setExcludedKeys] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [isAddingToExisting, setIsAddingToExisting] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
@@ -105,6 +251,7 @@ function ChromeTabGroupModalBody({
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const groupNameInputRef = useRef<HTMLInputElement | null>(null);
+  const folderSelectRef = useRef<HTMLSelectElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bookmarkletAnchorRef = useRef<HTMLAnchorElement | null>(null);
@@ -119,6 +266,7 @@ function ChromeTabGroupModalBody({
     clearError();
     setLocalError(null);
     setShake(false);
+    setIsAddingToExisting(false);
     onClose();
   }, [cancelActiveImport, clearError, onClose]);
 
@@ -128,19 +276,48 @@ function ChromeTabGroupModalBody({
       importRunIdRef.current += 1;
       return;
     }
+    const storeState = useLinkStore.getState();
+    const resolvedFolder = resolveInitialFolderId(
+      defaultFolderId,
+      storeState.folders,
+      storeState.activeFolderId
+    );
     clearError();
     setLocalError(null);
-    setSelectedColor(
-      pickNextTabGroupColor(useLinkStore.getState().folders.length)
-    );
+    setShake(false);
+    setIsAddingToExisting(false);
+    setCleanUrls(true);
+    setExcludedKeys(new Set());
+    setGroupName('');
+    setRawInput(initialText ?? '');
+    setRawHtml(initialHtml);
+    setDestinationMode(resolvedFolder ? 'existing' : 'new');
+    setSelectedFolderId(resolvedFolder ?? storeState.folders[0]?.id ?? '');
+    setSelectedColor(pickNextTabGroupColor(storeState.folders.length));
+
     const frame = requestAnimationFrame(() => {
-      groupNameInputRef.current?.focus();
+      if (initialText || initialHtml) {
+        if (resolvedFolder) {
+          folderSelectRef.current?.focus();
+        } else {
+          groupNameInputRef.current?.focus();
+        }
+      } else {
+        textareaRef.current?.focus();
+      }
     });
     return () => {
       cancelAnimationFrame(frame);
       importRunIdRef.current += 1;
     };
-  }, [isOpen, clearError]);
+  }, [
+    isOpen,
+    initialText,
+    initialHtml,
+    defaultFolderId,
+    clearError,
+    resolveInitialFolderId,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -159,7 +336,10 @@ function ChromeTabGroupModalBody({
 
   useEffect(() => {
     return () => {
-      if (copyFeedbackTimerRef.current !== null && typeof window !== 'undefined') {
+      if (
+        copyFeedbackTimerRef.current !== null &&
+        typeof window !== 'undefined'
+      ) {
         window.clearTimeout(copyFeedbackTimerRef.current);
         copyFeedbackTimerRef.current = null;
       }
@@ -173,8 +353,17 @@ function ChromeTabGroupModalBody({
   });
 
   const parsedPayload = useMemo(
-    () => parseTabGroupFromTextOrHtml(rawInput, rawHtml),
-    [rawInput, rawHtml]
+    () =>
+      parseTabGroupFromTextOrHtml(
+        rawInput,
+        rawHtml,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { cleanUrls }
+      ),
+    [rawInput, rawHtml, cleanUrls]
   );
 
   const detectedBackup = useMemo(
@@ -188,6 +377,20 @@ function ChromeTabGroupModalBody({
         ? parsedPayload.groups.filter((g) => g.tabs.length > 0)
         : [],
     [parsedPayload.groups]
+  );
+
+  const linkCountsByFolderId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const link of links) {
+      if (!link.folder_id) continue;
+      counts.set(link.folder_id, (counts.get(link.folder_id) ?? 0) + 1);
+    }
+    return counts;
+  }, [links]);
+
+  const folderOptions = useMemo(
+    () => buildOrderedFolderOptions(folders, linkCountsByFolderId),
+    [folders, linkCountsByFolderId]
   );
 
   const existingUrlFolderByKey = useMemo(() => {
@@ -207,33 +410,56 @@ function ChromeTabGroupModalBody({
     return byKey;
   }, [links, folders]);
 
-  const duplicateSummary = useMemo(() => {
-    if (parsedPayload.tabs.length === 0) return null;
-    let duplicateCount = 0;
-    let firstMatchedGroupName: string | null | undefined;
-    const seenKeys = new Set<string>();
+  const reviewItems: ReviewLinkItem[] = useMemo(() => {
+    return parsedPayload.tabs.map((tab) => {
+      const urlKey =
+        normalizeLinkUrlKey(tab.url) || tab.url.trim().toLowerCase();
+      const isExisting = Boolean(urlKey && existingUrlFolderByKey.has(urlKey));
+      const matchedName = isExisting
+        ? (existingUrlFolderByKey.get(urlKey) ?? null)
+        : null;
+      const existingGroupName = isExisting
+        ? matchedName || t.sidebar.allSavedTabs
+        : '';
+      const { host, pathAndQuery } = formatDisplayUrlParts(tab.url);
+      return {
+        tab,
+        urlKey,
+        host,
+        pathAndQuery,
+        isExisting,
+        existingGroupName,
+        checked: !isExisting && !excludedKeys.has(urlKey),
+      };
+    });
+  }, [
+    parsedPayload.tabs,
+    existingUrlFolderByKey,
+    excludedKeys,
+    t.sidebar.allSavedTabs,
+  ]);
 
-    for (const tab of parsedPayload.tabs) {
-      const urlKey = normalizeLinkUrlKey(tab.url);
-      if (!urlKey) continue;
-      if (existingUrlFolderByKey.has(urlKey)) {
-        duplicateCount++;
-        if (firstMatchedGroupName === undefined) {
-          firstMatchedGroupName = existingUrlFolderByKey.get(urlKey) ?? null;
-        }
-      } else if (seenKeys.has(urlKey)) {
-        duplicateCount++;
-      }
-      seenKeys.add(urlKey);
-    }
+  const selectableItems = useMemo(
+    () => reviewItems.filter((item) => !item.isExisting),
+    [reviewItems]
+  );
 
-    if (duplicateCount === 0) return null;
-    return {
-      count: duplicateCount,
-      matchedExisting: firstMatchedGroupName !== undefined,
-      matchedGroupName: firstMatchedGroupName ?? '',
-    };
-  }, [parsedPayload.tabs, existingUrlFolderByKey]);
+  const selectedItems = useMemo(
+    () => selectableItems.filter((item) => item.checked),
+    [selectableItems]
+  );
+
+  const cleanedCount = useMemo(
+    () => reviewItems.filter((item) => item.tab.wasCleaned).length,
+    [reviewItems]
+  );
+
+  const existingDuplicateCount = reviewItems.length - selectableItems.length;
+  const inTextDuplicateCount = parsedPayload.duplicateInInputCount ?? 0;
+  const skippedTruncatedCount = parsedPayload.skippedTruncatedCount ?? 0;
+  const allSelectableChecked =
+    selectableItems.length > 0 &&
+    selectedItems.length === selectableItems.length;
 
   useEffect(() => {
     if (parsedPayload.color) {
@@ -241,16 +467,60 @@ function ChromeTabGroupModalBody({
     }
   }, [parsedPayload.color]);
 
-  const isRestoringBackup = Boolean(detectedBackup && !groupName.trim());
+  const canChooseExistingGroup =
+    folderOptions.length > 0 &&
+    !detectedBackup &&
+    detectedFolderSections.length <= 1;
+
+  const effectiveDestinationMode: 'existing' | 'new' =
+    canChooseExistingGroup && destinationMode === 'existing'
+      ? 'existing'
+      : 'new';
+
+  const effectiveSelectedFolderId = useMemo(() => {
+    if (
+      selectedFolderId &&
+      folderOptions.some((f) => f.id === selectedFolderId)
+    ) {
+      return selectedFolderId;
+    }
+    return folderOptions[0]?.id ?? '';
+  }, [selectedFolderId, folderOptions]);
+
+  const selectedFolderObj = useMemo(
+    () =>
+      folderOptions.find((f) => f.id === effectiveSelectedFolderId) ?? null,
+    [folderOptions, effectiveSelectedFolderId]
+  );
+
+  const isRestoringBackup = Boolean(
+    detectedBackup && effectiveDestinationMode === 'new' && !groupName.trim()
+  );
+  const isBusy = isImportingGroup || isAddingToExisting;
   const activeError = localError || errorMessage;
-  const duplicateAlertGroupName = duplicateSummary
-    ? duplicateSummary.matchedGroupName ||
-      (duplicateSummary.matchedExisting
-        ? t.sidebar.allSavedTabs
-        : groupName.trim() ||
-          parsedPayload.groupName ||
-          t.board.defaultNewGroupName)
-    : '';
+  const hasReviewableLinks = reviewItems.length > 0 && !isRestoringBackup;
+
+  const toggleItemSelection = (urlKey: string) => {
+    setExcludedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(urlKey)) {
+        next.delete(urlKey);
+      } else {
+        next.add(urlKey);
+      }
+      return next;
+    });
+    if (localError) setLocalError(null);
+  };
+
+  const handleToggleSelectAll = () => {
+    if (allSelectableChecked) {
+      setExcludedKeys(new Set(selectableItems.map((item) => item.urlKey)));
+    } else {
+      setExcludedKeys(new Set());
+    }
+    if (localError) setLocalError(null);
+  };
 
   const handleCopyBookmarkletCode = async () => {
     if (!bookmarkletCode) return;
@@ -283,7 +553,10 @@ function ChromeTabGroupModalBody({
 
     if (copied) {
       setCopiedBookmarklet(true);
-      if (copyFeedbackTimerRef.current !== null && typeof window !== 'undefined') {
+      if (
+        copyFeedbackTimerRef.current !== null &&
+        typeof window !== 'undefined'
+      ) {
         window.clearTimeout(copyFeedbackTimerRef.current);
       }
       if (typeof window !== 'undefined') {
@@ -304,6 +577,7 @@ function ChromeTabGroupModalBody({
       defaultGroupName: t.board.defaultNewGroupName,
       customGroupName: customGroupNameTrimmed,
       fallbackColor: selectedColor,
+      preserveRawUrl: !cleanUrls,
       getFolderCount: () => useLinkStore.getState().folders.length,
       createFolderWithLinks,
       importWorkspaceBackup,
@@ -313,15 +587,19 @@ function ChromeTabGroupModalBody({
     setLocalError(null);
     if (errorMessage) clearError();
     try {
-      if (!navigator.clipboard?.readText) {
-        throw new Error('Clipboard API unavailable');
-      }
-      const clipText = await navigator.clipboard.readText();
-      if (clipText && clipText.trim()) {
-        justPastedHtmlRef.current = false;
-        setRawHtml(undefined);
+      const clip = await readClipboardTextAndHtml();
+      if (clip && (clip.text.trim() || clip.html?.trim())) {
+        justPastedHtmlRef.current = Boolean(clip.html);
+        setExcludedKeys(new Set());
+        setRawHtml((prev) =>
+          clip.html
+            ? prev
+              ? `${prev}\n${clip.html}`
+              : clip.html
+            : prev
+        );
         setRawInput((prev) =>
-          prev.trim() ? `${prev.trim()}\n${clipText.trim()}` : clipText.trim()
+          prev.trim() ? `${prev.trim()}\n${clip.text.trim()}` : clip.text.trim()
         );
       } else {
         setLocalError(t.chromeImport.errNoValidUrls);
@@ -350,6 +628,7 @@ function ChromeTabGroupModalBody({
       return;
     }
     justPastedHtmlRef.current = false;
+    setExcludedKeys(new Set());
     setRawInput(loaded.text);
     setRawHtml(loaded.isHtml ? loaded.text : undefined);
   };
@@ -358,7 +637,7 @@ function ChromeTabGroupModalBody({
     payload: ParsedTabGroupDrop,
     customGroupNameTrimmed: string
   ) => {
-    if (isImportingGroup) return;
+    if (isBusy) return;
     const prevNoticeId = useLinkStore.getState().workspaceNotice?.id ?? null;
     clearError();
     const runId = ++importRunIdRef.current;
@@ -375,6 +654,7 @@ function ChromeTabGroupModalBody({
       setGroupName('');
       setRawInput('');
       setRawHtml(undefined);
+      setExcludedKeys(new Set());
       handleClose();
       return;
     }
@@ -389,6 +669,7 @@ function ChromeTabGroupModalBody({
       setGroupName('');
       setRawInput('');
       setRawHtml(undefined);
+      setExcludedKeys(new Set());
       handleClose();
       return;
     }
@@ -427,6 +708,7 @@ function ChromeTabGroupModalBody({
 
   const handleSubmitPaste = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBusy) return;
     setLocalError(null);
     if (errorMessage) clearError();
 
@@ -436,13 +718,122 @@ function ChromeTabGroupModalBody({
       return;
     }
 
-    const payloadToSubmit: ParsedTabGroupDrop =
-      detectedBackup && !parsedPayload.backup
-        ? { ...parsedPayload, backup: detectedBackup }
-        : parsedPayload;
+    if (isRestoringBackup && detectedBackup) {
+      const payloadToSubmit: ParsedTabGroupDrop =
+        parsedPayload.backup
+          ? parsedPayload
+          : { ...parsedPayload, backup: detectedBackup };
+      await runPayloadImport(payloadToSubmit, '');
+      return;
+    }
+
+    if (selectedItems.length === 0) {
+      setLocalError(t.chromeImport.errNoLinksSelected);
+      setShake(true);
+      return;
+    }
+
+    if (
+      effectiveDestinationMode === 'existing' &&
+      effectiveSelectedFolderId
+    ) {
+      const targetFolder = useLinkStore
+        .getState()
+        .folders.find((f) => f.id === effectiveSelectedFolderId);
+      if (!targetFolder) {
+        setLocalError(t.storeErrors.importGroupFailed);
+        setShake(true);
+        return;
+      }
+
+      const runId = ++importRunIdRef.current;
+      setIsAddingToExisting(true);
+      try {
+        const result = await addLinksBatchToFolder(
+          targetFolder.id,
+          selectedItems.map((item) => ({
+            url: item.tab.url,
+            ...(item.tab.title ? { title: item.tab.title } : {}),
+            tags: ['saved-tab'],
+            status: LinkStatus.UNREAD,
+          })),
+          {
+            preserveRawUrl: !cleanUrls,
+            notifyOnAdd: true,
+          }
+        );
+
+        if (runId !== importRunIdRef.current || !isOpenRef.current) {
+          return;
+        }
+
+        if (result.added.length > 0 || result.skippedDuplicates > 0) {
+          if (result.added.length > 0) {
+            if (targetFolder.collapsed) {
+              void updateFolder(targetFolder.id, { collapsed: false });
+            }
+            requestAnimationFrame(() => {
+              scrollToBoardColumn(targetFolder.id);
+            });
+          }
+          setGroupName('');
+          setRawInput('');
+          setRawHtml(undefined);
+          setExcludedKeys(new Set());
+          handleClose();
+          return;
+        }
+
+        if (!useLinkStore.getState().errorMessage) {
+          setLocalError(t.storeErrors.importGroupFailed);
+        }
+        setShake(true);
+      } finally {
+        if (runId === importRunIdRef.current) {
+          setIsAddingToExisting(false);
+        }
+      }
+      return;
+    }
+
+    const selectedKeySet = new Set(selectedItems.map((item) => item.urlKey));
+    const filteredTabs = selectedItems.map((item) => item.tab);
+    const filteredGroups = parsedPayload.groups
+      ?.map((sec) => ({
+        ...sec,
+        tabs: sec.tabs.filter((tab) => {
+          const key =
+            normalizeLinkUrlKey(tab.url) || tab.url.trim().toLowerCase();
+          return selectedKeySet.has(key);
+        }),
+      }))
+      .filter((sec) => sec.tabs.length > 0);
+
+    const payloadToSubmit: ParsedTabGroupDrop = {
+      ...parsedPayload,
+      backup: undefined,
+      tabs: filteredTabs,
+      groups:
+        filteredGroups && filteredGroups.length > 0
+          ? filteredGroups
+          : [{ groupName: parsedPayload.groupName, tabs: filteredTabs }],
+    };
 
     await runPayloadImport(payloadToSubmit, groupName.trim());
   };
+
+  const submitLabel = isBusy
+    ? effectiveDestinationMode === 'existing'
+      ? t.chromeImport.addingBtn
+      : t.chromeImport.creatingBtn
+    : isRestoringBackup
+    ? t.chromeImport.restoreBackupSubmit
+    : effectiveDestinationMode === 'existing' && selectedFolderObj
+    ? t.chromeImport.addToGroupSubmit(
+        selectedItems.length,
+        selectedFolderObj.name
+      )
+    : t.chromeImport.createGroupSubmit(selectedItems.length);
 
   return (
     <div
@@ -465,7 +856,7 @@ function ChromeTabGroupModalBody({
         ref={dialogRef}
         data-state={dataState}
         onAnimationEnd={handleAnimationEnd}
-        className={`w-full max-w-xl rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden flex flex-col max-h-[90dvh] ${
+        className={`w-full max-w-2xl rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden flex flex-col max-h-[90dvh] ${
           isClosing ? 'tf-pop-out' : 'tf-pop-in'
         }`}
       >
@@ -492,51 +883,11 @@ function ChromeTabGroupModalBody({
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-4 flex-1 min-h-0">
-          <form onSubmit={handleSubmitPaste} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 touch:grid-cols-1 gap-4">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="chrome-import-group-name"
-                  className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
-                >
-                  {t.chromeImport.groupNameOptionalLabel}
-                </label>
-                <input
-                  ref={groupNameInputRef}
-                  id="chrome-import-group-name"
-                  type="text"
-                  value={groupName}
-                  onChange={(e) => {
-                    setGroupName(e.target.value);
-                    if (errorMessage) clearError();
-                  }}
-                  placeholder={
-                    parsedPayload.groupName ||
-                    t.chromeImport.groupNameOptionalPlaceholder
-                  }
-                  className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 tf-text-body rounded-[var(--tf-radius-md)] bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span
-                  id="chrome-import-color-label"
-                  className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
-                >
-                  {t.chromeImport.colorLabel}
-                </span>
-                <ColorSwatchPicker
-                  selectedColor={selectedColor}
-                  onSelect={setSelectedColor}
-                  getColorLabel={(cKey) => t.board.colors[cKey]}
-                  groupAriaLabel={t.chromeImport.colorLabel}
-                  ringOffsetClass="ring-offset-[var(--tf-elevated)]"
-                  className="max-w-[280px] md:max-w-[200px] touch:max-w-[280px]"
-                />
-              </div>
-            </div>
-
+        <form
+          onSubmit={handleSubmitPaste}
+          className="flex flex-col flex-1 min-h-0"
+        >
+          <div className="p-5 overflow-y-auto space-y-4 flex-1 min-h-0">
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
@@ -579,7 +930,7 @@ function ChromeTabGroupModalBody({
               <textarea
                 ref={textareaRef}
                 id="chrome-import-urls"
-                rows={6}
+                rows={hasReviewableLinks ? 3 : 5}
                 value={rawInput}
                 onChange={(e) => {
                   setRawInput(e.target.value);
@@ -651,81 +1002,293 @@ function ChromeTabGroupModalBody({
                   </span>
                 ) : null}
               </div>
-            </div>
 
-            <div className="pt-3.5 border-t border-[var(--tf-border)] space-y-1">
-              <div className="tf-text-sm font-semibold text-[var(--tf-text)] flex items-center gap-1.5">
-                <Bookmark
-                  className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{t.chromeImport.extBookmarkTipTitle}</span>
-              </div>
-              <p className="tf-text-body text-[var(--tf-text-secondary)] max-w-[65ch]">
-                {formatShortcutCopy(t.chromeImport.extBookmarkTipDesc, isMac)}
-              </p>
-            </div>
-
-            <section
-              aria-labelledby="chrome-import-bookmarklet-title"
-              data-testid="bookmarklet-section"
-              className="p-3.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border)] bg-[var(--tf-surface)] space-y-2.5"
-            >
-              <div className="space-y-1">
-                <h3
-                  id="chrome-import-bookmarklet-title"
-                  className="tf-text-sm font-semibold text-[var(--tf-text)] flex items-center gap-1.5"
-                >
-                  <Bookmark
-                    className="w-4 h-4 text-[var(--tf-accent-text)] shrink-0"
-                    aria-hidden="true"
+              {!isRestoringBackup && (
+                <label className="flex items-center gap-2.5 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] pt-0.5 cursor-pointer select-none tf-text-sm text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors duration-150">
+                  <input
+                    type="checkbox"
+                    data-testid="chrome-import-clean-urls-toggle"
+                    checked={cleanUrls}
+                    onChange={(e) => setCleanUrls(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[var(--tf-accent)] shrink-0 cursor-pointer"
                   />
-                  <span>{t.bookmarklet.bookmarkletTitle}</span>
-                </h3>
-                <p className="tf-text-sm text-[var(--tf-text-secondary)] max-w-[65ch]">
-                  {t.bookmarklet.bookmarkletDesc}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  ref={bookmarkletAnchorRef}
-                  draggable
-                  data-testid="tabflow-bookmarklet-link"
-                  onClick={(e) => e.preventDefault()}
-                  title={t.bookmarklet.bookmarkletDesc}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border border-[color-mix(in_srgb,var(--tf-accent)_45%,var(--tf-border-control))] bg-[var(--tf-accent-soft)] hover:bg-[var(--tf-accent-soft-hover)] hover:border-[var(--tf-accent)] tf-text-sm font-semibold text-[var(--tf-text)] cursor-grab active:cursor-grabbing select-none transition-colors duration-150 whitespace-nowrap"
-                >
-                  <GripVertical
+                  <Sparkles
                     className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
                     aria-hidden="true"
                   />
-                  <span>{t.bookmarklet.bookmarkletDragLabel}</span>
-                </a>
-                <button
-                  type="button"
-                  data-testid="copy-bookmarklet-code-btn"
-                  disabled={!bookmarkletCode}
-                  onClick={() => void handleCopyBookmarkletCode()}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] disabled:opacity-50 transition-colors duration-150 tf-press whitespace-nowrap"
-                >
-                  {copiedBookmarklet ? (
-                    <Check
-                      className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>
-                    {copiedBookmarklet
-                      ? t.bookmarklet.bookmarkletCopied
-                      : t.bookmarklet.bookmarkletCopyCode}
-                  </span>
-                </button>
-              </div>
-            </section>
+                  <span>{t.chromeImport.cleanUrlsToggleLabel}</span>
+                </label>
+              )}
+            </div>
 
-            {duplicateSummary && (
+            {hasReviewableLinks && (
+              <section
+                aria-labelledby="chrome-import-review-heading"
+                data-testid="chrome-import-review-list"
+                className="space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <h3
+                      id="chrome-import-review-heading"
+                      className="tf-text-sm font-semibold text-[var(--tf-text)]"
+                    >
+                      {t.chromeImport.reviewListLabel}
+                    </h3>
+                    {cleanedCount > 0 && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] tf-tabular">
+                        {t.chromeImport.cleanedSummaryPill(cleanedCount)}
+                      </span>
+                    )}
+                    {inTextDuplicateCount > 0 && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] tf-tabular">
+                        {t.chromeImport.inTextDuplicatesPill(
+                          inTextDuplicateCount
+                        )}
+                      </span>
+                    )}
+                    {skippedTruncatedCount > 0 && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-muted)] tf-tabular">
+                        {t.chromeImport.truncatedSkippedPill(
+                          skippedTruncatedCount
+                        )}
+                      </span>
+                    )}
+                  </div>
+
+                  {selectableItems.length > 0 && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs tf-tabular text-[var(--tf-text-muted)]">
+                        {t.chromeImport.selectedCountLabel(
+                          selectedItems.length,
+                          selectableItems.length
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="chrome-import-toggle-all-btn"
+                        onClick={handleToggleSelectAll}
+                        className="min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] text-xs font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press"
+                      >
+                        {allSelectableChecked
+                          ? t.chromeImport.deselectAllBtn
+                          : t.chromeImport.selectAllBtn}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="max-h-56 overflow-y-auto rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] divide-y divide-[var(--tf-border)]">
+                  {reviewItems.map((item) => {
+                    const unwrappedHost = item.tab.unwrappedFrom?.[0];
+                    const removedParams = item.tab.removedParams ?? [];
+                    return (
+                      <label
+                        key={item.urlKey}
+                        data-testid="chrome-import-review-row"
+                        className={`flex items-start sm:items-center gap-2.5 px-3 py-2 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] transition-colors duration-150 ${
+                          item.isExisting
+                            ? 'opacity-65 bg-[var(--tf-surface)]/60 cursor-not-allowed'
+                            : 'hover:bg-[var(--tf-card-hover)] cursor-pointer'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={item.checked}
+                          disabled={item.isExisting}
+                          onChange={() => toggleItemSelection(item.urlKey)}
+                          className="w-4 h-4 mt-0.5 sm:mt-0 rounded accent-[var(--tf-accent)] shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        />
+                        <Globe
+                          className="w-3.5 h-3.5 mt-0.5 sm:mt-0 text-[var(--tf-text-muted)] shrink-0"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+                          <span
+                            title={item.tab.url}
+                            className="min-w-0 flex-1 truncate tf-text-sm"
+                          >
+                            <span className="font-medium text-[var(--tf-text)]">
+                              {item.host}
+                            </span>
+                            {item.pathAndQuery && (
+                              <span className="text-[var(--tf-text-secondary)]">
+                                {item.pathAndQuery}
+                              </span>
+                            )}
+                          </span>
+
+                          <div className="flex flex-wrap items-center gap-1 shrink-0">
+                            {item.isExisting ? (
+                              <span
+                                data-testid="chrome-import-existing-badge"
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--tf-elevated)] border border-[var(--tf-border)] text-[var(--tf-text-secondary)] max-w-[14rem] truncate"
+                              >
+                                {t.chromeImport.alreadySavedInBadge(
+                                  item.existingGroupName
+                                )}
+                              </span>
+                            ) : (
+                              <>
+                                {unwrappedHost && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] whitespace-nowrap">
+                                    {t.chromeImport.unwrappedBadge(
+                                      unwrappedHost
+                                    )}
+                                  </span>
+                                )}
+                                {removedParams.length > 0 && (
+                                  <span
+                                    title={removedParams.join(', ')}
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-[var(--tf-surface)] border border-[var(--tf-border)] text-[var(--tf-text-muted)] whitespace-nowrap"
+                                  >
+                                    {t.chromeImport.strippedParamsBadge(
+                                      removedParams
+                                    )}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {!isRestoringBackup && (
+              <div className="space-y-3 pt-2 border-t border-[var(--tf-border)]">
+                {canChooseExistingGroup && (
+                  <div className="space-y-1.5">
+                    <span
+                      id="chrome-import-destination-label"
+                      className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+                    >
+                      {t.chromeImport.destinationLabel}
+                    </span>
+                    <div
+                      role="group"
+                      aria-labelledby="chrome-import-destination-label"
+                      className="grid grid-cols-2 gap-1.5 p-1 rounded-[var(--tf-radius-md)] bg-[var(--tf-surface)] border border-[var(--tf-border)]"
+                    >
+                      <button
+                        type="button"
+                        data-testid="chrome-import-dest-existing"
+                        aria-pressed={effectiveDestinationMode === 'existing'}
+                        onClick={() => setDestinationMode('existing')}
+                        className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm font-medium transition-colors duration-150 tf-press ${
+                          effectiveDestinationMode === 'existing'
+                            ? 'bg-[var(--tf-card)] text-[var(--tf-text)] border border-[var(--tf-border-strong)] shadow-xs'
+                            : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] border border-transparent'
+                        }`}
+                      >
+                        <FolderInput
+                          className="w-3.5 h-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          {t.chromeImport.destExistingGroup}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="chrome-import-dest-new"
+                        aria-pressed={effectiveDestinationMode === 'new'}
+                        onClick={() => setDestinationMode('new')}
+                        className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm font-medium transition-colors duration-150 tf-press ${
+                          effectiveDestinationMode === 'new'
+                            ? 'bg-[var(--tf-card)] text-[var(--tf-text)] border border-[var(--tf-border-strong)] shadow-xs'
+                            : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] border border-transparent'
+                        }`}
+                      >
+                        <FolderPlus
+                          className="w-3.5 h-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          {t.chromeImport.destNewGroup}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {effectiveDestinationMode === 'existing' ? (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="chrome-import-target-folder"
+                      className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+                    >
+                      {t.chromeImport.existingGroupLabel}
+                    </label>
+                    <select
+                      ref={folderSelectRef}
+                      id="chrome-import-target-folder"
+                      data-testid="chrome-import-target-folder"
+                      value={effectiveSelectedFolderId}
+                      onChange={(e) => {
+                        setSelectedFolderId(e.target.value);
+                        if (errorMessage) clearError();
+                      }}
+                      className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 tf-text-body rounded-[var(--tf-radius-md)] bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+                    >
+                      {folderOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label} ({opt.count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 touch:grid-cols-1 gap-4">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="chrome-import-group-name"
+                        className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+                      >
+                        {t.chromeImport.groupNameOptionalLabel}
+                      </label>
+                      <input
+                        ref={groupNameInputRef}
+                        id="chrome-import-group-name"
+                        type="text"
+                        value={groupName}
+                        onChange={(e) => {
+                          setGroupName(e.target.value);
+                          if (errorMessage) clearError();
+                        }}
+                        placeholder={
+                          parsedPayload.groupName ||
+                          t.chromeImport.groupNameOptionalPlaceholder
+                        }
+                        className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 tf-text-body rounded-[var(--tf-radius-md)] bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <span
+                        id="chrome-import-color-label"
+                        className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+                      >
+                        {t.chromeImport.colorLabel}
+                      </span>
+                      <ColorSwatchPicker
+                        selectedColor={selectedColor}
+                        onSelect={setSelectedColor}
+                        getColorLabel={(cKey) => t.board.colors[cKey]}
+                        groupAriaLabel={t.chromeImport.colorLabel}
+                        ringOffsetClass="ring-offset-[var(--tf-elevated)]"
+                        className="max-w-[280px] md:max-w-[200px] touch:max-w-[280px]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {existingDuplicateCount > 0 && !isRestoringBackup && (
               <div
                 role="alert"
                 data-testid="chrome-import-duplicate-alert"
@@ -737,8 +1300,9 @@ function ChromeTabGroupModalBody({
                 />
                 <span className="font-medium">
                   {t.chromeImport.duplicateBatchAlert(
-                    duplicateSummary.count,
-                    duplicateAlertGroupName
+                    existingDuplicateCount,
+                    reviewItems.find((item) => item.isExisting)
+                      ?.existingGroupName || t.sidebar.allSavedTabs
                   )}
                 </span>
               </div>
@@ -757,47 +1321,136 @@ function ChromeTabGroupModalBody({
               </div>
             )}
 
-            <div className="pt-2 border-t border-[var(--tf-border)] flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={handleClose}
-                className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
-              >
-                {t.sidebar.cancel}
-              </button>
-              <button
-                type="submit"
-                disabled={isImportingGroup}
-                aria-busy={isImportingGroup}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 transition-opacity duration-150 tf-press whitespace-nowrap shrink-0"
-              >
-                <IconSwap
-                  active={isImportingGroup}
-                  idle={<FolderPlus className="w-4 h-4" />}
-                  busy={
-                    <Loader2
-                      className={`w-4 h-4${
-                        isImportingGroup ? ' animate-spin' : ''
-                      }`}
-                    />
-                  }
-                />
-                <span>
-                  {isImportingGroup
-                    ? t.chromeImport.creatingBtn
-                    : isRestoringBackup
-                    ? t.chromeImport.restoreBackupSubmit
-                    : t.chromeImport.createGroupSubmit(
-                        parsedPayload.tabs.length
-                      )}
+            <details
+              open={!hasReviewableLinks}
+              className="group pt-2 border-t border-[var(--tf-border)]"
+            >
+              <summary className="list-none cursor-pointer flex items-center justify-between gap-2 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] select-none">
+                <span className="inline-flex items-center gap-1.5">
+                  <Bookmark
+                    className="w-4 h-4 text-[var(--tf-text-muted)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{t.chromeImport.moreImportToolsSummary}</span>
                 </span>
-              </button>
-            </div>
-          </form>
-        </div>
+                <ChevronDown
+                  className="w-4 h-4 text-[var(--tf-text-muted)] transition-transform duration-150 group-open:rotate-180 shrink-0"
+                  aria-hidden="true"
+                />
+              </summary>
+
+              <div className="mt-3 space-y-3">
+                <div className="space-y-1">
+                  <div className="tf-text-sm font-semibold text-[var(--tf-text)] flex items-center gap-1.5">
+                    <span>{t.chromeImport.extBookmarkTipTitle}</span>
+                  </div>
+                  <p className="tf-text-body text-[var(--tf-text-secondary)] max-w-[65ch]">
+                    {formatShortcutCopy(
+                      t.chromeImport.extBookmarkTipDesc,
+                      isMac
+                    )}
+                  </p>
+                </div>
+
+                <section
+                  aria-labelledby="chrome-import-bookmarklet-title"
+                  data-testid="bookmarklet-section"
+                  className="p-3.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border)] bg-[var(--tf-surface)] space-y-2.5"
+                >
+                  <div className="space-y-1">
+                    <h3
+                      id="chrome-import-bookmarklet-title"
+                      className="tf-text-sm font-semibold text-[var(--tf-text)] flex items-center gap-1.5"
+                    >
+                      <Bookmark
+                        className="w-4 h-4 text-[var(--tf-accent-text)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{t.bookmarklet.bookmarkletTitle}</span>
+                    </h3>
+                    <p className="tf-text-sm text-[var(--tf-text-secondary)] max-w-[65ch]">
+                      {t.bookmarklet.bookmarkletDesc}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      ref={bookmarkletAnchorRef}
+                      draggable
+                      data-testid="tabflow-bookmarklet-link"
+                      onClick={(e) => e.preventDefault()}
+                      title={t.bookmarklet.bookmarkletDesc}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border border-[color-mix(in_srgb,var(--tf-accent)_45%,var(--tf-border-control))] bg-[var(--tf-accent-soft)] hover:bg-[var(--tf-accent-soft-hover)] hover:border-[var(--tf-accent)] tf-text-sm font-semibold text-[var(--tf-text)] cursor-grab active:cursor-grabbing select-none transition-colors duration-150 whitespace-nowrap"
+                    >
+                      <GripVertical
+                        className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{t.bookmarklet.bookmarkletDragLabel}</span>
+                    </a>
+                    <button
+                      type="button"
+                      data-testid="copy-bookmarklet-code-btn"
+                      disabled={!bookmarkletCode}
+                      onClick={() => void handleCopyBookmarkletCode()}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] disabled:opacity-50 transition-colors duration-150 tf-press whitespace-nowrap"
+                    >
+                      {copiedBookmarklet ? (
+                        <Check
+                          className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Copy
+                          className="w-3.5 h-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>
+                        {copiedBookmarklet
+                          ? t.bookmarklet.bookmarkletCopied
+                          : t.bookmarklet.bookmarkletCopyCode}
+                      </span>
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </details>
+          </div>
+
+          <div className="px-5 py-3.5 border-t border-[var(--tf-border)] bg-[var(--tf-surface)] flex flex-wrap items-center justify-end gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleClose}
+              className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press"
+            >
+              {t.sidebar.cancel}
+            </button>
+            <button
+              type="submit"
+              disabled={isBusy}
+              aria-busy={isBusy}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 disabled:opacity-50 transition-opacity duration-150 tf-press whitespace-nowrap shrink-0 max-w-full"
+            >
+              <IconSwap
+                active={isBusy}
+                idle={
+                  effectiveDestinationMode === 'existing' ? (
+                    <FolderInput className="w-4 h-4" />
+                  ) : (
+                    <FolderPlus className="w-4 h-4" />
+                  )
+                }
+                busy={
+                  <Loader2
+                    className={`w-4 h-4${isBusy ? ' animate-spin' : ''}`}
+                  />
+                }
+              />
+              <span className="truncate">{submitLabel}</span>
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
 }
-
-
