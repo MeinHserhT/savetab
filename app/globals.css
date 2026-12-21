@@ -74,6 +74,7 @@
   --tf-success-border: rgba(99, 199, 148, 0.36);
   --tf-scrim: rgba(10, 9, 8, 0.68);
   --tf-bg-scrim-rgb: 19 17 15;
+  --tf-swatch-edge: rgba(255, 255, 255, 0.22);
   --tf-shadow-thumb: 0 1px 3px color-mix(in srgb, #000 35%, transparent);
   --tf-shadow-popover: 0 12px 28px -8px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.32);
   --tf-shadow-modal: 0 24px 48px -12px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.38);
@@ -107,6 +108,7 @@
   --tf-success-border: rgba(28, 98, 66, 0.34);
   --tf-scrim: rgba(28, 25, 23, 0.46);
   --tf-bg-scrim-rgb: 247 244 238;
+  --tf-swatch-edge: rgba(28, 25, 23, 0.16);
   --tf-shadow-thumb: 0 1px 3px color-mix(in srgb, var(--tf-text) 24%, transparent);
   --tf-shadow-popover: 0 10px 24px -8px rgba(28, 25, 23, 0.16), 0 2px 6px rgba(28, 25, 23, 0.08);
   --tf-shadow-modal: 0 22px 44px -12px rgba(28, 25, 23, 0.24), 0 4px 12px rgba(28, 25, 23, 0.1);
@@ -457,7 +459,42 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
 
   .tf-lane-swatch {
     background-color: var(--tf-group-color);
-    box-shadow: 0 0 0 2px var(--tf-lane-swatch-ring);
+    box-shadow:
+      inset 0 0 0 1px var(--tf-swatch-edge),
+      0 0 0 1.5px var(--tf-lane-swatch-ring);
+    transition: transform var(--dur-fast) var(--ease-out);
+  }
+
+  .tf-lane-action:hover .tf-lane-swatch {
+    transform: scale(1.1);
+  }
+
+  .tf-color-swatch-dot {
+    background-color: var(--tf-swatch-color);
+    box-shadow: inset 0 0 0 1px var(--tf-swatch-edge);
+    transition:
+      transform var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+
+  .tf-color-swatch-btn:hover .tf-color-swatch-dot {
+    transform: scale(1.12);
+    box-shadow:
+      inset 0 0 0 1px var(--tf-swatch-edge),
+      0 0 0 2px var(--tf-swatch-offset, var(--tf-elevated)),
+      0 0 0 3.5px color-mix(in srgb, var(--tf-swatch-color) 65%, transparent);
+  }
+
+  .tf-color-swatch-dot[data-selected="true"] {
+    transform: scale(1.04);
+    box-shadow:
+      inset 0 0 0 1px var(--tf-swatch-edge),
+      0 0 0 2px var(--tf-swatch-offset, var(--tf-elevated)),
+      0 0 0 4px var(--tf-swatch-color);
+  }
+
+  .tf-color-swatch-btn:hover .tf-color-swatch-dot[data-selected="true"] {
+    transform: scale(1.08);
   }
 
   .tf-sidebar-folder:hover {
@@ -601,12 +638,14 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
   }
 
   [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-swatch {
-    box-shadow: 0 0 0 2px
-      color-mix(
-        in srgb,
-        var(--tf-lane-swatch-ring) var(--tf-lane-header-alpha, 100%),
-        transparent
-      );
+    box-shadow:
+      inset 0 0 0 1px var(--tf-swatch-edge),
+      0 0 0 1.5px
+        color-mix(
+          in srgb,
+          var(--tf-lane-swatch-ring) var(--tf-lane-header-alpha, 100%),
+          transparent
+        );
   }
 
   [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-subgroup {
@@ -1700,6 +1739,13 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb,
   .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb::after {
     scale: none;
+  }
+
+  .tf-lane-action:hover .tf-lane-swatch,
+  .tf-color-swatch-btn:hover .tf-color-swatch-dot,
+  .tf-color-swatch-dot[data-selected="true"],
+  .tf-color-swatch-btn:hover .tf-color-swatch-dot[data-selected="true"] {
+    transform: none;
   }
 
   .tf-icon-swap-layer,
