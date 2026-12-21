@@ -9,3 +9,6 @@ coverage/
 tsconfig.tsbuildinfo
 .agents/*.local
 .test-dist/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+.gemini/settings.json

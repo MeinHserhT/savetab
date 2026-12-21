@@ -1267,20 +1267,25 @@ function ChromeTabGroupModalBody({
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <span
-                        id="chrome-import-color-label"
-                        className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
-                      >
-                        {t.chromeImport.colorLabel}
-                      </span>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 max-w-[292px] md:max-w-[232px] touch:max-w-[292px]">
+                        <span
+                          id="chrome-import-color-label"
+                          className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
+                        >
+                          {t.chromeImport.colorLabel}
+                        </span>
+                        <span className="tf-text-sm font-semibold text-[var(--tf-text)] truncate">
+                          {t.board.colors[selectedColor]}
+                        </span>
+                      </div>
                       <ColorSwatchPicker
                         selectedColor={selectedColor}
                         onSelect={setSelectedColor}
                         getColorLabel={(cKey) => t.board.colors[cKey]}
                         groupAriaLabel={t.chromeImport.colorLabel}
-                        ringOffsetClass="ring-offset-[var(--tf-elevated)]"
-                        className="max-w-[280px] md:max-w-[200px] touch:max-w-[280px]"
+                        surfaceBgVar="var(--tf-elevated)"
+                        className="max-w-[292px] md:max-w-[232px] touch:max-w-[292px]"
                       />
                     </div>
                   </div>
