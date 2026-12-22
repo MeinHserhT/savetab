@@ -97,36 +97,36 @@ colors:
     scrim: "rgba(28, 25, 23, 0.46)"
 ```
 
-### Folder Group Palette (24 Hues)
+### Folder Group Palette (24 Hues — Vivid Pop)
 
-Source: `@components/kanban/tab-group-styles.ts`. Lane background mixes 11% of `--tf-group-color` into `--tf-surface` (dark) or `--tf-card` (light); lane headers mix 30% (dark) or 22% (light).
+Source: `@components/kanban/tab-group-styles.ts`. Dark Vivid Pop values are calibrated against espresso charcoal surfaces (`#13110F`..`#2A2520`); Light Vivid Pop values are calibrated against warm cotton paper surfaces (`#EFEAE0`..`#FCFBF8`). Lane background mixes 11% of `--tf-group-color` into `--tf-surface` (dark) or `--tf-card` (light); lane headers mix 30% (dark) or 22% (light).
 
 | Hue | Dark Jacket (`hex`) | Dark Ink (`textHex`) | Light Jacket (`hex`) | Light Ink (`textHex`) |
 | --- | --- | --- | --- | --- |
-| `crimson` | `#E05F70` | `#FCD2D7` | `#8F1D2C` | `#61101C` |
-| `red` | `#F07265` | `#FDD6D1` | `#C22F28` | `#7D1B16` |
-| `coral` | `#F28D68` | `#FDDDCE` | `#CC4E31` | `#7F2B17` |
-| `orange` | `#F09E4C` | `#FCE3C5` | `#BF5B14` | `#753408` |
-| `amber` | `#EBB644` | `#FBEAC0` | `#A66A08` | `#663E04` |
-| `yellow` | `#E2CC54` | `#F8F1C5` | `#8E7406` | `#564503` |
-| `lime` | `#A8CE58` | `#E4F3C3` | `#5E7F12` | `#3A5009` |
-| `green` | `#6ACA84` | `#CFF3D8` | `#267D41` | `#164E28` |
-| `emerald` | `#58C99D` | `#C9F3E1` | `#147D5B` | `#0B4F39` |
-| `mint` | `#5AC9BA` | `#C8F3ED` | `#157D73` | `#0B4F49` |
-| `teal` | `#5DBCC7` | `#CBEFF3` | `#155961` | `#0E3E44` |
-| `cyan` | `#62BEE3` | `#CDECF8` | `#12718C` | `#0B495C` |
-| `blue` | `#70B2ED` | `#D0E7FB` | `#1E69A6` | `#12426B` |
-| `ocean` | `#7FA4F2` | `#D6E3FD` | `#2652B3` | `#183475` |
-| `indigo` | `#9996F5` | `#E0DFFD` | `#4B46B0` | `#2E2B75` |
-| `violet` | `#B591F5` | `#EADDFD` | `#6E3FB3` | `#462578` |
-| `purple` | `#CA8AED` | `#F1DBFB` | `#873AA3` | `#57226B` |
-| `fuchsia` | `#E380C5` | `#FAD7EF` | `#A82E86` | `#6D1A56` |
-| `rose` | `#EF7594` | `#FDD5DF` | `#B8284E` | `#781630` |
-| `pink` | `#F08CBA` | `#FDDDEC` | `#B53A74` | `#732148` |
-| `gold` | `#DCB85C` | `#F7EAC7` | `#8F6A16` | `#59400B` |
-| `bronze` | `#D1946B` | `#F5DED0` | `#8C4F2B` | `#593018` |
-| `slate` | `#91A5BA` | `#DDE7F1` | `#48586B` | `#2C3745` |
-| `zinc` | `#AFA69A` | `#EAE4DD` | `#615B53` | `#3D3832` |
+| `crimson` | `#F5496E` | `#FFD6DF` | `#BE123C` | `#680A20` |
+| `red` | `#FF6262` | `#FFD9D9` | `#E62E2E` | `#7A1212` |
+| `coral` | `#FF7F5E` | `#FFE0D8` | `#F95D42` | `#7E1F0F` |
+| `orange` | `#FF9633` | `#FFE5CC` | `#F56C0A` | `#753002` |
+| `amber` | `#FFBA24` | `#FFF0C7` | `#E59200` | `#613C00` |
+| `yellow` | `#F7E042` | `#FCF7C7` | `#D4A800` | `#574300` |
+| `lime` | `#A4E630` | `#E3F8BA` | `#76BD10` | `#325204` |
+| `green` | `#40E078` | `#C6FAD7` | `#18B052` | `#095024` |
+| `emerald` | `#28DEA2` | `#C1FAE7` | `#0AA878` | `#044F38` |
+| `mint` | `#2AE0CE` | `#C1FAF4` | `#0EB8A8` | `#065049` |
+| `teal` | `#30CAE0` | `#C4F3FA` | `#0885A6` | `#054456` |
+| `cyan` | `#36CCF7` | `#C7F2FE` | `#06A8D4` | `#044C62` |
+| `blue` | `#59A4FF` | `#D1E7FF` | `#2563EB` | `#103482` |
+| `ocean` | `#6E8EFF` | `#D7E1FF` | `#2B44C9` | `#132370` |
+| `indigo` | `#9087FF` | `#E1DEFF` | `#5544E8` | `#281E82` |
+| `violet` | `#B280FF` | `#ECDCFF` | `#803AED` | `#411785` |
+| `purple` | `#D27AFF` | `#F4DBFF` | `#AE42F0` | `#551882` |
+| `fuchsia` | `#F266EC` | `#FDD6FB` | `#DB2ED4` | `#6B1068` |
+| `rose` | `#FF618A` | `#FFD6E1` | `#F23064` | `#78102C` |
+| `pink` | `#FF82C4` | `#FFDDF0` | `#F25CA2` | `#781B49` |
+| `gold` | `#D9B248` | `#F9EFC7` | `#C28C16` | `#583E04` |
+| `bronze` | `#DE8E5C` | `#FADFD0` | `#BD6230` | `#5C2B10` |
+| `slate` | `#8AA5C2` | `#DAE6F2` | `#4A5C72` | `#222E3D` |
+| `zinc` | `#ACA49A` | `#EAE5DF` | `#66615B` | `#34312D` |
 
 ## Typography
 

@@ -3,9 +3,9 @@ import { LegalDocumentView } from '@/components/LegalDocumentView';
 import { SITE_NAME, buildPageMetadata } from '@/lib/site-config';
 
 export const metadata: Metadata = buildPageMetadata({
-  title: `Terms of Service | ${SITE_NAME}`,
+  title: `Điều khoản sử dụng dịch vụ quản lý tab Kanban | ${SITE_NAME}`,
   description:
-    'Terms of Service for TabFlow: eligibility, free open-source use, accounts and temporary sessions, acceptable use, and data deletion.',
+    'Điều khoản sử dụng TabFlow: điều kiện sử dụng miễn phí, mã nguồn mở, phiên tạm và tài khoản đồng bộ đám mây, quy tắc sử dụng hợp lệ và xóa dữ liệu.',
   path: '/terms',
 });
 

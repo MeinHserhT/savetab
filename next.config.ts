@@ -1,45 +1,6 @@
 import type {NextConfig} from 'next';
 import {PHASE_DEVELOPMENT_SERVER} from 'next/constants';
-import firebaseConfig from './firebase-applet-config.json';
-
-const rawAuthDomain =
-  process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim() || firebaseConfig.authDomain;
-const safeAuthDomain = /^[a-zA-Z0-9.-]+$/.test(rawAuthDomain)
-  ? rawAuthDomain
-  : firebaseConfig.authDomain;
-const FIREBASE_AUTH_ORIGIN = `https://${safeAuthDomain}`;
-
-const RECAPTCHA_ORIGINS =
-  'https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://recaptcha.google.com/recaptcha/';
-
-/**
- * Static Content-Security-Policy for TabFlow.
- *
- * Next.js App Router emits per-page inline RSC payload scripts (`self.__next_f.push(...)`),
- * so a static header uses `'unsafe-inline'` in `script-src` and must NOT add `'sha256-...'`
- * hashes (CSP2+ browsers ignore `'unsafe-inline'` whenever a hash is present, which would
- * break Next hydration). Moving off `'unsafe-inline'` requires per-request nonces in middleware.
- */
-function buildContentSecurityPolicy(isDevServer: boolean): string {
-  const directives = [
-    "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${isDevServer ? " 'unsafe-eval'" : ''} https://apis.google.com ${RECAPTCHA_ORIGINS}`,
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https:",
-    "media-src 'self' blob: https:",
-    "font-src 'self' data:",
-    `connect-src 'self' https://*.googleapis.com https://apis.google.com https://*.firebaseapp.com ${FIREBASE_AUTH_ORIGIN} ${RECAPTCHA_ORIGINS}${isDevServer ? ' ws: wss:' : ''}`,
-    `frame-src https://*.firebaseapp.com ${FIREBASE_AUTH_ORIGIN} https://accounts.google.com https://apis.google.com ${RECAPTCHA_ORIGINS}`,
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
-  ];
-  if (!isDevServer) {
-    directives.push('upgrade-insecure-requests');
-  }
-  return directives.join('; ');
-}
+import {API_CONTENT_SECURITY_POLICY} from './lib/csp';
 
 export default function nextConfig(phase: string): NextConfig {
   const isDevServer = phase === PHASE_DEVELOPMENT_SERVER;
@@ -54,12 +15,10 @@ export default function nextConfig(phase: string): NextConfig {
     async headers() {
       return [
         {
+          // HTML routes receive a per-request nonce CSP from middleware.ts.
+          // Non-CSP security headers remain here so static assets and API routes inherit them too.
           source: '/:path*',
           headers: [
-            {
-              key: 'Content-Security-Policy',
-              value: buildContentSecurityPolicy(isDevServer),
-            },
             ...(isDevServer
               ? []
               : [
@@ -87,6 +46,15 @@ export default function nextConfig(phase: string): NextConfig {
             {
               key: 'Permissions-Policy',
               value: 'camera=(), microphone=(), geolocation=()',
+            },
+          ],
+        },
+        {
+          source: '/api/:path*',
+          headers: [
+            {
+              key: 'Content-Security-Policy',
+              value: API_CONTENT_SECURITY_POLICY,
             },
           ],
         },

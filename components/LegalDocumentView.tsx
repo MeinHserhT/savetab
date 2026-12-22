@@ -36,11 +36,11 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
     document.title =
       doc === 'privacy'
         ? lang === 'en'
-          ? `Privacy & Storage Policy | ${SITE_NAME}`
-          : `Chính sách quyền riêng tư & lưu trữ | ${SITE_NAME}`
+          ? `Privacy, Cookie & Storage Policy | ${SITE_NAME}`
+          : `Chính sách quyền riêng tư, cookie và lưu trữ | ${SITE_NAME}`
         : lang === 'en'
-        ? `Terms of Service | ${SITE_NAME}`
-        : `Điều khoản dịch vụ | ${SITE_NAME}`;
+        ? `Terms of Service for Kanban Tab Manager | ${SITE_NAME}`
+        : `Điều khoản sử dụng dịch vụ quản lý tab Kanban | ${SITE_NAME}`;
   }, [doc, lang]);
 
   const isEn = lang === 'en';

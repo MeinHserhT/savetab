@@ -1260,10 +1260,10 @@ export const TabCard = React.memo(function TabCard({
                   dismissHoverPreview();
                   onToggleSelect(link.id, { shiftKey: e.shiftKey, groupId });
                 }}
-                className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-5 md:-ml-1 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
+                className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-6 md:min-h-6 md:w-6 md:-ml-1.5 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-ml-2 touch:-my-1.5 ${
                   density === 'compact'
                     ? 'md:h-[var(--tf-ctl-sm)]'
-                    : 'md:h-5 md:-mt-0.5 touch:mt-0'
+                    : 'md:h-6 md:-mt-1 touch:mt-0'
                 } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 tf-press ${
                   isSelected || isSelectionMode
                     ? 'opacity-100 pointer-events-auto'
@@ -1412,7 +1412,7 @@ export const TabCard = React.memo(function TabCard({
               {displayedTags.length > 0 && (
                 <div
                   data-testid={`link-tags-row-${link.id}`}
-                  className="pl-10 md:pl-5 touch:pl-10 flex flex-wrap items-center gap-x-1 gap-y-3 md:gap-1 touch:gap-x-1 touch:gap-y-3 pt-0.5"
+                  className="pl-10 md:pl-5 touch:pl-10 flex flex-wrap items-center gap-x-1 gap-y-3 md:gap-x-1 md:gap-y-1.5 touch:gap-x-1 touch:gap-y-3 pt-0.5"
                 >
                   {displayedTags.map((tag) => {
                     const isTagActive =
@@ -1436,7 +1436,7 @@ export const TabCard = React.memo(function TabCard({
                           dismissHoverPreview();
                           onFilterByTag?.(tag);
                         }}
-                        className="inline-flex items-center min-h-[44px] -my-1.5 md:min-h-0 md:my-0 touch:min-h-[44px] touch:-my-1.5 max-w-full rounded-[var(--tf-radius-xs)] tf-press"
+                        className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -my-1.5 md:min-w-6 md:min-h-6 md:-my-0.5 touch:min-w-[44px] touch:min-h-[44px] touch:-my-1.5 max-w-full rounded-[var(--tf-radius-xs)] tf-press"
                       >
                         <span
                           className={`inline-flex items-center px-1.5 py-[1px] rounded-[var(--tf-radius-xs)] border tf-card-meta font-medium max-w-[130px] truncate transition-colors duration-150 ${

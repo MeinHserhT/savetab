@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { NextResponse } from 'next/server';
+import { logApiEvent, type ApiErrorContext } from './api-route';
 
 export interface TokenBucketOptions {
   capacity: number;
@@ -10,6 +12,19 @@ export interface TokenBucketOptions {
 export interface TokenBucket {
   (key: string, cost?: number, now?: number): boolean;
   consume: (key: string, cost?: number, now?: number) => boolean;
+}
+
+export interface DistributedRateLimiterOptions extends TokenBucketOptions {
+  namespace: string;
+  windowSeconds?: number;
+  redisUrl?: string;
+  redisToken?: string;
+  timeoutMs?: number;
+  fetcher?: typeof fetch;
+}
+
+export interface DistributedRateLimiter {
+  consume: (key: string, cost?: number, now?: number) => Promise<boolean>;
 }
 
 /**
@@ -38,6 +53,125 @@ export function createTokenBucket({
     (key: string, cost = 1, now = Date.now()): boolean => consume(key, cost, now),
     { consume }
   );
+}
+
+function resolveTrustedRedisPipelineUrl(rawUrl: string | undefined): string | null {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    const basePath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${basePath}/pipeline`;
+  } catch {
+    return null;
+  }
+}
+
+function hashRateLimitKey(rawKey: string): string {
+  return createHash('sha256').update(rawKey).digest('hex').slice(0, 24);
+}
+
+/**
+ * Hybrid serverless rate limiter:
+ * 1. Enforces an in-memory per-instance token bucket immediately with zero network cost.
+ * 2. When `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are configured by the
+ *    operator, additionally enforces a shared atomic Redis window counter across instances.
+ * 3. Preserves TabFlow's zero-secret runtime: works without any env vars and degrades
+ *    gracefully to the local bucket if Redis is unreachable or times out.
+ */
+export function createDistributedRateLimiter({
+  namespace,
+  capacity,
+  refillPerSecond,
+  maxKeys = 5000,
+  windowSeconds = Math.max(1, Math.ceil(capacity / Math.max(refillPerSecond, 0.001))),
+  redisUrl,
+  redisToken,
+  timeoutMs = 800,
+  fetcher,
+}: DistributedRateLimiterOptions): DistributedRateLimiter {
+  const localBucket = createTokenBucket({ capacity, refillPerSecond, maxKeys });
+  const safeNamespace = namespace.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'api';
+  const safeWindowSeconds = Math.max(1, Math.floor(windowSeconds));
+
+  const consume = async (key: string, cost = 1, now = Date.now()): Promise<boolean> => {
+    const safeCost = Number.isFinite(cost) ? Math.max(1, Math.floor(cost)) : 1;
+    if (!localBucket.consume(key, safeCost, now)) {
+      return false;
+    }
+
+    const effectiveUrl = resolveTrustedRedisPipelineUrl(
+      redisUrl !== undefined ? redisUrl : process.env.UPSTASH_REDIS_REST_URL
+    );
+    const effectiveToken = (
+      redisToken !== undefined ? redisToken : process.env.UPSTASH_REDIS_REST_TOKEN
+    )?.trim();
+
+    if (!effectiveUrl || !effectiveToken) {
+      return true;
+    }
+
+    const windowBucket = Math.floor(now / (safeWindowSeconds * 1000));
+    const redisKey = `tf:rl:${safeNamespace}:${windowBucket}:${hashRateLimitKey(key)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer.unref?.();
+
+    try {
+      const response = await (fetcher ?? fetch)(effectiveUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${effectiveToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          ['INCRBY', redisKey, safeCost],
+          ['EXPIRE', redisKey, safeWindowSeconds, 'NX'],
+        ]),
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        logApiEvent('warn', 'rate_limit_store_fallback', {
+          namespace: safeNamespace,
+          status: response.status,
+        });
+        return true;
+      }
+
+      const data = (await response.json()) as unknown;
+      const rawCount =
+        Array.isArray(data) &&
+        data[0] &&
+        typeof data[0] === 'object' &&
+        'result' in data[0]
+          ? Number((data[0] as { result: unknown }).result)
+          : Number.NaN;
+
+      if (!Number.isFinite(rawCount)) {
+        logApiEvent('warn', 'rate_limit_store_fallback', {
+          namespace: safeNamespace,
+          reason: 'invalid_response',
+        });
+        return true;
+      }
+
+      return rawCount <= capacity;
+    } catch (error) {
+      logApiEvent('warn', 'rate_limit_store_fallback', {
+        namespace: safeNamespace,
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      return true;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  return { consume };
 }
 
 const MAX_TRUST_PROXY_HOPS = 10;
@@ -137,9 +271,18 @@ export function clientIpFromHeaders(headers: Headers): string {
   return 'unknown';
 }
 
-export function tooManyRequests(): NextResponse {
-  return NextResponse.json(
-    { error: 'Too many requests.' },
-    { status: 429, headers: { 'Retry-After': '10', 'Cache-Control': 'no-store' } }
-  );
+export function tooManyRequests(context?: ApiErrorContext): NextResponse {
+  logApiEvent('warn', 'api_rate_limited', {
+    requestId: context?.requestId,
+    route: context?.route,
+    status: 429,
+  });
+  const headers: Record<string, string> = {
+    'Retry-After': '10',
+    'Cache-Control': 'no-store',
+  };
+  if (context?.requestId) {
+    headers['X-Request-Id'] = context.requestId;
+  }
+  return NextResponse.json({ error: 'Too many requests.' }, { status: 429, headers });
 }
