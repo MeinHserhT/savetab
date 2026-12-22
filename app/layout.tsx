@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import localFont from 'next/font/local';
 import { ServiceWorkerRegistrar } from '@/components/ServiceWorkerRegistrar';
 import {
@@ -145,11 +146,13 @@ const WEB_APP_JSON_LD = JSON.stringify({
   ],
 }).replace(/</g, '\\u003c');
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
+
   return (
     <html
       lang="vi"
@@ -157,8 +160,9 @@ export default function RootLayout({
       className={`dark ${hankenGrotesk.variable} ${newsreader.variable}`}
     >
       <head>
-        {/* Pre-paint theme & language sync (runs under static 'unsafe-inline' CSP, no hash). */}
+        {/* Pre-paint theme & language sync authorized by per-request CSP nonce from middleware.ts. */}
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html:
               "(function(){try{var m=localStorage.getItem('tabflow_theme_mode');var r=document.documentElement;var isLight=m==='light';if(isLight){r.setAttribute('data-theme','light');r.classList.remove('dark');r.classList.add('light');}else{r.setAttribute('data-theme','dark');r.classList.add('dark');r.classList.remove('light');}var c=isLight?'#f7f4ee':'#13110f';var tc=document.querySelector('meta[name=\"theme-color\"][data-tf-theme-color=\"true\"]');if(tc){tc.setAttribute('content',c);}else if(document.head){tc=document.createElement('meta');tc.setAttribute('name','theme-color');tc.setAttribute('data-tf-theme-color','true');tc.setAttribute('content',c);document.head.appendChild(tc);}var l=localStorage.getItem('tabflow_language');if(l==='en'||l==='vi'){r.lang=l;}}catch(e){}})();",
@@ -166,6 +170,7 @@ export default function RootLayout({
         />
         <script
           type="application/ld+json"
+          nonce={nonce}
           dangerouslySetInnerHTML={{ __html: WEB_APP_JSON_LD }}
         />
       </head>

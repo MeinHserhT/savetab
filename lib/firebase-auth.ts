@@ -5,7 +5,7 @@ import {
   initializeAuth,
   getAuth,
   indexedDBLocalPersistence,
-  browserLocalPersistence,
+  inMemoryPersistence,
   browserPopupRedirectResolver,
   GoogleAuthProvider,
   EmailAuthProvider,
@@ -72,7 +72,8 @@ function initClientAuth(): Auth {
   }
   try {
     return initializeAuth(firebaseApp, {
-      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      // Avoid browserLocalPersistence so auth tokens are never stored in localStorage.
+      persistence: [indexedDBLocalPersistence, inMemoryPersistence],
     });
   } catch {
     return getAuth(firebaseApp);

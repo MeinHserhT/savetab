@@ -3,9 +3,9 @@ import { LegalDocumentView } from '@/components/LegalDocumentView';
 import { SITE_NAME, buildPageMetadata } from '@/lib/site-config';
 
 export const metadata: Metadata = buildPageMetadata({
-  title: `Privacy & Storage Policy | ${SITE_NAME}`,
+  title: `Chính sách quyền riêng tư, cookie và lưu trữ | ${SITE_NAME}`,
   description:
-    'How TabFlow handles local browser storage, optional Firebase cloud sync, server metadata/translation requests, cookies, and self-service data deletion.',
+    'Cách TabFlow xử lý lưu trữ cục bộ trên trình duyệt, đồng bộ đám mây Firebase tùy chọn, yêu cầu lấy tiêu đề/dịch phía máy chủ và tự xóa dữ liệu.',
   path: '/privacy',
 });
 

@@ -234,7 +234,7 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
               e.stopPropagation();
               listeners?.onKeyDown?.(e);
             }}
-            className="hidden md:inline-flex touch:hidden items-center justify-center p-0.5 rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card)] shrink-0 cursor-grab active:cursor-grabbing touch-none tf-press"
+            className="hidden md:inline-flex touch:hidden items-center justify-center w-6 h-6 min-w-6 min-h-6 rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card)] shrink-0 cursor-grab active:cursor-grabbing touch-none tf-press"
           >
             <GripVertical
               className="w-3.5 h-3.5 text-[var(--tf-text-muted)] opacity-80 group-hover:opacity-100 transition-opacity duration-150"
@@ -251,7 +251,7 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
               }}
               aria-expanded={isTreeExpanded}
               aria-label={toggleTreeExpandAria}
-              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-5 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card)] transition-colors duration-150 tf-press shrink-0"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-6 md:min-h-6 md:w-6 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card)] transition-colors duration-150 tf-press shrink-0"
             >
               <ChevronRight
                 className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ui-ease ${

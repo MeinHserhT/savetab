@@ -452,7 +452,7 @@ export default function HomePage() {
         inert={isAnyModalOpen}
         className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-1.5 gap-y-0 sm:gap-2 md:gap-2.5 xl:gap-3.5 px-2 sm:px-3 md:px-4 xl:px-6 py-1.5 sm:py-0 sm:h-14 border-b border-[var(--tf-border)] bg-[var(--tf-surface)] transition-colors duration-200"
       >
-        <h1 className="m-0 flex items-center shrink-0 order-1">
+        <h1 className="m-0 flex items-center shrink-0">
           <button
             type="button"
             onClick={() => setActiveFolderId(null)}
@@ -472,7 +472,7 @@ export default function HomePage() {
           </button>
         </h1>
 
-        <div className="order-3 sm:order-2 sm:ml-auto w-full sm:w-auto min-w-0 flex items-center justify-between sm:justify-end gap-2 pt-1.5 mt-1 border-t border-[var(--tf-border)] sm:pt-0 sm:mt-0 sm:border-t-0">
+        <div className="hidden sm:flex sm:ml-auto sm:w-auto min-w-0 items-center justify-end gap-2">
           <button
             type="button"
             data-testid="quick-search-trigger"
@@ -480,7 +480,7 @@ export default function HomePage() {
             onFocus={preloadCommandPalette}
             onClick={openCommandPalette}
             title={formatShortcutCopy(t.commandPalette.triggerTitle, isMac)}
-            className="flex-1 sm:flex-initial inline-flex items-center justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 sm:w-36 md:w-44 lg:w-56 xl:w-64 px-3 md:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap"
+            className="inline-flex items-center justify-between gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:h-11 sm:w-36 md:w-44 lg:w-56 xl:w-64 px-3 md:px-2.5 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
               <Search
@@ -500,10 +500,10 @@ export default function HomePage() {
 
         <span
           aria-hidden="true"
-          className="hidden sm:block sm:order-3 w-px h-5 bg-[var(--tf-border)] shrink-0"
+          className="hidden sm:block w-px h-5 bg-[var(--tf-border)] shrink-0"
         />
 
-        <div className="order-2 sm:order-4 flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <AuthControl />
           <HeaderToolsMenu
             onOpenImportModal={() => handleOpenImportModal()}
@@ -511,6 +511,26 @@ export default function HomePage() {
             onPreloadImportModal={preloadImportModal}
             onPreloadBackgroundModal={preloadBackgroundModal}
           />
+        </div>
+
+        <div className="flex sm:hidden w-full min-w-0 items-center justify-between gap-2 pt-1.5 mt-1 border-t border-[var(--tf-border)]">
+          <button
+            type="button"
+            data-testid="quick-search-trigger-mobile"
+            onPointerEnter={preloadCommandPalette}
+            onFocus={preloadCommandPalette}
+            onClick={openCommandPalette}
+            title={formatShortcutCopy(t.commandPalette.triggerTitle, isMac)}
+            className="flex-1 inline-flex items-center justify-between gap-1.5 min-w-[44px] min-h-[44px] px-3 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] transition-colors tf-press whitespace-nowrap"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Search
+                className="w-4 h-4 text-[var(--tf-text-muted)] shrink-0"
+                aria-hidden="true"
+              />
+              <span className="truncate">{t.commandPalette.triggerLabel}</span>
+            </span>
+          </button>
         </div>
       </header>
 

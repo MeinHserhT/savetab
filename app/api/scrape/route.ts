@@ -5,35 +5,49 @@ import {
   apiError,
   forbiddenOrigin,
   isAllowedApiOrigin,
+  MAX_JSON_BODY_BYTES,
   readJsonBody,
+  resolveRequestId,
 } from '@/lib/api-route';
-import { clientIpFromHeaders, createTokenBucket, tooManyRequests } from '@/lib/rate-limit';
+import {
+  clientIpFromHeaders,
+  createDistributedRateLimiter,
+  tooManyRequests,
+} from '@/lib/rate-limit';
 import { MAX_LINK_URL_LENGTH } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-// Per instance (see lib/rate-limit.ts): a burst of 60 scrapes, then 1 per second per IP.
-const scrapeLimiter = createTokenBucket({ capacity: 60, refillPerSecond: 1 });
+const ROUTE = '/api/scrape';
+// Hot-path per-instance token bucket + optional shared Upstash Redis counter across serverless instances.
+const scrapeLimiter = createDistributedRateLimiter({
+  namespace: 'scrape',
+  capacity: 60,
+  refillPerSecond: 1,
+});
 
 export async function POST(request: NextRequest) {
+  const requestId = resolveRequestId(request);
+  const logCtx = { requestId, route: ROUTE };
+
   try {
     if (!isAllowedApiOrigin(request)) {
-      return forbiddenOrigin();
+      return forbiddenOrigin(request, ROUTE);
     }
     // Checked before the body is read, so abusive clients cost no parsing.
-    if (!scrapeLimiter.consume(clientIpFromHeaders(request.headers))) {
-      return tooManyRequests();
+    if (!(await scrapeLimiter.consume(clientIpFromHeaders(request.headers)))) {
+      return tooManyRequests(logCtx);
     }
-    const parsed = await readJsonBody(request);
+    const parsed = await readJsonBody(request, MAX_JSON_BODY_BYTES, logCtx);
     if (parsed.error) return parsed.error;
     const body = parsed.body;
     const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
     if (!rawUrl) {
-      return apiError(400, 'URL is required for metadata inspection.');
+      return apiError(400, 'URL is required for metadata inspection.', undefined, logCtx);
     }
     if (rawUrl.length > MAX_LINK_URL_LENGTH) {
-      return apiError(400, 'URL is too long.');
+      return apiError(400, 'URL is too long.', undefined, logCtx);
     }
 
     let normalizedUrl: URL;
@@ -42,7 +56,9 @@ export async function POST(request: NextRequest) {
     } catch (err) {
       return apiError(
         400,
-        err instanceof Error ? err.message : 'Invalid URL format.'
+        err instanceof Error ? err.message : 'Invalid URL format.',
+        undefined,
+        logCtx
       );
     }
 
@@ -51,9 +67,9 @@ export async function POST(request: NextRequest) {
     const metadata = await scrapeUrlMetadata(normalizedUrl, { targetLang, translateCjk });
     return NextResponse.json(
       { metadata },
-      { headers: { 'Cache-Control': 'no-store' } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (error) {
-    return apiError(500, 'Scraper inspection failed.', error);
+    return apiError(500, 'Scraper inspection failed.', error, logCtx);
   }
 }

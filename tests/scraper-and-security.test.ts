@@ -1223,3 +1223,200 @@ describe('createTokenBucket', () => {
     assert.equal(bucket.consume('ip-batch', 1, 1500), false);
   });
 });
+
+describe('createDistributedRateLimiter', () => {
+  it('enforces shared Redis pipeline counts, hashes client keys, and falls back gracefully on store errors', async () => {
+    const { createDistributedRateLimiter } = await import('../lib/rate-limit');
+
+    const sentPayloads: Array<{ url: string; auth: string | null; commands: unknown }> = [];
+    let redisCounter = 0;
+
+    const limiter = createDistributedRateLimiter({
+      namespace: 'scrape',
+      capacity: 3,
+      refillPerSecond: 1,
+      windowSeconds: 60,
+      redisUrl: 'https://redis.example.upstash.io/',
+      redisToken: 'secret-token-value',
+      fetcher: (async (input: string | URL | Request, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        const commands = JSON.parse(String(init?.body ?? '[]')) as Array<Array<string | number>>;
+        sentPayloads.push({
+          url: String(input),
+          auth: headers.get('authorization'),
+          commands,
+        });
+        redisCounter += Number(commands[0][2]);
+        return new Response(JSON.stringify([{ result: redisCounter }, { result: 1 }]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch,
+    });
+
+    // Two distinct local instances share the same Redis counter: 2 + 1 allowed, 4th blocked globally.
+    assert.equal(await limiter.consume('203.0.113.42', 2, 10_000), true);
+    assert.equal(await limiter.consume('203.0.113.42', 1, 10_000), true);
+    assert.equal(sentPayloads.length, 2);
+    assert.equal(sentPayloads[0].url, 'https://redis.example.upstash.io/pipeline');
+    assert.equal(sentPayloads[0].auth, 'Bearer secret-token-value');
+
+    const firstKey = String((sentPayloads[0].commands as Array<Array<unknown>>)[0][1]);
+    assert.equal(firstKey.includes('203.0.113.42'), false);
+    assert.match(firstKey, /^tf:rl:scrape:\d+:[a-f0-9]{24}$/);
+
+    // Simulate a second serverless instance with a fresh local bucket hitting the exhausted Redis counter.
+    const secondInstance = createDistributedRateLimiter({
+      namespace: 'scrape',
+      capacity: 3,
+      refillPerSecond: 1,
+      windowSeconds: 60,
+      redisUrl: 'https://redis.example.upstash.io',
+      redisToken: 'secret-token-value',
+      fetcher: (async () => {
+        redisCounter += 1;
+        return new Response(JSON.stringify([{ result: redisCounter }, { result: 0 }]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch,
+    });
+    assert.equal(await secondInstance.consume('203.0.113.42', 1, 10_000), false);
+
+    // Non-HTTPS Redis URLs are ignored (falls back to local bucket without outbound fetch).
+    let calledInsecure = false;
+    const insecureLimiter = createDistributedRateLimiter({
+      namespace: 'scrape',
+      capacity: 2,
+      refillPerSecond: 1,
+      redisUrl: 'http://insecure.example.com',
+      redisToken: 'tok',
+      fetcher: (async () => {
+        calledInsecure = true;
+        return new Response('[]', { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(await insecureLimiter.consume('198.51.100.7', 1, 10_000), true);
+    assert.equal(calledInsecure, false);
+
+    // Redis outage degrades gracefully to local bucket and emits structured warning without leaking token/IP.
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+    try {
+      const failingStoreLimiter = createDistributedRateLimiter({
+        namespace: 'translate',
+        capacity: 2,
+        refillPerSecond: 1,
+        redisUrl: 'https://redis.example.upstash.io',
+        redisToken: 'super-secret-redis-token',
+        fetcher: (async () => new Response('down', { status: 503 })) as typeof fetch,
+      });
+      assert.equal(await failingStoreLimiter.consume('198.51.100.9', 1, 10_000), true);
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0].includes('super-secret-redis-token'), false);
+      assert.equal(warnings[0].includes('198.51.100.9'), false);
+      const parsed = JSON.parse(warnings[0]) as { event: string; status: number; namespace: string };
+      assert.equal(parsed.event, 'rate_limit_store_fallback');
+      assert.equal(parsed.status, 503);
+      assert.equal(parsed.namespace, 'translate');
+    } finally {
+      console.warn = originalWarn;
+    }
+  });
+});
+
+describe('CSP nonce builder & structured API security logging', () => {
+  it('generates unique cryptographic nonces and builds strict nonce-based CSP without unsafe-inline in script-src', async () => {
+    const {
+      API_CONTENT_SECURITY_POLICY,
+      buildContentSecurityPolicy,
+      generateCspNonce,
+      resolveSafeAuthDomain,
+    } = await import('../lib/csp');
+
+    const n1 = generateCspNonce();
+    const n2 = generateCspNonce();
+    assert.notEqual(n1, n2);
+    assert.ok(n1.length >= 20);
+
+    const prodCsp = buildContentSecurityPolicy({ nonce: n1, isDev: false });
+    const scriptDirective = prodCsp
+      .split('; ')
+      .find((d) => d.startsWith('script-src '))!;
+    assert.equal(scriptDirective, `script-src 'nonce-${n1}' 'strict-dynamic'`);
+    assert.equal(scriptDirective.includes('unsafe-inline'), false);
+    assert.equal(scriptDirective.includes('unsafe-eval'), false);
+    assert.equal(prodCsp.includes("worker-src 'self'"), true);
+    assert.equal(prodCsp.includes("object-src 'none'"), true);
+    assert.equal(prodCsp.includes("base-uri 'none'"), true);
+    assert.equal(prodCsp.includes("frame-ancestors 'none'"), true);
+    assert.equal(prodCsp.includes('upgrade-insecure-requests'), true);
+
+    assert.equal(resolveSafeAuthDomain('evil.com; script-src *', 'safe.firebaseapp.com'), 'safe.firebaseapp.com');
+    assert.throws(() => buildContentSecurityPolicy({ nonce: "bad' ; script-src *" }));
+    assert.equal(API_CONTENT_SECURITY_POLICY.includes("default-src 'none'"), true);
+  });
+
+  it('emits structured JSON logs with X-Request-Id for 403, 429, and 500 without leaking raw headers or error bodies', async () => {
+    const { apiError, forbiddenOrigin, resolveRequestId } = await import('../lib/api-route');
+    const { tooManyRequests } = await import('../lib/rate-limit');
+
+    const warnings: string[] = [];
+    const errors: string[] = [];
+    const originalWarn = console.warn;
+    const originalError = console.error;
+    console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+    console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));
+
+    try {
+      const req = new Request('https://savetab.vercel.app/api/scrape', {
+        method: 'POST',
+        headers: {
+          'x-request-id': 'req-test-123',
+          origin: 'https://evil.example/secret-token',
+          'sec-fetch-site': 'cross-site',
+        },
+      });
+      assert.equal(resolveRequestId(req), 'req-test-123');
+
+      const res403 = forbiddenOrigin(req, '/api/scrape');
+      assert.equal(res403.status, 403);
+      assert.equal(res403.headers.get('x-request-id'), 'req-test-123');
+      assert.equal(res403.headers.get('cache-control'), 'no-store');
+
+      const res429 = tooManyRequests({ requestId: 'req-test-123', route: '/api/scrape' });
+      assert.equal(res429.status, 429);
+      assert.equal(res429.headers.get('x-request-id'), 'req-test-123');
+
+      const res500 = apiError(
+        500,
+        'Scraper inspection failed.',
+        new TypeError('sensitive upstream URL https://internal.secret/token=abc'),
+        { requestId: 'req-test-123', route: '/api/scrape' }
+      );
+      assert.equal(res500.status, 500);
+      assert.equal(res500.headers.get('x-request-id'), 'req-test-123');
+
+      assert.equal(warnings.length, 2);
+      const originLog = JSON.parse(warnings[0]) as Record<string, unknown>;
+      assert.equal(originLog.event, 'api_origin_rejected');
+      assert.equal(originLog.requestId, 'req-test-123');
+      assert.equal(originLog.secFetchSite, 'cross-site');
+      assert.equal(warnings[0].includes('evil.example'), false);
+
+      const rateLog = JSON.parse(warnings[1]) as Record<string, unknown>;
+      assert.equal(rateLog.event, 'api_rate_limited');
+      assert.equal(rateLog.status, 429);
+
+      assert.equal(errors.length, 1);
+      const errLog = JSON.parse(errors[0]) as Record<string, unknown>;
+      assert.equal(errLog.event, 'api_error');
+      assert.equal(errLog.errorName, 'TypeError');
+      assert.equal(errors[0].includes('internal.secret'), false);
+    } finally {
+      console.warn = originalWarn;
+      console.error = originalError;
+    }
+  });
+});

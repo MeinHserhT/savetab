@@ -130,8 +130,67 @@ export function isAllowedApiOrigin(request: Request): boolean {
   return secFetchSite === 'same-origin';
 }
 
-export function forbiddenOrigin(): NextResponse {
-  return apiError(403, 'Forbidden origin.');
+const SAFE_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+const KNOWN_FETCH_SITES = new Set(['same-origin', 'same-site', 'cross-site', 'none']);
+
+export interface ApiErrorContext {
+  requestId?: string;
+  route?: string;
+}
+
+export function resolveRequestId(request?: Request): string {
+  const candidates = [
+    request?.headers.get('x-vercel-id'),
+    request?.headers.get('x-request-id'),
+  ];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (trimmed && SAFE_REQUEST_ID_PATTERN.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return crypto.randomUUID();
+}
+
+export function logApiEvent(
+  level: 'warn' | 'error',
+  event: string,
+  fields: Record<string, string | number | boolean | null | undefined>
+): void {
+  const payload: Record<string, string | number | boolean | null> = {
+    ts: new Date().toISOString(),
+    level,
+    event,
+  };
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) {
+      payload[key] = value;
+    }
+  }
+  const serialized = JSON.stringify(payload);
+  if (level === 'error') {
+    console.error(serialized);
+  } else {
+    console.warn(serialized);
+  }
+}
+
+export function forbiddenOrigin(request?: Request, route?: string): NextResponse {
+  const requestId = resolveRequestId(request);
+  const rawFetchSite = request?.headers.get('sec-fetch-site')?.trim().toLowerCase() ?? '';
+  const secFetchSite = !rawFetchSite
+    ? 'missing'
+    : KNOWN_FETCH_SITES.has(rawFetchSite)
+    ? rawFetchSite
+    : 'other';
+  logApiEvent('warn', 'api_origin_rejected', {
+    requestId,
+    route,
+    status: 403,
+    secFetchSite,
+    hasOrigin: request ? request.headers.get('origin') !== null : false,
+  });
+  return apiError(403, 'Forbidden origin.', undefined, { requestId, route });
 }
 
 /**
@@ -140,15 +199,16 @@ export function forbiddenOrigin(): NextResponse {
  */
 export async function readJsonBody(
   request: Request,
-  maxBytes = MAX_JSON_BODY_BYTES
+  maxBytes = MAX_JSON_BODY_BYTES,
+  context?: ApiErrorContext
 ): Promise<JsonBodyResult> {
   const mediaType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (mediaType !== 'application/json') {
-    return { error: apiError(415, 'Expected application/json.') };
+    return { error: apiError(415, 'Expected application/json.', undefined, context) };
   }
   const declared = Number(request.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
-    return { error: apiError(413, 'Request body too large.') };
+    return { error: apiError(413, 'Request body too large.', undefined, context) };
   }
 
   try {
@@ -162,7 +222,7 @@ export async function readJsonBody(
         size += value.byteLength;
         if (size > maxBytes) {
           await reader.cancel().catch(() => {});
-          return { error: apiError(413, 'Request body too large.') };
+          return { error: apiError(413, 'Request body too large.', undefined, context) };
         }
         chunks.push(value);
       }
@@ -170,17 +230,37 @@ export async function readJsonBody(
     const body: unknown = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
     return body && typeof body === 'object' && !Array.isArray(body)
       ? { body: body as Record<string, any> }
-      : { error: apiError(400, 'Invalid JSON body.') };
+      : { error: apiError(400, 'Invalid JSON body.', undefined, context) };
   } catch {
-    return { error: apiError(400, 'Invalid JSON body.') };
+    return { error: apiError(400, 'Invalid JSON body.', undefined, context) };
   }
 }
 
-/** Generic client error; the real cause is only logged server-side. */
-export function apiError(status: number, message: string, cause?: unknown): NextResponse {
-  if (cause !== undefined) console.error(`[api] ${message}`, cause);
-  return NextResponse.json(
-    { error: message },
-    { status, headers: { 'Cache-Control': 'no-store' } }
-  );
+/** Generic client error; the real cause is logged server-side as structured JSON without PII/secrets. */
+export function apiError(
+  status: number,
+  message: string,
+  cause?: unknown,
+  context?: ApiErrorContext
+): NextResponse {
+  if (cause !== undefined) {
+    const errorName = cause instanceof Error ? cause.name : typeof cause;
+    const errorCode =
+      cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string'
+        ? cause.code
+        : undefined;
+    logApiEvent('error', 'api_error', {
+      requestId: context?.requestId,
+      route: context?.route,
+      status,
+      message,
+      errorName,
+      errorCode,
+    });
+  }
+  const headers: Record<string, string> = { 'Cache-Control': 'no-store' };
+  if (context?.requestId) {
+    headers['X-Request-Id'] = context.requestId;
+  }
+  return NextResponse.json({ error: message }, { status, headers });
 }
