@@ -5,6 +5,8 @@ import type { AuthUserSummary } from '@/store/useLinkStore';
 
 export type AuthMode = 'login' | 'register';
 
+export const MIN_PASSWORD_LENGTH = 8;
+
 export function getSizedAvatarUrl(rawUrl: string, displayPx: number): string {
   const targetPx = displayPx * 2;
   if (rawUrl.includes('googleusercontent.com')) {
@@ -15,7 +17,10 @@ export function getSizedAvatarUrl(rawUrl: string, displayPx: number): string {
   return rawUrl;
 }
 
-export function toAuthUserSummary(firebaseUser: User): AuthUserSummary {
+export function toAuthUserSummary(
+  firebaseUser: User,
+  guestDisplayNameFallback?: string
+): AuthUserSummary {
   const providerPhoto =
     firebaseUser.providerData
       ?.map((p) => sanitizeImageUrl(p.photoURL))
@@ -28,7 +33,7 @@ export function toAuthUserSummary(firebaseUser: User): AuthUserSummary {
     displayName:
       firebaseUser.displayName ||
       providerName ||
-      (firebaseUser.isAnonymous ? 'Guest User' : null),
+      (firebaseUser.isAnonymous ? (guestDisplayNameFallback ?? null) : null),
     photoURL: sanitizeImageUrl(firebaseUser.photoURL) ?? providerPhoto,
     emailVerified: firebaseUser.emailVerified,
     isAnonymous: firebaseUser.isAnonymous,

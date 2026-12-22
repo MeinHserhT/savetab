@@ -36,6 +36,7 @@ export interface Translations {
     clearLocalDataTitle: string;
     clearLocalDataWarning: string;
     clearLocalDataConfirmBtn: string;
+    keepLocalDataBtn: string;
     clearingLocalData: string;
   };
   theme: {
@@ -69,6 +70,7 @@ export interface Translations {
     subgroupCountLabel: (count: number) => string;
     maxDepthReached: string;
     cancel: string;
+    keepGroupBtn: string;
     confirmDeleteBtn: string;
     dropNewGroupLabel: string;
     dropNewGroupActive: string;
@@ -397,10 +399,10 @@ export interface Translations {
     creatingAccount: string;
     signingOut: string;
     savingPasswordBtn: string;
-    consentAgeAndTermsPrefix: string;
-    consentAnd: string;
-    consentSuffix: string;
-    signInLegalNoticePrefix: string;
+    keepSessionBtn: string;
+    keepAccountBtn: string;
+    consentAgeAndTermsTemplate: string;
+    signInLegalNoticeTemplate: string;
     errMustAcceptTerms: string;
     deleteAccountBtn: string;
     deleteAccountTitle: string;
@@ -560,5 +562,18 @@ export interface Translations {
     onDragOver: (itemLabel: string, targetLabel: string | null) => string;
     onDragEnd: (itemLabel: string, targetLabel: string | null) => string;
     onDragCancel: (itemLabel: string) => string;
+  };
+  legal: {
+    skipToContent: string;
+    backToWorkspace: string;
+    documentsNavAria: string;
+    privacyTab: string;
+    termsTab: string;
+    privacyPageTitle: string;
+    termsPageTitle: string;
+    operatedBy: string;
+    operatorLabel: string;
+    operatorRole: string;
+    sourceAndSupportLabel: string;
   };
 }

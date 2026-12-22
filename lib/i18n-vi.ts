@@ -36,6 +36,7 @@ export const VI_TRANSLATIONS: Translations = {
     clearLocalDataWarning:
       'Thao tác này sẽ xóa vĩnh viễn mọi nhóm tab, liên kết, hình nền đã tải lên và bộ đệm lưu trên trình duyệt này. Hãy xuất bản sao lưu trước nếu cần giữ lại.',
     clearLocalDataConfirmBtn: 'Xóa dữ liệu cục bộ',
+    keepLocalDataBtn: 'Giữ dữ liệu',
     clearingLocalData: 'Đang xóa...',
   },
   theme: {
@@ -73,6 +74,7 @@ export const VI_TRANSLATIONS: Translations = {
     subgroupCountLabel: (count) => `${count} nhóm con`,
     maxDepthReached: 'Chỉ hỗ trợ tối đa 3 cấp nhóm.',
     cancel: 'Hủy',
+    keepGroupBtn: 'Giữ nhóm',
     confirmDeleteBtn: 'Xóa nhóm',
     dropNewGroupLabel: 'Thả tab vào đây để tạo nhóm mới',
     dropNewGroupActive: 'Thả để tạo nhóm tab mới',
@@ -88,7 +90,7 @@ export const VI_TRANSLATIONS: Translations = {
   board: {
     dismissErrorAria: 'Đóng thông báo lỗi',
     tabGroupAria: (name) => `Nhóm tab ${name}`,
-    editGroupTitle: 'Bấm để đổi tên nhóm',
+    editGroupTitle: 'Bấm đúp hoặc nhấn F2 để đổi tên nhóm',
     dragGroupTitle: 'Giữ và kéo để đổi vị trí nhóm tab',
     changeColorAria: (name) => `Đổi màu cho nhóm ${name}`,
     changeColorTitle: 'Đổi màu nhóm',
@@ -431,7 +433,7 @@ export const VI_TRANSLATIONS: Translations = {
       'Bạn đang dùng phiên tạm trên đám mây. Sau khi đăng xuất sẽ không thể đăng nhập lại phiên này và các tab đã lưu trên đó sẽ mất vĩnh viễn. Hãy đăng nhập bằng Google hoặc email trước để giữ lại. Vẫn đăng xuất?',
     confirmGuestSignOutBtn: 'Vẫn đăng xuất',
     errMissingName: 'Nhập tên hiển thị của bạn.',
-    errShortPassword: 'Mật khẩu phải có ít nhất 6 ký tự.',
+    errShortPassword: 'Mật khẩu phải có ít nhất 8 ký tự.',
     errPasswordMismatch: 'Mật khẩu xác nhận không khớp.',
     errOperationNotAllowed:
       'Đăng nhập bằng email tạm thời chưa dùng được. Hãy thử cách khác hoặc quay lại sau.',
@@ -454,7 +456,7 @@ export const VI_TRANSLATIONS: Translations = {
       `Đã gửi liên kết đặt mật khẩu tới ${targetEmail}. Kiểm tra hộp thư (và mục Spam) để thiết lập mật khẩu đăng nhập bằng email.`,
     setPasswordMenuBtn: 'Đặt hoặc đổi mật khẩu',
     setPasswordTitle: 'Thiết lập mật khẩu cho email này',
-    newPasswordPlaceholder: 'Mật khẩu mới (ít nhất 6 ký tự)',
+    newPasswordPlaceholder: 'Mật khẩu mới (ít nhất 8 ký tự)',
     savePasswordBtn: 'Lưu mật khẩu',
     sendResetLinkInsteadBtn: 'Gửi liên kết đặt mật khẩu qua email',
     passwordUpdatedSuccess:
@@ -473,11 +475,11 @@ export const VI_TRANSLATIONS: Translations = {
     creatingAccount: 'Đang tạo tài khoản...',
     signingOut: 'Đang đăng xuất...',
     savingPasswordBtn: 'Đang lưu...',
-    consentAgeAndTermsPrefix:
-      'Tôi từ 13 tuổi trở lên (hoặc đủ độ tuổi tối thiểu theo quy định tại quốc gia của tôi) và đồng ý với',
-    consentAnd: 'và',
-    consentSuffix: '.',
-    signInLegalNoticePrefix: 'Khi tiếp tục, bạn đồng ý với',
+    keepSessionBtn: 'Giữ phiên tạm',
+    keepAccountBtn: 'Giữ tài khoản',
+    consentAgeAndTermsTemplate:
+      'Tôi từ 13 tuổi trở lên (hoặc đủ độ tuổi tối thiểu theo quy định tại quốc gia của tôi) và đồng ý với {terms} và {privacy}.',
+    signInLegalNoticeTemplate: 'Khi tiếp tục, bạn đồng ý với {terms} và {privacy}.',
     errMustAcceptTerms:
       'Vui lòng xác nhận bạn đủ độ tuổi quy định và đồng ý với Điều khoản và Chính sách Quyền riêng tư.',
     deleteAccountBtn: 'Xóa tài khoản & dữ liệu',
@@ -671,5 +673,18 @@ export const VI_TRANSLATIONS: Translations = {
         : `Đã thả ${itemLabel}.`,
     onDragCancel: (itemLabel) =>
       `Đã hủy kéo thả, giữ nguyên vị trí của ${itemLabel}.`,
+  },
+  legal: {
+    skipToContent: 'Chuyển tới nội dung',
+    backToWorkspace: 'Về bảng làm việc',
+    documentsNavAria: 'Tài liệu pháp lý',
+    privacyTab: 'Quyền riêng tư & Lưu trữ',
+    termsTab: 'Điều khoản sử dụng',
+    privacyPageTitle: 'Chính sách quyền riêng tư, cookie và lưu trữ | TabFlow',
+    termsPageTitle: 'Điều khoản sử dụng dịch vụ quản lý tab Kanban | TabFlow',
+    operatedBy: 'Vận hành bởi',
+    operatorLabel: 'Người vận hành:',
+    operatorRole: '(nhà phát triển mã nguồn mở độc lập)',
+    sourceAndSupportLabel: 'Mã nguồn & Hỗ trợ:',
   },
 };

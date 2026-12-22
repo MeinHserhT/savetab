@@ -24,6 +24,7 @@ interface LegalDocumentViewProps {
 
 export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
   const lang = useLanguageStore((s) => s.lang);
+  const t = useLanguageStore((s) => s.t);
   const initLanguage = useLanguageStore((s) => s.initLanguage);
   const initTheme = useThemeStore((s) => s.initTheme);
 
@@ -34,14 +35,8 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
 
   useEffect(() => {
     document.title =
-      doc === 'privacy'
-        ? lang === 'en'
-          ? `Privacy, Cookie & Storage Policy | ${SITE_NAME}`
-          : `Chính sách quyền riêng tư, cookie và lưu trữ | ${SITE_NAME}`
-        : lang === 'en'
-        ? `Terms of Service for Kanban Tab Manager | ${SITE_NAME}`
-        : `Điều khoản sử dụng dịch vụ quản lý tab Kanban | ${SITE_NAME}`;
-  }, [doc, lang]);
+      doc === 'privacy' ? t.legal.privacyPageTitle : t.legal.termsPageTitle;
+  }, [doc, t.legal.privacyPageTitle, t.legal.termsPageTitle]);
 
   const isEn = lang === 'en';
   const isPrivacy = doc === 'privacy';
@@ -49,7 +44,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
   return (
     <div className="min-h-dvh w-full bg-[var(--tf-canvas)] text-[var(--tf-text)] flex flex-col">
       <a href="#legal-content" className="tf-skip-link">
-        {isEn ? 'Skip to content' : 'Chuyển tới nội dung'}
+        {t.legal.skipToContent}
       </a>
 
       <header className="sticky top-0 z-20 border-b border-[var(--tf-border)] bg-[var(--tf-surface)]">
@@ -60,7 +55,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
               className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] text-[var(--tf-text)] tf-text-sm font-medium transition-colors tf-press whitespace-nowrap"
             >
               <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{isEn ? 'Back to workspace' : 'Về bảng làm việc'}</span>
+              <span>{t.legal.backToWorkspace}</span>
             </Link>
           </div>
 
@@ -77,7 +72,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
         className="flex-1 mx-auto w-full max-w-[42rem] px-4 sm:px-6 py-8 sm:py-10 space-y-6"
       >
         <nav
-          aria-label={isEn ? 'Legal documents' : 'Tài liệu pháp lý'}
+          aria-label={t.legal.documentsNavAria}
           className="grid grid-cols-2 sm:inline-flex items-stretch sm:items-center gap-2"
         >
           <Link
@@ -90,7 +85,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
             }`}
           >
             <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{isEn ? 'Privacy & Storage' : 'Quyền riêng tư & Lưu trữ'}</span>
+            <span>{t.legal.privacyTab}</span>
           </Link>
 
           <Link
@@ -103,7 +98,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
             }`}
           >
             <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{isEn ? 'Terms of Service' : 'Điều khoản sử dụng'}</span>
+            <span>{t.legal.termsTab}</span>
           </Link>
         </nav>
 
@@ -125,7 +120,7 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
       <footer className="border-t border-[var(--tf-border)] bg-[var(--tf-surface)]">
         <div className="mx-auto max-w-[42rem] px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 tf-text-sm text-[var(--tf-text-muted)]">
           <span>
-            {SITE_NAME} · {isEn ? 'Operated by' : 'Vận hành bởi'}{' '}
+            {SITE_NAME} · {t.legal.operatedBy}{' '}
             <strong className="font-medium text-[var(--tf-text-secondary)]">
               {OPERATOR_NAME}
             </strong>
@@ -145,19 +140,19 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
   );
 }
 
-function ContactLinks({ isEn }: { isEn: boolean }) {
+function ContactLinks() {
+  const t = useLanguageStore((s) => s.t);
   return (
     <ul className="list-disc pl-5 space-y-1.5 tf-text-body text-[var(--tf-text-secondary)]">
       <li>
         <strong className="text-[var(--tf-text)]">
-          {isEn ? 'Operator:' : 'Người vận hành:'}
+          {t.legal.operatorLabel}
         </strong>{' '}
-        {OPERATOR_NAME}{' '}
-        {isEn ? '(independent open-source developer)' : '(nhà phát triển mã nguồn mở độc lập)'}
+        {OPERATOR_NAME} {t.legal.operatorRole}
       </li>
       <li>
         <strong className="text-[var(--tf-text)]">
-          {isEn ? 'Source & Support:' : 'Mã nguồn & Hỗ trợ:'}
+          {t.legal.sourceAndSupportLabel}
         </strong>{' '}
         <a
           href={CONTACT_ISSUES_URL}
@@ -351,7 +346,7 @@ function PrivacyPolicyEn() {
 
       <section id="contact" className="space-y-2 scroll-mt-20">
         <h2 className="tf-heading text-[var(--tf-text)]">7. Operator &amp; Contact</h2>
-        <ContactLinks isEn />
+        <ContactLinks />
       </section>
     </>
   );
@@ -529,7 +524,7 @@ function PrivacyPolicyVi() {
 
       <section id="contact" className="space-y-2 scroll-mt-20">
         <h2 className="tf-heading text-[var(--tf-text)]">7. Người vận hành &amp; Liên hệ</h2>
-        <ContactLinks isEn={false} />
+        <ContactLinks />
       </section>
     </>
   );
@@ -644,7 +639,7 @@ function TermsOfServiceEn() {
 
       <section className="space-y-2">
         <h2 className="tf-heading text-[var(--tf-text)]">8. Operator &amp; Contact</h2>
-        <ContactLinks isEn />
+        <ContactLinks />
       </section>
     </>
   );
@@ -758,7 +753,7 @@ function TermsOfServiceVi() {
 
       <section className="space-y-2">
         <h2 className="tf-heading text-[var(--tf-text)]">8. Người vận hành &amp; Liên hệ</h2>
-        <ContactLinks isEn={false} />
+        <ContactLinks />
       </section>
     </>
   );

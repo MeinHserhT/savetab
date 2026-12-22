@@ -250,10 +250,84 @@ export interface TagCountEntry {
 
 const INTERNAL_TAG_KEYS = new Set(['saved-tab']);
 
+export interface BoardUrlFilterState {
+  status: BoardStatusFilter;
+  tag: string | null;
+  folderId: string | null;
+}
+
+const NON_DEFAULT_STATUS_FILTERS = new Set<BoardStatusFilter>([
+  'unread',
+  'reading',
+  'archived',
+]);
+const MAX_URL_TAG_LENGTH = 64;
+const MAX_URL_GROUP_ID_LENGTH = 128;
+
 /** Normalizes a tag label for case-insensitive matching (strips leading `#`, trims whitespace). */
 export function normalizeTagFilterKey(rawTag: string | null | undefined): string {
   if (typeof rawTag !== 'string') return '';
   return rawTag.trim().replace(/^#+/, '').trim().toLowerCase();
+}
+
+function normalizeUrlTagParam(rawTag: string | null | undefined): string | null {
+  if (typeof rawTag !== 'string') return null;
+  const display = rawTag.trim().replace(/^#+/, '').trim();
+  const key = display.toLowerCase();
+  if (!key || INTERNAL_TAG_KEYS.has(key) || display.length > MAX_URL_TAG_LENGTH) {
+    return null;
+  }
+  return display;
+}
+
+function normalizeUrlGroupParam(rawGroup: string | null | undefined): string | null {
+  if (typeof rawGroup !== 'string') return null;
+  const trimmed = rawGroup.trim();
+  if (!trimmed || trimmed.length > MAX_URL_GROUP_ID_LENGTH) {
+    return null;
+  }
+  return trimmed;
+}
+
+/** Parses `status`, `tag`, and `group` query parameters into normalized board filter state. */
+export function parseBoardFiltersFromSearch(search: string): BoardUrlFilterState {
+  const params = new URLSearchParams(search);
+  const rawStatus = params.get('status')?.trim().toLowerCase() as BoardStatusFilter | undefined;
+  const status: BoardStatusFilter =
+    rawStatus && NON_DEFAULT_STATUS_FILTERS.has(rawStatus) ? rawStatus : 'active';
+  const tag = normalizeUrlTagParam(params.get('tag'));
+  const folderId = normalizeUrlGroupParam(params.get('group'));
+  return { status, tag, folderId };
+}
+
+/** Builds a query string preserving unrelated params while omitting default/empty filter values. */
+export function buildBoardFilterSearch(
+  currentSearch: string,
+  state: BoardUrlFilterState
+): string {
+  const params = new URLSearchParams(currentSearch);
+  if (state.status !== 'active' && NON_DEFAULT_STATUS_FILTERS.has(state.status)) {
+    params.set('status', state.status);
+  } else {
+    params.delete('status');
+  }
+
+  const normalizedTag = normalizeUrlTagParam(state.tag);
+  if (normalizedTag) {
+    params.set('tag', normalizedTag);
+  } else {
+    params.delete('tag');
+  }
+
+  const normalizedGroup = normalizeUrlGroupParam(state.folderId);
+  if (normalizedGroup) {
+    params.set('group', normalizedGroup);
+  } else {
+    params.delete('group');
+  }
+
+  const serialized = params.toString();
+  return serialized ? `?${serialized}` : '';
 }
 
 /** Returns user-visible tags for a link, excluding blank values and internal default tags (`saved-tab`). */
