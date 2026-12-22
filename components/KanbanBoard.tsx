@@ -81,6 +81,8 @@ export interface KanbanBoardProps {
   mobileDrawerTriggerRef?: React.RefObject<HTMLButtonElement | null>;
   activeTagFilter?: string | null;
   onActiveTagFilterChange?: (tag: string | null) => void;
+  statusFilter?: BoardStatusFilter;
+  onStatusFilterChange?: (status: BoardStatusFilter) => void;
 }
 
 type BoardActionNotice =
@@ -372,6 +374,8 @@ export function KanbanBoard({
   mobileDrawerTriggerRef,
   activeTagFilter: activeTagFilterProp,
   onActiveTagFilterChange,
+  statusFilter: statusFilterProp,
+  onStatusFilterChange,
 }: KanbanBoardProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
@@ -445,7 +449,22 @@ export function KanbanBoard({
   const { activeLink: dndActiveLink } = useWorkspaceDndActive();
   const groupStyles = getTabGroupStyles(mode);
 
-  const [statusFilter, setStatusFilter] = useState<BoardStatusFilter>('active');
+  const [uncontrolledStatusFilter, setUncontrolledStatusFilter] =
+    useState<BoardStatusFilter>('active');
+  const isStatusFilterControlled = statusFilterProp !== undefined;
+  const statusFilter = isStatusFilterControlled
+    ? statusFilterProp
+    : uncontrolledStatusFilter;
+
+  const setStatusFilter = useCallback(
+    (nextStatus: BoardStatusFilter) => {
+      if (!isStatusFilterControlled) {
+        setUncontrolledStatusFilter(nextStatus);
+      }
+      onStatusFilterChange?.(nextStatus);
+    },
+    [isStatusFilterControlled, onStatusFilterChange]
+  );
   const [uncontrolledTagFilter, setUncontrolledTagFilter] = useState<
     string | null
   >(null);
@@ -826,6 +845,7 @@ export function KanbanBoard({
     clearHighlightedLinkId,
     setActiveFolderId,
     setActiveTagFilter,
+    setStatusFilter,
     updateFolder,
   ]);
 
@@ -1941,7 +1961,7 @@ export function KanbanBoard({
   const handleClearFilters = useCallback(() => {
     setStatusFilter('active');
     setActiveTagFilter(null);
-  }, [setActiveTagFilter]);
+  }, [setStatusFilter, setActiveTagFilter]);
 
   const handleToggleCollapseLane = useCallback(
     (groupId: string) => {

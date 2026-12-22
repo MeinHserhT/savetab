@@ -499,7 +499,7 @@ export function HeaderToolsMenu({
                     onClick={() => closeClearLocalModal(true)}
                     className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-50"
                   >
-                    {t.sidebar.cancel}
+                    {t.header.keepLocalDataBtn}
                   </button>
                   <button
                     type="button"

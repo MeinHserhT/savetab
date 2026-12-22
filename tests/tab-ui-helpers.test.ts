@@ -218,3 +218,61 @@ describe('formatLinksAsPlainUrls & formatLinksAsMarkdown', () => {
   });
 });
 
+describe('board URL filter query helpers', () => {
+  it('parses valid status, tag, and group params and falls back safely on invalid values', async () => {
+    const { parseBoardFiltersFromSearch } = await import('../lib/tab-ui-helpers');
+
+    assert.deepEqual(parseBoardFiltersFromSearch(''), {
+      status: 'active',
+      tag: null,
+      folderId: null,
+    });
+    assert.deepEqual(parseBoardFiltersFromSearch('?status=reading&tag=%23Design&group=grp-1'), {
+      status: 'reading',
+      tag: 'Design',
+      folderId: 'grp-1',
+    });
+    assert.deepEqual(parseBoardFiltersFromSearch('?status=bogus&tag=saved-tab&group=%20%20'), {
+      status: 'active',
+      tag: null,
+      folderId: null,
+    });
+    assert.deepEqual(
+      parseBoardFiltersFromSearch(`?tag=${'a'.repeat(80)}&group=${'g'.repeat(140)}`),
+      { status: 'active', tag: null, folderId: null }
+    );
+  });
+
+  it('serializes non-default filters, omits defaults, and preserves unrelated query params', async () => {
+    const { buildBoardFilterSearch } = await import('../lib/tab-ui-helpers');
+
+    assert.equal(
+      buildBoardFilterSearch('', { status: 'active', tag: null, folderId: null }),
+      ''
+    );
+    assert.equal(
+      buildBoardFilterSearch('?action=search', {
+        status: 'archived',
+        tag: '#React',
+        folderId: 'folder-42',
+      }),
+      '?action=search&status=archived&tag=React&group=folder-42'
+    );
+    assert.equal(
+      buildBoardFilterSearch('?status=reading&tag=React&group=folder-42&utm=keep', {
+        status: 'active',
+        tag: 'saved-tab',
+        folderId: null,
+      }),
+      '?utm=keep'
+    );
+    assert.equal(
+      buildBoardFilterSearch('?status=unread&tag=cwv&group=f1', {
+        status: 'active',
+        tag: null,
+        folderId: null,
+      }),
+      ''
+    );
+  });
+});

@@ -142,9 +142,6 @@ html, body {
   border-color: var(--tf-border-strong);
 }
 @media (prefers-reduced-motion: reduce) {
-  .tf-ge-btn {
-    transition-duration: 0.01ms !important;
-  }
   .tf-ge-btn:active {
     scale: none;
   }

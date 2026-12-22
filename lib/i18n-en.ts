@@ -36,6 +36,7 @@ export const EN_TRANSLATIONS: Translations = {
     clearLocalDataWarning:
       'This will permanently remove all saved tab groups, links, uploaded backgrounds, and local caches stored in this browser. Export a backup first if you want to keep them.',
     clearLocalDataConfirmBtn: 'Clear local data',
+    keepLocalDataBtn: 'Keep data',
     clearingLocalData: 'Clearing...',
   },
   theme: {
@@ -73,6 +74,7 @@ export const EN_TRANSLATIONS: Translations = {
     subgroupCountLabel: (count) => `${count} subgroup${count === 1 ? '' : 's'}`,
     maxDepthReached: 'Subgroups can only be nested up to 3 levels.',
     cancel: 'Cancel',
+    keepGroupBtn: 'Keep group',
     confirmDeleteBtn: 'Delete group',
     dropNewGroupLabel: 'Drop a tab here for a new group',
     dropNewGroupActive: 'Drop to create the group',
@@ -88,7 +90,7 @@ export const EN_TRANSLATIONS: Translations = {
   board: {
     dismissErrorAria: 'Dismiss error',
     tabGroupAria: (name) => `Tab group ${name}`,
-    editGroupTitle: 'Click to rename',
+    editGroupTitle: 'Double-click or press F2 to rename group',
     dragGroupTitle: 'Drag to reorder',
     changeColorAria: (name) => `Change color for ${name}`,
     changeColorTitle: 'Change color',
@@ -438,7 +440,7 @@ export const EN_TRANSLATIONS: Translations = {
       'You are using a temporary cloud session. After signing out you cannot sign back in to it, and the tabs saved in it will be lost permanently. Sign in with Google or email first to keep them. Sign out anyway?',
     confirmGuestSignOutBtn: 'Sign out anyway',
     errMissingName: 'Enter your display name.',
-    errShortPassword: 'Password must be at least 6 characters.',
+    errShortPassword: 'Password must be at least 8 characters.',
     errPasswordMismatch: 'Confirmation password does not match.',
     errOperationNotAllowed:
       'Email sign-in is temporarily unavailable. Try another sign-in method or come back later.',
@@ -460,7 +462,7 @@ export const EN_TRANSLATIONS: Translations = {
       `We sent a password link to ${targetEmail}. Check your inbox (and spam) to set a password for email sign-in.`,
     setPasswordMenuBtn: 'Set or change password',
     setPasswordTitle: 'Set a password for this email',
-    newPasswordPlaceholder: 'New password (6+ characters)',
+    newPasswordPlaceholder: 'New password (8+ characters)',
     savePasswordBtn: 'Save password',
     sendResetLinkInsteadBtn: 'Email me a password link',
     passwordUpdatedSuccess:
@@ -479,11 +481,11 @@ export const EN_TRANSLATIONS: Translations = {
     creatingAccount: 'Creating account...',
     signingOut: 'Signing out...',
     savingPasswordBtn: 'Saving...',
-    consentAgeAndTermsPrefix:
-      'I am at least 13 years old (or the minimum age required in my country) and agree to the',
-    consentAnd: 'and',
-    consentSuffix: '.',
-    signInLegalNoticePrefix: 'By continuing, you agree to our',
+    keepSessionBtn: 'Keep session',
+    keepAccountBtn: 'Keep account',
+    consentAgeAndTermsTemplate:
+      'I am at least 13 years old (or the minimum age required in my country) and agree to the {terms} and {privacy}.',
+    signInLegalNoticeTemplate: 'By continuing, you agree to our {terms} and {privacy}.',
     errMustAcceptTerms:
       'Confirm that you meet the minimum age requirement and agree to the Terms and Privacy Policy.',
     deleteAccountBtn: 'Delete account & data',
@@ -679,5 +681,18 @@ export const EN_TRANSLATIONS: Translations = {
         : `Dropped ${itemLabel}.`,
     onDragCancel: (itemLabel) =>
       `Dragging cancelled. Kept ${itemLabel} in its original position.`,
+  },
+  legal: {
+    skipToContent: 'Skip to content',
+    backToWorkspace: 'Back to workspace',
+    documentsNavAria: 'Legal documents',
+    privacyTab: 'Privacy & Storage',
+    termsTab: 'Terms of Service',
+    privacyPageTitle: 'Privacy, Cookie & Storage Policy | TabFlow',
+    termsPageTitle: 'Terms of Service for Kanban Tab Manager | TabFlow',
+    operatedBy: 'Operated by',
+    operatorLabel: 'Operator:',
+    operatorRole: '(independent open-source developer)',
+    sourceAndSupportLabel: 'Source & Support:',
   },
 };

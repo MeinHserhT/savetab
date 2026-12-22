@@ -29,6 +29,7 @@ import {
 } from '@/lib/auth-session';
 import {
   type AuthMode,
+  MIN_PASSWORD_LENGTH,
   authErrorCode,
   getSizedAvatarUrl,
   mapAuthError,
@@ -283,7 +284,7 @@ export function AuthDialogModal({
         setAuthError(t.auth.errMissingName);
         return;
       }
-      if (password.length < 6) {
+      if (password.length < MIN_PASSWORD_LENGTH) {
         setAuthError(t.auth.errShortPassword);
         return;
       }
@@ -644,6 +645,9 @@ export function AuthDialogModal({
                       ? 'new-password'
                       : 'current-password'
                   }
+                  minLength={
+                    authMode === 'register' ? MIN_PASSWORD_LENGTH : undefined
+                  }
                   maxLength={256}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -699,25 +703,25 @@ export function AuthDialogModal({
                   className="mt-0.5 w-4 h-4 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border-strong)] accent-[var(--tf-accent)] shrink-0"
                 />
                 <span className="tf-text-sm text-[var(--tf-text-secondary)] leading-snug">
-                  {t.auth.consentAgeAndTermsPrefix}{' '}
-                  <Link
-                    href="/terms"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[var(--tf-accent-text)] hover:underline font-medium"
-                  >
-                    {t.header.termsOfService}
-                  </Link>{' '}
-                  {t.auth.consentAnd}{' '}
-                  <Link
-                    href="/privacy"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[var(--tf-accent-text)] hover:underline font-medium"
-                  >
-                    {t.header.privacyPolicy}
-                  </Link>
-                  {t.auth.consentSuffix}
+                  {renderLegalTemplate(
+                    t.auth.consentAgeAndTermsTemplate,
+                    <Link
+                      href="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[var(--tf-accent-text)] hover:underline font-medium"
+                    >
+                      {t.header.termsOfService}
+                    </Link>,
+                    <Link
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[var(--tf-accent-text)] hover:underline font-medium"
+                    >
+                      {t.header.privacyPolicy}
+                    </Link>
+                  )}
                 </span>
               </label>
             )}
@@ -788,25 +792,25 @@ export function AuthDialogModal({
 
             {authMode === 'login' && (
               <p className="tf-text-sm text-[var(--tf-text-muted)] text-center leading-snug pt-0.5">
-                {t.auth.signInLegalNoticePrefix}{' '}
-                <Link
-                  href="/terms"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[var(--tf-accent-text)] hover:underline"
-                >
-                  {t.header.termsOfService}
-                </Link>{' '}
-                {t.auth.consentAnd}{' '}
-                <Link
-                  href="/privacy"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[var(--tf-accent-text)] hover:underline"
-                >
-                  {t.header.privacyPolicy}
-                </Link>
-                {t.auth.consentSuffix}
+                {renderLegalTemplate(
+                  t.auth.signInLegalNoticeTemplate,
+                  <Link
+                    href="/terms"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--tf-accent-text)] hover:underline"
+                  >
+                    {t.header.termsOfService}
+                  </Link>,
+                  <Link
+                    href="/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--tf-accent-text)] hover:underline"
+                  >
+                    {t.header.privacyPolicy}
+                  </Link>
+                )}
               </p>
             )}
           </form>
@@ -919,7 +923,7 @@ export function GuestSignOutConfirmModal({
               onClick={() => onClose(true)}
               className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors tf-press"
             >
-              {t.sidebar.cancel}
+              {t.auth.keepSessionBtn}
             </button>
             <button
               type="button"
@@ -1081,7 +1085,7 @@ export function AuthAccountMenu({
     if (isMenuBusy) return;
     setMenuFeedback(null);
 
-    if (newPasswordInput.length < 6) {
+    if (newPasswordInput.length < MIN_PASSWORD_LENGTH) {
       setMenuFeedback({ type: 'error', text: t.auth.errShortPassword });
       return;
     }
@@ -1296,6 +1300,7 @@ export function AuthAccountMenu({
                 id="auth-new-password"
                 type="password"
                 autoComplete="new-password"
+                minLength={MIN_PASSWORD_LENGTH}
                 maxLength={256}
                 value={newPasswordInput}
                 onChange={(e) => setNewPasswordInput(e.target.value)}
@@ -1757,7 +1762,7 @@ export function DeleteAccountConfirmModal({
               onClick={() => onClose(true)}
               className="min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-medium rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors tf-press disabled:opacity-50"
             >
-              {t.sidebar.cancel}
+              {t.auth.keepAccountBtn}
             </button>
             <button
               type="submit"
@@ -1790,6 +1795,24 @@ export function DeleteAccountConfirmModal({
     </div>,
     document.body
   );
+}
+
+function renderLegalTemplate(
+  template: string,
+  termsNode: React.ReactNode,
+  privacyNode: React.ReactNode
+): React.ReactNode[] {
+  return template.split(/(\{terms\}|\{privacy\})/g).map((part, idx) => {
+    if (part === '{terms}') {
+      return <React.Fragment key={`terms-${idx}`}>{termsNode}</React.Fragment>;
+    }
+    if (part === '{privacy}') {
+      return (
+        <React.Fragment key={`privacy-${idx}`}>{privacyNode}</React.Fragment>
+      );
+    }
+    return <React.Fragment key={`text-${idx}`}>{part}</React.Fragment>;
+  });
 }
 
 function GoogleMark() {

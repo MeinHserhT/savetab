@@ -178,7 +178,10 @@ export function AuthControl() {
                   }
                 }
                 const summary = firebaseUser
-                  ? toAuthUserSummary(firebaseUser)
+                  ? toAuthUserSummary(
+                      firebaseUser,
+                      useLanguageStore.getState().t.auth.guestDisplayName
+                    )
                   : null;
                 // Avoid writing fallback 'TabFlow User' while email registration is updating displayName.
                 if (
@@ -420,7 +423,7 @@ export function AuthControl() {
       if (!cred.user.displayName) {
         try {
           await fb.updateProfile(cred.user, {
-            displayName: 'Guest User',
+            displayName: t.auth.guestDisplayName,
           });
         } catch {
           // Optional anonymous display name update.

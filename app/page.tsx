@@ -21,7 +21,12 @@ import {
   cleanTrackingUrl,
   stripTrailingUrlPunctuation,
 } from '@/lib/url-cleaner';
-import { pickNextTabGroupColor } from '@/lib/tab-ui-helpers';
+import {
+  type BoardStatusFilter,
+  buildBoardFilterSearch,
+  parseBoardFiltersFromSearch,
+  pickNextTabGroupColor,
+} from '@/lib/tab-ui-helpers';
 import { LinkItem, LinkStatus } from '@/lib/types';
 import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
 import {
@@ -141,6 +146,7 @@ function usePageModal(
 
 export default function HomePage() {
   const isLoading = useLinkStore((s) => s.isLoading);
+  const activeFolderId = useLinkStore((s) => s.activeFolderId);
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
   const fetchInitialData = useLinkStore((s) => s.fetchInitialData);
   const initCardDensity = useLinkStore((s) => s.initCardDensity);
@@ -164,10 +170,13 @@ export default function HomePage() {
   const [editingLink, setEditingLink] = useState<LinkItem | null>(null);
   const [importPrefill, setImportPrefill] =
     useState<ImportModalPrefill | null>(null);
+  const [statusFilter, setStatusFilter] = useState<BoardStatusFilter>('active');
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
   const [shareToastTitle, setShareToastTitle] = useState<string | null>(null);
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const handledQueryIntentRef = useRef(false);
+  const hasHydratedUrlFiltersRef = useRef(false);
+  const pendingUrlFolderIdRef = useRef<string | null>(null);
   const defaultSavedGroupNameRef = useRef(t.board.defaultSavedGroupName);
 
   useEffect(() => {
@@ -245,6 +254,69 @@ export default function HomePage() {
     initAutoTranslateCjk,
     fetchInitialData,
   ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const applyFiltersFromUrl = (isInitial: boolean) => {
+      const parsed = parseBoardFiltersFromSearch(window.location.search);
+      setStatusFilter(parsed.status);
+      setActiveTagFilter(parsed.tag);
+      if (isInitial) {
+        pendingUrlFolderIdRef.current = parsed.folderId;
+      } else {
+        const folders = useLinkStore.getState().folders;
+        const nextFolderId =
+          parsed.folderId && folders.some((f) => f.id === parsed.folderId)
+            ? parsed.folderId
+            : null;
+        setActiveFolderId(nextFolderId);
+      }
+    };
+
+    if (!hasHydratedUrlFiltersRef.current) {
+      hasHydratedUrlFiltersRef.current = true;
+      applyFiltersFromUrl(true);
+    }
+
+    const handlePopState = () => {
+      applyFiltersFromUrl(false);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [setActiveFolderId]);
+
+  useEffect(() => {
+    if (isLoading || !hasHydratedUrlFiltersRef.current || typeof window === 'undefined') {
+      return;
+    }
+
+    if (pendingUrlFolderIdRef.current !== null) {
+      const requestedId = pendingUrlFolderIdRef.current;
+      pendingUrlFolderIdRef.current = null;
+      const exists = useLinkStore
+        .getState()
+        .folders.some((f) => f.id === requestedId);
+      if (exists) {
+        setActiveFolderId(requestedId);
+        return;
+      }
+    }
+
+    const nextSearch = buildBoardFilterSearch(window.location.search, {
+      status: statusFilter,
+      tag: activeTagFilter,
+      folderId: activeFolderId,
+    });
+    if (nextSearch === window.location.search) return;
+
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    try {
+      window.history.replaceState(null, '', nextUrl);
+    } catch {
+      // Restricted history environment: keep filters working in state.
+    }
+  }, [isLoading, statusFilter, activeTagFilter, activeFolderId, setActiveFolderId]);
 
   useEffect(() => {
     const handleExternalModal = (event: Event) => {
@@ -555,6 +627,8 @@ export default function HomePage() {
             mobileDrawerTriggerRef={mobileDrawerTriggerRef}
             activeTagFilter={activeTagFilter}
             onActiveTagFilterChange={setActiveTagFilter}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
           />
         </main>
       </WorkspaceDndProvider>
