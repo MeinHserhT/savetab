@@ -257,9 +257,9 @@ function PrivacyPolicyEn() {
           </li>
           <li>
             <code>localStorage</code>: theme (<code>tabflow_theme_mode</code>), language
-            (<code>tabflow_language</code>), card density, CJK auto-translate toggle, collapsed
-            sidebar tree, background display settings, video duration cache, and a boolean
-            returning-session hint.
+            (<code>tabflow_language</code>), card density, non-Latin title auto-translate toggle,
+            collapsed sidebar tree, background display settings, video duration cache, and a
+            boolean returning-session hint.
           </li>
           <li>
             <code>CacheStorage</code> (Service Worker): caches static app shell assets for
@@ -295,7 +295,7 @@ function PrivacyPolicyEn() {
             server memory for rate limiting and is not stored in our database.
           </li>
           <li>
-            <strong className="text-[var(--tf-text)]">CJK title translation (<code>/api/translate</code>):</strong>{' '}
+            <strong className="text-[var(--tf-text)]">Non-Latin title translation (<code>/api/translate</code>):</strong>{' '}
             when enabled (toggleable in Workspace options), majority Chinese, Japanese, or Korean
             tab titles are sent to <code>translate.googleapis.com</code> to translate into your
             chosen UI language.
@@ -436,9 +436,9 @@ function PrivacyPolicyVi() {
           </li>
           <li>
             <code>localStorage</code>: giao diện Sáng/Tối (<code>tabflow_theme_mode</code>),
-            ngôn ngữ (<code>tabflow_language</code>), mật độ thẻ, tùy chọn tự dịch tiêu đề CJK,
-            trạng thái thu gọn thanh bên, cấu hình hình nền, bộ đệm thời lượng video và cờ nhận
-            diện phiên đăng nhập.
+            ngôn ngữ (<code>tabflow_language</code>), mật độ thẻ, tùy chọn tự dịch chữ không phải
+            Latin, trạng thái thu gọn thanh bên, cấu hình hình nền, bộ đệm thời lượng video và cờ
+            nhận diện phiên đăng nhập.
           </li>
           <li>
             <code>CacheStorage</code> (Service Worker): lưu bộ đệm tài nguyên tĩnh của ứng dụng
@@ -475,7 +475,7 @@ function PrivacyPolicyVi() {
             hạn tần suất và không lưu vào cơ sở dữ liệu.
           </li>
           <li>
-            <strong className="text-[var(--tf-text)]">Dịch tiêu đề CJK (<code>/api/translate</code>):</strong>{' '}
+            <strong className="text-[var(--tf-text)]">Dịch tiêu đề chữ không phải Latin (<code>/api/translate</code>):</strong>{' '}
             khi bật (có thể tắt trong Tùy chọn bảng làm việc), tiêu đề chủ yếu là chữ Trung,
             Nhật hoặc Hàn được gửi tới <code>translate.googleapis.com</code> để dịch sang ngôn
             ngữ bạn chọn.

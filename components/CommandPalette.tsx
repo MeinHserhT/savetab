@@ -408,7 +408,7 @@ function CommandPaletteBody({
       label: t.commandPalette.actionToggleAutoCjk,
       description: cjkDesc,
       keywords: normalizeSearchText(
-        `translate cjk chinese japanese korean auto dich tieu de trung nhat han ${t.commandPalette.actionToggleAutoCjk} ${cjkDesc}`
+        `translate cjk non-latin non latin khong phai latin east asian chinese japanese korean auto dich tieu de trung nhat han han tu dong a ${t.commandPalette.actionToggleAutoCjk} ${cjkDesc}`
       ),
     });
 
