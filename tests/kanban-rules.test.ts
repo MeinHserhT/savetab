@@ -172,24 +172,39 @@ describe('normalizeLinkUrlKey', () => {
     assert.equal(playlistKey, 'youtube.com/embed/videoseries?list=PL12345');
   });
 
-  it('preserves meaningful URL fragments while ignoring bare trailing #', () => {
-    const inboxA = normalizeLinkUrlKey('https://mail.google.com/mail/#inbox/msg1');
-    const inboxB = normalizeLinkUrlKey('https://mail.google.com/mail/#inbox/msg2');
-    assert.notEqual(inboxA, inboxB);
-    assert.equal(inboxA, 'mail.google.com/mail#inbox/msg1');
-
+  it('strips URL hash fragments and canonicalizes mirror hosts while keeping distinct paths separate', () => {
     assert.equal(
-      normalizeLinkUrlKey('https://example.com/guide#'),
+      normalizeLinkUrlKey('https://well-kept-secrets.vercel.app/#/who-is-on-the-wire/1'),
+      normalizeLinkUrlKey('https://well-kept-secrets.vercel.app')
+    );
+    assert.equal(
+      normalizeLinkUrlKey('https://example.com/guide#section-2'),
       normalizeLinkUrlKey('https://example.com/guide')
+    );
+    assert.notEqual(
+      normalizeLinkUrlKey('https://example.com/bai-1'),
+      normalizeLinkUrlKey('https://example.com/bai-2')
+    );
+    assert.equal(
+      normalizeLinkUrlKey('https://twitter.com/vercel/status/12345'),
+      normalizeLinkUrlKey('https://x.com/vercel/status/12345')
+    );
+    assert.equal(
+      normalizeLinkUrlKey('https://old.reddit.com/r/nextjs/comments/abc/title/'),
+      normalizeLinkUrlKey('https://www.reddit.com/r/nextjs/comments/abc/title')
+    );
+    assert.equal(
+      normalizeLinkUrlKey('https://en.m.wikipedia.org/wiki/Kanban'),
+      normalizeLinkUrlKey('https://en.wikipedia.org/wiki/Kanban')
     );
   });
 });
 
 describe('consolidateLinksAcrossGroups & deduplicateLinks', () => {
-  it('merges duplicate URLs preferring real title and non-proxy favicon', () => {
+  it('merges same-folder duplicate URLs preferring real metadata while keeping cross-folder copies and sparse order_index', () => {
     const folders = [
-      makeFolder({ id: 'f1', order_index: 0 }),
-      makeFolder({ id: 'f2', order_index: 1 }),
+      makeFolder({ id: 'f1', order_index: 1024 }),
+      makeFolder({ id: 'f2', order_index: 2048 }),
     ];
     const earlierStub = makeLink({
       id: 'lnk-early',
@@ -199,12 +214,12 @@ describe('consolidateLinksAcrossGroups & deduplicateLinks', () => {
       title: 'YouTube',
       favicon: 'https://www.google.com/s2/favicons?domain=youtube.com&sz=32',
       description: 'Saved web reference from youtube.com',
-      order_index: 0,
+      order_index: 1024,
       created_at: '2026-01-01T00:00:00.000Z',
     });
-    const laterRich = makeLink({
-      id: 'lnk-rich',
-      folder_id: 'f2',
+    const sameFolderRich = makeLink({
+      id: 'lnk-same-folder-rich',
+      folder_id: 'f1',
       url: 'https://youtu.be/dQw4w9WgXcQ',
       domain: 'youtube.com',
       title: 'Real Video Title',
@@ -212,7 +227,16 @@ describe('consolidateLinksAcrossGroups & deduplicateLinks', () => {
       description: 'YouTube video by Rick Astley.',
       channel_name: 'Rick Astley',
       video_duration: '3:33',
-      order_index: 0,
+      order_index: 2048,
+      created_at: '2026-01-02T00:00:00.000Z',
+    });
+    const crossFolderCopy = makeLink({
+      id: 'lnk-cross-folder',
+      folder_id: 'f2',
+      url: 'https://youtu.be/dQw4w9WgXcQ',
+      domain: 'youtube.com',
+      title: 'Real Video Title',
+      order_index: 4096,
       created_at: '2026-01-02T00:00:00.000Z',
     });
     const distinctInF2 = makeLink({
@@ -221,15 +245,18 @@ describe('consolidateLinksAcrossGroups & deduplicateLinks', () => {
       url: 'https://example.org/post',
       domain: 'example.org',
       title: 'Distinct Post',
-      order_index: 1,
+      order_index: 8192,
       created_at: '2026-01-03T00:00:00.000Z',
     });
 
-    const dedup = deduplicateLinks([earlierStub, laterRich, distinctInF2], folders);
-    assert.equal(dedup.links.length, 2);
+    const dedup = deduplicateLinks(
+      [earlierStub, sameFolderRich, crossFolderCopy, distinctInF2],
+      folders
+    );
+    assert.equal(dedup.links.length, 3);
     assert.deepEqual(
       dedup.removedLinks.map((l) => l.id),
-      ['lnk-rich']
+      ['lnk-same-folder-rich']
     );
     assert.equal(dedup.updatedKeptLinks.length, 1);
 
@@ -239,28 +266,37 @@ describe('consolidateLinksAcrossGroups & deduplicateLinks', () => {
     assert.equal(kept.favicon, 'https://www.youtube.com/favicon.ico');
     assert.equal(kept.channel_name, 'Rick Astley');
     assert.equal(kept.video_duration, '3:33');
+    // Bug #1 regression check: sparse order_index values remain intact instead of resetting to 0..n-1.
+    assert.equal(kept.order_index, 1024);
+
+    const keptCross = dedup.links.find((l) => l.id === 'lnk-cross-folder');
+    assert.ok(keptCross);
+    assert.equal(keptCross.folder_id, 'f2');
+    assert.equal(keptCross.order_index, 4096);
 
     const remainingF2 = dedup.links.find((l) => l.id === 'lnk-other');
     assert.ok(remainingF2);
     assert.equal(remainingF2.folder_id, 'f2');
-    assert.equal(remainingF2.order_index, 0);
+    assert.equal(remainingF2.order_index, 8192);
 
     const consolidated = consolidateLinksAcrossGroups(
-      [earlierStub, laterRich, distinctInF2],
+      [earlierStub, sameFolderRich, crossFolderCopy, distinctInF2],
       folders
     );
     assert.deepEqual(consolidated.links, dedup.links);
     assert.deepEqual(consolidated.removedDuplicateLinks, dedup.removedLinks);
   });
 
-  it('keeps a pinned link even when an older duplicate exists', () => {
+  it('keeps a pinned link even when an older same-folder duplicate exists', () => {
     const older = makeLink({
       id: 'lnk-old',
+      folder_id: 'f1',
       url: 'https://example.com/a',
       created_at: '2026-01-01T00:00:00.000Z',
     });
     const pinned = makeLink({
       id: 'lnk-pin',
+      folder_id: 'f1',
       url: 'https://www.example.com/a/?utm_medium=email',
       created_at: '2026-01-05T00:00:00.000Z',
     });

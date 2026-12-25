@@ -1,8 +1,9 @@
-import { Folder, LinkItem, TabGroupColor } from './types';
+import { Folder, LinkItem, LinkStatus, TabGroupColor } from './types';
 import {
   normalizeLinkSourceDomain,
   resolveYouTubeChannelFromLink,
 } from './kanban-rules';
+import { getDuplicateLinkIds } from './duplicate-highlight';
 
 export interface SearchLinkHit {
   kind: 'link';
@@ -42,6 +43,23 @@ export interface SearchWorkspaceOptions {
   maxLinks?: number;
   maxFolders?: number;
   colorLabels?: Partial<Record<TabGroupColor, string>>;
+  nowMs?: number;
+}
+
+export interface ParsedWorkspaceQuery {
+  status: 'unread' | 'reading' | 'archived' | null;
+  pinned: boolean;
+  staleDays: 30 | 90 | null;
+  broken: boolean;
+  duplicate: boolean;
+  sites: string[];
+  folders: string[];
+  /** Normalized (diacritic-stripped lowercase) tag tokens from `#tag`. */
+  tags: string[];
+  /** Original display tag tokens (without `#`) from `#tag`. */
+  rawTags: string[];
+  textTokens: string[];
+  hasOperators: boolean;
 }
 
 interface IndexedLinkEntry {
@@ -78,11 +96,13 @@ interface IndexedFolderEntry {
 export interface WorkspaceSearchIndex {
   links: readonly IndexedLinkEntry[];
   folders: readonly IndexedFolderEntry[];
+  duplicateLinkIds: ReadonlySet<string>;
   recentHitsCache: SearchLinkHit[] | null;
 }
 
 const DEFAULT_MAX_LINKS = 50;
 const DEFAULT_MAX_FOLDERS = 8;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Strips Unicode combining marks and maps Vietnamese đ/Đ to d for diacritic-insensitive search.
@@ -107,6 +127,51 @@ export function filterVisibleTags(tags?: readonly string[]): string[] {
     const normalized = normalizeSearchText(tag.replace(/^#+/, ''));
     return Boolean(normalized) && !INTERNAL_DEFAULT_TAGS.has(normalized);
   });
+}
+
+export interface AvailableTagEntry {
+  tag: string;
+  normalized: string;
+  count: number;
+}
+
+/**
+ * Collects unique visible tags across links with counts, sorted by frequency descending then name.
+ * `normalized` matches `normalizeTagFilterKey` (trimmed, no leading `#`, lowercased).
+ */
+export function collectAvailableTags(
+  links: readonly Pick<LinkItem, 'tags'>[]
+): AvailableTagEntry[] {
+  const counts = new Map<string, { tag: string; count: number }>();
+  for (const link of links) {
+    if (!Array.isArray(link.tags) || link.tags.length === 0) continue;
+    const seenOnLink = new Set<string>();
+    for (const raw of link.tags) {
+      if (typeof raw !== 'string') continue;
+      const display = raw.trim().replace(/^#+/, '').trim();
+      const key = display.toLowerCase();
+      if (!key || INTERNAL_DEFAULT_TAGS.has(key) || seenOnLink.has(key)) {
+        continue;
+      }
+      seenOnLink.add(key);
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { tag: display, count: 1 });
+      }
+    }
+  }
+  return Array.from(counts.entries())
+    .map(([normalized, entry]) => ({
+      tag: entry.tag,
+      normalized,
+      count: entry.count,
+    }))
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      return a.tag.localeCompare(b.tag);
+    });
 }
 
 function safeDecodeUrlForSearch(rawUrl: string): string {
@@ -521,8 +586,150 @@ export function createWorkspaceSearchIndex(
   return {
     links: indexedLinks,
     folders: indexedFolders,
+    duplicateLinkIds: getDuplicateLinkIds(links),
     recentHitsCache: null,
   };
+}
+
+/**
+ * Tokenizes a raw search string while respecting quoted operator arguments like `in:"Work Docs"`.
+ */
+function tokenizeRawSearchQuery(rawQuery: string): string[] {
+  const tokens: string[] = [];
+  let i = 0;
+  const len = rawQuery.length;
+  while (i < len) {
+    while (i < len && /\s/.test(rawQuery[i])) i += 1;
+    if (i >= len) break;
+    let buf = '';
+    let inQuotes = false;
+    while (i < len) {
+      const ch = rawQuery[i];
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+        i += 1;
+        continue;
+      }
+      if (!inQuotes && /\s/.test(ch)) break;
+      buf += ch;
+      i += 1;
+    }
+    if (buf) tokens.push(buf);
+  }
+  return tokens;
+}
+
+/**
+ * Parses structured Command Palette operators (`is:*`, `site:*`, `in:*`, `#tag`) plus free-text tokens.
+ */
+export function parseWorkspaceQuery(rawQuery: string): ParsedWorkspaceQuery {
+  const parsed: ParsedWorkspaceQuery = {
+    status: null,
+    pinned: false,
+    staleDays: null,
+    broken: false,
+    duplicate: false,
+    sites: [],
+    folders: [],
+    tags: [],
+    rawTags: [],
+    textTokens: [],
+    hasOperators: false,
+  };
+
+  const rawTokens = tokenizeRawSearchQuery(rawQuery || '');
+  for (const rawToken of rawTokens) {
+    const trimmed = rawToken.trim();
+    if (!trimmed) continue;
+
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('is:')) {
+      const flag = lower.slice(3).trim();
+      if (flag === 'unread') {
+        parsed.status = 'unread';
+        parsed.hasOperators = true;
+        continue;
+      }
+      if (flag === 'reading') {
+        parsed.status = 'reading';
+        parsed.hasOperators = true;
+        continue;
+      }
+      if (flag === 'archived') {
+        parsed.status = 'archived';
+        parsed.hasOperators = true;
+        continue;
+      }
+      if (flag === 'pinned' || flag === 'pin') {
+        parsed.pinned = true;
+        parsed.hasOperators = true;
+        continue;
+      }
+      if (flag === 'stale' || flag === 'stale30') {
+        parsed.staleDays = 30;
+        parsed.hasOperators = true;
+        continue;
+      }
+      if (flag === 'stale90') {
+        parsed.staleDays = 90;
+        parsed.hasOperators = true;
+        continue;
+      }
+      if (flag === 'broken' || flag === 'dead' || flag === 'error') {
+        parsed.broken = true;
+        parsed.hasOperators = true;
+        continue;
+      }
+      if (flag === 'dup' || flag === 'duplicate' || flag === 'duplicates') {
+        parsed.duplicate = true;
+        parsed.hasOperators = true;
+        continue;
+      }
+    }
+
+    if (lower.startsWith('site:')) {
+      const value = normalizeSearchText(
+        trimmed
+          .slice(5)
+          .replace(/^https?:\/\//i, '')
+          .replace(/^www\./i, '')
+      );
+      if (value) {
+        parsed.sites.push(value);
+        parsed.hasOperators = true;
+        continue;
+      }
+    }
+
+    if (lower.startsWith('in:')) {
+      const value = normalizeSearchText(trimmed.slice(3));
+      if (value) {
+        parsed.folders.push(value);
+        parsed.hasOperators = true;
+        continue;
+      }
+    }
+
+    if (trimmed.startsWith('#')) {
+      const rawTag = trimmed.replace(/^#+/, '').trim();
+      const normTag = normalizeSearchText(rawTag);
+      if (normTag) {
+        parsed.tags.push(normTag);
+        parsed.rawTags.push(rawTag);
+        parsed.hasOperators = true;
+        continue;
+      }
+    }
+
+    const norm = normalizeSearchText(trimmed);
+    if (norm) {
+      for (const part of norm.split(/\s+/)) {
+        if (part) parsed.textTokens.push(part);
+      }
+    }
+  }
+
+  return parsed;
 }
 
 /**
@@ -534,10 +741,14 @@ export function searchWorkspaceWithIndex(
   options: SearchWorkspaceOptions = {}
 ): WorkspaceSearchResult {
   const { maxLinks, maxFolders, colorLabels } = buildNormalizedOptions(options);
-  const normalizedQuery = normalizeSearchText(query);
-  const tokens = normalizedQuery ? normalizedQuery.split(/\s+/).filter(Boolean) : [];
+  const parsed = parseWorkspaceQuery(query);
+  const nowMs =
+    typeof options.nowMs === 'number' && Number.isFinite(options.nowMs)
+      ? options.nowMs
+      : Date.now();
+  const normalizedTextQuery = parsed.textTokens.join(' ');
 
-  if (tokens.length === 0) {
+  if (!parsed.hasOperators && parsed.textTokens.length === 0) {
     if (!index.recentHitsCache) {
       index.recentHitsCache = sortRecentEntries(
         index.links.map((entry) => ({
@@ -569,11 +780,105 @@ export function searchWorkspaceWithIndex(
   const matchedLinkEntries: Array<{ hit: SearchLinkHit; updatedAtMs: number }> = [];
 
   for (const entry of index.links) {
-    let totalScore = 0;
-    let allTokensMatched = true;
+    let operatorScore = 0;
     let matchedTag: string | null = null;
 
-    for (const token of tokens) {
+    if (parsed.status !== null) {
+      const linkStatus = entry.link.status ?? LinkStatus.UNREAD;
+      if (parsed.status === 'unread' && linkStatus !== LinkStatus.UNREAD) continue;
+      if (parsed.status === 'reading' && linkStatus !== LinkStatus.READING) continue;
+      if (parsed.status === 'archived' && linkStatus !== LinkStatus.ARCHIVED) continue;
+      operatorScore += 20;
+    }
+
+    if (parsed.pinned) {
+      if (!entry.link.pinned) continue;
+      operatorScore += 20;
+    }
+
+    if (parsed.staleDays !== null) {
+      const linkStatus = entry.link.status ?? LinkStatus.UNREAD;
+      if (linkStatus !== LinkStatus.UNREAD) continue;
+      if (
+        !Number.isFinite(entry.createdAtMs) ||
+        nowMs - entry.createdAtMs < parsed.staleDays * DAY_MS
+      ) {
+        continue;
+      }
+      operatorScore += 20;
+    }
+
+    if (parsed.broken) {
+      const isBroken =
+        entry.link.scrape_status === 'degraded' &&
+        typeof entry.link.http_status === 'number' &&
+        entry.link.http_status >= 400;
+      if (!isBroken) continue;
+      operatorScore += 20;
+    }
+
+    if (parsed.duplicate) {
+      if (!index.duplicateLinkIds.has(entry.link.id)) continue;
+      operatorScore += 20;
+    }
+
+    if (parsed.sites.length > 0) {
+      let sitesMatched = true;
+      for (const siteNeedle of parsed.sites) {
+        const domainHit =
+          entry.normDomain.includes(siteNeedle) ||
+          entry.normUrl.includes(siteNeedle);
+        if (!domainHit) {
+          sitesMatched = false;
+          break;
+        }
+        operatorScore += entry.normDomain === siteNeedle ? 45 : 30;
+      }
+      if (!sitesMatched) continue;
+    }
+
+    if (parsed.folders.length > 0) {
+      let foldersMatched = true;
+      for (const folderNeedle of parsed.folders) {
+        const inFolder =
+          (entry.normFolder && entry.normFolder.includes(folderNeedle)) ||
+          entry.normAncestorFolders.some((anc) => anc.includes(folderNeedle));
+        if (!inFolder) {
+          foldersMatched = false;
+          break;
+        }
+        operatorScore += entry.normFolder === folderNeedle ? 40 : 25;
+      }
+      if (!foldersMatched) continue;
+    }
+
+    if (parsed.tags.length > 0) {
+      let tagsMatched = true;
+      for (const tagNeedle of parsed.tags) {
+        let bestTagScore = 0;
+        for (const tagEntry of entry.normTags) {
+          if (!tagEntry.norm) continue;
+          if (tagEntry.norm === tagNeedle) {
+            bestTagScore = Math.max(bestTagScore, 60);
+            if (!matchedTag) matchedTag = tagEntry.raw;
+          } else if (tagEntry.norm.includes(tagNeedle)) {
+            bestTagScore = Math.max(bestTagScore, 35);
+            if (!matchedTag) matchedTag = tagEntry.raw;
+          }
+        }
+        if (bestTagScore === 0) {
+          tagsMatched = false;
+          break;
+        }
+        operatorScore += bestTagScore;
+      }
+      if (!tagsMatched) continue;
+    }
+
+    let totalScore = operatorScore;
+    let allTokensMatched = true;
+
+    for (const token of parsed.textTokens) {
       let bestTokenScore = 0;
       let extraMatches = 0;
 
@@ -601,20 +906,15 @@ export function searchWorkspaceWithIndex(
         bestTokenScore = Math.max(bestTokenScore, s);
       }
 
-      // Strip leading `#` so queries like `#react` match the `react` tag shown as `#react`.
-      const isExplicitTagQuery = token.startsWith('#');
-      const tagToken = isExplicitTagQuery ? token.slice(1) : token;
       let tagScore = 0;
-      if (tagToken) {
-        for (const tagEntry of entry.normTags) {
-          if (!tagEntry.norm) continue;
-          if (tagEntry.norm === tagToken) {
-            tagScore = Math.max(tagScore, isExplicitTagQuery ? 60 : 45);
-            if (!matchedTag) matchedTag = tagEntry.raw;
-          } else if (tagEntry.norm.includes(tagToken)) {
-            tagScore = Math.max(tagScore, isExplicitTagQuery ? 35 : 25);
-            if (!matchedTag) matchedTag = tagEntry.raw;
-          }
+      for (const tagEntry of entry.normTags) {
+        if (!tagEntry.norm) continue;
+        if (tagEntry.norm === token) {
+          tagScore = Math.max(tagScore, 45);
+          if (!matchedTag) matchedTag = tagEntry.raw;
+        } else if (tagEntry.norm.includes(token)) {
+          tagScore = Math.max(tagScore, 25);
+          if (!matchedTag) matchedTag = tagEntry.raw;
         }
       }
       if (tagScore > 0) {
@@ -655,11 +955,15 @@ export function searchWorkspaceWithIndex(
 
     if (!allTokensMatched) continue;
 
-    // Bonus when the complete query matches the title directly
-    if (entry.normTitle === normalizedQuery) {
-      totalScore += 60;
-    } else if (entry.normTitle.startsWith(normalizedQuery)) {
-      totalScore += 30;
+    // Bonus when the complete free-text query matches the title directly
+    if (normalizedTextQuery) {
+      if (entry.normTitle === normalizedTextQuery) {
+        totalScore += 60;
+      } else if (entry.normTitle.startsWith(normalizedTextQuery)) {
+        totalScore += 30;
+      }
+    } else if (entry.link.pinned) {
+      totalScore += 5;
     }
 
     matchedLinkEntries.push({
@@ -692,73 +996,75 @@ export function searchWorkspaceWithIndex(
     return a.hit.link.id.localeCompare(b.hit.link.id);
   });
 
-  const normColorLabels = new Map<string, string>();
-  for (const [color, label] of Object.entries(colorLabels)) {
-    if (typeof label === 'string' && label) {
-      normColorLabels.set(color, normalizeSearchText(label));
-    }
-  }
-
   const matchedFolders: SearchFolderHit[] = [];
 
-  for (const entry of index.folders) {
-    const colorLabel =
-      typeof entry.folder.color === 'string'
-        ? (normColorLabels.get(entry.folder.color) ?? '')
-        : '';
+  if (!parsed.hasOperators && parsed.textTokens.length > 0) {
+    const normColorLabels = new Map<string, string>();
+    for (const [color, label] of Object.entries(colorLabels)) {
+      if (typeof label === 'string' && label) {
+        normColorLabels.set(color, normalizeSearchText(label));
+      }
+    }
 
-    let totalScore = 0;
-    let allTokensMatched = true;
+    for (const entry of index.folders) {
+      const colorLabel =
+        typeof entry.folder.color === 'string'
+          ? (normColorLabels.get(entry.folder.color) ?? '')
+          : '';
 
-    for (const token of tokens) {
-      let bestTokenScore = 0;
-      if (entry.normName) {
-        if (entry.normName === token) {
-          bestTokenScore = Math.max(bestTokenScore, 120);
-        } else if (entry.normName.startsWith(token)) {
-          bestTokenScore = Math.max(bestTokenScore, 80);
-        } else if (hasWordBoundaryMatch(entry.normName, token)) {
-          bestTokenScore = Math.max(bestTokenScore, 55);
-        } else if (entry.normName.includes(token)) {
-          bestTokenScore = Math.max(bestTokenScore, 45);
+      let totalScore = 0;
+      let allTokensMatched = true;
+
+      for (const token of parsed.textTokens) {
+        let bestTokenScore = 0;
+        if (entry.normName) {
+          if (entry.normName === token) {
+            bestTokenScore = Math.max(bestTokenScore, 120);
+          } else if (entry.normName.startsWith(token)) {
+            bestTokenScore = Math.max(bestTokenScore, 80);
+          } else if (hasWordBoundaryMatch(entry.normName, token)) {
+            bestTokenScore = Math.max(bestTokenScore, 55);
+          } else if (entry.normName.includes(token)) {
+            bestTokenScore = Math.max(bestTokenScore, 45);
+          }
         }
+
+        if (entry.normParentPath && entry.normParentPath.includes(token)) {
+          bestTokenScore = Math.max(bestTokenScore, 24);
+        }
+
+        if (
+          (entry.colorKey && entry.colorKey.includes(token)) ||
+          (colorLabel && colorLabel.includes(token))
+        ) {
+          bestTokenScore = Math.max(bestTokenScore, 20);
+        }
+
+        if (bestTokenScore === 0) {
+          allTokensMatched = false;
+          break;
+        }
+        totalScore += bestTokenScore;
       }
 
-      if (entry.normParentPath && entry.normParentPath.includes(token)) {
-        bestTokenScore = Math.max(bestTokenScore, 24);
+      if (!allTokensMatched) continue;
+
+      if (entry.normName === normalizedTextQuery) {
+        totalScore += 60;
+      } else if (entry.normName.startsWith(normalizedTextQuery)) {
+        totalScore += 30;
       }
 
-      if (
-        (entry.colorKey && entry.colorKey.includes(token)) ||
-        (colorLabel && colorLabel.includes(token))
-      ) {
-        bestTokenScore = Math.max(bestTokenScore, 20);
-      }
-
-      if (bestTokenScore === 0) {
-        allTokensMatched = false;
-        break;
-      }
-      totalScore += bestTokenScore;
+      matchedFolders.push({
+        kind: 'folder',
+        folder: entry.folder,
+        linkCount: entry.linkCount,
+        directLinkCount: entry.directLinkCount,
+        childFolderCount: entry.childFolderCount,
+        parentPath: entry.parentPath,
+        score: totalScore,
+      });
     }
-
-    if (!allTokensMatched) continue;
-
-    if (entry.normName === normalizedQuery) {
-      totalScore += 60;
-    } else if (entry.normName.startsWith(normalizedQuery)) {
-      totalScore += 30;
-    }
-
-    matchedFolders.push({
-      kind: 'folder',
-      folder: entry.folder,
-      linkCount: entry.linkCount,
-      directLinkCount: entry.directLinkCount,
-      childFolderCount: entry.childFolderCount,
-      parentPath: entry.parentPath,
-      score: totalScore,
-    });
   }
 
   matchedFolders.sort((a, b) => {

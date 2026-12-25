@@ -20,11 +20,14 @@ import {
   ClipboardPaste,
   Clock,
   ExternalLink,
+  FileText,
   FolderInput,
   Globe,
   MoreVertical,
   Pencil,
+  Pin,
   Plus,
+  Share2,
 } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
@@ -34,6 +37,7 @@ import {
   useWorkspaceDndHasOverLinkInFolder,
   useWorkspaceDndIsOverFolder,
 } from '@/components/WorkspaceDndProvider';
+import type { DuplicateLinkInfo } from '@/lib/duplicate-highlight';
 import {
   MAX_FOLDER_NAME_BYTES,
   canSetFolderParent,
@@ -126,6 +130,7 @@ interface LaneActionsMenuBodyProps {
   onClosePopovers: () => void;
   onStartEditingGroup: (groupId: string) => void;
   onToggleCollapse?: (groupId: string) => void;
+  onTogglePinGroup?: (groupId: string) => void;
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
   onOpenImportModal?: (prefill?: ImportModalPrefill) => void;
   onOpenAllInGroup: (groupLinks: LinkItem[], groupName: string) => void;
@@ -137,6 +142,8 @@ interface LaneActionsMenuBodyProps {
   ) => void;
   onMoveFolderStep?: (groupId: string, direction: 'up' | 'down') => void;
   onReparentFolder?: (groupId: string, targetParentId: string | null) => void;
+  onShareGroup?: (group: Folder, groupLinks: LinkItem[]) => void;
+  onExportGroupMarkdown?: (group: Folder, groupLinks: LinkItem[]) => void;
   onReparentListToggle?: () => void;
 }
 
@@ -152,6 +159,7 @@ function LaneActionsMenuBody({
   onClosePopovers,
   onStartEditingGroup,
   onToggleCollapse,
+  onTogglePinGroup,
   onOpenAddModal,
   onOpenImportModal,
   onOpenAllInGroup,
@@ -159,6 +167,8 @@ function LaneActionsMenuBody({
   onSortGroup,
   onMoveFolderStep,
   onReparentFolder,
+  onShareGroup,
+  onExportGroupMarkdown,
   onReparentListToggle,
 }: LaneActionsMenuBodyProps) {
   const t = useLanguageStore((s) => s.t);
@@ -303,6 +313,24 @@ function LaneActionsMenuBody({
             <span>{t.sidebar.renameGroupBtn}</span>
           </button>
 
+          {onTogglePinGroup && (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={`lane-menu-pin-btn-${group.id}`}
+              onClick={() => {
+                onClosePopovers();
+                onTogglePinGroup(group.id);
+              }}
+              className={itemClass}
+            >
+              <Pin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {group.pinned ? t.board.unpinGroup : t.board.pinGroup}
+              </span>
+            </button>
+          )}
+
           {onToggleCollapse && (
             <button
               type="button"
@@ -316,6 +344,42 @@ function LaneActionsMenuBody({
             >
               <ChevronsLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{t.lane.collapseLane}</span>
+            </button>
+          )}
+        </>
+      )}
+
+      {(onShareGroup || onExportGroupMarkdown) && groupLinks.length > 0 && (
+        <>
+          <div role="separator" className="my-1 h-px bg-[var(--tf-border)]" />
+          {onShareGroup && (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={`lane-share-link-${group.id}`}
+              onClick={() => {
+                onClosePopovers();
+                onShareGroup(group, groupLinks);
+              }}
+              className={itemClass}
+            >
+              <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t.lane.shareGroupLink}</span>
+            </button>
+          )}
+          {onExportGroupMarkdown && (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={`lane-export-md-${group.id}`}
+              onClick={() => {
+                onClosePopovers();
+                onExportGroupMarkdown(group, groupLinks);
+              }}
+              className={itemClass}
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t.lane.exportGroupMarkdown}</span>
             </button>
           )}
         </>
@@ -523,6 +587,7 @@ export interface LaneColumnProps {
   laneHighlightedLinkId: string | null;
   selectedLinkIds: ReadonlySet<string>;
   isSelectionMode: boolean;
+  duplicateMap?: ReadonlyMap<string, DuplicateLinkInfo>;
   activeGroupDropLinkId: string | null;
   activeGroupDropPosition: 'before' | 'after' | null;
   onFocusGroup: (groupId: string) => void;
@@ -536,6 +601,7 @@ export interface LaneColumnProps {
   onCommitGroupName: (groupId: string, nextName: string) => void;
   onCancelEditingGroup: (groupId: string) => void;
   onToggleCollapse?: (groupId: string) => void;
+  onTogglePinGroup?: (groupId: string) => void;
   onToggleColorPicker: (groupId: string) => void;
   onSelectColor: (groupId: string, color: TabGroupColor) => void;
   onToggleActionsMenu: (groupId: string) => void;
@@ -550,6 +616,8 @@ export interface LaneColumnProps {
   ) => void;
   onMoveFolderStep?: (groupId: string, direction: 'up' | 'down') => void;
   onReparentFolder?: (groupId: string, targetParentId: string | null) => void;
+  onShareGroup?: (group: Folder, groupLinks: LinkItem[]) => void;
+  onExportGroupMarkdown?: (group: Folder, groupLinks: LinkItem[]) => void;
   onQuickSaveUrl: (url: string, folderId: string) => Promise<boolean>;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDeleteLink: (linkId: string) => void;
@@ -561,6 +629,10 @@ export interface LaneColumnProps {
   onFilterByTag?: (tag: string) => void;
   onClearFilters?: () => void;
   onEditLink?: (link: LinkItem) => void;
+  onJumpToDuplicate?: (peerLinkId: string, peerFolderId: string | null) => void;
+  onCopyUrl?: (url: string) => void;
+  onOpenAndArchive?: (link: LinkItem) => void;
+  onOpenMobileSheet?: (link: LinkItem) => void;
   onDragOverLink: (
     e: React.DragEvent<HTMLElement>,
     targetLink: LinkItem,
@@ -595,6 +667,7 @@ export const LaneColumn = React.memo(function LaneColumn({
   laneHighlightedLinkId,
   selectedLinkIds,
   isSelectionMode,
+  duplicateMap,
   activeGroupDropLinkId,
   activeGroupDropPosition,
   onFocusGroup,
@@ -608,6 +681,7 @@ export const LaneColumn = React.memo(function LaneColumn({
   onCommitGroupName,
   onCancelEditingGroup,
   onToggleCollapse,
+  onTogglePinGroup,
   onToggleColorPicker,
   onSelectColor,
   onToggleActionsMenu,
@@ -618,6 +692,8 @@ export const LaneColumn = React.memo(function LaneColumn({
   onSortGroup,
   onMoveFolderStep,
   onReparentFolder,
+  onShareGroup,
+  onExportGroupMarkdown,
   onQuickSaveUrl,
   onUpdateLinkMeta,
   onDeleteLink,
@@ -626,6 +702,10 @@ export const LaneColumn = React.memo(function LaneColumn({
   onFilterByTag,
   onClearFilters,
   onEditLink,
+  onJumpToDuplicate,
+  onCopyUrl,
+  onOpenAndArchive,
+  onOpenMobileSheet,
   onDragOverLink,
   onDropOnLink,
 }: LaneColumnProps) {
@@ -662,6 +742,93 @@ export const LaneColumn = React.memo(function LaneColumn({
   );
   const [actionsPopoverPos, setActionsPopoverPos] =
     useState<PopoverPosition | null>(null);
+
+  // Progressive windowing bounds initial mounted TabCard + useSortable instances on huge lanes.
+  const LANE_WINDOW_INITIAL = 40;
+  const LANE_WINDOW_STEP = 40;
+  const [visibleEntryLimit, setVisibleEntryLimit] = useState(LANE_WINDOW_INITIAL);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const requiredEntryIndex = useMemo(() => {
+    if (!laneHighlightedLinkId && !activeGroupDropLinkId) return -1;
+    return clusteredItems.findIndex((entry) => {
+      if (entry.type === 'subgroup') {
+        return entry.subGroup.links.some(
+          (l) =>
+            l.id === laneHighlightedLinkId || l.id === activeGroupDropLinkId
+        );
+      }
+      return (
+        entry.link.id === laneHighlightedLinkId ||
+        entry.link.id === activeGroupDropLinkId
+      );
+    });
+  }, [clusteredItems, laneHighlightedLinkId, activeGroupDropLinkId]);
+
+  const effectiveVisibleLimit =
+    requiredEntryIndex >= visibleEntryLimit
+      ? requiredEntryIndex + 10
+      : visibleEntryLimit;
+
+  const hasMoreClusteredItems = clusteredItems.length > effectiveVisibleLimit;
+
+  const visibleClusteredItems = useMemo(
+    () =>
+      hasMoreClusteredItems
+        ? clusteredItems.slice(0, effectiveVisibleLimit)
+        : clusteredItems,
+    [clusteredItems, effectiveVisibleLimit, hasMoreClusteredItems]
+  );
+
+  const visibleSortableIds = useMemo(() => {
+    if (!hasMoreClusteredItems) return groupItemIds;
+    const ids: string[] = [];
+    for (const entry of visibleClusteredItems) {
+      if (entry.type === 'subgroup') {
+        for (const l of entry.subGroup.links) ids.push(l.id);
+      } else {
+        ids.push(entry.link.id);
+      }
+    }
+    return ids;
+  }, [groupItemIds, hasMoreClusteredItems, visibleClusteredItems]);
+
+  const hiddenTabCount = useMemo(() => {
+    if (!hasMoreClusteredItems) return 0;
+    let count = 0;
+    for (let i = effectiveVisibleLimit; i < clusteredItems.length; i++) {
+      const entry = clusteredItems[i];
+      count += entry.type === 'subgroup' ? entry.subGroup.links.length : 1;
+    }
+    return count;
+  }, [clusteredItems, effectiveVisibleLimit, hasMoreClusteredItems]);
+
+  useEffect(() => {
+    if (requiredEntryIndex >= visibleEntryLimit) {
+      setVisibleEntryLimit(requiredEntryIndex + 10);
+    }
+  }, [requiredEntryIndex, visibleEntryLimit]);
+
+  useEffect(() => {
+    if (!hasMoreClusteredItems || isCollapsed) return;
+    const sentinel = loadMoreSentinelRef.current;
+    const root = scrollContainerRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleEntryLimit((prev) =>
+            Math.min(clusteredItems.length, prev + LANE_WINDOW_STEP)
+          );
+        }
+      },
+      { root, rootMargin: '240px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [clusteredItems.length, hasMoreClusteredItems, isCollapsed]);
 
   useEffect(() => {
     if (isEditingName && !wasEditingRef.current) {
@@ -1129,6 +1296,12 @@ export const LaneColumn = React.memo(function LaneColumn({
               </>
             )}
 
+            {group.pinned && !isVirtualUngrouped && (
+              <Pin
+                className="w-3 h-3 text-[var(--tf-accent)] shrink-0"
+                aria-label={t.board.pinnedBadge}
+              />
+            )}
             <span className="tf-lane-count tf-text-sm tf-tabular font-semibold leading-none px-1 py-0.5 shrink-0">
               {groupLinks.length}
             </span>
@@ -1302,6 +1475,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                     onClosePopovers={onClosePopovers}
                     onStartEditingGroup={onStartEditingGroup}
                     onToggleCollapse={onToggleCollapse}
+                    onTogglePinGroup={onTogglePinGroup}
                     onOpenAddModal={onOpenAddModal}
                     onOpenImportModal={onOpenImportModal}
                     onOpenAllInGroup={onOpenAllInGroup}
@@ -1309,6 +1483,8 @@ export const LaneColumn = React.memo(function LaneColumn({
                     onSortGroup={onSortGroup}
                     onMoveFolderStep={onMoveFolderStep}
                     onReparentFolder={onReparentFolder}
+                    onShareGroup={onShareGroup}
+                    onExportGroupMarkdown={onExportGroupMarkdown}
                     onReparentListToggle={handleReparentListToggle}
                   />
                 </div>,
@@ -1319,6 +1495,7 @@ export const LaneColumn = React.memo(function LaneColumn({
       </div>
 
       <div
+        ref={scrollContainerRef}
         data-tab-list-scroll="true"
         onDragOver={(e) => onDragOverTabList(e, group.id)}
         onDrop={(e) => onDropOnLane(e, group.id)}
@@ -1389,10 +1566,10 @@ export const LaneColumn = React.memo(function LaneColumn({
           )
         ) : (
           <SortableContext
-            items={groupItemIds}
+            items={visibleSortableIds}
             strategy={NOOP_SORTING_STRATEGY}
           >
-            {clusteredItems.map((entry) => {
+            {visibleClusteredItems.map((entry) => {
               if (entry.type === 'subgroup') {
                 const subHighlightedLinkId =
                   laneHighlightedLinkId !== null &&
@@ -1413,13 +1590,20 @@ export const LaneColumn = React.memo(function LaneColumn({
                     selectedLinkIds={selectedLinkIds}
                     isSelectionMode={isSelectionMode}
                     activeTagFilter={activeTagFilter}
+                    duplicateMap={duplicateMap}
                     activeDropLinkId={subHasDrop ? activeGroupDropLinkId : null}
                     activeDropPosition={subHasDrop ? activeGroupDropPosition : null}
                     onUpdateLinkMeta={onUpdateLinkMeta}
                     onDelete={onDeleteLink}
                     onToggleSelectLink={onToggleSelectLink}
+                    onToggleSelectSubGroup={onToggleSelectGroup}
+                    onOpenAllSubGroup={onOpenAllInGroup}
                     onFilterByTag={onFilterByTag}
                     onEditLink={onEditLink}
+                    onJumpToDuplicate={onJumpToDuplicate}
+                    onCopyUrl={onCopyUrl}
+                    onOpenAndArchive={onOpenAndArchive}
+                    onOpenMobileSheet={onOpenMobileSheet}
                     onDragOverLink={onDragOverLink}
                     onDropOnLink={onDropOnLink}
                   />
@@ -1436,6 +1620,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                   isSelected={selectedLinkIds.has(entry.link.id)}
                   isSelectionMode={isSelectionMode}
                   activeTagFilter={activeTagFilter}
+                  duplicateInfo={duplicateMap?.get(entry.link.id) ?? null}
                   dropPosition={
                     activeGroupDropLinkId === entry.link.id
                       ? activeGroupDropPosition
@@ -1446,11 +1631,33 @@ export const LaneColumn = React.memo(function LaneColumn({
                   onToggleSelect={onToggleSelectLink}
                   onFilterByTag={onFilterByTag}
                   onEditLink={onEditLink}
+                  onJumpToDuplicate={onJumpToDuplicate}
+                  onCopyUrl={onCopyUrl}
+                  onOpenAndArchive={onOpenAndArchive}
+                  onOpenMobileSheet={onOpenMobileSheet}
                   onDragOverLink={onDragOverLink}
                   onDropOnLink={onDropOnLink}
                 />
               );
             })}
+
+            {hasMoreClusteredItems && (
+              <div ref={loadMoreSentinelRef} className="pt-1 pb-1.5 text-center">
+                <button
+                  type="button"
+                  data-testid={`lane-show-more-${group.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setVisibleEntryLimit((prev) =>
+                      Math.min(clusteredItems.length, prev + LANE_WINDOW_STEP)
+                    );
+                  }}
+                  className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] transition-colors duration-150 tf-press"
+                >
+                  {t.lane.showMoreTabs(hiddenTabCount)}
+                </button>
+              </div>
+            )}
 
             {effectiveIsDropTarget &&
               !activeGroupDropLinkId &&

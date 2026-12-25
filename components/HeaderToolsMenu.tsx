@@ -8,6 +8,7 @@ import {
   ChevronRight,
   FolderPlus,
   Image as ImageIcon,
+  Keyboard,
   Loader2,
   Trash2,
   X,
@@ -25,6 +26,7 @@ import { IconSwap } from '@/components/IconSwap';
 interface HeaderToolsMenuProps {
   onOpenImportModal: () => void;
   onOpenBackgroundModal: () => void;
+  onOpenShortcutsModal?: () => void;
   onPreloadImportModal?: () => void;
   onPreloadBackgroundModal?: () => void;
 }
@@ -32,6 +34,7 @@ interface HeaderToolsMenuProps {
 export function HeaderToolsMenu({
   onOpenImportModal,
   onOpenBackgroundModal,
+  onOpenShortcutsModal,
   onPreloadImportModal,
   onPreloadBackgroundModal,
 }: HeaderToolsMenuProps) {
@@ -399,6 +402,27 @@ export function HeaderToolsMenu({
               />
               <span className="truncate">{t.header.importTabGroupBtn}</span>
             </button>
+
+            {onOpenShortcutsModal && (
+              <button
+                type="button"
+                data-testid="header-menu-shortcuts-btn"
+                onClick={() => {
+                  triggerRef.current?.focus();
+                  setIsOpen(false);
+                  onOpenShortcutsModal();
+                }}
+                className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] flex items-center justify-between gap-2 tf-text-sm font-medium transition-colors tf-press"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <Keyboard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t.header.shortcutsBtn}</span>
+                </span>
+                <kbd className="px-1.5 py-0.5 rounded-[var(--tf-radius-xs)] border border-[var(--tf-border)] bg-[var(--tf-surface)] tf-card-meta font-semibold text-[var(--tf-text-muted)]">
+                  ?
+                </kbd>
+              </button>
+            )}
 
             {!authUser && (
               <button

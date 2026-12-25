@@ -79,6 +79,26 @@
   --tf-shadow-popover: 0 12px 28px -8px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.32);
   --tf-shadow-modal: 0 24px 48px -12px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.38);
   --tf-shadow-lane-over-bg: 0 12px 28px -14px rgba(0, 0, 0, 0.72), 0 2px 8px -2px rgba(0, 0, 0, 0.42);
+  --tf-dup-0: #f5b041;
+  --tf-dup-soft-0: rgba(245, 176, 65, 0.14);
+  --tf-dup-1: #58b7f0;
+  --tf-dup-soft-1: rgba(88, 183, 240, 0.14);
+  --tf-dup-2: #f27c98;
+  --tf-dup-soft-2: rgba(242, 124, 152, 0.14);
+  --tf-dup-3: #55cf96;
+  --tf-dup-soft-3: rgba(85, 207, 150, 0.14);
+  --tf-dup-4: #b490f5;
+  --tf-dup-soft-4: rgba(180, 144, 245, 0.14);
+  --tf-dup-5: #f58a66;
+  --tf-dup-soft-5: rgba(245, 138, 102, 0.14);
+  --tf-dup-6: #48d1c4;
+  --tf-dup-soft-6: rgba(72, 209, 196, 0.14);
+  --tf-dup-7: #e87ce0;
+  --tf-dup-soft-7: rgba(232, 124, 224, 0.14);
+  --tf-dup-8: #a5d959;
+  --tf-dup-soft-8: rgba(165, 217, 89, 0.14);
+  --tf-dup-9: #829df8;
+  --tf-dup-soft-9: rgba(130, 157, 248, 0.14);
 }
 
 [data-theme="light"] {
@@ -113,6 +133,26 @@
   --tf-shadow-popover: 0 10px 24px -8px rgba(28, 25, 23, 0.16), 0 2px 6px rgba(28, 25, 23, 0.08);
   --tf-shadow-modal: 0 22px 44px -12px rgba(28, 25, 23, 0.24), 0 4px 12px rgba(28, 25, 23, 0.1);
   --tf-shadow-lane-over-bg: 0 12px 26px -14px rgba(28, 25, 23, 0.28), 0 2px 6px -2px rgba(28, 25, 23, 0.12);
+  --tf-dup-0: #b45309;
+  --tf-dup-soft-0: rgba(180, 83, 9, 0.11);
+  --tf-dup-1: #0369a1;
+  --tf-dup-soft-1: rgba(3, 105, 161, 0.11);
+  --tf-dup-2: #be123c;
+  --tf-dup-soft-2: rgba(190, 18, 60, 0.11);
+  --tf-dup-3: #047857;
+  --tf-dup-soft-3: rgba(4, 120, 87, 0.11);
+  --tf-dup-4: #6d28d9;
+  --tf-dup-soft-4: rgba(109, 40, 217, 0.11);
+  --tf-dup-5: #c2410c;
+  --tf-dup-soft-5: rgba(194, 65, 12, 0.11);
+  --tf-dup-6: #0f766e;
+  --tf-dup-soft-6: rgba(15, 118, 110, 0.11);
+  --tf-dup-7: #a21caf;
+  --tf-dup-soft-7: rgba(162, 28, 175, 0.11);
+  --tf-dup-8: #4d7c0f;
+  --tf-dup-soft-8: rgba(77, 124, 15, 0.11);
+  --tf-dup-9: #4338ca;
+  --tf-dup-soft-9: rgba(67, 56, 202, 0.11);
 }
 
 @layer base {

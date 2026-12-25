@@ -6,9 +6,11 @@ import {
   TabGroupColor,
 } from './types';
 import {
+  clampHttpStatus,
   createRandomSuffix,
   isLinkStatus,
   sanitizeLinkTags,
+  sanitizeOriginalTitle,
 } from './kanban-rules';
 
 /**
@@ -109,6 +111,7 @@ function sanitizeLoadedFolder(raw: Record<string, unknown>, index: number): Fold
     order_index,
     ...(color !== undefined ? { color } : {}),
     collapsed: Boolean(raw.collapsed),
+    ...(raw.pinned === true ? { pinned: true } : {}),
   };
 }
 
@@ -118,6 +121,9 @@ function sanitizeLoadedLink(raw: Record<string, unknown>, index: number): LinkIt
   const url = (raw.url as string).trim();
   const domain = isString(raw.domain) ? raw.domain : '';
   const title = isString(raw.title) && raw.title.trim() ? raw.title : domain || url;
+  const original_title = sanitizeOriginalTitle(
+    isString(raw.original_title) ? raw.original_title : null
+  );
   const tags = sanitizeLinkTags(raw.tags);
   const order_index = isFiniteNonNegNumber(raw.order_index)
     ? raw.order_index
@@ -130,6 +136,7 @@ function sanitizeLoadedLink(raw: Record<string, unknown>, index: number): LinkIt
     raw.scrape_status === 'degraded' || raw.scrape_status === 'manual'
       ? raw.scrape_status
       : 'ok';
+  const http_status = clampHttpStatus(raw.http_status);
   const created_at = isNonEmptyString(raw.created_at)
     ? raw.created_at
     : isNonEmptyString(raw.updated_at)
@@ -146,6 +153,7 @@ function sanitizeLoadedLink(raw: Record<string, unknown>, index: number): LinkIt
     url,
     domain,
     title,
+    ...(original_title ? { original_title } : {}),
     description: isString(raw.description) ? raw.description : '',
     image_url: isNonEmptyString(raw.image_url) ? raw.image_url : null,
     favicon: isString(raw.favicon) ? raw.favicon : '',
@@ -156,6 +164,8 @@ function sanitizeLoadedLink(raw: Record<string, unknown>, index: number): LinkIt
     channel_name: isNonEmptyString(raw.channel_name) ? raw.channel_name : null,
     tags,
     scrape_status,
+    ...(http_status !== null ? { http_status } : {}),
+    ...(raw.pinned === true ? { pinned: true } : {}),
     created_at,
     updated_at,
   };
@@ -441,6 +451,25 @@ function safeCloseDb(db: IDBDatabase | null): void {
   }
 }
 
+const pooledWorkspaceDbByFactory = new WeakMap<
+  IDBFactory,
+  Promise<IDBDatabase | null>
+>();
+
+function evictPooledWorkspaceDb(
+  idbFactory: IDBFactory | null,
+  expectedPromise?: Promise<IDBDatabase | null>
+): void {
+  if (!idbFactory) return;
+  if (
+    expectedPromise &&
+    pooledWorkspaceDbByFactory.get(idbFactory) !== expectedPromise
+  ) {
+    return;
+  }
+  pooledWorkspaceDbByFactory.delete(idbFactory);
+}
+
 function openWorkspaceDb(
   idbFactory: IDBFactory | null,
   timeoutMs = 2000
@@ -448,7 +477,12 @@ function openWorkspaceDb(
   if (!idbFactory || typeof idbFactory.open !== 'function') {
     return Promise.resolve(null);
   }
-  return new Promise((resolve) => {
+  const cached = pooledWorkspaceDbByFactory.get(idbFactory);
+  if (cached) {
+    return cached;
+  }
+
+  const openPromise: Promise<IDBDatabase | null> = new Promise((resolve) => {
     let settled = false;
     const finish = (db: IDBDatabase | null) => {
       if (settled) {
@@ -457,6 +491,21 @@ function openWorkspaceDb(
       }
       settled = true;
       clearTimeout(timer);
+      if (!db) {
+        evictPooledWorkspaceDb(idbFactory, openPromise);
+      } else {
+        try {
+          db.onversionchange = () => {
+            evictPooledWorkspaceDb(idbFactory, openPromise);
+            safeCloseDb(db);
+          };
+          db.onclose = () => {
+            evictPooledWorkspaceDb(idbFactory, openPromise);
+          };
+        } catch {
+          // Fake/minimal IDB mocks may not support event handler assignment.
+        }
+      }
       resolve(db);
     };
 
@@ -481,6 +530,9 @@ function openWorkspaceDb(
       finish(null);
     }
   });
+
+  pooledWorkspaceDbByFactory.set(idbFactory, openPromise);
+  return openPromise;
 }
 
 /** Loads and sanitizes a workspace record from IndexedDB (`tabflow_workspace_db_v1`). */
@@ -488,7 +540,8 @@ export async function loadWorkspaceFromIndexedDB(
   key: string,
   idb?: IDBFactory | null
 ): Promise<WorkspaceData | null> {
-  const db = await openWorkspaceDb(resolveIndexedDB(idb));
+  const resolvedIdb = resolveIndexedDB(idb);
+  const db = await openWorkspaceDb(resolvedIdb);
   if (!db) return null;
 
   return new Promise((resolve) => {
@@ -496,7 +549,6 @@ export async function loadWorkspaceFromIndexedDB(
     const finish = (result: WorkspaceData | null) => {
       if (settled) return;
       settled = true;
-      safeCloseDb(db);
       resolve(result);
     };
 
@@ -523,6 +575,8 @@ export async function loadWorkspaceFromIndexedDB(
       tx.onabort = () => finish(null);
       tx.onerror = () => finish(null);
     } catch {
+      evictPooledWorkspaceDb(resolvedIdb);
+      safeCloseDb(db);
       finish(null);
     }
   });
@@ -534,7 +588,8 @@ export async function saveWorkspaceToIndexedDB(
   data: WorkspaceData,
   idb?: IDBFactory | null
 ): Promise<boolean> {
-  const db = await openWorkspaceDb(resolveIndexedDB(idb));
+  const resolvedIdb = resolveIndexedDB(idb);
+  const db = await openWorkspaceDb(resolvedIdb);
   if (!db) return false;
 
   return new Promise((resolve) => {
@@ -542,7 +597,6 @@ export async function saveWorkspaceToIndexedDB(
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
-      safeCloseDb(db);
       resolve(ok);
     };
 
@@ -555,6 +609,108 @@ export async function saveWorkspaceToIndexedDB(
       tx.objectStore(WORKSPACE_IDB_STORE).put(
         { folders: data.folders, links: data.links },
         key
+      );
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
+    } catch {
+      evictPooledWorkspaceDb(resolvedIdb);
+      safeCloseDb(db);
+      finish(false);
+    }
+  });
+}
+
+/** Loads seeded guest IDs mirrored in IndexedDB so localStorage clears never resurrect deleted guest tabs. */
+export async function loadSeededGuestIdsFromIndexedDB(
+  uid: string,
+  idb?: IDBFactory | null
+): Promise<Set<string>> {
+  const result = new Set<string>();
+  const trimmedUid = uid.trim();
+  if (!trimmedUid) return result;
+  const resolvedIdb = resolveIndexedDB(idb);
+  const db = await openWorkspaceDb(resolvedIdb);
+  if (!db) return result;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    try {
+      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+        finish();
+        return;
+      }
+      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readonly');
+      const req = tx
+        .objectStore(WORKSPACE_IDB_STORE)
+        .get(`${SEEDED_GUEST_IDS_KEY_PREFIX}${trimmedUid}`);
+      req.onsuccess = () => {
+        if (Array.isArray(req.result)) {
+          for (const item of req.result) {
+            if (typeof item === 'string' && item.trim()) {
+              result.add(item.trim());
+            }
+          }
+        }
+        finish();
+      };
+      req.onerror = finish;
+      tx.onabort = finish;
+      tx.onerror = finish;
+    } catch {
+      finish();
+    }
+  });
+}
+
+/** Persists seeded guest IDs into IndexedDB (capped at MAX_SEEDED_GUEST_IDS). */
+export async function recordSeededGuestIdsInIndexedDB(
+  uid: string,
+  ids: Iterable<string>,
+  idb?: IDBFactory | null
+): Promise<boolean> {
+  const trimmedUid = uid.trim();
+  if (!trimmedUid) return false;
+  const incoming: string[] = [];
+  for (const id of ids) {
+    if (typeof id === 'string' && id.trim()) {
+      incoming.push(id.trim());
+    }
+  }
+  if (incoming.length === 0) return true;
+
+  const existing = await loadSeededGuestIdsFromIndexedDB(trimmedUid, idb);
+  const merged = Array.from(new Set([...existing, ...incoming]));
+  const capped =
+    merged.length > MAX_SEEDED_GUEST_IDS
+      ? merged.slice(merged.length - MAX_SEEDED_GUEST_IDS)
+      : merged;
+
+  const resolvedIdb = resolveIndexedDB(idb);
+  const db = await openWorkspaceDb(resolvedIdb);
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    try {
+      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+        finish(false);
+        return;
+      }
+      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readwrite');
+      tx.objectStore(WORKSPACE_IDB_STORE).put(
+        capped,
+        `${SEEDED_GUEST_IDS_KEY_PREFIX}${trimmedUid}`
       );
       tx.oncomplete = () => finish(true);
       tx.onerror = () => finish(false);
@@ -612,7 +768,6 @@ export async function clearWorkspaceFromIndexedDB(
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
-      safeCloseDb(db);
       resolve(ok);
     };
 
@@ -627,6 +782,8 @@ export async function clearWorkspaceFromIndexedDB(
       tx.onerror = () => finish(false);
       tx.onabort = () => finish(false);
     } catch {
+      evictPooledWorkspaceDb(resolvedIdb);
+      safeCloseDb(db);
       finish(false);
     }
   });
@@ -634,9 +791,7 @@ export async function clearWorkspaceFromIndexedDB(
 
 async function canOpenWorkspaceIndexedDB(idb?: IDBFactory | null): Promise<boolean> {
   const db = await openWorkspaceDb(resolveIndexedDB(idb));
-  if (!db) return false;
-  safeCloseDb(db);
-  return true;
+  return Boolean(db);
 }
 
 /**
@@ -870,7 +1025,6 @@ export async function clearAllWorkspacesFromIndexedDB(
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
-      safeCloseDb(db);
       resolve(ok);
     };
 
@@ -885,6 +1039,8 @@ export async function clearAllWorkspacesFromIndexedDB(
       tx.onerror = () => finish(false);
       tx.onabort = () => finish(false);
     } catch {
+      evictPooledWorkspaceDb(resolvedIdb);
+      safeCloseDb(db);
       finish(false);
     }
   });

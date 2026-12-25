@@ -12,9 +12,11 @@ import {
   Download,
   FileCode2,
   FileJson2,
+  FileText,
   Folder as FolderIcon,
   FolderInput,
   FolderPlus,
+  Globe,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -759,24 +761,34 @@ export function Sidebar({
   }, [isExportMenuOpen, computeExportMenuPosition]);
 
   const handleExportWorkspace = useCallback(
-    async (kind: 'bookmarks' | 'json') => {
+    async (kind: 'bookmarks' | 'json' | 'markdown' | 'html') => {
       if (!hasExportableData) return;
       let ok = false;
       try {
+        await useLinkStore.getState().ensureArchivedLinksLoaded();
+        const latest = useLinkStore.getState();
         const {
           buildExportFilename,
+          buildMarkdownExport,
+          buildStandaloneHtmlExport,
           serializeWorkspaceToBookmarksHtml,
           serializeWorkspaceToJson,
           triggerBrowserDownload,
         } = await import('@/lib/workspace-export');
         const content =
           kind === 'bookmarks'
-            ? serializeWorkspaceToBookmarksHtml(folders, links)
-            : serializeWorkspaceToJson(folders, links);
+            ? serializeWorkspaceToBookmarksHtml(latest.folders, latest.links)
+            : kind === 'json'
+            ? serializeWorkspaceToJson(latest.folders, latest.links)
+            : kind === 'markdown'
+            ? buildMarkdownExport(latest.folders, latest.links)
+            : buildStandaloneHtmlExport(latest.folders, latest.links);
         const filename = buildExportFilename(kind);
         const mimeType =
-          kind === 'bookmarks'
+          kind === 'bookmarks' || kind === 'html'
             ? 'text/html;charset=utf-8'
+            : kind === 'markdown'
+            ? 'text/markdown;charset=utf-8'
             : 'application/json;charset=utf-8';
         ok = triggerBrowserDownload(content, filename, mimeType);
       } catch {
@@ -796,8 +808,24 @@ export function Sidebar({
         useLinkStore.setState({ errorMessage: t.exportWorkspace.exportFailed });
       }
     },
-    [hasExportableData, folders, links, t.exportWorkspace.exportFailed, closeExportMenu]
+    [hasExportableData, t.exportWorkspace.exportFailed, closeExportMenu]
   );
+
+  useEffect(() => {
+    const handleToggleSidebarEvent = () => {
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        onMobileDrawerOpenChange(!isMobileDrawerOpen);
+      } else {
+        setIsDesktopCollapsed((prev) => !prev);
+      }
+    };
+    window.addEventListener('tabflow:toggle-sidebar', handleToggleSidebarEvent);
+    return () =>
+      window.removeEventListener(
+        'tabflow:toggle-sidebar',
+        handleToggleSidebarEvent
+      );
+  }, [isMobileDrawerOpen, onMobileDrawerOpenChange]);
 
   useEffect(() => {
     return () => {
@@ -1524,7 +1552,7 @@ export function Sidebar({
           parsed.tabs.map((tab) => ({
             url: tab.url,
             title: tab.title,
-            tags: ['saved-tab'],
+            tags: tab.tags ?? [],
             status: LinkStatus.UNREAD,
           }))
         );
@@ -2570,6 +2598,56 @@ export function Sidebar({
                 </span>
                 <span className="block tf-text-sm text-[var(--tf-text-muted)] mt-0.5">
                   {t.exportWorkspace.jsonBackupDesc}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="export-markdown-btn"
+              disabled={!hasExportableData}
+              onClick={() => {
+                if (exportMenuPresence.isClosing) return;
+                void handleExportWorkspace('markdown');
+              }}
+              className="w-full min-h-[44px] md:min-h-0 touch:min-h-[44px] text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[var(--tf-radius-md)] tf-text-sm transition-colors duration-150 enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-50 tf-press"
+            >
+              <FileText
+                className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-[var(--tf-text)]">
+                  {t.exportWorkspace.markdownLabel}
+                </span>
+                <span className="block tf-text-sm text-[var(--tf-text-muted)] mt-0.5">
+                  {t.exportWorkspace.markdownDesc}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="export-standalone-html-btn"
+              disabled={!hasExportableData}
+              onClick={() => {
+                if (exportMenuPresence.isClosing) return;
+                void handleExportWorkspace('html');
+              }}
+              className="w-full min-h-[44px] md:min-h-0 touch:min-h-[44px] text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[var(--tf-radius-md)] tf-text-sm transition-colors duration-150 enabled:hover:bg-[var(--tf-card-hover)] disabled:opacity-50 tf-press"
+            >
+              <Globe
+                className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-[var(--tf-text)]">
+                  {t.exportWorkspace.standaloneHtmlLabel}
+                </span>
+                <span className="block tf-text-sm text-[var(--tf-text-muted)] mt-0.5">
+                  {t.exportWorkspace.standaloneHtmlDesc}
                 </span>
               </span>
             </button>

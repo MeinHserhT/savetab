@@ -388,4 +388,93 @@ Check out OpenAI Cookbook at https://github.com/openai/openai-cookbook?gclid=123
       ]
     );
   });
+
+  it('preserves Markdown titles, OneTab url | Title, rich HTML anchor titles, 3-level nested bookmarks, and Firefox DD/TAGS/JSON uri', () => {
+    // Markdown + OneTab
+    const mdAndOneTab = `
+- [Next.js App Router Docs](https://nextjs.org/docs)
+- [Click here](https://example.com/generic-label)
+https://react.dev/reference | React Reference Documentation
+`;
+    const parsedText = parseTabGroupFromTextOrHtml(mdAndOneTab);
+    assert.deepEqual(
+      parsedText.tabs.map((t) => [t.url, t.title]),
+      [
+        ['https://nextjs.org/docs', 'Next.js App Router Docs'],
+        ['https://example.com/generic-label', undefined],
+        ['https://react.dev/reference', 'React Reference Documentation'],
+      ]
+    );
+
+    // Rich HTML non-bookmark copy preserves meaningful anchor label while dropping generic/URL labels
+    const richHtml = `<p>Read <a href="https://web.dev/vitals">Core Web Vitals Guide</a> and <a href="https://example.org/x">Read more</a></p>`;
+    const parsedRich = parseTabGroupFromTextOrHtml('', richHtml);
+    assert.deepEqual(
+      parsedRich.tabs.map((t) => [t.url, t.title]),
+      [
+        ['https://web.dev/vitals', 'Core Web Vitals Guide'],
+        ['https://example.org/x', undefined],
+      ]
+    );
+
+    // 3-level nested Netscape bookmarks.html with Firefox TAGS and <DD> description
+    const nestedHtml = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+  <DT><H3>Bookmarks Bar</H3>
+  <DL><p>
+    <DT><H3>Engineering</H3>
+    <DL><p>
+      <DT><H3>Frontend</H3>
+      <DL><p>
+        <DT><H3>React</H3>
+        <DL><p>
+          <DT><A HREF="https://react.dev/" TAGS="ui, hooks">React Official</A>
+          <DD>Core library documentation
+        </DL><p>
+      </DL><p>
+    </DL><p>
+  </DL><p>
+</DL><p>`;
+    const parsedNested = parseTabGroupFromTextOrHtml(nestedHtml, nestedHtml);
+    assert.ok(parsedNested.groups && parsedNested.groups.length === 3);
+    const [eng, fe, react] = parsedNested.groups;
+    assert.equal(eng.groupName, 'Engineering');
+    assert.equal(eng.parentTempId, null);
+    assert.equal(fe.groupName, 'Frontend');
+    assert.equal(fe.parentTempId, eng.tempId);
+    assert.equal(react.groupName, 'React');
+    assert.equal(react.parentTempId, fe.tempId);
+    assert.equal(react.tabs[0].title, 'React Official');
+    assert.deepEqual(react.tabs[0].tags, ['ui', 'hooks']);
+    assert.equal(react.tabs[0].description, 'Core library documentation');
+
+    // Firefox JSON bookmark backup (`uri` + comma-separated `tags` + nested children)
+    const firefoxJson = JSON.stringify({
+      guid: 'root________',
+      title: '',
+      children: [
+        {
+          guid: 'toolbar_____',
+          title: 'Bookmarks Toolbar',
+          children: [
+            {
+              title: 'Research',
+              children: [
+                {
+                  title: 'Attention Paper',
+                  uri: 'https://arxiv.org/pdf/1706.03762.pdf',
+                  tags: 'ai, transformers',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const parsedFf = parseTabGroupFromTextOrHtml(firefoxJson);
+    assert.equal(parsedFf.tabs.length, 1);
+    assert.equal(parsedFf.tabs[0].url, 'https://arxiv.org/pdf/1706.03762.pdf');
+    assert.equal(parsedFf.tabs[0].title, 'Attention Paper');
+    assert.deepEqual(parsedFf.tabs[0].tags, ['ai', 'transformers']);
+  });
 });

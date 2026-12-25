@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  collectAvailableTags,
   createWorkspaceSearchIndex,
   filterVisibleTags,
+  parseWorkspaceQuery,
   searchWorkspace,
   searchWorkspaceWithIndex,
   type SearchWorkspaceOptions,
@@ -183,5 +185,101 @@ describe('workspace search parity (createWorkspaceSearchIndex + searchWorkspaceW
     const internalHit = assertExactParity('saved-tab');
     assert.equal(internalHit.links.length, 0);
     assert.equal(internalHit.folders.length, 0);
+  });
+});
+
+describe('workspace search operators & collectAvailableTags', () => {
+  const OP_FOLDERS: Folder[] = [
+    makeFolder({ id: 'f-eng', name: 'Engineering', parent_id: null, order_index: 0 }),
+    makeFolder({ id: 'f-design', name: 'Design System', parent_id: null, order_index: 1 }),
+  ];
+
+  const NOW_MS = Date.parse('2026-06-01T00:00:00.000Z');
+  const OP_LINKS: LinkItem[] = [
+    makeLink({
+      id: 'op-1',
+      folder_id: 'f-eng',
+      url: 'https://github.com/vercel/next.js',
+      domain: 'github.com',
+      title: 'Next.js Repo',
+      status: LinkStatus.UNREAD,
+      pinned: true,
+      tags: ['react', 'saved-tab'],
+      created_at: '2026-05-25T00:00:00.000Z',
+      updated_at: '2026-05-25T00:00:00.000Z',
+    }),
+    makeLink({
+      id: 'op-2',
+      folder_id: 'f-design',
+      url: 'https://github.com/vercel/next.js#readme',
+      domain: 'github.com',
+      title: 'Next.js Copy in Design',
+      status: LinkStatus.READING,
+      tags: ['React', 'ui'],
+      created_at: '2026-05-20T00:00:00.000Z',
+      updated_at: '2026-05-20T00:00:00.000Z',
+    }),
+    makeLink({
+      id: 'op-3',
+      folder_id: 'f-eng',
+      url: 'https://old.example.org/stale-article',
+      domain: 'old.example.org',
+      title: 'Stale Unread Guide',
+      status: LinkStatus.UNREAD,
+      scrape_status: 'degraded',
+      http_status: 404,
+      tags: ['guide'],
+      created_at: '2026-01-15T00:00:00.000Z',
+      updated_at: '2026-01-15T00:00:00.000Z',
+    }),
+    makeLink({
+      id: 'op-4',
+      folder_id: 'f-design',
+      url: 'https://figma.com/file/abc',
+      domain: 'figma.com',
+      title: 'Archived Tokens',
+      status: LinkStatus.ARCHIVED,
+      tags: ['ui'],
+      created_at: '2025-12-01T00:00:00.000Z',
+      updated_at: '2026-05-01T00:00:00.000Z',
+    }),
+  ];
+
+  const opIndex = createWorkspaceSearchIndex(OP_LINKS, OP_FOLDERS);
+  const runOp = (query: string) => {
+    const direct = searchWorkspace(query, OP_LINKS, OP_FOLDERS, { nowMs: NOW_MS });
+    const indexed = searchWorkspaceWithIndex(opIndex, query, { nowMs: NOW_MS });
+    assert.deepEqual(indexed, direct, `operator parity mismatch for "${query}"`);
+    return indexed.links.map((h) => h.link.id);
+  };
+
+  it('filters accurately by is:status, is:pinned, is:stale, is:broken, is:dup, site:, in:, and combined text', () => {
+    assert.deepEqual(runOp('is:pinned'), ['op-1']);
+    assert.deepEqual(runOp('is:reading'), ['op-2']);
+    assert.deepEqual(runOp('is:archived'), ['op-4']);
+    assert.deepEqual(runOp('is:broken'), ['op-3']);
+    assert.deepEqual(runOp('is:stale'), ['op-3']);
+    assert.deepEqual(runOp('is:stale90'), ['op-3']);
+    assert.deepEqual(runOp('is:dup').sort(), ['op-1', 'op-2']);
+    assert.deepEqual(runOp('site:github.com is:unread'), ['op-1']);
+    assert.deepEqual(runOp('in:"Design System" #ui').sort(), ['op-2', 'op-4']);
+    assert.deepEqual(runOp('in:engineering guide'), ['op-3']);
+
+    const parsed = parseWorkspaceQuery('is:pinned site:github.com in:"Design System" #React next');
+    assert.equal(parsed.hasOperators, true);
+    assert.equal(parsed.pinned, true);
+    assert.deepEqual(parsed.sites, ['github.com']);
+    assert.deepEqual(parsed.folders, ['design system']);
+    assert.deepEqual(parsed.tags, ['react']);
+    assert.deepEqual(parsed.rawTags, ['React']);
+    assert.deepEqual(parsed.textTokens, ['next']);
+  });
+
+  it('collects visible workspace tags sorted by frequency excluding internal tags', () => {
+    const tags = collectAvailableTags(OP_LINKS);
+    assert.deepEqual(
+      tags.map((entry) => `${entry.normalized}:${entry.count}`),
+      ['react:2', 'ui:2', 'guide:1']
+    );
   });
 });

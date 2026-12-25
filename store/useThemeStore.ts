@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { syncThemeColorMeta } from '@/lib/theme-dom';
 import { ThemeMode } from '@/lib/types';
+import { scheduleCloudPreferencesSync } from './usePreferencesStore';
 
 const STORAGE_MODE_KEY = 'tabflow_theme_mode';
 export const THEME_META_COLORS: Record<ThemeMode, string> = {
@@ -75,5 +76,6 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     }
     applyThemeToDocument(mode);
     set({ mode });
+    scheduleCloudPreferencesSync({ theme: mode });
   },
 }));

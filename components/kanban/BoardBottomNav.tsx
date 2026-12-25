@@ -104,6 +104,7 @@ export interface BoardBottomNavProps {
   dragOverGroupId: string | null;
   groupStyles: Record<TabGroupColor, TabGroupStyleEntry>;
   groupedClusterMap: Map<string, LaneClusterEntry>;
+  folderCountById?: ReadonlyMap<string, number>;
   folderParentPathMap: Map<string, string>;
   bottomNavListRef: React.RefObject<HTMLDivElement | null>;
   isMobileDrawerOpen?: boolean;
@@ -123,6 +124,7 @@ export function BoardBottomNav({
   dragOverGroupId,
   groupStyles,
   groupedClusterMap,
+  folderCountById,
   folderParentPathMap,
   bottomNavListRef,
   isMobileDrawerOpen = false,
@@ -197,7 +199,9 @@ export function BoardBottomNav({
             const colorKey: TabGroupColor = group.color ?? 'blue';
             const style = groupStyles[colorKey] ?? groupStyles.blue;
             const count =
-              groupedClusterMap.get(group.id)?.groupLinks.length ?? 0;
+              folderCountById?.get(group.id) ??
+              groupedClusterMap.get(group.id)?.groupLinks.length ??
+              0;
 
             return (
               <BottomNavFolderButton

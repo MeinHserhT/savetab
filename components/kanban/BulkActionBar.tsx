@@ -34,6 +34,7 @@ import {
   TabGroupColor,
 } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
+import type { AvailableTagEntry } from '@/lib/workspace-search';
 import type { TabGroupStyleEntry } from '@/components/kanban/tab-group-styles';
 
 interface AbovePopoverPosition {
@@ -71,12 +72,15 @@ export interface BulkActionBarProps {
   folders: Folder[];
   folderParentPathMap: Map<string, string>;
   groupStyles: Record<TabGroupColor, TabGroupStyleEntry>;
+  availableTags?: readonly AvailableTagEntry[];
+  removableTags?: readonly string[];
   isBusy?: boolean;
   isViewingArchived?: boolean;
   onOpenSelected?: () => void;
   onCopySelected?: (format: 'urls' | 'markdown') => void;
   onUpdateStatusSelected?: (status: LinkStatus) => void;
   onAddTagSelected?: (tag: string) => void;
+  onRemoveTagSelected?: (tag: string) => void;
   onMoveSelected: (targetFolderId: string) => void;
   onDeleteSelected: () => void;
   onClearSelection: () => void;
@@ -87,12 +91,15 @@ export function BulkActionBar({
   folders,
   folderParentPathMap,
   groupStyles,
+  availableTags = [],
+  removableTags = [],
   isBusy = false,
   isViewingArchived = false,
   onOpenSelected,
   onCopySelected,
   onUpdateStatusSelected,
   onAddTagSelected,
+  onRemoveTagSelected,
   onMoveSelected,
   onDeleteSelected,
   onClearSelection,
@@ -540,6 +547,55 @@ export function BulkActionBar({
                   {t.bulk.applyTag}
                 </button>
               </div>
+              {availableTags.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {availableTags
+                    .filter((entry) => {
+                      const q = tagDraft.trim().replace(/^#+/, '').toLowerCase();
+                      return !q || entry.normalized.includes(q);
+                    })
+                    .slice(0, 8)
+                    .map((entry) => (
+                      <button
+                        key={entry.normalized}
+                        type="button"
+                        onClick={() => {
+                          if (!onAddTagSelected) return;
+                          setActivePopover(null);
+                          setTagDraft('');
+                          onAddTagSelected(entry.tag);
+                        }}
+                        className="inline-flex items-center px-2 py-0.5 rounded-full border border-[var(--tf-border)] bg-[var(--tf-surface)] hover:border-[var(--tf-accent)] hover:text-[var(--tf-accent-text)] tf-card-meta text-[var(--tf-text-secondary)] transition-colors"
+                      >
+                        +#{entry.tag}
+                      </button>
+                    ))}
+                </div>
+              )}
+              {onRemoveTagSelected && removableTags.length > 0 && (
+                <div className="pt-1.5 mt-1 border-t border-[var(--tf-border)] space-y-1">
+                  <span className="block px-0.5 tf-card-meta font-medium text-[var(--tf-text-muted)]">
+                    {t.bulk.removeTag}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {removableTags.slice(0, 10).map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        data-testid={`bulk-remove-tag-${tag}`}
+                        onClick={() => {
+                          setActivePopover(null);
+                          onRemoveTagSelected(tag);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--tf-danger-border)] bg-[var(--tf-danger-soft)] text-[var(--tf-danger)] tf-card-meta font-medium hover:opacity-90 transition-opacity"
+                      >
+                        <span>#{tag}</span>
+                        <X className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </form>
           </div>,
           document.body
