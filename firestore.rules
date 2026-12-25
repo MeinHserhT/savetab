@@ -1,5 +1,57 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: /users/{userId}
+//   - uid: string (required, immutable, == userId)
+//   - displayName: string (required, 1..80 bytes)
+//   - photoURL: string (required, '' or http(s) URL <= 2048)
+//   - legacyMigratedAt: timestamp | null (optional)
+//   - preferences: map | null (optional, keys: theme, cardDensity, viewMode, autoTranslateCjk)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Collection: /users/{userId}/folders/{folderId}
+//   - id: string (required, immutable, == folderId)
+//   - user_id: string (required, immutable, == userId)
+//   - name: string (required, 1..120 bytes)
+//   - parent_id: string | null (optional, valid ID != folderId)
+//   - color: string (required, 24-color enum)
+//   - collapsed: bool (required)
+//   - pinned: bool (optional)
+//   - order_index: number (required, 0..1_000_000_000_000)
+//   - createdAt: timestamp (required, immutable, <= request.time on create for Undo restore)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Collection: /users/{userId}/links/{linkId}
+//   - id: string (required, == linkId)
+//   - user_id: string (required, immutable, == userId)
+//   - folder_id: string (required, valid ID)
+//   - url: string (required, http(s) URL <= 2048)
+//   - domain: string (required, 1..255)
+//   - title: string (required, 1..300)
+//   - original_title: string | null (optional, <= 300)
+//   - description: string | null (optional, <= 2000)
+//   - image_url: string | null (optional, '' or http(s) URL <= 2048)
+//   - favicon: string | null (optional, '' or http(s) URL or root-relative path <= 2048)
+//   - status: string (required, 'UNREAD' | 'READING' | 'ARCHIVED')
+//   - pinned: bool (optional)
+//   - order_index: number (required, 0..1_000_000_000_000)
+//   - reading_minutes: int (optional, 0..1000)
+//   - scrape_status: string (optional, 'ok' | 'degraded' | 'manual')
+//   - http_status: int | null (optional, 0..999)
+//   - channel_name: string | null (optional, <= 200)
+//   - video_duration: string | null (optional, <= 32)
+//   - tags: list<string> (optional, <= 20 items, each 1..40)
+//   - createdAt: timestamp (required, immutable, <= request.time on create for Undo restore)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Legacy Root Collections: /folders/{folderId}, /links/{linkId}
+//   - Read + Delete only by owner (existing().user_id == request.auth.uid) for migration.
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
     // 1. Global Safety Net (Default-Deny Catch-All)
@@ -71,9 +123,18 @@ service cloud.firestore {
         isValidTagAt(tags, 16) && isValidTagAt(tags, 17) && isValidTagAt(tags, 18) && isValidTagAt(tags, 19);
     }
 
+    function isValidUserPreferences(prefs) {
+      return prefs is map &&
+        prefs.keys().hasOnly(['theme', 'cardDensity', 'viewMode', 'autoTranslateCjk']) &&
+        (!('theme' in prefs) || prefs.theme in ['dark', 'light']) &&
+        (!('cardDensity' in prefs) || prefs.cardDensity in ['rich', 'compact']) &&
+        (!('viewMode' in prefs) || prefs.viewMode in ['kanban', 'list']) &&
+        (!('autoTranslateCjk' in prefs) || prefs.autoTranslateCjk is bool);
+    }
+
     // 3. Validation Blueprints (Anti-Update-Gap)
     function profileKeys() {
-      return ['uid', 'displayName', 'photoURL', 'legacyMigratedAt', 'createdAt', 'updatedAt'];
+      return ['uid', 'displayName', 'photoURL', 'legacyMigratedAt', 'preferences', 'createdAt', 'updatedAt'];
     }
 
     function requiredProfileKeys() {
@@ -86,12 +147,13 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.photoURL is string && (data.photoURL == '' || isHttpUrl(data.photoURL)) &&
         (!('legacyMigratedAt' in data) || data.legacyMigratedAt == null || data.legacyMigratedAt is timestamp) &&
+        (!('preferences' in data) || data.preferences == null || isValidUserPreferences(data.preferences)) &&
         data.createdAt is timestamp &&
         data.updatedAt == request.time;
     }
 
     function folderKeys() {
-      return ['id', 'user_id', 'name', 'parent_id', 'color', 'collapsed', 'order_index', 'createdAt', 'updatedAt'];
+      return ['id', 'user_id', 'name', 'parent_id', 'color', 'collapsed', 'pinned', 'order_index', 'createdAt', 'updatedAt'];
     }
 
     function requiredFolderKeys() {
@@ -107,6 +169,7 @@ service cloud.firestore {
           (isValidId(data.parent_id) && data.parent_id != folderId)) &&
         data.color in ['crimson', 'red', 'coral', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'mint', 'teal', 'cyan', 'blue', 'ocean', 'indigo', 'violet', 'purple', 'fuchsia', 'rose', 'pink', 'gold', 'bronze', 'slate', 'zinc'] &&
         data.collapsed is bool &&
+        (!('pinned' in data) || data.pinned is bool) &&
         data.order_index is number && data.order_index >= 0 && data.order_index <= 1000000000000 &&
         data.createdAt is timestamp &&
         data.updatedAt == request.time;
@@ -120,13 +183,16 @@ service cloud.firestore {
         'url',
         'domain',
         'title',
+        'original_title',
         'description',
         'image_url',
         'favicon',
         'status',
+        'pinned',
         'order_index',
         'reading_minutes',
         'scrape_status',
+        'http_status',
         'channel_name',
         'video_duration',
         'tags',
@@ -158,16 +224,20 @@ service cloud.firestore {
         isHttpUrl(data.url) &&
         data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 255 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+        isOptionalString(data, 'original_title', 300) &&
         isOptionalString(data, 'description', 2000) &&
         isOptionalHttpUrl(data, 'image_url') &&
         (!('favicon' in data) || data.favicon == null || data.favicon == '' ||
           (data.favicon is string && data.favicon.size() <= 2048 &&
             data.favicon.matches('^([hH][tT][tT][pP][sS]?://[^\\s]+|/([^/\\\\\\s][^\\s]*)?)$'))) &&
         data.status in ['UNREAD', 'READING', 'ARCHIVED'] &&
+        (!('pinned' in data) || data.pinned is bool) &&
         data.order_index is number && data.order_index >= 0 && data.order_index <= 1000000000000 &&
         (!('reading_minutes' in data) ||
           (data.reading_minutes is int && data.reading_minutes >= 0 && data.reading_minutes <= 1000)) &&
         (!('scrape_status' in data) || data.scrape_status in ['ok', 'degraded', 'manual']) &&
+        (!('http_status' in data) || data.http_status == null ||
+          (data.http_status is int && data.http_status >= 0 && data.http_status <= 999)) &&
         isOptionalString(data, 'channel_name', 200) &&
         isOptionalString(data, 'video_duration', 32) &&
         (!('tags' in data) || isValidTagsList(data.tags)) &&
@@ -193,7 +263,7 @@ service cloud.firestore {
 
       allow update: if canWrite(userId) &&
         isValidUserProfile(incoming(), userId) &&
-        changedKeys().hasOnly(['displayName', 'photoURL', 'legacyMigratedAt', 'updatedAt']);
+        changedKeys().hasOnly(['displayName', 'photoURL', 'legacyMigratedAt', 'preferences', 'updatedAt']);
 
       allow delete: if canWrite(userId);
 
@@ -204,11 +274,11 @@ service cloud.firestore {
 
         allow create: if canWrite(userId) && isValidId(folderId) &&
           isValidFolder(incoming(), userId, folderId) &&
-          incoming().createdAt == request.time;
+          incoming().createdAt <= request.time;
 
         allow update: if canWrite(userId) && isValidId(folderId) &&
           isValidFolder(incoming(), userId, folderId) &&
-          changedKeys().hasOnly(['name', 'parent_id', 'color', 'collapsed', 'order_index', 'updatedAt']);
+          changedKeys().hasOnly(['name', 'parent_id', 'color', 'collapsed', 'pinned', 'order_index', 'updatedAt']);
 
         allow delete: if canWrite(userId) && isValidId(folderId);
       }
@@ -222,7 +292,7 @@ service cloud.firestore {
 
         allow create: if canWrite(userId) && isValidId(linkId) &&
           isValidLink(incoming(), userId, linkId) &&
-          incoming().createdAt == request.time;
+          incoming().createdAt <= request.time;
 
         allow update: if canWrite(userId) && isValidId(linkId) &&
           isValidLink(incoming(), userId, linkId) &&

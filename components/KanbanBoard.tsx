@@ -10,12 +10,14 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  Tag,
   Upload,
   X,
 } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { useLinkStore } from '@/store/useLinkStore';
+import { useEnrichmentStore } from '@/store/link-store-enrichment';
+import { usePreferencesStore } from '@/store/usePreferencesStore';
+import { useUndoStore } from '@/store/link-store-undo';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import {
@@ -27,11 +29,15 @@ import { useWorkspaceDndActive } from '@/components/WorkspaceDndProvider';
 import { WorkspaceBackgroundLayer } from '@/components/WorkspaceBackgroundLayer';
 import {
   clusterGroupLinksBySource,
+  getDescendantFolderIds,
+  getFolderAncestors,
   sanitizeFolderNameInput,
   sanitizeLinkTags,
   sortGroupLinks,
   toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
+import { computeDuplicateHighlightMap } from '@/lib/duplicate-highlight';
+import { collectAvailableTags } from '@/lib/workspace-search';
 import {
   Folder,
   FolderSortMode,
@@ -46,6 +52,7 @@ import {
   filterLinksByBoardFilters,
   formatLinksAsMarkdown,
   formatLinksAsPlainUrls,
+  getVisibleLinkTags,
   matchesBoardFilters,
   normalizeTagFilterKey,
   pickNextTabGroupColor,
@@ -63,6 +70,13 @@ import {
   LaneClusterEntry,
   LaneColumn,
 } from '@/components/kanban/LaneColumn';
+import {
+  BoardFacetFilter,
+  BoardFilterBar,
+} from '@/components/kanban/BoardFilterBar';
+import { TagExplorerBar } from '@/components/kanban/TagExplorerBar';
+import { BoardListView } from '@/components/kanban/BoardListView';
+import { MobileLinkSheet } from '@/components/kanban/MobileLinkSheet';
 import { BoardBottomNav } from '@/components/kanban/BoardBottomNav';
 import { BulkActionBar } from '@/components/kanban/BulkActionBar';
 import {
@@ -83,6 +97,8 @@ export interface KanbanBoardProps {
   onActiveTagFilterChange?: (tag: string | null) => void;
   statusFilter?: BoardStatusFilter;
   onStatusFilterChange?: (status: BoardStatusFilter) => void;
+  activeFacets?: ReadonlySet<BoardFacetFilter>;
+  onActiveFacetsChange?: (facets: Set<BoardFacetFilter>) => void;
 }
 
 type BoardActionNotice =
@@ -120,6 +136,12 @@ type BoardActionNotice =
     }
   | {
       id: string;
+      kind: 'bulk-tag-removed';
+      count: number;
+      tag: string;
+    }
+  | {
+      id: string;
       kind: 'bulk-status-updated';
       count: number;
       statusLabel: string;
@@ -128,6 +150,19 @@ type BoardActionNotice =
       id: string;
       kind: 'lane-sorted';
       groupName: string;
+    }
+  | {
+      id: string;
+      kind: 'url-copied';
+    }
+  | {
+      id: string;
+      kind: 'share-copied';
+      groupName: string;
+    }
+  | {
+      id: string;
+      kind: 'share-too-large';
     };
 
 const EMPTY_LINKS: LinkItem[] = [];
@@ -135,6 +170,22 @@ const EMPTY_IDS: string[] = [];
 const EMPTY_CLUSTER_ITEMS: LaneClusterEntry['items'] = [];
 const EMPTY_SELECTED_IDS: ReadonlySet<string> = new Set();
 const OPEN_ALL_CONFIRM_THRESHOLD = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function isLinkOlderThanDays(link: LinkItem, days: number, nowMs: number): boolean {
+  if (link.status !== LinkStatus.UNREAD) return false;
+  const parsed = Date.parse(link.created_at || '');
+  if (!Number.isFinite(parsed)) return false;
+  return nowMs - parsed >= days * DAY_MS;
+}
+
+function isLinkBroken(link: LinkItem): boolean {
+  return (
+    link.scrape_status === 'degraded' &&
+    typeof link.http_status === 'number' &&
+    link.http_status >= 400
+  );
+}
 
 function resolveEventTargetElement(target: EventTarget | null): Element | null {
   if (target instanceof Element) return target;
@@ -186,7 +237,10 @@ function createLaneClusterMemoizer() {
         continue;
       }
 
-      const sorted = sortGroupLinks(rawLinks);
+      const sorted = sortGroupLinks(rawLinks).sort((a, b) => {
+        const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+        return pinDiff;
+      });
       const { items } = clusterGroupLinksBySource(sorted);
       const itemIds = sorted.map((l) => l.id);
       const entry: LaneClusterEntry = {
@@ -376,6 +430,8 @@ export function KanbanBoard({
   onActiveTagFilterChange,
   statusFilter: statusFilterProp,
   onStatusFilterChange,
+  activeFacets: activeFacetsProp,
+  onActiveFacetsChange,
 }: KanbanBoardProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
@@ -386,6 +442,8 @@ export function KanbanBoard({
   const isLoading = useLinkStore((s) => s.isLoading);
   const cloudSyncStatus = useLinkStore((s) => s.cloudSyncStatus);
   const cloudLoadFailed = useLinkStore((s) => s.cloudLoadFailed);
+  const archivedLoaded = useLinkStore((s) => s.archivedLoaded);
+  const archivedCloudCount = useLinkStore((s) => s.archivedCloudCount);
   const errorMessage = useLinkStore((s) => s.errorMessage);
   const workspaceNotice = useLinkStore((s) => s.workspaceNotice);
   const highlightedLinkId = useLinkStore((s) => s.highlightedLinkId);
@@ -397,9 +455,13 @@ export function KanbanBoard({
   const setErrorMessage = useLinkStore((s) => s.setErrorMessage);
   const clearError = useLinkStore((s) => s.clearError);
   const reconnectCloudSync = useLinkStore((s) => s.reconnectCloudSync);
+  const ensureArchivedLinksLoaded = useLinkStore(
+    (s) => s.ensureArchivedLinksLoaded
+  );
   const clearNotice = useLinkStore((s) => s.clearNotice);
   const notifyPopupsBlocked = useLinkStore((s) => s.notifyPopupsBlocked);
   const clearHighlightedLinkId = useLinkStore((s) => s.clearHighlightedLinkId);
+  const highlightLink = useLinkStore((s) => s.highlightLink);
   const addLink = useLinkStore((s) => s.addLink);
   const addLinksBatchToFolder = useLinkStore((s) => s.addLinksBatchToFolder);
   const updateLink = useLinkStore((s) => s.updateLink);
@@ -409,15 +471,26 @@ export function KanbanBoard({
   const bulkDeleteLinks = useLinkStore((s) => s.bulkDeleteLinks);
   const bulkUpdateLinksStatus = useLinkStore((s) => s.bulkUpdateLinksStatus);
   const bulkAddTagToLinks = useLinkStore((s) => s.bulkAddTagToLinks);
+  const bulkRemoveTagFromLinks = useLinkStore((s) => s.bulkRemoveTagFromLinks);
   const createFolder = useLinkStore((s) => s.createFolder);
   const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
   const importWorkspaceBackup = useLinkStore((s) => s.importWorkspaceBackup);
   const updateFolder = useLinkStore((s) => s.updateFolder);
   const toggleFolderCollapsed = useLinkStore((s) => s.toggleFolderCollapsed);
+  const toggleFolderPinned = useLinkStore((s) => s.toggleFolderPinned);
+  const setAllFoldersCollapsed = useLinkStore((s) => s.setAllFoldersCollapsed);
   const moveFolderStep = useLinkStore((s) => s.moveFolderStep);
   const reparentFolder = useLinkStore((s) => s.reparentFolder);
   const sortFolderLinks = useLinkStore((s) => s.sortFolderLinks);
   const reorderFolders = useLinkStore((s) => s.reorderFolders);
+  const enrichmentProgress = useEnrichmentStore((s) => s.progress);
+  const cancelEnrichment = useEnrichmentStore((s) => s.cancelEnrichment);
+  const viewMode = usePreferencesStore((s) => s.viewMode);
+  const setViewMode = usePreferencesStore((s) => s.setViewMode);
+  const undoToast = useUndoStore((s) => s.activeToast);
+  const undoCommand = useUndoStore((s) => s.undo);
+  const redoCommand = useUndoStore((s) => s.redo);
+  const dismissUndoToast = useUndoStore((s) => s.dismissToast);
 
   const mode = useThemeStore((s) => s.mode);
   const t = useLanguageStore((s) => s.t);
@@ -458,13 +531,23 @@ export function KanbanBoard({
 
   const setStatusFilter = useCallback(
     (nextStatus: BoardStatusFilter) => {
+      if (nextStatus === 'archived') {
+        void ensureArchivedLinksLoaded();
+      }
       if (!isStatusFilterControlled) {
         setUncontrolledStatusFilter(nextStatus);
       }
       onStatusFilterChange?.(nextStatus);
     },
-    [isStatusFilterControlled, onStatusFilterChange]
+    [ensureArchivedLinksLoaded, isStatusFilterControlled, onStatusFilterChange]
   );
+
+  useEffect(() => {
+    if (statusFilter === 'archived' && !archivedLoaded) {
+      void ensureArchivedLinksLoaded();
+    }
+  }, [statusFilter, archivedLoaded, ensureArchivedLinksLoaded]);
+
   const [uncontrolledTagFilter, setUncontrolledTagFilter] = useState<
     string | null
   >(null);
@@ -485,6 +568,60 @@ export function KanbanBoard({
       onActiveTagFilterChange?.(normalized);
     },
     [isTagFilterControlled, onActiveTagFilterChange]
+  );
+
+  const [uncontrolledFacets, setUncontrolledFacets] = useState<
+    Set<BoardFacetFilter>
+  >(() => new Set());
+  const isFacetsControlled = activeFacetsProp !== undefined;
+  const activeFacets = isFacetsControlled
+    ? activeFacetsProp
+    : uncontrolledFacets;
+
+  const updateFacets = useCallback(
+    (updater: (prev: ReadonlySet<BoardFacetFilter>) => Set<BoardFacetFilter>) => {
+      const next = updater(activeFacets);
+      if (!isFacetsControlled) {
+        setUncontrolledFacets(next);
+      }
+      onActiveFacetsChange?.(next);
+    },
+    [activeFacets, isFacetsControlled, onActiveFacetsChange]
+  );
+
+  const handleToggleFacet = useCallback(
+    (facet: BoardFacetFilter) => {
+      updateFacets((prev) => {
+        const next = new Set(prev);
+        if (facet === 'stale30') {
+          if (next.has('stale30')) {
+            next.delete('stale30');
+          } else {
+            next.delete('stale90');
+            next.add('stale30');
+          }
+        } else if (facet === 'stale90') {
+          if (next.has('stale90')) {
+            next.delete('stale90');
+          } else {
+            next.delete('stale30');
+            next.add('stale90');
+          }
+        } else if (next.has(facet)) {
+          next.delete(facet);
+        } else {
+          next.add(facet);
+        }
+        return next;
+      });
+    },
+    [updateFacets]
+  );
+
+  const [isTagExplorerOpen, setIsTagExplorerOpen] = useState(false);
+  const [showEmptyLanesOverride, setShowEmptyLanesOverride] = useState(false);
+  const [mobileSheetLinkId, setMobileSheetLinkId] = useState<string | null>(
+    null
   );
 
   const [linkDropTarget, setLinkDropTarget] = useState<{
@@ -573,13 +710,79 @@ export function KanbanBoard({
     editingGroupIdRef.current = editingGroupId;
   }, [editingGroupId]);
 
-  const statusCounts = useMemo(() => countLinksByStatus(links), [links]);
-  const isBoardFiltered =
-    statusFilter !== 'active' || Boolean(normalizeTagFilterKey(activeTagFilter));
-  const filteredLinks = useMemo(
-    () => filterLinksByBoardFilters(links, statusFilter, activeTagFilter),
-    [links, statusFilter, activeTagFilter]
+  const duplicateMap = useMemo(
+    () =>
+      computeDuplicateHighlightMap(links, folders, t.board.ungroupedGroupTitle),
+    [links, folders, t.board.ungroupedGroupTitle]
   );
+
+  const availableWorkspaceTags = useMemo(
+    () => collectAvailableTags(links),
+    [links]
+  );
+
+  const statusCounts = useMemo(() => countLinksByStatus(links), [links]);
+  const archivedBadgeCount =
+    !archivedLoaded && archivedCloudCount !== null
+      ? archivedCloudCount
+      : statusCounts.archived;
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 10 * 60 * 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const facetCounts = useMemo(() => {
+    let pinned = 0;
+    let stale30 = 0;
+    let stale90 = 0;
+    let broken = 0;
+    let duplicates = 0;
+    for (const item of links) {
+      if (item.status === LinkStatus.ARCHIVED && statusFilter !== 'archived') {
+        continue;
+      }
+      if (item.pinned) pinned += 1;
+      if (isLinkOlderThanDays(item, 30, nowMs)) stale30 += 1;
+      if (isLinkOlderThanDays(item, 90, nowMs)) stale90 += 1;
+      if (isLinkBroken(item)) broken += 1;
+      if (duplicateMap.has(item.id)) duplicates += 1;
+    }
+    return { pinned, stale30, stale90, broken, duplicates };
+  }, [links, statusFilter, duplicateMap, nowMs]);
+
+  const isBoardFiltered =
+    statusFilter !== 'active' ||
+    Boolean(normalizeTagFilterKey(activeTagFilter)) ||
+    activeFacets.size > 0;
+
+  const filteredLinks = useMemo(() => {
+    const base = filterLinksByBoardFilters(links, statusFilter, activeTagFilter);
+    if (activeFacets.size === 0) return base;
+    return base.filter((item) => {
+      if (activeFacets.has('pinned') && !item.pinned) return false;
+      if (activeFacets.has('stale30') && !isLinkOlderThanDays(item, 30, nowMs))
+        return false;
+      if (activeFacets.has('stale90') && !isLinkOlderThanDays(item, 90, nowMs))
+        return false;
+      if (activeFacets.has('broken') && !isLinkBroken(item)) return false;
+      if (activeFacets.has('duplicates') && !duplicateMap.has(item.id))
+        return false;
+      return true;
+    });
+  }, [links, statusFilter, activeTagFilter, activeFacets, duplicateMap, nowMs]);
+
+  const bottomNavFolderCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of filteredLinks) {
+      if (!item.folder_id) continue;
+      map.set(item.folder_id, (map.get(item.folder_id) ?? 0) + 1);
+    }
+    return map;
+  }, [filteredLinks]);
 
   const setDraggedFolderIdSync = useCallback((next: string | null) => {
     draggedFolderIdRef.current = next;
@@ -741,7 +944,19 @@ export function KanbanBoard({
     return () => window.clearTimeout(timer);
   }, [bulkNotice]);
 
+  useEffect(() => {
+    if (!undoToast?.id) return;
+    const timer = window.setTimeout(() => {
+      dismissUndoToast();
+    }, 9000);
+    return () => window.clearTimeout(timer);
+  }, [undoToast, dismissUndoToast]);
+
   const executeUnifiedUndo = useCallback(async () => {
+    if (useUndoStore.getState().canUndo) {
+      await undoCommand();
+      return;
+    }
     const state = useLinkStore.getState();
     const batchCount = state.lastDeletedCount;
     setBulkNotice(null);
@@ -753,12 +968,23 @@ export function KanbanBoard({
         count: batchCount,
       });
     }
-  }, [undoLastDelete]);
+  }, [undoCommand, undoLastDelete]);
+
+  const executeUnifiedRedo = useCallback(async () => {
+    if (useUndoStore.getState().canRedo) {
+      await redoCommand();
+    }
+  }, [redoCommand]);
 
   useEffect(() => {
-    const handleUndoKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.altKey || e.shiftKey) return;
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+    const handleUndoRedoKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.altKey) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const lowerKey = e.key.toLowerCase();
+      const isUndoKey = lowerKey === 'z' && !e.shiftKey;
+      const isRedoKey =
+        (lowerKey === 'z' && e.shiftKey) || (lowerKey === 'y' && !e.shiftKey);
+      if (!isUndoKey && !isRedoKey) return;
       if (document.querySelector('[role="dialog"]')) return;
       const targetEl = resolveEventTargetElement(e.target);
       if (
@@ -771,19 +997,26 @@ export function KanbanBoard({
       ) {
         return;
       }
-      const state = useLinkStore.getState();
-      if (
-        !state.canUndoDelete &&
-        state.workspaceNotice?.kind !== 'link-deleted'
-      ) {
+
+      if (isRedoKey) {
+        if (!useUndoStore.getState().canRedo) return;
+        e.preventDefault();
+        void executeUnifiedRedo();
         return;
       }
+
+      const state = useLinkStore.getState();
+      const hasUndo =
+        useUndoStore.getState().canUndo ||
+        state.canUndoDelete ||
+        state.workspaceNotice?.kind === 'link-deleted';
+      if (!hasUndo) return;
       e.preventDefault();
       void executeUnifiedUndo();
     };
-    window.addEventListener('keydown', handleUndoKeyDown);
-    return () => window.removeEventListener('keydown', handleUndoKeyDown);
-  }, [executeUnifiedUndo]);
+    window.addEventListener('keydown', handleUndoRedoKeyDown);
+    return () => window.removeEventListener('keydown', handleUndoRedoKeyDown);
+  }, [executeUnifiedUndo, executeUnifiedRedo]);
 
   useEffect(() => {
     if (!highlightedLinkId) return;
@@ -815,16 +1048,24 @@ export function KanbanBoard({
           setActiveTagFilter(null);
         }
       }
+      if (activeFacets.size > 0) {
+        updateFacets(() => new Set());
+      }
     }
 
     if (targetFolder?.collapsed) {
       void updateFolder(targetFolder.id, { collapsed: false });
     }
 
-    if (hasFolder) {
-      setActiveFolderId(targetFolderId);
-    } else {
-      setActiveFolderId(null);
+    // If currently focused on a subtree that excludes the target link, exit focus so it becomes visible.
+    if (state.activeFolderId) {
+      const focusedIds = getDescendantFolderIds(
+        state.folders,
+        state.activeFolderId
+      );
+      if (!hasFolder || !focusedIds.has(targetFolderId)) {
+        setActiveFolderId(null);
+      }
     }
 
     const focusAndScrollTimer = window.setTimeout(() => {
@@ -847,6 +1088,8 @@ export function KanbanBoard({
     setActiveTagFilter,
     setStatusFilter,
     updateFolder,
+    activeFacets.size,
+    updateFacets,
   ]);
 
   useEffect(() => {
@@ -854,7 +1097,13 @@ export function KanbanBoard({
     const targetFolder = folders.find((f) => f.id === newlyCreatedGroupId);
     if (!targetFolder) return;
 
-    setActiveFolderId(newlyCreatedGroupId);
+    const currentActive = useLinkStore.getState().activeFolderId;
+    if (currentActive) {
+      const focusedIds = getDescendantFolderIds(folders, currentActive);
+      if (!focusedIds.has(newlyCreatedGroupId)) {
+        setActiveFolderId(null);
+      }
+    }
     editingGroupIdRef.current = newlyCreatedGroupId;
     setEditingGroupId(newlyCreatedGroupId);
 
@@ -1021,7 +1270,7 @@ export function KanbanBoard({
                     firstSec.tabs.map((tab) => ({
                       url: tab.url,
                       title: tab.title,
-                      tags: ['saved-tab'],
+                      tags: [],
                       status: LinkStatus.UNREAD,
                     }))
                   );
@@ -1046,7 +1295,7 @@ export function KanbanBoard({
           parsed.tabs.map((tab) => ({
             url: tab.url,
             title: tab.title,
-            tags: ['saved-tab'],
+            tags: [],
             status: LinkStatus.UNREAD,
           }))
         );
@@ -1068,7 +1317,7 @@ export function KanbanBoard({
         url: parsed.tabs[0].url,
         title: parsed.tabs[0].title,
         folder_id: targetFolderId,
-        tags: ['saved-tab'],
+        tags: [],
         status: LinkStatus.UNREAD,
       });
       return true;
@@ -1178,12 +1427,34 @@ export function KanbanBoard({
     return map;
   }, [folders]);
 
-  const visibleGroups = useMemo(() => {
-    const baseGroups = folders;
+  const focusBreadcrumb = useMemo(() => {
+    if (!activeFolderId || !folderIdSet.has(activeFolderId)) return [];
+    const current = folders.find((f) => f.id === activeFolderId);
+    if (!current) return [];
+    const ancestors = getFolderAncestors(folders, activeFolderId);
+    return [...ancestors, current];
+  }, [activeFolderId, folders, folderIdSet]);
 
-    const hasUngroupedLinks = filteredLinks.some(
-      (l) => !l.folder_id || !folderIdSet.has(l.folder_id)
-    );
+  const focusedFolderIdSet = useMemo(() => {
+    if (!activeFolderId || !folderIdSet.has(activeFolderId)) return null;
+    return getDescendantFolderIds(folders, activeFolderId);
+  }, [activeFolderId, folders, folderIdSet]);
+
+  const sortedBaseGroups = useMemo(() => {
+    const scoped = focusedFolderIdSet
+      ? folders.filter((f) => focusedFolderIdSet.has(f.id))
+      : folders;
+    return scoped.slice().sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      return a.order_index - b.order_index;
+    });
+  }, [folders, focusedFolderIdSet]);
+
+  const allScopedGroups = useMemo(() => {
+    const hasUngroupedLinks =
+      !focusedFolderIdSet &&
+      filteredLinks.some((l) => !l.folder_id || !folderIdSet.has(l.folder_id));
 
     if (hasUngroupedLinks) {
       const virtualGroup: Folder = {
@@ -1191,21 +1462,61 @@ export function KanbanBoard({
         user_id: 'current',
         name: t.board.ungroupedGroupTitle,
         parent_id: null,
-        order_index: baseGroups.length,
+        order_index: sortedBaseGroups.length,
         color: 'blue',
         collapsed: false,
       };
-      return [...baseGroups, virtualGroup];
+      return [...sortedBaseGroups, virtualGroup];
     }
 
-    return baseGroups;
-  }, [folders, filteredLinks, folderIdSet, t.board.ungroupedGroupTitle]);
+    return sortedBaseGroups;
+  }, [
+    sortedBaseGroups,
+    focusedFolderIdSet,
+    filteredLinks,
+    folderIdSet,
+    t.board.ungroupedGroupTitle,
+  ]);
 
   // Preserve per-lane entry references when unrelated lanes mutate so React.memo(LaneColumn) holds.
   const [computeGroupedClusters] = useState(createLaneClusterMemoizer);
   const groupedClusterMap = useMemo(
-    () => computeGroupedClusters(visibleGroups, filteredLinks, folderIdSet),
-    [computeGroupedClusters, visibleGroups, filteredLinks, folderIdSet]
+    () => computeGroupedClusters(allScopedGroups, filteredLinks, folderIdSet),
+    [computeGroupedClusters, allScopedGroups, filteredLinks, folderIdSet]
+  );
+
+  // Auto-hide empty lanes when filters are active (unless user overrides to show all).
+  const { visibleGroups, hiddenEmptyLaneCount } = useMemo(() => {
+    if (!isBoardFiltered) {
+      return { visibleGroups: allScopedGroups, hiddenEmptyLaneCount: 0 };
+    }
+    const nonEmpty = allScopedGroups.filter(
+      (g) => (groupedClusterMap.get(g.id)?.groupLinks.length ?? 0) > 0
+    );
+    const hiddenCount = Math.max(0, allScopedGroups.length - nonEmpty.length);
+    if (showEmptyLanesOverride) {
+      return { visibleGroups: allScopedGroups, hiddenEmptyLaneCount: hiddenCount };
+    }
+    return { visibleGroups: nonEmpty, hiddenEmptyLaneCount: hiddenCount };
+  }, [
+    allScopedGroups,
+    groupedClusterMap,
+    isBoardFiltered,
+    showEmptyLanesOverride,
+  ]);
+
+  const listViewLinks = useMemo(() => {
+    if (!focusedFolderIdSet) return filteredLinks;
+    return filteredLinks.filter(
+      (l) => Boolean(l.folder_id && focusedFolderIdSet.has(l.folder_id))
+    );
+  }, [filteredLinks, focusedFolderIdSet]);
+
+  const allFoldersCollapsed = useMemo(
+    () =>
+      sortedBaseGroups.length > 0 &&
+      sortedBaseGroups.every((f) => Boolean(f.collapsed)),
+    [sortedBaseGroups]
   );
 
   useEffect(() => {
@@ -1383,7 +1694,7 @@ export function KanbanBoard({
             url: parsed.tabs[0].url,
             title: parsed.tabs[0].title,
             folder_id: targetFolderIdForDrop,
-            tags: ['saved-tab'],
+            tags: [],
             status: LinkStatus.UNREAD,
             target_link_id: targetLink.id,
             position,
@@ -1394,7 +1705,7 @@ export function KanbanBoard({
             parsed.tabs.map((tab) => ({
               url: tab.url,
               title: tab.title,
-              tags: ['saved-tab'],
+              tags: [],
               status: LinkStatus.UNREAD,
             }))
           );
@@ -1488,7 +1799,7 @@ export function KanbanBoard({
             url: parsed.tabs[0].url,
             title: parsed.tabs[0].title,
             folder_id: targetFolderIdForDrop,
-            tags: ['saved-tab'],
+            tags: [],
             status: LinkStatus.UNREAD,
             target_link_id: activeTargetForLane.linkId,
             position: activeTargetForLane.position,
@@ -1499,7 +1810,7 @@ export function KanbanBoard({
             parsed.tabs.map((tab) => ({
               url: tab.url,
               title: tab.title,
-              tags: ['saved-tab'],
+              tags: [],
               status: LinkStatus.UNREAD,
             }))
           );
@@ -1508,7 +1819,7 @@ export function KanbanBoard({
             url: parsed.tabs[0].url,
             title: parsed.tabs[0].title,
             folder_id: null,
-            tags: ['saved-tab'],
+            tags: [],
             status: LinkStatus.UNREAD,
           });
         } else {
@@ -1535,14 +1846,11 @@ export function KanbanBoard({
     ]
   );
 
-  const handleFocusGroup = useCallback(
-    (groupId: string) => {
-      if (groupId !== '__ungrouped__') {
-        setActiveFolderId(groupId);
-      }
-    },
-    [setActiveFolderId]
-  );
+  const handleFocusGroup = useCallback((groupId: string) => {
+    if (groupId !== '__ungrouped__') {
+      scrollToBoardColumn(groupId);
+    }
+  }, []);
 
   const handleLaneDragOver = useCallback(
     (e: React.DragEvent<HTMLElement>, groupId: string) => {
@@ -1662,7 +1970,7 @@ export function KanbanBoard({
       const created = await addLink({
         url,
         folder_id: folderId === '__ungrouped__' ? null : folderId,
-        tags: ['saved-tab'],
+        tags: [],
         status: LinkStatus.UNREAD,
       });
       return Boolean(created);
@@ -1961,7 +2269,9 @@ export function KanbanBoard({
   const handleClearFilters = useCallback(() => {
     setStatusFilter('active');
     setActiveTagFilter(null);
-  }, [setStatusFilter, setActiveTagFilter]);
+    updateFacets(() => new Set());
+    setShowEmptyLanesOverride(false);
+  }, [setStatusFilter, setActiveTagFilter, updateFacets]);
 
   const handleToggleCollapseLane = useCallback(
     (groupId: string) => {
@@ -1971,17 +2281,125 @@ export function KanbanBoard({
     [toggleFolderCollapsed]
   );
 
+  const handleTogglePinGroup = useCallback(
+    (groupId: string) => {
+      if (groupId === '__ungrouped__') return;
+      void toggleFolderPinned(groupId);
+    },
+    [toggleFolderPinned]
+  );
+
+  const handleToggleCollapseAll = useCallback(() => {
+    void setAllFoldersCollapsed(!allFoldersCollapsed);
+  }, [allFoldersCollapsed, setAllFoldersCollapsed]);
+
+  const handleCopyUrl = useCallback(
+    async (rawUrl: string) => {
+      const ok = await copyTextToClipboard(rawUrl);
+      if (ok) {
+        setBulkNotice({
+          id: `url-copy-${Date.now()}`,
+          kind: 'url-copied',
+        });
+      }
+    },
+    []
+  );
+
+  const handleShareGroup = useCallback(
+    async (group: Folder, groupLinks: LinkItem[]) => {
+      if (groupLinks.length === 0) return;
+      const { buildSharePayloadFromGroup, encodeSharePayload } = await import(
+        '@/lib/share-codec'
+      );
+      const payload = buildSharePayloadFromGroup(group, groupLinks);
+      const encoded = await encodeSharePayload(payload);
+      if (!encoded.ok) {
+        if (encoded.reason === 'too_large') {
+          setBulkNotice({
+            id: `share-too-large-${Date.now()}`,
+            kind: 'share-too-large',
+          });
+        }
+        return;
+      }
+      const shareUrl = `${window.location.origin}/share#${encoded.hash}`;
+      const copied = await copyTextToClipboard(shareUrl);
+      if (copied) {
+        setBulkNotice({
+          id: `share-copied-${Date.now()}`,
+          kind: 'share-copied',
+          groupName: group.name,
+        });
+      } else {
+        setBulkNotice({
+          id: `share-copy-failed-${Date.now()}`,
+          kind: 'bulk-copy-failed',
+        });
+      }
+    },
+    []
+  );
+
+  const handleExportGroupMarkdown = useCallback(
+    async (group: Folder, groupLinks: LinkItem[]) => {
+      if (groupLinks.length === 0) return;
+      const {
+        buildExportFilename,
+        buildMarkdownExport,
+        triggerBrowserDownload,
+      } = await import('@/lib/workspace-export');
+      const md = buildMarkdownExport([group], groupLinks, {
+        rootTitle: group.name,
+      });
+      triggerBrowserDownload(
+        md,
+        buildExportFilename('markdown', new Date(), group.name),
+        'text/markdown;charset=utf-8'
+      );
+    },
+    []
+  );
+
+  const handleOpenAndArchive = useCallback(
+    (link: LinkItem) => {
+      const safeUrl = toHttpUrlOrEmpty(link.url);
+      if (safeUrl) {
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
+      }
+      if (link.status !== LinkStatus.ARCHIVED) {
+        void updateLink(link.id, { status: LinkStatus.ARCHIVED });
+      }
+    },
+    [updateLink]
+  );
+
+  const handleJumpToDuplicate = useCallback(
+    (peerLinkId: string, peerFolderId: string | null) => {
+      const state = useLinkStore.getState();
+      if (state.activeFolderId) {
+        const focused = getDescendantFolderIds(
+          state.folders,
+          state.activeFolderId
+        );
+        if (!peerFolderId || !focused.has(peerFolderId)) {
+          setActiveFolderId(null);
+        }
+      }
+      highlightLink(peerLinkId);
+    },
+    [highlightLink, setActiveFolderId]
+  );
+
+  const handleOpenMobileSheet = useCallback((link: LinkItem) => {
+    setMobileSheetLinkId(link.id);
+  }, []);
+
   const handleSortGroup = useCallback(
     async (groupId: string, mode: FolderSortMode, groupName: string) => {
       await sortFolderLinks(groupId, mode);
-      clearNotice();
-      setBulkNotice({
-        id: `lane-sorted-${Date.now()}`,
-        kind: 'lane-sorted',
-        groupName,
-      });
     },
-    [sortFolderLinks, clearNotice]
+    [sortFolderLinks]
   );
 
   const handleMoveFolderStep = useCallback(
@@ -2032,8 +2450,29 @@ export function KanbanBoard({
         }
       }
     }
+    if (ordered.length === 0 && selectedLinkIds.size > 0) {
+      for (const link of listViewLinks) {
+        if (selectedLinkIds.has(link.id) && !seen.has(link.id)) {
+          seen.add(link.id);
+          ordered.push(link);
+        }
+      }
+    }
     return ordered;
-  }, [visibleGroups, selectedLinkIds]);
+  }, [visibleGroups, listViewLinks, selectedLinkIds]);
+
+  const selectedRemovableTags = useMemo(() => {
+    if (selectedLinkIds.size === 0) return [];
+    const seen = new Map<string, string>();
+    for (const link of links) {
+      if (!selectedLinkIds.has(link.id)) continue;
+      for (const tag of getVisibleLinkTags(link.tags)) {
+        const lower = tag.toLowerCase();
+        if (!seen.has(lower)) seen.set(lower, tag);
+      }
+    }
+    return Array.from(seen.values());
+  }, [links, selectedLinkIds]);
 
   const handleBulkOpenSelected = useCallback(() => {
     const selectedLinksList = collectSelectedLinksInBoardOrder();
@@ -2078,19 +2517,6 @@ export function KanbanBoard({
       try {
         await bulkUpdateLinksStatus(ids, status);
         handleClearSelection();
-        clearNotice();
-        const statusLabel =
-          status === LinkStatus.READING
-            ? t.filters.reading
-            : status === LinkStatus.ARCHIVED
-            ? t.filters.archived
-            : t.filters.unread;
-        setBulkNotice({
-          id: `bulk-status-${Date.now()}`,
-          kind: 'bulk-status-updated',
-          count: ids.length,
-          statusLabel,
-        });
       } finally {
         setIsBulkMutating(false);
       }
@@ -2100,10 +2526,6 @@ export function KanbanBoard({
       isBulkMutating,
       bulkUpdateLinksStatus,
       handleClearSelection,
-      clearNotice,
-      t.filters.reading,
-      t.filters.archived,
-      t.filters.unread,
     ]
   );
 
@@ -2129,39 +2551,41 @@ export function KanbanBoard({
     [selectedLinkIds, isBulkMutating, bulkAddTagToLinks, clearNotice]
   );
 
+  const handleBulkRemoveTag = useCallback(
+    async (rawTag: string) => {
+      const ids = Array.from(selectedLinkIds);
+      const [cleanTag] = sanitizeLinkTags([rawTag]);
+      if (ids.length === 0 || !cleanTag || isBulkMutating) return;
+      setIsBulkMutating(true);
+      try {
+        await bulkRemoveTagFromLinks(ids, cleanTag);
+        clearNotice();
+        setBulkNotice({
+          id: `bulk-rm-tag-${Date.now()}`,
+          kind: 'bulk-tag-removed',
+          count: ids.length,
+          tag: cleanTag,
+        });
+      } finally {
+        setIsBulkMutating(false);
+      }
+    },
+    [selectedLinkIds, isBulkMutating, bulkRemoveTagFromLinks, clearNotice]
+  );
+
   const handleBulkMove = useCallback(
     async (targetFolderId: string) => {
       const ids = Array.from(selectedLinkIds);
       if (ids.length === 0 || isBulkMutating) return;
       setIsBulkMutating(true);
       try {
-        const movedCount = await bulkMoveLinks(ids, targetFolderId);
+        await bulkMoveLinks(ids, targetFolderId);
         handleClearSelection();
-        if (movedCount > 0) {
-          const targetFolder = useLinkStore
-            .getState()
-            .folders.find((f) => f.id === targetFolderId);
-          clearNotice();
-          setBulkNotice({
-            id: `bulk-move-${Date.now()}`,
-            kind: 'bulk-moved',
-            count: movedCount,
-            groupId: targetFolderId,
-            groupName: targetFolder?.name ?? t.board.defaultSavedGroupName,
-          });
-        }
       } finally {
         setIsBulkMutating(false);
       }
     },
-    [
-      selectedLinkIds,
-      isBulkMutating,
-      bulkMoveLinks,
-      handleClearSelection,
-      clearNotice,
-      t.board.defaultSavedGroupName,
-    ]
+    [selectedLinkIds, isBulkMutating, bulkMoveLinks, handleClearSelection]
   );
 
   const handleBulkDelete = useCallback(async () => {
@@ -2169,26 +2593,12 @@ export function KanbanBoard({
     if (ids.length === 0 || isBulkMutating) return;
     setIsBulkMutating(true);
     try {
-      const deleted = await bulkDeleteLinks(ids);
+      await bulkDeleteLinks(ids);
       handleClearSelection();
-      if (deleted.length > 0) {
-        clearNotice();
-        setBulkNotice({
-          id: `bulk-delete-${Date.now()}`,
-          kind: 'bulk-deleted',
-          count: deleted.length,
-        });
-      }
     } finally {
       setIsBulkMutating(false);
     }
-  }, [
-    selectedLinkIds,
-    isBulkMutating,
-    bulkDeleteLinks,
-    handleClearSelection,
-    clearNotice,
-  ]);
+  }, [selectedLinkIds, isBulkMutating, bulkDeleteLinks, handleClearSelection]);
 
   const handleDismissNotice = useCallback(() => {
     setBulkNotice(null);
@@ -2197,7 +2607,16 @@ export function KanbanBoard({
 
   const handleSelectBottomTab = useCallback(
     (groupId: string) => {
-      setActiveFolderId(groupId);
+      const state = useLinkStore.getState();
+      if (state.activeFolderId) {
+        const focused = getDescendantFolderIds(
+          state.folders,
+          state.activeFolderId
+        );
+        if (!focused.has(groupId)) {
+          setActiveFolderId(null);
+        }
+      }
       requestAnimationFrame(() => scrollToBoardColumn(groupId));
     },
     [setActiveFolderId]
@@ -2269,7 +2688,12 @@ export function KanbanBoard({
     }
   };
 
-  const currentNoticePayload = bulkNotice ?? workspaceNotice;
+  // Suppress duplicate link-deleted workspaceNotice when the unified Undo toast is active.
+  const effectiveWorkspaceNotice =
+    undoToast && workspaceNotice?.kind === 'link-deleted'
+      ? null
+      : workspaceNotice;
+  const currentNoticePayload = bulkNotice ?? effectiveWorkspaceNotice;
   const noticeMessage =
     bulkNotice?.kind === 'bulk-moved'
       ? t.bulk.movedNotice(bulkNotice.count, bulkNotice.groupName)
@@ -2283,42 +2707,63 @@ export function KanbanBoard({
       ? t.bulk.copyFailedNotice
       : bulkNotice?.kind === 'bulk-tagged'
       ? t.bulk.taggedNotice(bulkNotice.count, bulkNotice.tag)
+      : bulkNotice?.kind === 'bulk-tag-removed'
+      ? t.bulk.tagRemovedNotice(bulkNotice.count, bulkNotice.tag)
       : bulkNotice?.kind === 'bulk-status-updated'
       ? t.bulk.statusUpdatedNotice(bulkNotice.count, bulkNotice.statusLabel)
       : bulkNotice?.kind === 'lane-sorted'
       ? t.lane.sortedNotice(bulkNotice.groupName)
-      : workspaceNotice?.kind === 'link-deleted'
-      ? t.board.linkDeletedNotice(workspaceNotice.linkTitle)
-      : workspaceNotice?.kind === 'link-restored-fallback'
+      : bulkNotice?.kind === 'url-copied'
+      ? t.board.copiedUrl
+      : bulkNotice?.kind === 'share-copied'
+      ? t.lane.shareLinkCopied(bulkNotice.groupName)
+      : bulkNotice?.kind === 'share-too-large'
+      ? t.lane.shareLinkTooLarge
+      : effectiveWorkspaceNotice?.kind === 'link-deleted'
+      ? t.board.linkDeletedNotice(effectiveWorkspaceNotice.linkTitle)
+      : effectiveWorkspaceNotice?.kind === 'link-restored-fallback'
       ? t.board.linkRestoredFallbackNotice(
-          workspaceNotice.linkTitle,
-          workspaceNotice.folderName
+          effectiveWorkspaceNotice.linkTitle,
+          effectiveWorkspaceNotice.folderName
         )
-      : workspaceNotice?.kind === 'bulk-import-summary'
+      : effectiveWorkspaceNotice?.kind === 'bulk-import-summary'
       ? t.board.bulkImportSummaryNotice(
-          workspaceNotice.addedCount,
-          workspaceNotice.skippedCount,
-          workspaceNotice.folderName
+          effectiveWorkspaceNotice.addedCount,
+          effectiveWorkspaceNotice.skippedCount,
+          effectiveWorkspaceNotice.folderName
         )
-      : workspaceNotice?.kind === 'backup-imported'
+      : effectiveWorkspaceNotice?.kind === 'backup-imported'
       ? t.board.backupImportedNotice(
-          workspaceNotice.addedFolders,
-          workspaceNotice.addedLinks,
-          workspaceNotice.skippedCount
+          effectiveWorkspaceNotice.addedFolders,
+          effectiveWorkspaceNotice.addedLinks,
+          effectiveWorkspaceNotice.skippedCount
         )
-      : workspaceNotice?.kind === 'popups-blocked'
-      ? t.board.popupsBlockedNotice(workspaceNotice.blockedCount)
+      : effectiveWorkspaceNotice?.kind === 'popups-blocked'
+      ? t.board.popupsBlockedNotice(effectiveWorkspaceNotice.blockedCount)
       : '';
 
   const noticeViewGroupId =
     bulkNotice?.kind === 'bulk-moved'
       ? bulkNotice.groupId
-      : workspaceNotice &&
-        (workspaceNotice.kind === 'link-restored-fallback' ||
-          workspaceNotice.kind === 'bulk-import-summary') &&
-        workspaceNotice.folderId
-      ? workspaceNotice.folderId
+      : effectiveWorkspaceNotice &&
+        (effectiveWorkspaceNotice.kind === 'link-restored-fallback' ||
+          effectiveWorkspaceNotice.kind === 'bulk-import-summary') &&
+        effectiveWorkspaceNotice.folderId
+      ? effectiveWorkspaceNotice.folderId
       : null;
+
+  const mobileSheetLink = useMemo(
+    () =>
+      mobileSheetLinkId
+        ? links.find((l) => l.id === mobileSheetLinkId) ?? null
+        : null,
+    [mobileSheetLinkId, links]
+  );
+
+  const formattedRedoShortcutHint = formatShortcutCopy(
+    t.board.redoShortcutHint,
+    isMac
+  );
 
   const hasActiveNotice = Boolean(currentNoticePayload && noticeMessage);
   const [renderedNotice, setRenderedNotice] = useState<{
@@ -2529,305 +2974,185 @@ export function KanbanBoard({
         </div>
       )}
 
-      {(links.length > 0 || isBoardFiltered) && (
-        <div
-          role="region"
-          aria-label={t.filters.barAria}
-          data-testid="board-filter-bar"
-          className="tf-filter-bar relative z-10 shrink-0"
-        >
-          {(
-            [
-              {
-                key: 'active' as const,
-                label: t.filters.filterAll,
-                count: statusCounts.active,
-              },
-              {
-                key: 'unread' as const,
-                label: t.filters.filterUnread,
-                count: statusCounts.unread,
-              },
-              {
-                key: 'reading' as const,
-                label: t.filters.filterReading,
-                count: statusCounts.reading,
-              },
-              {
-                key: 'archived' as const,
-                label: t.filters.filterArchived,
-                count: statusCounts.archived,
-              },
-            ] as const
-          ).map((item) => {
-            const isActive = statusFilter === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                data-testid={`filter-status-${item.key}`}
-                data-active={isActive ? 'true' : undefined}
-                aria-pressed={isActive}
-                onClick={() => setStatusFilter(item.key)}
-                className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
-              >
-                <span>{item.label}</span>
-                <span className="tf-tabular opacity-80">{item.count}</span>
-              </button>
-            );
-          })}
-
-          {activeTagFilter && (
-            <button
-              type="button"
-              data-testid="active-tag-filter-chip"
-              data-active="true"
-              aria-label={t.filters.removeTagFilterAria(activeTagFilter)}
-              title={t.filters.removeTagFilterAria(activeTagFilter)}
-              onClick={() => setActiveTagFilter(null)}
-              className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
-            >
-              <Tag className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span className="max-w-[140px] truncate">
-                {t.filters.activeTagFilter(activeTagFilter)}
-              </span>
-              <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            </button>
-          )}
-
-          {isBoardFiltered && (
-            <button
-              type="button"
-              data-testid="clear-filters-btn"
-              onClick={handleClearFilters}
-              className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
-            >
-              <span>{t.filters.clearFilters}</span>
-            </button>
-          )}
-        </div>
+      {(links.length > 0 || isBoardFiltered || focusBreadcrumb.length > 0) && (
+        <BoardFilterBar
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          statusFilter={statusFilter}
+          onStatusFilterChange={setStatusFilter}
+          statusCounts={statusCounts}
+          archivedBadgeCount={archivedBadgeCount}
+          activeFacets={activeFacets}
+          onToggleFacet={handleToggleFacet}
+          facetCounts={facetCounts}
+          activeTagFilter={activeTagFilter}
+          onClearTagFilter={() => setActiveTagFilter(null)}
+          isTagExplorerOpen={isTagExplorerOpen}
+          onToggleTagExplorer={() => setIsTagExplorerOpen((prev) => !prev)}
+          tagCount={availableWorkspaceTags.length}
+          isAnyFilterActive={isBoardFiltered}
+          onClearAllFilters={handleClearFilters}
+          focusBreadcrumb={focusBreadcrumb}
+          onSelectFocusFolder={setActiveFolderId}
+          hiddenEmptyLaneCount={hiddenEmptyLaneCount}
+          showEmptyLanesOverride={showEmptyLanesOverride}
+          onToggleShowEmptyLanes={() =>
+            setShowEmptyLanesOverride((prev) => !prev)
+          }
+          hasFolders={sortedBaseGroups.length > 0}
+          allFoldersCollapsed={allFoldersCollapsed}
+          onToggleCollapseAll={handleToggleCollapseAll}
+          enrichmentProgress={enrichmentProgress}
+          onCancelEnrichment={cancelEnrichment}
+        />
       )}
 
-      <div
-        ref={boardScrollRef}
-        data-testid="kanban-board-drop-area"
-        data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (boardScrollRef.current) {
-            const boardRect = boardScrollRef.current.getBoundingClientRect();
-            const edgeThreshold = 72;
-            if (e.clientX - boardRect.left < edgeThreshold) {
-              boardScrollRef.current.scrollLeft -= 14;
-            } else if (boardRect.right - e.clientX < edgeThreshold) {
-              boardScrollRef.current.scrollLeft += 14;
-            }
-          }
-          if (isFolderDragEvent(e)) {
-            return;
-          }
-          if (visibleGroups.length === 0) {
-            setDragOverGroupIdSync('__empty_board__');
-          } else if (e.target === e.currentTarget) {
-            setDragOverGroupIdSync('__new_group_drop__');
-          }
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-            if (
-              dragOverGroupIdRef.current === '__empty_board__' ||
-              dragOverGroupIdRef.current === '__new_group_drop__'
-            ) {
-              setDragOverGroupIdSync(null);
-            }
-          }
-        }}
-        onDrop={(e) => {
-          setIsExternalBoardDragOver(false);
-          const sourceFolderId =
-            e.dataTransfer.getData('application/x-tabflow-folder-id') ||
-            draggedFolderIdRef.current;
-          const currentFolderDropTarget = folderDropTargetRef.current;
-          if (sourceFolderId && currentFolderDropTarget) {
+      {isTagExplorerOpen && availableWorkspaceTags.length > 0 && (
+        <TagExplorerBar
+          tags={availableWorkspaceTags}
+          activeTagFilter={activeTagFilter}
+          onSelectTag={(tag) => setActiveTagFilter(tag)}
+          onClose={() => setIsTagExplorerOpen(false)}
+        />
+      )}
+
+      {viewMode === 'list' && !isLoading && !cloudLoadFailed ? (
+        <BoardListView
+          links={listViewLinks}
+          folders={folders}
+          groupStyles={groupStyles}
+          duplicateMap={duplicateMap}
+          highlightedLinkId={highlightedLinkId}
+          selectedLinkIds={selectedLinkIds}
+          isSelectionMode={isSelectionMode}
+          activeTagFilter={activeTagFilter}
+          onUpdateLinkMeta={updateLink}
+          onDeleteLink={handleDeleteLink}
+          onToggleSelectLink={handleToggleSelectLink}
+          onFilterByTag={handleFilterByTag}
+          onEditLink={onEditLink}
+          onFocusFolder={setActiveFolderId}
+          onJumpToDuplicate={handleJumpToDuplicate}
+          onCopyUrl={handleCopyUrl}
+          onOpenAndArchive={handleOpenAndArchive}
+          onClearFilters={handleClearFilters}
+          isFiltered={isBoardFiltered}
+        />
+      ) : (
+        <div
+          ref={boardScrollRef}
+          data-testid="kanban-board-drop-area"
+          data-drag-over={isExternalBoardDragOver ? 'true' : 'false'}
+          onDragOver={(e) => {
             e.preventDefault();
-            setDraggedFolderIdSync(null);
-            setFolderDropTargetSync(null);
-            setDragOverGroupIdSync(null);
-            if (sourceFolderId !== currentFolderDropTarget.groupId) {
-              void reorderFolders(
-                sourceFolderId,
-                currentFolderDropTarget.groupId,
-                currentFolderDropTarget.position
-              );
+            if (boardScrollRef.current) {
+              const boardRect = boardScrollRef.current.getBoundingClientRect();
+              const edgeThreshold = 72;
+              if (e.clientX - boardRect.left < edgeThreshold) {
+                boardScrollRef.current.scrollLeft -= 14;
+              } else if (boardRect.right - e.clientX < edgeThreshold) {
+                boardScrollRef.current.scrollLeft += 14;
+              }
             }
-            return;
-          }
-          if (visibleGroups.length === 0) {
-            void handleDropOnEmptyBoard(e);
-            return;
-          }
-          void handleDropToCreateNewGroup(e);
-        }}
-        className={`relative z-10 px-3 pt-3 sm:px-4 sm:pt-4 lg:px-6 lg:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ease-out ${
-          isExternalBoardDragOver ? 'drag-over' : ''
-        }`}
-      >
-        {isLoading && visibleGroups.length === 0 && (
-          <div
-            role="status"
-            aria-busy="true"
-            aria-label={t.auth.loading}
-            className="flex flex-row gap-3 sm:gap-4 lg:gap-5 w-full"
-          >
-            <span className="sr-only">{t.auth.loading}</span>
-            {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                aria-hidden="true"
-                className="w-[min(calc(100vw-3.5rem),304px)] sm:w-[276px] md:w-[288px] lg:w-[300px] shrink-0 flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border)] bg-[var(--tf-surface)] overflow-hidden animate-pulse"
-              >
-                <div className="h-1 w-full bg-[var(--tf-border)]" />
-                <div className="px-2.5 sm:px-3 py-2 border-b border-[var(--tf-border)] flex items-center justify-between gap-2">
-                  <div className="h-5 md:h-[var(--tf-ctl-sm)] w-28 rounded-[var(--tf-radius-sm)] bg-[var(--tf-border)]" />
-                  <div className="h-5 w-10 rounded-[var(--tf-radius-sm)] bg-[var(--tf-border)]/70" />
-                </div>
+            if (isFolderDragEvent(e)) {
+              return;
+            }
+            if (visibleGroups.length === 0) {
+              setDragOverGroupIdSync('__empty_board__');
+            } else if (e.target === e.currentTarget) {
+              setDragOverGroupIdSync('__new_group_drop__');
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              if (
+                dragOverGroupIdRef.current === '__empty_board__' ||
+                dragOverGroupIdRef.current === '__new_group_drop__'
+              ) {
+                setDragOverGroupIdSync(null);
+              }
+            }
+          }}
+          onDrop={(e) => {
+            setIsExternalBoardDragOver(false);
+            const sourceFolderId =
+              e.dataTransfer.getData('application/x-tabflow-folder-id') ||
+              draggedFolderIdRef.current;
+            const currentFolderDropTarget = folderDropTargetRef.current;
+            if (sourceFolderId && currentFolderDropTarget) {
+              e.preventDefault();
+              setDraggedFolderIdSync(null);
+              setFolderDropTargetSync(null);
+              setDragOverGroupIdSync(null);
+              if (sourceFolderId !== currentFolderDropTarget.groupId) {
+                void reorderFolders(
+                  sourceFolderId,
+                  currentFolderDropTarget.groupId,
+                  currentFolderDropTarget.position
+                );
+              }
+              return;
+            }
+            if (visibleGroups.length === 0) {
+              void handleDropOnEmptyBoard(e);
+              return;
+            }
+            void handleDropToCreateNewGroup(e);
+          }}
+          className={`relative z-10 px-3 pt-3 sm:px-4 sm:pt-4 lg:px-6 lg:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] flex-1 flex flex-row gap-3 sm:gap-4 lg:gap-5 items-start overflow-x-auto overflow-y-hidden min-h-0 transition-colors duration-150 ease-out ${
+            isExternalBoardDragOver ? 'drag-over' : ''
+          }`}
+        >
+          {isLoading && visibleGroups.length === 0 && (
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label={t.auth.loading}
+              className="flex flex-row gap-3 sm:gap-4 lg:gap-5 w-full"
+            >
+              <span className="sr-only">{t.auth.loading}</span>
+              {[0, 1, 2].map((i) => (
                 <div
-                  className={`p-2 ${
-                    cardDensity === 'compact'
-                      ? 'space-y-1 md:space-y-0.5 touch:space-y-1'
-                      : 'space-y-1'
-                  }`}
+                  key={i}
+                  aria-hidden="true"
+                  className="w-[min(calc(100vw-3.5rem),304px)] sm:w-[276px] md:w-[288px] lg:w-[300px] shrink-0 flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border)] bg-[var(--tf-surface)] overflow-hidden animate-pulse"
                 >
-                  <div
-                    className={`${
-                      cardDensity === 'compact' ? 'h-9' : 'h-12'
-                    } rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)]`}
-                  />
-                  <div
-                    className={`${
-                      cardDensity === 'compact' ? 'h-9' : 'h-12'
-                    } rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)]`}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {!isLoading && visibleGroups.length === 0 && cloudLoadFailed && (
-          <div
-            role="alert"
-            data-testid="cloud-load-error-state"
-            className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-4 sm:p-6 ${
-              hasActiveWallpaper
-                ? 'border-transparent bg-transparent'
-                : 'border-[var(--tf-danger-border)] bg-[var(--tf-surface)]/55'
-            }`}
-          >
-            <div
-              className={`max-w-md text-center space-y-3.5 ${
-                hasActiveWallpaper
-                  ? 'rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover px-5 py-6 sm:px-7 sm:py-7'
-                  : ''
-              }`}
-            >
-              <AlertTriangle
-                className="w-6 h-6 mx-auto text-[var(--tf-danger)]"
-                aria-hidden="true"
-              />
-              <div className="space-y-1.5">
-                <h2 className="tf-heading text-[var(--tf-text)]">
-                  {t.board.cloudLoadErrorTitle}
-                </h2>
-                <p className="tf-text-body text-[var(--tf-text-muted)] leading-relaxed max-w-[46ch] mx-auto">
-                  {t.board.cloudLoadErrorSubtext}
-                </p>
-              </div>
-              <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  data-testid="cloud-load-retry-btn"
-                  disabled={cloudSyncStatus === 'connecting'}
-                  aria-busy={cloudSyncStatus === 'connecting'}
-                  onClick={() => {
-                    void reconnectCloudSync();
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
-                >
-                  <IconSwap
-                    active={cloudSyncStatus === 'connecting'}
-                    className="w-4 h-4 shrink-0"
-                    idle={<RefreshCw className="w-4 h-4" />}
-                    busy={
-                      <Loader2
-                        className={
-                          cloudSyncStatus === 'connecting'
-                            ? 'w-4 h-4 animate-spin'
-                            : 'w-4 h-4'
-                        }
-                      />
-                    }
-                  />
-                  <span>
-                    {cloudSyncStatus === 'connecting'
-                      ? t.auth.retryingSyncBtn
-                      : t.auth.retrySyncBtn}
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {!isLoading &&
-          visibleGroups.length === 0 &&
-          !cloudLoadFailed &&
-          links.length > 0 && (
-            <div
-              data-testid="filtered-empty-board-state"
-              className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-4 sm:p-6 ${
-                hasActiveWallpaper
-                  ? 'border-transparent bg-transparent'
-                  : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55'
-              }`}
-            >
-              <div
-                className={`max-w-md text-center space-y-3.5 ${
-                  hasActiveWallpaper
-                    ? 'rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover px-5 py-6 sm:px-7 sm:py-7'
-                    : ''
-                }`}
-              >
-                <p className="tf-heading text-[var(--tf-text)]">
-                  {t.filters.noMatchingTabs}
-                </p>
-                {isBoardFiltered && (
-                  <div className="pt-1 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={handleClearFilters}
-                      className="inline-flex items-center justify-center min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap"
-                    >
-                      {t.filters.clearFilters}
-                    </button>
+                  <div className="h-1 w-full bg-[var(--tf-border)]" />
+                  <div className="px-2.5 sm:px-3 py-2 border-b border-[var(--tf-border)] flex items-center justify-between gap-2">
+                    <div className="h-5 md:h-[var(--tf-ctl-sm)] w-28 rounded-[var(--tf-radius-sm)] bg-[var(--tf-border)]" />
+                    <div className="h-5 w-10 rounded-[var(--tf-radius-sm)] bg-[var(--tf-border)]/70" />
                   </div>
-                )}
-              </div>
+                  <div
+                    className={`p-2 ${
+                      cardDensity === 'compact'
+                        ? 'space-y-1 md:space-y-0.5 touch:space-y-1'
+                        : 'space-y-1'
+                    }`}
+                  >
+                    <div
+                      className={`${
+                        cardDensity === 'compact' ? 'h-9' : 'h-12'
+                      } rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)]`}
+                    />
+                    <div
+                      className={`${
+                        cardDensity === 'compact' ? 'h-9' : 'h-12'
+                      } rounded-[var(--tf-radius-sm)] bg-[var(--tf-card)]`}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           )}
 
-        {!isLoading &&
-          visibleGroups.length === 0 &&
-          !cloudLoadFailed &&
-          links.length === 0 && (
+          {!isLoading && visibleGroups.length === 0 && cloudLoadFailed && (
             <div
-              data-testid="empty-board-state"
+              role="alert"
+              data-testid="cloud-load-error-state"
               className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-4 sm:p-6 ${
-                dragOverGroupId === '__empty_board__'
-                  ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
-                  : hasActiveWallpaper
+                hasActiveWallpaper
                   ? 'border-transparent bg-transparent'
-                  : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55'
+                  : 'border-[var(--tf-danger-border)] bg-[var(--tf-surface)]/55'
               }`}
             >
               <div
@@ -2837,152 +3162,338 @@ export function KanbanBoard({
                     : ''
                 }`}
               >
-                <Globe
-                  className="w-6 h-6 mx-auto text-[var(--tf-text-muted)]"
+                <AlertTriangle
+                  className="w-6 h-6 mx-auto text-[var(--tf-danger)]"
                   aria-hidden="true"
                 />
                 <div className="space-y-1.5">
                   <h2 className="tf-heading text-[var(--tf-text)]">
-                    {dragOverGroupId === '__empty_board__'
-                      ? t.board.dropNewGroupActive
-                      : t.board.emptyBoardTitle}
+                    {t.board.cloudLoadErrorTitle}
                   </h2>
                   <p className="tf-text-body text-[var(--tf-text-muted)] leading-relaxed max-w-[46ch] mx-auto">
-                    {formatShortcutCopy(t.board.emptyBoardSubtext, isMac)}
+                    {t.board.cloudLoadErrorSubtext}
                   </p>
                 </div>
                 <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => onOpenAddModal(LinkStatus.UNREAD)}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0"
+                    data-testid="cloud-load-retry-btn"
+                    disabled={cloudSyncStatus === 'connecting'}
+                    aria-busy={cloudSyncStatus === 'connecting'}
+                    onClick={() => {
+                      void reconnectCloudSync();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
-                    <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{t.board.emptyBoardAddBtn}</span>
+                    <IconSwap
+                      active={cloudSyncStatus === 'connecting'}
+                      className="w-4 h-4 shrink-0"
+                      idle={<RefreshCw className="w-4 h-4" />}
+                      busy={
+                        <Loader2
+                          className={
+                            cloudSyncStatus === 'connecting'
+                              ? 'w-4 h-4 animate-spin'
+                              : 'w-4 h-4'
+                          }
+                        />
+                      }
+                    />
+                    <span>
+                      {cloudSyncStatus === 'connecting'
+                        ? t.auth.retryingSyncBtn
+                        : t.auth.retrySyncBtn}
+                    </span>
                   </button>
-                  {onOpenImportModal && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenImportModal()}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
-                    >
-                      <FolderPlus
-                        className="w-4 h-4 text-[var(--tf-text-muted)] shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span>{t.board.emptyBoardImportBtn}</span>
-                    </button>
-                  )}
                 </div>
               </div>
             </div>
           )}
 
-        {visibleGroups.map((group) => {
-          const colorKey: TabGroupColor = group.color ?? 'blue';
-          const style = groupStyles[colorKey] ?? groupStyles.blue;
-          const groupCluster = groupedClusterMap.get(group.id);
-          const groupLinks = groupCluster?.groupLinks ?? EMPTY_LINKS;
-          const groupItemIds = groupCluster?.itemIds ?? EMPTY_IDS;
-          const clusteredItems = groupCluster?.items ?? EMPTY_CLUSTER_ITEMS;
-          const laneHighlightedLinkId =
-            highlightedLinkId && groupCluster?.itemIdSet.has(highlightedLinkId)
-              ? highlightedLinkId
-              : null;
-          const activeGroupDropLinkId =
-            linkDropTarget?.groupId === group.id ? linkDropTarget.linkId : null;
-          const activeGroupDropPosition =
-            linkDropTarget?.groupId === group.id
-              ? linkDropTarget.position
-              : null;
-          const isDropTarget = dragOverGroupId === group.id;
-          const isDraggingThisGroup = draggedFolderId === group.id;
-          const reorderPosition =
-            folderDropTarget?.groupId === group.id &&
-            draggedFolderId !== group.id
-              ? folderDropTarget.position
-              : null;
+          {!isLoading &&
+            visibleGroups.length === 0 &&
+            !cloudLoadFailed &&
+            links.length > 0 && (
+              <div
+                data-testid="filtered-empty-board-state"
+                className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-4 sm:p-6 ${
+                  hasActiveWallpaper
+                    ? 'border-transparent bg-transparent'
+                    : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55'
+                }`}
+              >
+                <div
+                  className={`max-w-md text-center space-y-3.5 ${
+                    hasActiveWallpaper
+                      ? 'rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover px-5 py-6 sm:px-7 sm:py-7'
+                      : ''
+                  }`}
+                >
+                  <p className="tf-heading text-[var(--tf-text)]">
+                    {t.filters.noMatchingTabs}
+                  </p>
+                  {isBoardFiltered && (
+                    <div className="pt-1 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={handleClearFilters}
+                        className="inline-flex items-center justify-center min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap"
+                      >
+                        {t.filters.clearFilters}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
-          return (
-            <LaneColumn
-              key={group.id}
-              group={group}
-              parentPath={folderParentPathMap.get(group.id) ?? null}
-              style={style}
-              groupStyles={groupStyles}
-              groupLinks={groupLinks}
-              groupItemIds={groupItemIds}
-              clusteredItems={clusteredItems}
-              cardDensity={cardDensity}
-              isLoading={isLoading}
-              isFiltered={isBoardFiltered}
-              activeTagFilter={activeTagFilter}
-              isFocused={activeFolderId === group.id}
-              isDropTarget={isDropTarget}
-              isDraggingThisGroup={isDraggingThisGroup}
-              reorderPosition={reorderPosition}
-              isEditingName={editingGroupId === group.id}
-              isColorPickerOpen={openColorPickerId === group.id}
-              isActionsMenuOpen={openActionsMenuId === group.id}
-              laneHighlightedLinkId={laneHighlightedLinkId}
-              selectedLinkIds={
-                laneSelectedIdMap.get(group.id) ?? EMPTY_SELECTED_IDS
-              }
-              isSelectionMode={isSelectionMode}
-              activeGroupDropLinkId={activeGroupDropLinkId}
-              activeGroupDropPosition={activeGroupDropPosition}
-              onFocusGroup={handleFocusGroup}
-              onDragOverLane={handleLaneDragOver}
-              onDragLeaveLane={handleLaneDragLeave}
-              onDropOnLane={handleDropOnGroup}
-              onDragOverTabList={handleTabListDragOver}
-              onHeaderDragStart={handleGroupHeaderDragStart}
-              onHeaderDragEnd={handleGroupHeaderDragEnd}
-              onStartEditingGroup={handleStartEditingGroup}
-              onCommitGroupName={handleCommitGroupName}
-              onCancelEditingGroup={handleCancelEditingGroup}
-              onToggleCollapse={handleToggleCollapseLane}
-              onToggleColorPicker={handleToggleColorPicker}
-              onSelectColor={handleSelectColor}
-              onToggleActionsMenu={handleToggleActionsMenu}
-              onClosePopovers={handleClosePopovers}
-              onOpenAddModal={onOpenAddModal}
+          {!isLoading &&
+            visibleGroups.length === 0 &&
+            !cloudLoadFailed &&
+            links.length === 0 && (
+              <div
+                data-testid="empty-board-state"
+                className={`w-full h-full min-h-[240px] flex items-center justify-center rounded-[var(--tf-radius-lg)] border border-dashed transition-colors duration-150 ease-out p-4 sm:p-6 ${
+                  dragOverGroupId === '__empty_board__'
+                    ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
+                    : hasActiveWallpaper
+                    ? 'border-transparent bg-transparent'
+                    : 'border-[var(--tf-border-control)] bg-[var(--tf-surface)]/55'
+                }`}
+              >
+                <div
+                  className={`max-w-md text-center space-y-3.5 ${
+                    hasActiveWallpaper
+                      ? 'rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover px-5 py-6 sm:px-7 sm:py-7'
+                      : ''
+                  }`}
+                >
+                  <Globe
+                    className="w-6 h-6 mx-auto text-[var(--tf-text-muted)]"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-1.5">
+                    <h2 className="tf-heading text-[var(--tf-text)]">
+                      {dragOverGroupId === '__empty_board__'
+                        ? t.board.dropNewGroupActive
+                        : t.board.emptyBoardTitle}
+                    </h2>
+                    <p className="tf-text-body text-[var(--tf-text-muted)] leading-relaxed max-w-[46ch] mx-auto">
+                      {formatShortcutCopy(t.board.emptyBoardSubtext, isMac)}
+                    </p>
+                  </div>
+                  <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenAddModal(LinkStatus.UNREAD)}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>{t.board.emptyBoardAddBtn}</span>
+                    </button>
+                    {onOpenImportModal && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenImportModal()}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-medium border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] hover:border-[var(--tf-border-strong)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 ease-out tf-press whitespace-nowrap shrink-0"
+                      >
+                        <FolderPlus
+                          className="w-4 h-4 text-[var(--tf-text-muted)] shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{t.board.emptyBoardImportBtn}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+          {visibleGroups.map((group) => {
+            const colorKey: TabGroupColor = group.color ?? 'blue';
+            const style = groupStyles[colorKey] ?? groupStyles.blue;
+            const groupCluster = groupedClusterMap.get(group.id);
+            const groupLinks = groupCluster?.groupLinks ?? EMPTY_LINKS;
+            const groupItemIds = groupCluster?.itemIds ?? EMPTY_IDS;
+            const clusteredItems = groupCluster?.items ?? EMPTY_CLUSTER_ITEMS;
+            const laneHighlightedLinkId =
+              highlightedLinkId && groupCluster?.itemIdSet.has(highlightedLinkId)
+                ? highlightedLinkId
+                : null;
+            const activeGroupDropLinkId =
+              linkDropTarget?.groupId === group.id ? linkDropTarget.linkId : null;
+            const activeGroupDropPosition =
+              linkDropTarget?.groupId === group.id
+                ? linkDropTarget.position
+                : null;
+            const isDropTarget = dragOverGroupId === group.id;
+            const isDraggingThisGroup = draggedFolderId === group.id;
+            const reorderPosition =
+              folderDropTarget?.groupId === group.id &&
+              draggedFolderId !== group.id
+                ? folderDropTarget.position
+                : null;
+
+            return (
+              <LaneColumn
+                key={group.id}
+                group={group}
+                parentPath={folderParentPathMap.get(group.id) ?? null}
+                style={style}
+                groupStyles={groupStyles}
+                groupLinks={groupLinks}
+                groupItemIds={groupItemIds}
+                clusteredItems={clusteredItems}
+                cardDensity={cardDensity}
+                isLoading={isLoading}
+                isFiltered={isBoardFiltered}
+                activeTagFilter={activeTagFilter}
+                isFocused={activeFolderId === group.id}
+                isDropTarget={isDropTarget}
+                isDraggingThisGroup={isDraggingThisGroup}
+                reorderPosition={reorderPosition}
+                isEditingName={editingGroupId === group.id}
+                isColorPickerOpen={openColorPickerId === group.id}
+                isActionsMenuOpen={openActionsMenuId === group.id}
+                laneHighlightedLinkId={laneHighlightedLinkId}
+                selectedLinkIds={
+                  laneSelectedIdMap.get(group.id) ?? EMPTY_SELECTED_IDS
+                }
+                isSelectionMode={isSelectionMode}
+                duplicateMap={duplicateMap}
+                activeGroupDropLinkId={activeGroupDropLinkId}
+                activeGroupDropPosition={activeGroupDropPosition}
+                onFocusGroup={handleFocusGroup}
+                onDragOverLane={handleLaneDragOver}
+                onDragLeaveLane={handleLaneDragLeave}
+                onDropOnLane={handleDropOnGroup}
+                onDragOverTabList={handleTabListDragOver}
+                onHeaderDragStart={handleGroupHeaderDragStart}
+                onHeaderDragEnd={handleGroupHeaderDragEnd}
+                onStartEditingGroup={handleStartEditingGroup}
+                onCommitGroupName={handleCommitGroupName}
+                onCancelEditingGroup={handleCancelEditingGroup}
+                onToggleCollapse={handleToggleCollapseLane}
+                onTogglePinGroup={handleTogglePinGroup}
+                onToggleColorPicker={handleToggleColorPicker}
+                onSelectColor={handleSelectColor}
+                onToggleActionsMenu={handleToggleActionsMenu}
+                onClosePopovers={handleClosePopovers}
+                onOpenAddModal={onOpenAddModal}
+                onOpenImportModal={onOpenImportModal}
+                onOpenAllInGroup={handleOpenAllInGroup}
+                onSortGroup={handleSortGroup}
+                onMoveFolderStep={handleMoveFolderStep}
+                onReparentFolder={handleReparentFolder}
+                onShareGroup={handleShareGroup}
+                onExportGroupMarkdown={handleExportGroupMarkdown}
+                onQuickSaveUrl={handleQuickSaveUrl}
+                onUpdateLinkMeta={updateLink}
+                onDeleteLink={handleDeleteLink}
+                onToggleSelectLink={handleToggleSelectLink}
+                onToggleSelectGroup={handleToggleSelectGroup}
+                onFilterByTag={handleFilterByTag}
+                onClearFilters={handleClearFilters}
+                onEditLink={onEditLink}
+                onJumpToDuplicate={handleJumpToDuplicate}
+                onCopyUrl={handleCopyUrl}
+                onOpenAndArchive={handleOpenAndArchive}
+                onOpenMobileSheet={handleOpenMobileSheet}
+                onDragOverLink={handleDragOverLink}
+                onDropOnLink={handleDropOnLink}
+              />
+            );
+          })}
+
+          {!isLoading && visibleGroups.length > 0 && !focusedFolderIdSet && (
+            <NewGroupDropZone
+              isNativeDragOver={dragOverGroupId === '__new_group_drop__'}
+              hasActiveWallpaper={hasActiveWallpaper}
+              isImportingGroup={isImportingGroup}
+              onDragOver={handleNewGroupDragOver}
+              onDragLeave={handleNewGroupDragLeave}
+              onDrop={handleDropToCreateNewGroup}
               onOpenImportModal={onOpenImportModal}
-              onOpenAllInGroup={handleOpenAllInGroup}
-              onSortGroup={handleSortGroup}
-              onMoveFolderStep={handleMoveFolderStep}
-              onReparentFolder={handleReparentFolder}
-              onQuickSaveUrl={handleQuickSaveUrl}
-              onUpdateLinkMeta={updateLink}
-              onDeleteLink={handleDeleteLink}
-              onToggleSelectLink={handleToggleSelectLink}
-              onToggleSelectGroup={handleToggleSelectGroup}
-              onFilterByTag={handleFilterByTag}
-              onClearFilters={handleClearFilters}
-              onEditLink={onEditLink}
-              onDragOverLink={handleDragOverLink}
-              onDropOnLink={handleDropOnLink}
             />
-          );
-        })}
+          )}
+        </div>
+      )}
 
-        {!isLoading && visibleGroups.length > 0 && (
-          <NewGroupDropZone
-            isNativeDragOver={dragOverGroupId === '__new_group_drop__'}
-            hasActiveWallpaper={hasActiveWallpaper}
-            isImportingGroup={isImportingGroup}
-            onDragOver={handleNewGroupDragOver}
-            onDragLeave={handleNewGroupDragLeave}
-            onDrop={handleDropToCreateNewGroup}
-            onOpenImportModal={onOpenImportModal}
-          />
-        )}
-      </div>
+      {/* Dedicated Undo/Redo toast — never clobbered by non-destructive info notices */}
+      {undoToast && (
+        <div
+          className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 sm:px-4 ${
+            isSelectionMode
+              ? 'bottom-[calc(7.5rem+env(safe-area-inset-bottom))] sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
+              : folders.length > 0
+              ? 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
+              : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]'
+          }`}
+        >
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="unified-undo-toast"
+            className="pointer-events-auto max-w-[min(calc(100vw-1.5rem),560px)] px-3.5 py-2 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover flex items-center justify-between gap-3 tf-text-sm origin-bottom tf-pop-in"
+          >
+            <span className="font-medium leading-snug line-clamp-2 min-w-0">
+              {undoToast.kind === 'undone'
+                ? t.board.undoneNotice(undoToast.label)
+                : undoToast.kind === 'redone'
+                ? t.board.redoneNotice(undoToast.label)
+                : undoToast.label}
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {undoToast.kind === 'undone' ? (
+                <button
+                  type="button"
+                  data-testid="unified-redo-btn"
+                  title={formattedRedoShortcutHint}
+                  onClick={() => {
+                    void executeUnifiedRedo();
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-semibold text-[var(--tf-text)] tf-press whitespace-nowrap"
+                >
+                  <span>{t.board.redoBtn}</span>
+                  <span className="hidden sm:inline font-normal text-[var(--tf-text-muted)]">
+                    {formattedRedoShortcutHint}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="unified-undo-btn"
+                  title={formattedUndoShortcutHint}
+                  onClick={() => {
+                    void executeUnifiedUndo();
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-semibold text-[var(--tf-text)] tf-press whitespace-nowrap"
+                >
+                  <span>{t.board.undoBtn}</span>
+                  <span className="hidden sm:inline font-normal text-[var(--tf-text-muted)]">
+                    {formattedUndoShortcutHint}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={dismissUndoToast}
+                aria-label={t.board.dismissNoticeAria}
+                className="min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 md:mr-0 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {noticePresence.shouldRender && activeNotice && (
         <div
           className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 sm:px-4 ${
-            isSelectionMode
+            undoToast
+              ? 'bottom-[calc(8.75rem+env(safe-area-inset-bottom))] md:bottom-[calc(8rem+env(safe-area-inset-bottom))]'
+              : isSelectionMode
               ? 'bottom-[calc(7.5rem+env(safe-area-inset-bottom))] sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
               : folders.length > 0
               ? 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
@@ -3025,50 +3536,6 @@ export function KanbanBoard({
                   {t.board.viewGroupBtn}
                 </button>
               )}
-              {activeNotice.notice.kind === 'link-deleted' && (
-                <button
-                  type="button"
-                  data-testid="undo-delete-link-btn"
-                  title={formattedUndoShortcutHint}
-                  onClick={() => {
-                    if (
-                      noticePresence.isClosing ||
-                      activeNotice.notice.kind !== 'link-deleted'
-                    ) {
-                      return;
-                    }
-                    void executeUnifiedUndo();
-                  }}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
-                >
-                  <span>{t.board.undoBtn}</span>
-                  <span className="hidden sm:inline font-normal text-[var(--tf-text-muted)]">
-                    {formattedUndoShortcutHint}
-                  </span>
-                </button>
-              )}
-              {activeNotice.notice.kind === 'bulk-deleted' && (
-                <button
-                  type="button"
-                  data-testid="undo-bulk-delete-btn"
-                  title={formattedUndoShortcutHint}
-                  onClick={() => {
-                    if (
-                      noticePresence.isClosing ||
-                      activeNotice.notice.kind !== 'bulk-deleted'
-                    ) {
-                      return;
-                    }
-                    void executeUnifiedUndo();
-                  }}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 md:px-2.5 touch:px-3 py-1.5 md:py-1 touch:py-1.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-semibold text-[var(--tf-text)] transition-colors duration-150 ease-out tf-press whitespace-nowrap"
-                >
-                  <span>{t.bulk.undoDelete}</span>
-                  <span className="hidden sm:inline font-normal text-[var(--tf-text-muted)]">
-                    {formattedUndoShortcutHint}
-                  </span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={handleDismissNotice}
@@ -3088,12 +3555,15 @@ export function KanbanBoard({
           folders={folders}
           folderParentPathMap={folderParentPathMap}
           groupStyles={groupStyles}
+          availableTags={availableWorkspaceTags}
+          removableTags={selectedRemovableTags}
           isBusy={isBulkMutating}
           isViewingArchived={statusFilter === 'archived'}
           onOpenSelected={handleBulkOpenSelected}
           onCopySelected={handleBulkCopySelected}
           onUpdateStatusSelected={handleBulkUpdateStatus}
           onAddTagSelected={handleBulkAddTag}
+          onRemoveTagSelected={handleBulkRemoveTag}
           onMoveSelected={handleBulkMove}
           onDeleteSelected={handleBulkDelete}
           onClearSelection={handleClearSelection}
@@ -3105,6 +3575,7 @@ export function KanbanBoard({
           dragOverGroupId={dragOverGroupId}
           groupStyles={groupStyles}
           groupedClusterMap={groupedClusterMap}
+          folderCountById={bottomNavFolderCounts}
           folderParentPathMap={folderParentPathMap}
           bottomNavListRef={bottomNavListRef}
           isMobileDrawerOpen={isMobileDrawerOpen}
@@ -3118,6 +3589,21 @@ export function KanbanBoard({
           onDropOnGroup={handleDropOnGroup}
         />
       )}
+
+      <MobileLinkSheet
+        isOpen={Boolean(mobileSheetLink)}
+        link={mobileSheetLink}
+        duplicateInfo={
+          mobileSheetLink ? duplicateMap.get(mobileSheetLink.id) ?? null : null
+        }
+        onClose={() => setMobileSheetLinkId(null)}
+        onUpdateLinkMeta={updateLink}
+        onDeleteLink={handleDeleteLink}
+        onEditLink={onEditLink}
+        onCopyUrl={handleCopyUrl}
+        onOpenAndArchive={handleOpenAndArchive}
+        onJumpToDuplicate={handleJumpToDuplicate}
+      />
 
       <OpenAllConfirmModal
         pendingOpenAll={pendingOpenAll}

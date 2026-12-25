@@ -58,7 +58,7 @@ function buildSaveToTabFlowBookmarklet(origin: string): string {
   const scheme = ['java', 'script:'].join('');
   return `${scheme}(()=>{window.open(${JSON.stringify(
     origin
-  )}+'/?add_url='+encodeURIComponent(location.href)+'&add_title='+encodeURIComponent(document.title),'_blank','noopener');})();`;
+  )}+'/?add_url='+encodeURIComponent(location.href)+'&add_title='+encodeURIComponent(document.title)+'&popup=1','tabflow_quicksave','width=460,height=540,resizable=yes,scrollbars=yes,noopener');})();`;
 }
 
 function formatDisplayUrlParts(rawUrl: string): {
@@ -393,80 +393,6 @@ function ChromeTabGroupModalBody({
     [folders, linkCountsByFolderId]
   );
 
-  const existingUrlFolderByKey = useMemo(() => {
-    const folderNameById = new Map<string, string>();
-    for (const folder of folders) {
-      folderNameById.set(folder.id, folder.name);
-    }
-    const byKey = new Map<string, string | null>();
-    for (const link of links) {
-      const key = normalizeLinkUrlKey(link.url);
-      if (!key || byKey.has(key)) continue;
-      const folderName = link.folder_id
-        ? (folderNameById.get(link.folder_id) ?? null)
-        : null;
-      byKey.set(key, folderName);
-    }
-    return byKey;
-  }, [links, folders]);
-
-  const reviewItems: ReviewLinkItem[] = useMemo(() => {
-    return parsedPayload.tabs.map((tab) => {
-      const urlKey =
-        normalizeLinkUrlKey(tab.url) || tab.url.trim().toLowerCase();
-      const isExisting = Boolean(urlKey && existingUrlFolderByKey.has(urlKey));
-      const matchedName = isExisting
-        ? (existingUrlFolderByKey.get(urlKey) ?? null)
-        : null;
-      const existingGroupName = isExisting
-        ? matchedName || t.sidebar.allSavedTabs
-        : '';
-      const { host, pathAndQuery } = formatDisplayUrlParts(tab.url);
-      return {
-        tab,
-        urlKey,
-        host,
-        pathAndQuery,
-        isExisting,
-        existingGroupName,
-        checked: !isExisting && !excludedKeys.has(urlKey),
-      };
-    });
-  }, [
-    parsedPayload.tabs,
-    existingUrlFolderByKey,
-    excludedKeys,
-    t.sidebar.allSavedTabs,
-  ]);
-
-  const selectableItems = useMemo(
-    () => reviewItems.filter((item) => !item.isExisting),
-    [reviewItems]
-  );
-
-  const selectedItems = useMemo(
-    () => selectableItems.filter((item) => item.checked),
-    [selectableItems]
-  );
-
-  const cleanedCount = useMemo(
-    () => reviewItems.filter((item) => item.tab.wasCleaned).length,
-    [reviewItems]
-  );
-
-  const existingDuplicateCount = reviewItems.length - selectableItems.length;
-  const inTextDuplicateCount = parsedPayload.duplicateInInputCount ?? 0;
-  const skippedTruncatedCount = parsedPayload.skippedTruncatedCount ?? 0;
-  const allSelectableChecked =
-    selectableItems.length > 0 &&
-    selectedItems.length === selectableItems.length;
-
-  useEffect(() => {
-    if (parsedPayload.color) {
-      setSelectedColor(parsedPayload.color);
-    }
-  }, [parsedPayload.color]);
-
   const canChooseExistingGroup =
     folderOptions.length > 0 &&
     !detectedBackup &&
@@ -493,6 +419,114 @@ function ChromeTabGroupModalBody({
     [folderOptions, effectiveSelectedFolderId]
   );
 
+  const [includedCrossFolderKeys, setIncludedCrossFolderKeys] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+
+  const existingLocationsByKey = useMemo(() => {
+    const folderNameById = new Map<string, string>();
+    for (const folder of folders) {
+      folderNameById.set(folder.id, folder.name);
+    }
+    const byKey = new Map<
+      string,
+      Array<{ folderId: string | null; folderName: string | null }>
+    >();
+    for (const link of links) {
+      const key = normalizeLinkUrlKey(link.url);
+      if (!key) continue;
+      const list = byKey.get(key) ?? [];
+      list.push({
+        folderId: link.folder_id,
+        folderName: link.folder_id
+          ? (folderNameById.get(link.folder_id) ?? null)
+          : null,
+      });
+      byKey.set(key, list);
+    }
+    return byKey;
+  }, [links, folders]);
+
+  const reviewItems: Array<ReviewLinkItem & { isSameFolderBlocked: boolean }> =
+    useMemo(() => {
+      const targetFolderId =
+        effectiveDestinationMode === 'existing'
+          ? effectiveSelectedFolderId || null
+          : null;
+      return parsedPayload.tabs.map((tab) => {
+        const urlKey =
+          normalizeLinkUrlKey(tab.url) || tab.url.trim().toLowerCase();
+        const locs = urlKey ? existingLocationsByKey.get(urlKey) ?? [] : [];
+        const isExisting = locs.length > 0;
+        const isSameFolderBlocked = Boolean(
+          targetFolderId && locs.some((loc) => loc.folderId === targetFolderId)
+        );
+        const preferredLoc =
+          (targetFolderId &&
+            locs.find((loc) => loc.folderId === targetFolderId)) ||
+          locs[0] ||
+          null;
+        const existingGroupName = isExisting
+          ? preferredLoc?.folderName || t.sidebar.allSavedTabs
+          : '';
+        const { host, pathAndQuery } = formatDisplayUrlParts(tab.url);
+        const checked = isSameFolderBlocked
+          ? false
+          : isExisting
+          ? includedCrossFolderKeys.has(urlKey)
+          : !excludedKeys.has(urlKey);
+        return {
+          tab,
+          urlKey,
+          host,
+          pathAndQuery,
+          isExisting,
+          isSameFolderBlocked,
+          existingGroupName,
+          checked,
+        };
+      });
+    }, [
+      parsedPayload.tabs,
+      existingLocationsByKey,
+      effectiveDestinationMode,
+      effectiveSelectedFolderId,
+      excludedKeys,
+      includedCrossFolderKeys,
+      t.sidebar.allSavedTabs,
+    ]);
+
+  const selectableItems = useMemo(
+    () => reviewItems.filter((item) => !item.isSameFolderBlocked),
+    [reviewItems]
+  );
+
+  const selectedItems = useMemo(
+    () => selectableItems.filter((item) => item.checked),
+    [selectableItems]
+  );
+
+  const cleanedCount = useMemo(
+    () => reviewItems.filter((item) => item.tab.wasCleaned).length,
+    [reviewItems]
+  );
+
+  const existingDuplicateCount = useMemo(
+    () => reviewItems.filter((item) => item.isExisting).length,
+    [reviewItems]
+  );
+  const inTextDuplicateCount = parsedPayload.duplicateInInputCount ?? 0;
+  const skippedTruncatedCount = parsedPayload.skippedTruncatedCount ?? 0;
+  const allSelectableChecked =
+    selectableItems.length > 0 &&
+    selectedItems.length === selectableItems.length;
+
+  useEffect(() => {
+    if (parsedPayload.color) {
+      setSelectedColor(parsedPayload.color);
+    }
+  }, [parsedPayload.color]);
+
   const isRestoringBackup = Boolean(
     detectedBackup && effectiveDestinationMode === 'new' && !groupName.trim()
   );
@@ -501,23 +535,44 @@ function ChromeTabGroupModalBody({
   const hasReviewableLinks = reviewItems.length > 0 && !isRestoringBackup;
 
   const toggleItemSelection = (urlKey: string) => {
-    setExcludedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(urlKey)) {
-        next.delete(urlKey);
-      } else {
-        next.add(urlKey);
-      }
-      return next;
-    });
+    const item = reviewItems.find((r) => r.urlKey === urlKey);
+    if (!item || item.isSameFolderBlocked) return;
+    if (item.isExisting) {
+      setIncludedCrossFolderKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(urlKey)) next.delete(urlKey);
+        else next.add(urlKey);
+        return next;
+      });
+    } else {
+      setExcludedKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(urlKey)) {
+          next.delete(urlKey);
+        } else {
+          next.add(urlKey);
+        }
+        return next;
+      });
+    }
     if (localError) setLocalError(null);
   };
 
   const handleToggleSelectAll = () => {
     if (allSelectableChecked) {
-      setExcludedKeys(new Set(selectableItems.map((item) => item.urlKey)));
+      setExcludedKeys(
+        new Set(
+          selectableItems.filter((i) => !i.isExisting).map((item) => item.urlKey)
+        )
+      );
+      setIncludedCrossFolderKeys(new Set());
     } else {
       setExcludedKeys(new Set());
+      setIncludedCrossFolderKeys(
+        new Set(
+          selectableItems.filter((i) => i.isExisting).map((item) => item.urlKey)
+        )
+      );
     }
     if (localError) setLocalError(null);
   };
@@ -754,7 +809,7 @@ function ChromeTabGroupModalBody({
           selectedItems.map((item) => ({
             url: item.tab.url,
             ...(item.tab.title ? { title: item.tab.title } : {}),
-            tags: ['saved-tab'],
+            tags: item.tab.tags ?? [],
             status: LinkStatus.UNREAD,
           })),
           {
@@ -1087,7 +1142,7 @@ function ChromeTabGroupModalBody({
                         key={item.urlKey}
                         data-testid="chrome-import-review-row"
                         className={`flex items-start sm:items-center gap-2.5 px-3 py-2 min-h-[44px] md:min-h-[38px] touch:min-h-[44px] transition-colors duration-150 ${
-                          item.isExisting
+                          item.isSameFolderBlocked
                             ? 'opacity-65 bg-[var(--tf-surface)]/60 cursor-not-allowed'
                             : 'hover:bg-[var(--tf-card-hover)] cursor-pointer'
                         }`}
@@ -1095,7 +1150,7 @@ function ChromeTabGroupModalBody({
                         <input
                           type="checkbox"
                           checked={item.checked}
-                          disabled={item.isExisting}
+                          disabled={item.isSameFolderBlocked}
                           onChange={() => toggleItemSelection(item.urlKey)}
                           className="w-4 h-4 mt-0.5 sm:mt-0 rounded accent-[var(--tf-accent)] shrink-0 cursor-pointer disabled:cursor-not-allowed"
                         />
@@ -1108,13 +1163,27 @@ function ChromeTabGroupModalBody({
                             title={item.tab.url}
                             className="min-w-0 flex-1 truncate tf-text-sm"
                           >
-                            <span className="font-medium text-[var(--tf-text)]">
-                              {item.host}
-                            </span>
-                            {item.pathAndQuery && (
-                              <span className="text-[var(--tf-text-secondary)]">
-                                {item.pathAndQuery}
-                              </span>
+                            {item.tab.title ? (
+                              <>
+                                <span className="font-medium text-[var(--tf-text)]">
+                                  {item.tab.title}
+                                </span>
+                                <span className="text-[var(--tf-text-muted)]">
+                                  {' · '}
+                                  {item.host}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="font-medium text-[var(--tf-text)]">
+                                  {item.host}
+                                </span>
+                                {item.pathAndQuery && (
+                                  <span className="text-[var(--tf-text-secondary)]">
+                                    {item.pathAndQuery}
+                                  </span>
+                                )}
+                              </>
                             )}
                           </span>
 

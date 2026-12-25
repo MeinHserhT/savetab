@@ -64,7 +64,12 @@ export async function POST(request: NextRequest) {
 
     const targetLang = normalizeTranslateTargetLang(body.targetLang);
     const translateCjk = typeof body.translateCjk === 'boolean' ? body.translateCjk : true;
-    const metadata = await scrapeUrlMetadata(normalizedUrl, { targetLang, translateCjk });
+    const bypassCache = body.bypassCache === true;
+    const metadata = await scrapeUrlMetadata(normalizedUrl, {
+      targetLang,
+      translateCjk,
+      bypassCache,
+    });
     return NextResponse.json(
       { metadata },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }

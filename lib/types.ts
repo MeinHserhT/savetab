@@ -1,4 +1,12 @@
 export type ThemeMode = 'dark' | 'light';
+export type WorkspaceViewMode = 'kanban' | 'list';
+
+export interface UserPreferences {
+  theme?: ThemeMode;
+  cardDensity?: 'rich' | 'compact';
+  viewMode?: WorkspaceViewMode;
+  autoTranslateCjk?: boolean;
+}
 
 // Field caps shared by the API routes and the Firestore writers; firestore.rules mirrors them.
 export const MAX_LINK_URL_LENGTH = 2048;
@@ -59,6 +67,7 @@ export interface Folder {
   order_index: number;
   color?: TabGroupColor;
   collapsed?: boolean;
+  pinned?: boolean;
 }
 
 export interface LinkItem {
@@ -68,6 +77,7 @@ export interface LinkItem {
   url: string;
   domain: string;
   title: string;
+  original_title?: string | null;
   description: string;
   image_url: string | null;
   favicon: string;
@@ -78,6 +88,8 @@ export interface LinkItem {
   channel_name?: string | null;
   tags: string[];
   scrape_status: 'ok' | 'degraded' | 'manual';
+  http_status?: number | null;
+  pinned?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -86,6 +98,7 @@ export interface ScrapedMetadata {
   url: string;
   domain: string;
   title: string;
+  original_title?: string | null;
   description: string;
   image_url: string | null;
   favicon: string;
@@ -93,5 +106,6 @@ export interface ScrapedMetadata {
   video_duration?: string | null;
   channel_name?: string | null;
   scrape_status: 'ok' | 'degraded';
+  http_status?: number | null;
   diagnostics?: string;
 }

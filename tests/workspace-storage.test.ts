@@ -419,9 +419,9 @@ describe('IndexedDB workspace persistence, one-time migration, and fallback', ()
     assert.equal(loadB.data.links.length, 1);
     assert.equal(loadA.data.links[0].id, 'lnk-mig');
     assert.equal(loadB.data.links[0].id, 'lnk-mig');
-    // Bulky localStorage key reclaimed once, and only one read + one write open occurred (2 total, not 4).
+    // Bulky localStorage key reclaimed once, and pooled IDB opens only 1 connection total.
     assert.equal(storage.getItem(GUEST_WORKSPACE_KEY), null);
-    assert.equal(openCalls, 2);
+    assert.equal(openCalls, 1);
 
     // Each caller receives isolated arrays so mutating one cannot corrupt the other.
     loadA.data.links.push(sampleLink('lnk-mutated', 'fld-mig'));

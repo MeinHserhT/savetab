@@ -73,12 +73,112 @@ export function validateAndNormalizeUrl(rawInput: string): URL {
   return parsed;
 }
 
+const HTML_AND_PDF_CONTENT_TYPES = [
+  'text/html',
+  'application/xhtml+xml',
+  'application/pdf',
+];
+
+function stripDelimitedBlocksLinear(
+  input: string,
+  openToken: string,
+  closeToken: string,
+  requireTagBoundary = false
+): string {
+  if (!input) return input;
+  const lower = input.toLowerCase();
+  const openLen = openToken.length;
+  const closeLen = closeToken.length;
+  let pos = 0;
+  let out = '';
+  let changed = false;
+
+  while (pos < input.length) {
+    const start = lower.indexOf(openToken, pos);
+    if (start === -1) {
+      if (!changed) return input;
+      out += input.slice(pos);
+      break;
+    }
+    if (requireTagBoundary) {
+      const nextCh = lower[start + openLen];
+      if (
+        nextCh !== undefined &&
+        nextCh !== '>' &&
+        nextCh !== '/' &&
+        nextCh !== ' ' &&
+        nextCh !== '\t' &&
+        nextCh !== '\n' &&
+        nextCh !== '\r' &&
+        nextCh !== '\f'
+      ) {
+        if (changed) out += input.slice(pos, start + openLen);
+        pos = start + openLen;
+        continue;
+      }
+    }
+    changed = true;
+    out += input.slice(pos, start);
+    const close = lower.indexOf(closeToken, start + openLen);
+    if (close === -1) {
+      break;
+    }
+    const closeEnd =
+      closeToken === '</script'
+        ? lower.indexOf('>', close + closeLen)
+        : close + closeLen - 1;
+    pos = closeEnd === -1 ? input.length : closeEnd + 1;
+    out += ' ';
+  }
+  return out;
+}
+
+function stripHtmlCommentsAndScripts(html: string): string {
+  const withoutComments = stripDelimitedBlocksLinear(html, '<!--', '-->');
+  return stripDelimitedBlocksLinear(withoutComments, '<script', '</script', true);
+}
+
+function extractPrimaryContentRegion(html: string): string | null {
+  const lower = html.toLowerCase();
+  for (const tag of ['article', 'main'] as const) {
+    const openMarker = `<${tag}`;
+    const closeMarker = `</${tag}`;
+    let searchPos = 0;
+    while (searchPos < lower.length) {
+      const start = lower.indexOf(openMarker, searchPos);
+      if (start === -1) break;
+      const boundary = lower[start + openMarker.length];
+      if (
+        boundary !== '>' &&
+        boundary !== ' ' &&
+        boundary !== '\t' &&
+        boundary !== '\n' &&
+        boundary !== '\r'
+      ) {
+        searchPos = start + openMarker.length;
+        continue;
+      }
+      const openEnd = lower.indexOf('>', start + openMarker.length);
+      if (openEnd === -1) break;
+      const close = lower.indexOf(closeMarker, openEnd + 1);
+      if (close === -1) break;
+      const candidate = html.slice(openEnd + 1, close);
+      if (candidate.length > 200) {
+        return candidate;
+      }
+      searchPos = close + closeMarker.length;
+    }
+  }
+  return null;
+}
+
 function collectMetaTags(html: string): Map<string, string> {
   const found = new Map<string, string>();
   if (!html) return found;
+  const cleanedHtml = stripHtmlCommentsAndScripts(html);
   META_TAG_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = META_TAG_REGEX.exec(html)) !== null) {
+  while ((match = META_TAG_REGEX.exec(cleanedHtml)) !== null) {
     const attrs = parseTagAttributes(match[0]);
     const rawContent = attrs.get('content');
     if (!rawContent || !rawContent.trim()) continue;
@@ -128,10 +228,11 @@ export function resolveAbsoluteUrl(candidate: string | null | undefined, baseUrl
 export function resolveFaviconUrl(html: string, baseUrl: URL): string {
   let primaryIcon: string | null = null;
   let touchIcon: string | null = null;
+  const cleanedHtml = stripHtmlCommentsAndScripts(html);
 
   LINK_TAG_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = LINK_TAG_REGEX.exec(html)) !== null) {
+  while ((match = LINK_TAG_REGEX.exec(cleanedHtml)) !== null) {
     const attrs = parseTagAttributes(match[0]);
     const rel = attrs.get('rel')?.trim().toLowerCase();
     const rawHref = attrs.get('href');
@@ -159,15 +260,21 @@ export function resolveFaviconUrl(html: string, baseUrl: URL): string {
   return primaryIcon ?? touchIcon ?? buildFallbackFavicon(baseUrl);
 }
 
-export function estimateReadingMinutes(htmlOrText: string): number {
-  const strippedBody = htmlOrText
+function countReadableWords(fragment: string): number {
+  const strippedBody = fragment
     .replace(/<script\b[\s\S]*?(?:<\/script\s*>|$)/gi, ' ')
     .replace(/<style\b[\s\S]*?(?:<\/style\s*>|$)/gi, ' ')
     .replace(/<[^<>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  return strippedBody ? strippedBody.split(' ').length : 0;
+}
 
-  const words = strippedBody ? strippedBody.split(' ').length : 0;
+export function estimateReadingMinutes(htmlOrText: string): number {
+  const primaryRegion = extractPrimaryContentRegion(htmlOrText);
+  const primaryWords = primaryRegion ? countReadableWords(primaryRegion) : 0;
+  const words =
+    primaryWords > 80 ? primaryWords : countReadableWords(htmlOrText);
   if (words > 120) {
     return Math.max(1, Math.min(45, Math.round(words / 220)));
   }
@@ -648,8 +755,9 @@ function findNextClosingTitle(lower: string, from: number): number {
   return -1;
 }
 
-function extractTitleTag(html: string): string | null {
-  if (!html) return null;
+function extractTitleTag(rawHtml: string): string | null {
+  if (!rawHtml) return null;
+  const html = stripHtmlCommentsAndScripts(rawHtml);
   const lower = html.toLowerCase();
   let nextClose = findNextClosingTitle(lower, 0);
   if (nextClose === -1) return null;
@@ -1032,10 +1140,15 @@ async function resolveYouTubeMetadataSequentially(
     return null;
   }
 
-  const baseTitle = resolvedTitle || humanizeFallbackTitle(targetUrl);
+  const baseTitle = clampText(
+    resolvedTitle || humanizeFallbackTitle(targetUrl),
+    MAX_LINK_TITLE_LENGTH
+  );
   const translatedTitle = translateCjk
     ? await translateTitleWithinBudget(baseTitle, targetLang, deadlineMs, translateFn)
-    : clampText(baseTitle, MAX_LINK_TITLE_LENGTH);
+    : baseTitle;
+  const originalTitle =
+    translatedTitle && translatedTitle !== baseTitle ? baseTitle : null;
   const clampedChannel = resolvedChannel
     ? clampText(resolvedChannel, MAX_CHANNEL_NAME_LENGTH)
     : null;
@@ -1044,6 +1157,7 @@ async function resolveYouTubeMetadataSequentially(
     url: targetUrl.toString(),
     domain,
     title: translatedTitle,
+    original_title: originalTitle,
     description: clampText(
       clampedChannel
         ? `YouTube video by ${clampedChannel} (${canonicalWatchUrl}).`
@@ -1056,7 +1170,203 @@ async function resolveYouTubeMetadataSequentially(
     video_duration: resolvedDurationSec ? formatVideoDuration(resolvedDurationSec) : null,
     channel_name: clampedChannel,
     scrape_status: resolvedTitle ? 'ok' : 'degraded',
+    http_status: null,
     diagnostics: sourceDiagnostics || 'YouTube video metadata resolved cleanly.',
+  };
+}
+
+function isXStatusUrl(parsedUrl: URL): boolean {
+  const host = parsedUrl.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'x.com' && host !== 'twitter.com' && host !== 'mobile.twitter.com') {
+    return false;
+  }
+  return /^\/[A-Za-z0-9_]{1,32}\/status\/\d+/i.test(parsedUrl.pathname);
+}
+
+async function fetchXOEmbedMetadata(
+  parsedUrl: URL,
+  deadlineMs: number,
+  targetLang: TranslateTargetLang,
+  translateCjk: boolean,
+  translateFn: ScrapeTranslateTitleFn,
+  fetchDeps?: SafeFetchDeps
+): Promise<ScrapedMetadata | null> {
+  const remaining = deadlineMs - Date.now();
+  if (remaining < 400) return null;
+  const canonicalUrl = `https://twitter.com${parsedUrl.pathname}`;
+  const endpoint = `https://publish.twitter.com/oembed?url=${encodeURIComponent(canonicalUrl)}&omit_script=true`;
+  try {
+    const response = await safeFetch(
+      endpoint,
+      {
+        method: 'GET',
+        headers: { 'User-Agent': BROWSER_USER_AGENT, Accept: 'application/json' },
+        timeoutMs: Math.min(remaining, 2500),
+        allowedContentTypes: JSON_CONTENT_TYPES,
+      },
+      fetchDeps
+    );
+    if (!response.ok) return null;
+    const payload = JSON.parse(response.body) as {
+      author_name?: string;
+      html?: string;
+    };
+    const author = payload.author_name?.trim()
+      ? clampText(payload.author_name, MAX_CHANNEL_NAME_LENGTH)
+      : null;
+    const rawTweetText = typeof payload.html === 'string'
+      ? decodeHtmlEntities(
+          payload.html
+            .replace(/<p\b[^>]*>/i, '\n')
+            .replace(/<br\s*\/?>/gi, ' ')
+            .replace(/<[^<>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+        )
+      : '';
+    const snippet = rawTweetText.replace(/\s+—\s+[^—]+$/, '').trim();
+    if (!snippet && !author) return null;
+
+    const baseTitle = clampText(
+      author && snippet
+        ? `${author}: ${snippet}`
+        : snippet || `${author} on X`,
+      MAX_LINK_TITLE_LENGTH
+    );
+    const translatedTitle =
+      translateCjk && shouldTranslateCJKTitle(baseTitle)
+        ? await translateTitleWithinBudget(baseTitle, targetLang, deadlineMs, translateFn)
+        : baseTitle;
+    return {
+      url: parsedUrl.toString(),
+      domain: 'x.com',
+      title: translatedTitle,
+      original_title: translatedTitle !== baseTitle ? baseTitle : null,
+      description: clampText(
+        snippet || `Post by ${author ?? 'X user'} on x.com.`,
+        MAX_LINK_DESCRIPTION_LENGTH
+      ),
+      image_url: null,
+      favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+      reading_minutes: 0,
+      video_duration: null,
+      channel_name: author,
+      scrape_status: 'ok',
+      http_status: response.status,
+      diagnostics: 'X/Twitter post metadata resolved via oEmbed API.',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isRedditPostUrl(parsedUrl: URL): boolean {
+  const host = parsedUrl.hostname.toLowerCase().replace(/^(www|old|new|np|m|amp|i)\./, '');
+  if (host !== 'reddit.com') return false;
+  return /^\/r\/[^/]+\/comments\/[^/]+/i.test(parsedUrl.pathname);
+}
+
+async function fetchRedditOEmbedMetadata(
+  parsedUrl: URL,
+  deadlineMs: number,
+  targetLang: TranslateTargetLang,
+  translateCjk: boolean,
+  translateFn: ScrapeTranslateTitleFn,
+  fetchDeps?: SafeFetchDeps
+): Promise<ScrapedMetadata | null> {
+  const remaining = deadlineMs - Date.now();
+  if (remaining < 400) return null;
+  const canonicalUrl = `https://www.reddit.com${parsedUrl.pathname}`;
+  const endpoint = `https://www.reddit.com/oembed?url=${encodeURIComponent(canonicalUrl)}`;
+  try {
+    const response = await safeFetch(
+      endpoint,
+      {
+        method: 'GET',
+        headers: { 'User-Agent': BROWSER_USER_AGENT, Accept: 'application/json' },
+        timeoutMs: Math.min(remaining, 2500),
+        allowedContentTypes: JSON_CONTENT_TYPES,
+      },
+      fetchDeps
+    );
+    if (!response.ok) return null;
+    const payload = JSON.parse(response.body) as {
+      title?: string;
+      author_name?: string;
+    };
+    const validTitle = cleanScrapedTitle(payload.title);
+    if (!validTitle) return null;
+    const author = payload.author_name?.trim()
+      ? clampText(payload.author_name, MAX_CHANNEL_NAME_LENGTH)
+      : null;
+    const subMatch = parsedUrl.pathname.match(/^\/(r\/[^/]+)/i);
+    const subLabel = subMatch ? subMatch[1] : 'reddit.com';
+    const baseTitle = clampText(validTitle, MAX_LINK_TITLE_LENGTH);
+    const translatedTitle =
+      translateCjk && shouldTranslateCJKTitle(baseTitle)
+        ? await translateTitleWithinBudget(baseTitle, targetLang, deadlineMs, translateFn)
+        : baseTitle;
+
+    return {
+      url: parsedUrl.toString(),
+      domain: 'reddit.com',
+      title: translatedTitle,
+      original_title: translatedTitle !== baseTitle ? baseTitle : null,
+      description: clampText(
+        author ? `${subLabel} · u/${author}` : `Discussion on ${subLabel}.`,
+        MAX_LINK_DESCRIPTION_LENGTH
+      ),
+      image_url: null,
+      favicon: 'https://www.redditstatic.com/desktop2x/img/favicon/favicon-32x32.png',
+      reading_minutes: 0,
+      video_duration: null,
+      channel_name: author,
+      scrape_status: 'ok',
+      http_status: response.status,
+      diagnostics: 'Reddit thread metadata resolved via oEmbed API.',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractArxivPaperId(parsedUrl: URL): string | null {
+  const host = parsedUrl.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'arxiv.org') return null;
+  const match = parsedUrl.pathname.match(/^\/pdf\/([A-Za-z0-9._/-]+?)(?:\.pdf)?$/i);
+  return match?.[1] ?? null;
+}
+
+function buildPdfMetadata(
+  parsedUrl: URL,
+  domain: string,
+  status: number
+): ScrapedMetadata {
+  const segments = parsedUrl.pathname.split('/').filter(Boolean);
+  const lastSeg = segments[segments.length - 1] ?? '';
+  const cleanedName = safeDecodePathSegment(lastSeg)
+    .replace(/\.pdf$/i, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const title = clampText(
+    cleanedName ? `${cleanedName} (PDF)` : `PDF Document (${domain})`,
+    MAX_LINK_TITLE_LENGTH
+  );
+  return {
+    url: parsedUrl.toString(),
+    domain,
+    title,
+    original_title: null,
+    description: clampText(`PDF document hosted on ${domain}.`, MAX_LINK_DESCRIPTION_LENGTH),
+    image_url: null,
+    favicon: buildFallbackFavicon(parsedUrl),
+    reading_minutes: 0,
+    video_duration: null,
+    channel_name: null,
+    scrape_status: 'ok',
+    http_status: status,
+    diagnostics: 'PDF document detected; derived clean title from filename.',
   };
 }
 
@@ -1072,9 +1382,11 @@ async function performLiveScrape(
   const ytVideoId = extractYouTubeVideoId(parsedUrl);
   const deadlineMs = Date.now() + timeoutMs;
 
-  // Blocked address, timeout, redirect cap, wrong content type, non-2xx and network errors all
-  // produce the same degraded result so the response is not an internal-network probe oracle.
+  // Blocked address, timeout, redirect cap, wrong content type and network errors all produce the
+  // same degraded result (http_status: null) so the response is not an internal-network oracle.
   let failure: string;
+  let publicHttpStatus: number | null = null;
+
   if (ytVideoId) {
     const ytMetadata = await resolveYouTubeMetadataSequentially(
       parsedUrl,
@@ -1090,19 +1402,50 @@ async function performLiveScrape(
     }
     failure = 'youtube_resolvers_exhausted';
   } else {
+    // Dedicated oEmbed adapters for X/Twitter and Reddit whose HTML shells often block bots.
+    if (isXStatusUrl(parsedUrl)) {
+      const xMeta = await fetchXOEmbedMetadata(
+        parsedUrl,
+        deadlineMs,
+        targetLang,
+        translateCjk,
+        translateFn,
+        fetchDeps
+      );
+      if (xMeta) return xMeta;
+    }
+    if (isRedditPostUrl(parsedUrl)) {
+      const redditMeta = await fetchRedditOEmbedMetadata(
+        parsedUrl,
+        deadlineMs,
+        targetLang,
+        translateCjk,
+        translateFn,
+        fetchDeps
+      );
+      if (redditMeta) return redditMeta;
+    }
+
+    const arxivId = extractArxivPaperId(parsedUrl);
+    const fetchTargetUrl = arxivId
+      ? new URL(`https://arxiv.org/abs/${arxivId}`)
+      : parsedUrl;
+    const isLikelyPdfPath = !arxivId && /\.pdf$/i.test(parsedUrl.pathname);
+
     try {
       const remaining = Math.max(1, deadlineMs - Date.now());
       const response = await safeFetch(
-        parsedUrl,
+        fetchTargetUrl,
         {
           method: 'GET',
           headers: {
             'User-Agent': BROWSER_USER_AGENT,
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf;q=0.8,*/*;q=0.7',
             'Accept-Language': 'en-US,en;q=0.9',
           },
           timeoutMs: remaining,
-          allowedContentTypes: HTML_CONTENT_TYPES,
+          ...(isLikelyPdfPath ? { maxBytes: 4096 } : {}),
+          allowedContentTypes: HTML_AND_PDF_CONTENT_TYPES,
         },
         fetchDeps
       );
@@ -1111,7 +1454,15 @@ async function performLiveScrape(
       const redirectedYtVideoId = extractYouTubeVideoId(finalUrl);
 
       if (response.ok) {
+        if (response.contentType.toLowerCase().includes('application/pdf')) {
+          return buildPdfMetadata(parsedUrl, domain, response.status);
+        }
+
         const parsedMeta = parseHtmlMetadata(response.body, finalUrl.toString());
+        if (arxivId) {
+          parsedMeta.url = parsedUrl.toString();
+        }
+        parsedMeta.http_status = response.status;
 
         // Shortlink redirected to a YouTube video whose shell HTML lacked full metadata or duration.
         if (
@@ -1135,12 +1486,17 @@ async function performLiveScrape(
         }
 
         if (translateCjk && shouldTranslateCJKTitle(parsedMeta.title)) {
-          parsedMeta.title = await translateTitleWithinBudget(
-            parsedMeta.title,
+          const rawTitle = parsedMeta.title;
+          const translated = await translateTitleWithinBudget(
+            rawTitle,
             targetLang,
             deadlineMs,
             translateFn
           );
+          parsedMeta.title = translated;
+          if (translated && translated !== rawTitle) {
+            parsedMeta.original_title = rawTitle;
+          }
         }
         return parsedMeta;
       }
@@ -1160,6 +1516,8 @@ async function performLiveScrape(
         }
       }
 
+      // Only reached after safeFetch validated public DNS and received a real HTTP response.
+      publicHttpStatus = response.status;
       failure = `status ${response.status}`;
     } catch (error) {
       failure = error instanceof SafeFetchError ? error.code : 'error';
@@ -1171,6 +1529,7 @@ async function performLiveScrape(
     url: parsedUrl.toString(),
     domain,
     title: humanizeFallbackTitle(parsedUrl),
+    original_title: null,
     description: clampText(`Saved reference from ${domain}.`, MAX_LINK_DESCRIPTION_LENGTH),
     image_url: ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null,
     favicon: ytVideoId ? 'https://www.youtube.com/favicon.ico' : buildFallbackFavicon(parsedUrl),
@@ -1178,6 +1537,7 @@ async function performLiveScrape(
     video_duration: null,
     channel_name: null,
     scrape_status: 'degraded',
+    http_status: publicHttpStatus,
     diagnostics: 'Live metadata unavailable; saved with fallback metadata.',
   };
 }

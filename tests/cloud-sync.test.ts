@@ -492,4 +492,45 @@ describe('parseTabFlowBackupJson domain spoofing protection', () => {
     );
     assert.equal(cloudFields.domain, 'attacker.example');
   });
+
+  it('preserves sparse order_index > 10000, cross-folder duplicates, UTF-8 byte caps, and pinned/original_title/http_status fields', () => {
+    const backupJson = JSON.stringify({
+      folders: [
+        { id: 'f1', name: 'Work', parent_id: null, order_index: 15360.5, pinned: true },
+        { id: 'f2', name: 'Ref', parent_id: null, order_index: 30720.25, pinned: false },
+      ],
+      links: [
+        {
+          id: 'l1',
+          folder_id: 'f1',
+          url: 'https://example.com/shared',
+          title: 'Tiếng Việt tiêu đề rất dài '.repeat(25),
+          original_title: '元のタイトル',
+          order_index: 20480.75,
+          pinned: true,
+          http_status: 404,
+        },
+        {
+          id: 'l2',
+          folder_id: 'f2',
+          url: 'https://example.com/shared#section',
+          title: 'Copy in Ref',
+          order_index: 40960.5,
+        },
+      ],
+    });
+
+    const parsed = parseTabFlowBackupJson(backupJson);
+    assert.ok(parsed);
+    assert.equal(parsed.folders[0].order_index, 15360.5);
+    assert.equal(parsed.folders[0].pinned, true);
+    assert.equal(parsed.links.length, 2);
+    assert.equal(parsed.links[0].order_index, 20480.75);
+    assert.equal(parsed.links[0].pinned, true);
+    assert.equal(parsed.links[0].original_title, '元のタイトル');
+    assert.equal(parsed.links[0].http_status, 404);
+    assert.ok(utf8Bytes(parsed.links[0].title ?? '') <= MAX_LINK_TITLE_LENGTH);
+    assert.equal(parsed.links[1].folder_id, 'f2');
+    assert.equal(parsed.links[1].order_index, 40960.5);
+  });
 });

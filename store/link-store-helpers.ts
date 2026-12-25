@@ -52,8 +52,8 @@ export const VIDEO_META_STORAGE_KEY = 'tabflow_video_meta_v1';
 export const MAX_VIDEO_META_ENTRIES = 300;
 export const CARD_DENSITY_STORAGE_KEY = 'tabflow_card_density';
 export const AUTO_TRANSLATE_CJK_STORAGE_KEY = 'tabflow_auto_translate_cjk';
-export const MAX_UNDO_STACK_SIZE = 20;
-export const PERSIST_DEBOUNCE_MS = 200;
+export const MAX_UNDO_STACK_SIZE = 30;
+export const PERSIST_DEBOUNCE_MS = 400;
 
 export const storeErr = () => useLanguageStore.getState().t.storeErrors;
 export const defaultSavedGroupName = () =>
@@ -99,6 +99,7 @@ export function isAbortError(error: unknown): boolean {
 export interface FetchScrapedMetadataOptions {
   signal?: AbortSignal;
   translateCjk?: boolean;
+  bypassCache?: boolean;
 }
 
 function isAbortSignal(value: unknown): value is AbortSignal {
@@ -113,7 +114,9 @@ function isAbortSignal(value: unknown): value is AbortSignal {
 export async function fetchScrapedMetadata(
   url: string,
   signalOrOptions?: AbortSignal | FetchScrapedMetadataOptions,
-  optionsOrTranslateCjk?: boolean | Pick<FetchScrapedMetadataOptions, 'translateCjk'>
+  optionsOrTranslateCjk?:
+    | boolean
+    | Pick<FetchScrapedMetadataOptions, 'translateCjk' | 'bypassCache'>
 ): Promise<ScrapedMetadata | null> {
   const userSignal = isAbortSignal(signalOrOptions)
     ? signalOrOptions
@@ -125,6 +128,12 @@ export async function fetchScrapedMetadata(
       ? optionsOrTranslateCjk.translateCjk
       : !isAbortSignal(signalOrOptions)
       ? signalOrOptions?.translateCjk
+      : undefined;
+  const bypassCache =
+    typeof optionsOrTranslateCjk === 'object' && optionsOrTranslateCjk !== null
+      ? optionsOrTranslateCjk.bypassCache
+      : !isAbortSignal(signalOrOptions)
+      ? signalOrOptions?.bypassCache
       : undefined;
 
   if (userSignal?.aborted) {
@@ -147,10 +156,12 @@ export async function fetchScrapedMetadata(
       url: string;
       targetLang: string;
       translateCjk?: boolean;
+      bypassCache?: boolean;
     } = {
       url,
       targetLang,
       ...(translateCjk !== undefined ? { translateCjk } : {}),
+      ...(bypassCache ? { bypassCache: true } : {}),
     };
     const response = await fetch('/api/scrape', {
       method: 'POST',
@@ -205,6 +216,7 @@ export function buildFolder(
 
 export interface ImmediateLinkMetaOptions {
   title?: string;
+  original_title?: string | null;
   favicon?: string;
   description?: string;
   image_url?: string | null;
@@ -212,6 +224,8 @@ export interface ImmediateLinkMetaOptions {
   channel_name?: string | null;
   tags?: string[];
   status?: LinkStatus;
+  pinned?: boolean;
+  http_status?: number | null;
   idSeed?: number;
 }
 
@@ -257,7 +271,7 @@ export function buildImmediateLinkItem(
   const resolvedFavicon =
     sanitizeFaviconUrl(opts.favicon, '') || defaultFavicon;
   const resolvedTags =
-    opts.tags !== undefined ? sanitizeLinkTags(opts.tags) : ['saved-tab'];
+    opts.tags !== undefined ? sanitizeLinkTags(opts.tags) : [];
   const resolvedStatus = isLinkStatus(opts.status)
     ? opts.status
     : LinkStatus.UNREAD;
@@ -269,6 +283,7 @@ export function buildImmediateLinkItem(
     url: linkUrl,
     domain: fallbackDomain,
     title: resolvedTitle,
+    ...(opts.original_title ? { original_title: opts.original_title } : {}),
     description: resolvedDescription,
     image_url: resolvedImageUrl,
     favicon: resolvedFavicon,
@@ -281,6 +296,10 @@ export function buildImmediateLinkItem(
     created_at: nowIso,
     updated_at: nowIso,
     scrape_status: 'degraded',
+    ...(opts.http_status !== undefined && opts.http_status !== null
+      ? { http_status: opts.http_status }
+      : {}),
+    ...(opts.pinned ? { pinned: true } : {}),
   };
 }
 

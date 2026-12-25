@@ -6,6 +6,7 @@ import {
   FolderPlus,
   GripVertical,
   MoreVertical,
+  Pin,
   Trash2,
 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
@@ -306,9 +307,15 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
               }}
               title={editGroupNameTitle}
               aria-current={isSelected ? 'page' : undefined}
-              className="w-full min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] text-left bg-transparent tf-text-sm text-inherit truncate rounded-[var(--tf-radius-sm)] px-1.5 md:px-1 touch:px-1.5 py-2 md:py-1 touch:py-2 border border-transparent hover:border-[var(--tf-border)] transition-colors duration-150 tf-press"
+              className="w-full min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] text-left bg-transparent tf-text-sm text-inherit truncate rounded-[var(--tf-radius-sm)] px-1.5 md:px-1 touch:px-1.5 py-2 md:py-1 touch:py-2 border border-transparent hover:border-[var(--tf-border)] transition-colors duration-150 tf-press inline-flex items-center gap-1"
             >
-              {folder.name}
+              {folder.pinned && (
+                <Pin
+                  className="w-3 h-3 text-[var(--tf-accent)] shrink-0"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="truncate">{folder.name}</span>
             </button>
           )}
         </span>

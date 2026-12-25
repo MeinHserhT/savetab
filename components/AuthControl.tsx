@@ -3,9 +3,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
+  CloudOff,
   Loader2,
   LogIn,
+  RefreshCw,
   User as UserIcon,
+  WifiOff,
 } from 'lucide-react';
 import {
   AUTH_SESSION_HINT_KEY,
@@ -72,6 +75,9 @@ function getSafeLocalStorage(): Storage | null {
 
 export function AuthControl() {
   const authUser = useLinkStore((s) => s.authUser);
+  const isOnline = useLinkStore((s) => s.isOnline);
+  const cloudSyncStatus = useLinkStore((s) => s.cloudSyncStatus);
+  const hasPendingCloudWrites = useLinkStore((s) => s.hasPendingCloudWrites);
   const syncAuthUser = useLinkStore((s) => s.syncAuthUser);
   const reconnectCloudSync = useLinkStore((s) => s.reconnectCloudSync);
   const prepareForAccountDeletion = useLinkStore(
@@ -507,9 +513,57 @@ export function AuthControl() {
     : authUser?.displayName ||
       (authUser?.email ? authUser.email.split('@')[0] : t.auth.accountFallback);
 
+  const showOfflinePill = !isOnline;
+  const showPausedPill =
+    !showOfflinePill && Boolean(authUser) && cloudSyncStatus === 'paused';
+  const showPendingPill =
+    !showOfflinePill &&
+    !showPausedPill &&
+    Boolean(authUser) &&
+    (cloudSyncStatus === 'connecting' || hasPendingCloudWrites);
+
   return (
     <>
       <div className="flex items-center gap-1.5 xl:gap-2">
+        {showOfflinePill && (
+          <span
+            role="status"
+            aria-live="polite"
+            data-testid="header-offline-pill"
+            title={t.auth.offlineTooltip}
+            className="inline-flex items-center gap-1.5 h-7 md:h-[var(--tf-ctl-sm)] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] tf-text-xs font-medium whitespace-nowrap shrink-0"
+          >
+            <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">{t.auth.offlineBadge}</span>
+          </span>
+        )}
+        {showPausedPill && (
+          <button
+            type="button"
+            data-testid="header-sync-paused-pill"
+            onClick={() => void reconnectCloudSync()}
+            title={t.auth.syncPausedTooltip}
+            className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-0 md:h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-danger-border)] bg-[var(--tf-danger-soft)] text-[var(--tf-danger)] tf-text-xs font-medium whitespace-nowrap shrink-0 transition-colors tf-press"
+          >
+            <CloudOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">{t.auth.syncPausedBadge}</span>
+          </button>
+        )}
+        {showPendingPill && (
+          <span
+            role="status"
+            aria-live="polite"
+            data-testid="header-sync-pending-pill"
+            title={t.auth.syncPendingTooltip}
+            className="inline-flex items-center gap-1.5 h-7 md:h-[var(--tf-ctl-sm)] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] tf-text-xs font-medium whitespace-nowrap shrink-0"
+          >
+            <RefreshCw
+              className="w-3 h-3 animate-spin text-[var(--tf-accent)] shrink-0"
+              aria-hidden="true"
+            />
+            <span className="hidden lg:inline">{t.auth.syncPendingBadge}</span>
+          </span>
+        )}
         {isResumingSession && !authUser ? (
           <div
             role="status"

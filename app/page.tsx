@@ -5,6 +5,8 @@ import Image from 'next/image';
 import { Check, Search, X } from 'lucide-react';
 import logoMark from '../public/assets/aistudio/logo-mark.png';
 import { useLinkStore } from '@/store/useLinkStore';
+import { useEnrichmentStore } from '@/store/link-store-enrichment';
+import { usePreferencesStore } from '@/store/usePreferencesStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { Sidebar } from '@/components/Sidebar';
@@ -16,7 +18,7 @@ import {
   createRetryableModal,
   ModalErrorBoundary,
 } from '@/components/ModalErrorBoundary';
-import { validateUserUrlInput } from '@/lib/kanban-rules';
+import { toHttpUrlOrEmpty, validateUserUrlInput } from '@/lib/kanban-rules';
 import {
   cleanTrackingUrl,
   stripTrailingUrlPunctuation,
@@ -27,8 +29,15 @@ import {
   parseBoardFiltersFromSearch,
   pickNextTabGroupColor,
 } from '@/lib/tab-ui-helpers';
+import {
+  SHARE_IMPORT_STORAGE_KEY,
+  type ShareGroupPayload,
+} from '@/lib/share-codec';
 import { LinkItem, LinkStatus } from '@/lib/types';
 import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
+import type { QuickSavePayload } from '@/components/QuickSaveSheet';
+import type { BoardFacetFilter } from '@/components/kanban/BoardFilterBar';
+import type { ApplyBoardFilterPayload } from '@/components/CommandPalette';
 import {
   formatShortcutCopy,
   getModKey,
@@ -42,30 +51,40 @@ const HANDLED_QUERY_PARAMS = [
   'share_url',
   'share_title',
   'share_text',
+  'popup',
 ] as const;
 
 const URL_IN_TEXT_REGEX = /https?:\/\/[^\s<>"'`]+/gi;
 
-function extractFirstHttpUrl(raw: string | null): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  if (/^https?:\/\//i.test(trimmed) && !/\s/.test(trimmed)) {
-    const cleanedDirect = cleanTrackingUrl(trimmed).url;
-    const directCheck = validateUserUrlInput(cleanedDirect);
-    if (directCheck.ok) return directCheck.url;
-  }
-
-  const matches = trimmed.match(URL_IN_TEXT_REGEX);
-  if (!matches) return null;
-  for (const match of matches) {
-    const stripped = stripTrailingUrlPunctuation(match);
+function extractAllHttpUrls(rawValues: ReadonlyArray<string | null>): string[] {
+  const results: string[] = [];
+  const seen = new Set<string>();
+  const pushValid = (candidate: string) => {
+    const stripped = stripTrailingUrlPunctuation(candidate.trim());
+    if (!stripped) return;
     const cleaned = cleanTrackingUrl(stripped).url;
     const check = validateUserUrlInput(cleaned);
-    if (check.ok) return check.url;
+    if (!check.ok) return;
+    if (seen.has(check.url)) return;
+    seen.add(check.url);
+    results.push(check.url);
+  };
+
+  for (const raw of rawValues) {
+    if (!raw) continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (/^https?:\/\//i.test(trimmed) && !/\s/.test(trimmed)) {
+      pushValid(trimmed);
+      continue;
+    }
+    const matches = trimmed.match(URL_IN_TEXT_REGEX);
+    if (!matches) continue;
+    for (const match of matches) {
+      pushValid(match);
+    }
   }
-  return null;
+  return results;
 }
 
 const AddLinkModal = createRetryableModal(
@@ -96,6 +115,19 @@ const CommandPalette = createRetryableModal(
 const BackgroundModal = createRetryableModal(
   async () => ({
     default: (await import('@/components/BackgroundModal')).BackgroundModal,
+  }),
+  { variant: 'modal' }
+);
+const QuickSaveSheet = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/QuickSaveSheet')).QuickSaveSheet,
+  }),
+  { variant: 'modal' }
+);
+const KeyboardShortcutsModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/KeyboardShortcutsModal'))
+      .KeyboardShortcutsModal,
   }),
   { variant: 'modal' }
 );
@@ -159,6 +191,8 @@ export default function HomePage() {
   const editModal = usePageModal();
   const importModal = usePageModal(commandPalette.returnFocusRef);
   const backgroundModal = usePageModal(commandPalette.returnFocusRef);
+  const shortcutsModal = usePageModal(commandPalette.returnFocusRef);
+  const quickSaveModal = usePageModal();
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [externalModalCount, setExternalModalCount] = useState(0);
   const [modalDefaultStatus, setModalDefaultStatus] = useState<LinkStatus>(
@@ -170,18 +204,19 @@ export default function HomePage() {
   const [editingLink, setEditingLink] = useState<LinkItem | null>(null);
   const [importPrefill, setImportPrefill] =
     useState<ImportModalPrefill | null>(null);
+  const [quickSavePayload, setQuickSavePayload] =
+    useState<QuickSavePayload | null>(null);
   const [statusFilter, setStatusFilter] = useState<BoardStatusFilter>('active');
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
+  const [activeFacets, setActiveFacets] = useState<Set<BoardFacetFilter>>(
+    () => new Set()
+  );
   const [shareToastTitle, setShareToastTitle] = useState<string | null>(null);
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const handledQueryIntentRef = useRef(false);
+  const handledShareImportRef = useRef(false);
   const hasHydratedUrlFiltersRef = useRef(false);
   const pendingUrlFolderIdRef = useRef<string | null>(null);
-  const defaultSavedGroupNameRef = useRef(t.board.defaultSavedGroupName);
-
-  useEffect(() => {
-    defaultSavedGroupNameRef.current = t.board.defaultSavedGroupName;
-  }, [t.board.defaultSavedGroupName]);
 
   const {
     isOpen: isCommandPaletteOpen,
@@ -195,6 +230,25 @@ export default function HomePage() {
     abort: abortImportModalRaw,
   } = importModal;
   const { open: openEditModal } = editModal;
+  const { open: openShortcutsModal } = shortcutsModal;
+  const {
+    open: openQuickSaveRaw,
+    close: closeQuickSaveRaw,
+    abort: abortQuickSaveRaw,
+  } = quickSaveModal;
+
+  const handleCloseQuickSave = useCallback(
+    (restoreFocus = true) => {
+      setQuickSavePayload(null);
+      closeQuickSaveRaw(restoreFocus);
+    },
+    [closeQuickSaveRaw]
+  );
+
+  const handleAbortQuickSave = useCallback(() => {
+    setQuickSavePayload(null);
+    abortQuickSaveRaw();
+  }, [abortQuickSaveRaw]);
 
   const handleOpenImportModal = useCallback(
     (prefill?: ImportModalPrefill) => {
@@ -254,6 +308,83 @@ export default function HomePage() {
     initAutoTranslateCjk,
     fetchInitialData,
   ]);
+
+  const workspaceLinks = useLinkStore((s) => s.links);
+  const authUid = useLinkStore((s) => s.authUser?.uid ?? null);
+  const prevAuthUidRef = useRef<string | null>(authUid);
+
+  useEffect(() => {
+    if (prevAuthUidRef.current !== authUid) {
+      prevAuthUidRef.current = authUid;
+      useEnrichmentStore.getState().resetEnrichmentTracking();
+    }
+  }, [authUid]);
+
+  useEffect(() => {
+    if (isLoading || workspaceLinks.length === 0) return;
+    useEnrichmentStore.getState().enqueueLinksForEnrichment(workspaceLinks);
+  }, [isLoading, workspaceLinks]);
+
+  // Complete serverless /share#... handoff into either Guest or Signed-in workspace once hydrated.
+  useEffect(() => {
+    if (isLoading || handledShareImportRef.current) return;
+    if (typeof window === 'undefined') return;
+    let raw: string | null = null;
+    try {
+      raw = window.sessionStorage.getItem(SHARE_IMPORT_STORAGE_KEY);
+      if (raw) {
+        window.sessionStorage.removeItem(SHARE_IMPORT_STORAGE_KEY);
+      }
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    handledShareImportRef.current = true;
+
+    let parsed: ShareGroupPayload | null = null;
+    try {
+      const candidate = JSON.parse(raw) as ShareGroupPayload;
+      if (
+        candidate &&
+        candidate.v === 1 &&
+        typeof candidate.n === 'string' &&
+        Array.isArray(candidate.t) &&
+        candidate.t.length > 0
+      ) {
+        parsed = candidate;
+      }
+    } catch {
+      parsed = null;
+    }
+    if (!parsed) return;
+
+    const payload = parsed;
+    void (async () => {
+      const store = useLinkStore.getState();
+      const tabs = payload.t
+        .map((entry) => {
+          const url = toHttpUrlOrEmpty(entry[1]);
+          if (!url) return null;
+          return {
+            url,
+            ...(entry[0] ? { title: entry[0] } : {}),
+            ...(Array.isArray(entry[2]) ? { tags: entry[2] } : {}),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+      if (tabs.length === 0) return;
+
+      const created = await store.createFolderWithLinks({
+        name: payload.n,
+        color: payload.c ?? pickNextTabGroupColor(store.folders.length),
+        tabs,
+        focusInlineRename: false,
+      });
+      if (created) {
+        setShareToastTitle(created.name);
+      }
+    })();
+  }, [isLoading]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -330,25 +461,6 @@ export default function HomePage() {
       window.removeEventListener('tabflow:external-modal', handleExternalModal);
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.altKey || e.shiftKey) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        if (!isCommandPaletteOpen && document.querySelector('[role="dialog"]')) {
-          return;
-        }
-        e.preventDefault();
-        if (isCommandPaletteOpen) {
-          handleCloseCommandPalette(true);
-        } else {
-          openCommandPalette();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isCommandPaletteOpen, openCommandPalette, handleCloseCommandPalette]);
-
   const handleOpenAddModal = useCallback(
     (
       defaultStatus: LinkStatus = LinkStatus.UNREAD,
@@ -377,6 +489,228 @@ export default function HomePage() {
     setActiveTagFilter(tag);
   }, []);
 
+  const handleApplyBoardFilter = useCallback(
+    (filter: ApplyBoardFilterPayload) => {
+      if (filter.status !== undefined) {
+        if (filter.status === 'archived') {
+          void useLinkStore.getState().ensureArchivedLinksLoaded();
+        }
+        setStatusFilter(filter.status);
+      }
+      if (filter.tag !== undefined) {
+        setActiveTagFilter(filter.tag);
+      }
+      if (filter.facets !== undefined) {
+        setActiveFacets(new Set(filter.facets));
+      }
+      if (filter.folderId !== undefined) {
+        setActiveFolderId(filter.folderId);
+      }
+    },
+    [setActiveFolderId]
+  );
+
+  useEffect(() => {
+    const isEditableElement = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (target.isContentEditable) return true;
+      return Boolean(target.closest('[contenteditable="true"]'));
+    };
+
+    const focusCard = (el: HTMLElement | null) => {
+      if (!el) return;
+      if (!el.hasAttribute('tabindex')) {
+        el.tabIndex = -1;
+      }
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+
+    const getFocusedLinkCardEl = (): HTMLElement | null => {
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) return null;
+      return active.closest<HTMLElement>('[id^="tab-link-card-"]');
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        if (!isCommandPaletteOpen && document.querySelector('[role="dialog"]')) {
+          return;
+        }
+        e.preventDefault();
+        if (isCommandPaletteOpen) {
+          handleCloseCommandPalette(true);
+        } else {
+          openCommandPalette();
+        }
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableElement(e.target)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        openShortcutsModal();
+        return;
+      }
+
+      if (e.shiftKey) return;
+
+      const key = e.key.toLowerCase();
+      if (key === '/') {
+        e.preventDefault();
+        openCommandPalette();
+        return;
+      }
+      if (key === 'n') {
+        e.preventDefault();
+        handleOpenAddModal(LinkStatus.UNREAD);
+        return;
+      }
+      if (key === '1') {
+        e.preventDefault();
+        setStatusFilter('active');
+        return;
+      }
+      if (key === '2') {
+        e.preventDefault();
+        setStatusFilter('unread');
+        return;
+      }
+      if (key === '3') {
+        e.preventDefault();
+        setStatusFilter('reading');
+        return;
+      }
+      if (key === '4') {
+        e.preventDefault();
+        void useLinkStore.getState().ensureArchivedLinksLoaded();
+        setStatusFilter('archived');
+        return;
+      }
+      if (key === 'v') {
+        e.preventDefault();
+        usePreferencesStore.getState().toggleViewMode();
+        return;
+      }
+      if (key === '[') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('tabflow:toggle-sidebar'));
+        return;
+      }
+
+      if (key === 'j' || key === 'k') {
+        const currentCard = getFocusedLinkCardEl();
+        const currentLane = currentCard?.closest<HTMLElement>(
+          'section[id^="tab-group-col-"]'
+        );
+        const scope: ParentNode = currentLane ?? document;
+        const cards = Array.from(
+          scope.querySelectorAll<HTMLElement>('[id^="tab-link-card-"]')
+        );
+        if (cards.length === 0) return;
+        e.preventDefault();
+        const currentIdx = currentCard ? cards.indexOf(currentCard) : -1;
+        const nextIdx =
+          currentIdx === -1
+            ? 0
+            : key === 'j'
+            ? Math.min(cards.length - 1, currentIdx + 1)
+            : Math.max(0, currentIdx - 1);
+        focusCard(cards[nextIdx] ?? null);
+        return;
+      }
+
+      if (key === 'h' || key === 'l') {
+        const lanes = Array.from(
+          document.querySelectorAll<HTMLElement>('section[id^="tab-group-col-"]')
+        ).filter((lane) => lane.querySelector('[id^="tab-link-card-"]'));
+        if (lanes.length === 0) return;
+        e.preventDefault();
+        const currentCard = getFocusedLinkCardEl();
+        const currentLane = currentCard?.closest<HTMLElement>(
+          'section[id^="tab-group-col-"]'
+        );
+        const currentLaneIdx = currentLane ? lanes.indexOf(currentLane) : -1;
+        const targetLaneIdx =
+          currentLaneIdx === -1
+            ? 0
+            : key === 'l'
+            ? Math.min(lanes.length - 1, currentLaneIdx + 1)
+            : Math.max(0, currentLaneIdx - 1);
+        const firstCard =
+          lanes[targetLaneIdx]?.querySelector<HTMLElement>(
+            '[id^="tab-link-card-"]'
+          ) ?? null;
+        focusCard(firstCard);
+        return;
+      }
+
+      if (key === 'o' || key === 'a' || key === 'r' || key === 'p' || key === 'c') {
+        const currentCard = getFocusedLinkCardEl();
+        if (!currentCard) return;
+        const linkId = currentCard.id.replace(/^tab-link-card-/, '');
+        const store = useLinkStore.getState();
+        const link = store.links.find((item) => item.id === linkId);
+        if (!link) return;
+
+        if (key === 'o') {
+          const safeUrl = toHttpUrlOrEmpty(link.url);
+          if (safeUrl) {
+            e.preventDefault();
+            window.open(safeUrl, '_blank', 'noopener,noreferrer');
+          }
+          return;
+        }
+        if (key === 'a') {
+          e.preventDefault();
+          const nextStatus =
+            link.status === LinkStatus.ARCHIVED
+              ? LinkStatus.UNREAD
+              : LinkStatus.ARCHIVED;
+          void store.updateLink(link.id, { status: nextStatus });
+          return;
+        }
+        if (key === 'r') {
+          e.preventDefault();
+          const nextStatus =
+            link.status === LinkStatus.READING
+              ? LinkStatus.UNREAD
+              : LinkStatus.READING;
+          void store.updateLink(link.id, { status: nextStatus });
+          return;
+        }
+        if (key === 'p') {
+          e.preventDefault();
+          void store.toggleLinkPinned(link.id);
+          return;
+        }
+        if (key === 'c') {
+          e.preventDefault();
+          void navigator.clipboard?.writeText(link.url).then(() => {
+            setShareToastTitle(t.board.copiedUrl);
+          });
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isCommandPaletteOpen,
+    openCommandPalette,
+    handleCloseCommandPalette,
+    openShortcutsModal,
+    handleOpenAddModal,
+    t.board.copiedUrl,
+  ]);
+
   useEffect(() => {
     if (isLoading || handledQueryIntentRef.current) return;
     if (typeof window === 'undefined') return;
@@ -390,6 +724,7 @@ export default function HomePage() {
     handledQueryIntentRef.current = true;
 
     const action = params.get('action')?.trim().toLowerCase() ?? '';
+    const isPopupMode = params.get('popup') === '1';
     const addUrlParam = params.get('add_url');
     const shareUrlParam = params.get('share_url');
     const shareTextParam = params.get('share_text');
@@ -398,13 +733,14 @@ export default function HomePage() {
       params.get('share_title')?.trim() ||
       '';
 
-    const extractedUrl =
-      extractFirstHttpUrl(addUrlParam) ??
-      extractFirstHttpUrl(shareUrlParam) ??
-      extractFirstHttpUrl(shareTextParam);
+    const extractedUrls = extractAllHttpUrls([
+      addUrlParam,
+      shareUrlParam,
+      shareTextParam,
+    ]);
 
     let resolvedTitle = explicitTitle;
-    if (!resolvedTitle && shareTextParam && extractedUrl) {
+    if (!resolvedTitle && shareTextParam && extractedUrls.length === 1) {
       const residual = shareTextParam
         .replace(URL_IN_TEXT_REGEX, '')
         .replace(/^[\s\-–—:|]+|[\s\-–—:|]+$/g, '')
@@ -437,63 +773,20 @@ export default function HomePage() {
       return;
     }
 
-    if (!extractedUrl) return;
+    if (extractedUrls.length === 0) return;
 
-    void (async () => {
-      const store = useLinkStore.getState();
-      const targetFolder =
-        (store.activeFolderId
-          ? store.folders.find((f) => f.id === store.activeFolderId)
-          : null) ??
-        store.folders
-          .filter((f) => !f.parent_id)
-          .sort((a, b) => a.order_index - b.order_index)[0] ??
-        store.folders[0] ??
-        null;
-
-      if (targetFolder) {
-        const result = await store.addLinksBatchToFolder(targetFolder.id, [
-          {
-            url: extractedUrl,
-            ...(resolvedTitle ? { title: resolvedTitle } : {}),
-          },
-        ]);
-        if (result.added.length > 0) {
-          const savedLink = result.added[0];
-          if (targetFolder.collapsed) {
-            void store.updateFolder(targetFolder.id, { collapsed: false });
-          }
-          store.highlightLink(savedLink.id);
-          setShareToastTitle(
-            savedLink.title || resolvedTitle || savedLink.domain
-          );
-        }
-        return;
-      }
-
-      const createdFolder = await store.createFolderWithLinks({
-        name: defaultSavedGroupNameRef.current,
-        color: pickNextTabGroupColor(0),
-        tabs: [
-          {
-            url: extractedUrl,
-            ...(resolvedTitle ? { title: resolvedTitle } : {}),
-          },
-        ],
-        focusInlineRename: false,
-      });
-      if (createdFolder) {
-        const latestLinks = useLinkStore.getState().links;
-        const savedLink = latestLinks.find(
-          (l) => l.folder_id === createdFolder.id
-        );
-        if (savedLink) {
-          useLinkStore.getState().highlightLink(savedLink.id);
-        }
-        setShareToastTitle(savedLink?.title || resolvedTitle || extractedUrl);
-      }
-    })();
-  }, [isLoading, handleOpenAddModal, openCommandPalette]);
+    const quickSaveItems = extractedUrls.map((url, idx) => ({
+      url,
+      ...(idx === 0 && extractedUrls.length === 1 && resolvedTitle
+        ? { title: resolvedTitle }
+        : {}),
+    }));
+    setQuickSavePayload({
+      items: quickSaveItems,
+      isPopupMode,
+    });
+    openQuickSaveRaw();
+  }, [isLoading, handleOpenAddModal, openCommandPalette, openQuickSaveRaw]);
 
   useEffect(() => {
     if (!shareToastTitle) return;
@@ -508,7 +801,9 @@ export default function HomePage() {
     editModal.isOpen ||
     importModal.isOpen ||
     commandPalette.isOpen ||
-    backgroundModal.isOpen;
+    backgroundModal.isOpen ||
+    shortcutsModal.isOpen ||
+    quickSaveModal.isOpen;
   const isAnyModalOpen = isPageModalOpen || externalModalCount > 0;
 
   return (
@@ -580,6 +875,7 @@ export default function HomePage() {
           <HeaderToolsMenu
             onOpenImportModal={() => handleOpenImportModal()}
             onOpenBackgroundModal={backgroundModal.open}
+            onOpenShortcutsModal={shortcutsModal.open}
             onPreloadImportModal={preloadImportModal}
             onPreloadBackgroundModal={preloadBackgroundModal}
           />
@@ -629,6 +925,8 @@ export default function HomePage() {
             onActiveTagFilterChange={setActiveTagFilter}
             statusFilter={statusFilter}
             onStatusFilterChange={setStatusFilter}
+            activeFacets={activeFacets}
+            onActiveFacetsChange={setActiveFacets}
           />
         </main>
       </WorkspaceDndProvider>
@@ -645,7 +943,9 @@ export default function HomePage() {
             aria-hidden="true"
           />
           <span className="tf-text-sm font-medium min-w-0 flex-1 truncate">
-            {t.bookmarklet.shareTargetImported(shareToastTitle)}
+            {shareToastTitle === t.board.copiedUrl
+              ? shareToastTitle
+              : t.bookmarklet.shareTargetImported(shareToastTitle)}
           </span>
           <button
             type="button"
@@ -700,7 +1000,9 @@ export default function HomePage() {
             onOpenBackgroundModal={backgroundModal.open}
             onOpenAddModal={handleOpenAddModalFromPalette}
             onOpenImportModal={() => handleOpenImportModal()}
+            onOpenShortcutsModal={shortcutsModal.open}
             onFilterByTag={handleFilterByTag}
+            onApplyBoardFilter={handleApplyBoardFilter}
           />
         </ModalErrorBoundary>
       )}
@@ -710,6 +1012,26 @@ export default function HomePage() {
           <BackgroundModal
             isOpen={backgroundModal.isOpen}
             onClose={backgroundModal.close}
+          />
+        </ModalErrorBoundary>
+      )}
+
+      {shortcutsModal.hasOpened && (
+        <ModalErrorBoundary onClose={shortcutsModal.abort}>
+          <KeyboardShortcutsModal
+            isOpen={shortcutsModal.isOpen}
+            onClose={shortcutsModal.close}
+          />
+        </ModalErrorBoundary>
+      )}
+
+      {quickSaveModal.hasOpened && (
+        <ModalErrorBoundary onClose={handleAbortQuickSave}>
+          <QuickSaveSheet
+            isOpen={quickSaveModal.isOpen}
+            payload={quickSavePayload}
+            onClose={handleCloseQuickSave}
+            onSaved={(summaryLabel) => setShareToastTitle(summaryLabel)}
           />
         </ModalErrorBoundary>
       )}

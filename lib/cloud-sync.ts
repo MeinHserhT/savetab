@@ -12,9 +12,11 @@ import {
   ORDER_INDEX_STEP,
   TAB_GROUP_COLORS,
   TabGroupColor,
+  UserPreferences,
 } from './types';
 import {
   MAX_FOLDER_NAME_BYTES,
+  clampHttpStatus,
   isLegacyMockLink,
   isLegacySeedFolder,
   isLinkStatus,
@@ -27,6 +29,7 @@ import {
   sanitizeLinkDescription,
   sanitizeLinkTags,
   sanitizeLinkTitle,
+  sanitizeOriginalTitle,
   sanitizeVideoDuration,
   toHttpUrlOrEmpty,
   truncateUtf8,
@@ -51,6 +54,26 @@ export function sanitizeCloudId(rawId: string, prefix = 'id'): string {
     return `${prefix}-${Date.now()}`;
   }
   return cleaned;
+}
+
+/** Sanitizes cloud-synced user preferences to strictly match `firestore.rules` `isValidUserPreferences`. */
+export function sanitizeUserPreferences(raw: unknown): UserPreferences | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const prefs: UserPreferences = {};
+  if (rec.theme === 'dark' || rec.theme === 'light') {
+    prefs.theme = rec.theme;
+  }
+  if (rec.cardDensity === 'rich' || rec.cardDensity === 'compact') {
+    prefs.cardDensity = rec.cardDensity;
+  }
+  if (rec.viewMode === 'kanban' || rec.viewMode === 'list') {
+    prefs.viewMode = rec.viewMode;
+  }
+  if (typeof rec.autoTranslateCjk === 'boolean') {
+    prefs.autoTranslateCjk = rec.autoTranslateCjk;
+  }
+  return Object.keys(prefs).length > 0 ? prefs : null;
 }
 
 export interface PendingLinkOverride {
@@ -95,6 +118,13 @@ export function canCreateUnconfirmedLink(
   );
 }
 
+function laneUrlDedupKey(folderId: string | null | undefined, url: string): string {
+  const urlKey = normalizeLinkUrlKey(url);
+  if (!urlKey) return '';
+  const folderKey = folderId && folderId.trim() ? folderId.trim() : '__ungrouped__';
+  return `${folderKey}::${urlKey}`;
+}
+
 /**
  * Retains and queues unconfirmed local creates missing from a cloud snapshot.
  * Previously seen or cached-only links are dropped so cross-device deletions are not resurrected.
@@ -104,8 +134,8 @@ export function mergeCloudSnapshotLinks(
 ): CloudSnapshotMergeResult {
   const links = [...input.cloudLinks];
   const cloudIds = new Set(links.map((item) => item.id));
-  const cloudUrlKeys = new Set(
-    links.map((item) => normalizeLinkUrlKey(item.url)).filter(Boolean)
+  const cloudLaneUrlKeys = new Set(
+    links.map((item) => laneUrlDedupKey(item.folder_id, item.url)).filter(Boolean)
   );
   const toRestore: LinkItem[] = [];
 
@@ -115,10 +145,6 @@ export function mergeCloudSnapshotLinks(
       cloudIds.has(localItem.id) ||
       !canCreateUnconfirmedLink(localItem.id, input)
     ) {
-      continue;
-    }
-    const localUrlKey = normalizeLinkUrlKey(localItem.url);
-    if (localUrlKey && cloudUrlKeys.has(localUrlKey)) {
       continue;
     }
     const pending = input.pendingOverrides?.get(localItem.id);
@@ -132,6 +158,14 @@ export function mergeCloudSnapshotLinks(
         }
       : localItem;
 
+    const localLaneUrlKey = laneUrlDedupKey(
+      effectiveLocalItem.folder_id,
+      effectiveLocalItem.url
+    );
+    if (localLaneUrlKey && cloudLaneUrlKeys.has(localLaneUrlKey)) {
+      continue;
+    }
+
     if (
       effectiveLocalItem.folder_id &&
       input.folderIds.size > 0 &&
@@ -139,7 +173,7 @@ export function mergeCloudSnapshotLinks(
     ) {
       links.push(effectiveLocalItem);
       cloudIds.add(effectiveLocalItem.id);
-      if (localUrlKey) cloudUrlKeys.add(localUrlKey);
+      if (localLaneUrlKey) cloudLaneUrlKeys.add(localLaneUrlKey);
       if (!input.restoringIds.has(effectiveLocalItem.id)) {
         toRestore.push(effectiveLocalItem);
       }
@@ -181,13 +215,17 @@ export type CloudFolderFieldKey =
   | 'parent_id'
   | 'color'
   | 'collapsed'
+  | 'pinned'
   | 'order_index';
 
 const ALLOWED_FOLDER_COLORS = new Set<string>(TAB_GROUP_COLORS);
 
 /** Builds a Firestore folder payload (without timestamps) conforming to `firestore.rules`. */
 export function buildCloudFolderFields(
-  folder: Pick<Folder, 'name' | 'parent_id' | 'color' | 'collapsed' | 'order_index'>,
+  folder: Pick<
+    Folder,
+    'name' | 'parent_id' | 'color' | 'collapsed' | 'pinned' | 'order_index'
+  >,
   ids: { id: string; userId: string; parentId?: string | null }
 ): Record<CloudFolderFieldKey, unknown> {
   const rawParent =
@@ -215,6 +253,7 @@ export function buildCloudFolderFields(
     parent_id: safeParentId,
     color,
     collapsed: Boolean(folder.collapsed),
+    pinned: Boolean(folder.pinned),
     order_index: clampOrderIndex(folder.order_index, 0),
   };
 }
@@ -227,6 +266,7 @@ export type CloudLinkFieldKey =
   | 'url'
   | 'domain'
   | 'title'
+  | 'original_title'
   | 'description'
   | 'image_url'
   | 'favicon'
@@ -234,6 +274,8 @@ export type CloudLinkFieldKey =
   | 'order_index'
   | 'reading_minutes'
   | 'scrape_status'
+  | 'http_status'
+  | 'pinned'
   | 'channel_name'
   | 'video_duration'
   | 'tags';
@@ -279,6 +321,7 @@ export function buildCloudLinkFields(
     url: toHttpUrlOrEmpty(link.url),
     domain,
     title: sanitizeLinkTitle(link.title || '', domain, MAX_LINK_TITLE_LENGTH) || domain,
+    original_title: sanitizeOriginalTitle(link.original_title, MAX_LINK_TITLE_LENGTH),
     description: sanitizeLinkDescription(link.description || '', MAX_LINK_DESCRIPTION_LENGTH),
     image_url: sanitizeImageUrl(link.image_url) ?? '',
     favicon: sanitizeFavicon(link.favicon, '/favicon.ico'),
@@ -289,6 +332,8 @@ export function buildCloudLinkFields(
       link.scrape_status === 'degraded' || link.scrape_status === 'manual'
         ? link.scrape_status
         : 'ok',
+    http_status: clampHttpStatus(link.http_status),
+    pinned: Boolean(link.pinned),
     channel_name: sanitizeChannelName(link.channel_name, MAX_CHANNEL_NAME_LENGTH),
     video_duration: sanitizeVideoDuration(link.video_duration, MAX_VIDEO_DURATION_LENGTH),
     tags: sanitizeTags(link.tags),
@@ -301,6 +346,7 @@ export type CloudLinkUpdatePatch = Partial<
     | 'url'
     | 'domain'
     | 'title'
+    | 'original_title'
     | 'description'
     | 'folder_id'
     | 'status'
@@ -311,6 +357,8 @@ export type CloudLinkUpdatePatch = Partial<
     | 'favicon'
     | 'reading_minutes'
     | 'scrape_status'
+    | 'http_status'
+    | 'pinned'
     | 'tags'
   >
 >;
@@ -357,6 +405,12 @@ export function buildCloudLinkUpdateFields(
     payload.title =
       sanitizeLinkTitle(patch.title, 'Saved Tab', MAX_LINK_TITLE_LENGTH) ||
       'Saved Tab';
+  }
+  if (patch.original_title !== undefined) {
+    payload.original_title = sanitizeOriginalTitle(
+      patch.original_title,
+      MAX_LINK_TITLE_LENGTH
+    );
   }
   if (patch.description !== undefined) {
     payload.description = sanitizeLinkDescription(
@@ -405,6 +459,12 @@ export function buildCloudLinkUpdateFields(
     patch.scrape_status === 'manual'
   ) {
     payload.scrape_status = patch.scrape_status;
+  }
+  if (patch.http_status !== undefined) {
+    payload.http_status = clampHttpStatus(patch.http_status);
+  }
+  if (patch.pinned !== undefined) {
+    payload.pinned = Boolean(patch.pinned);
   }
   if (patch.tags !== undefined) {
     payload.tags = sanitizeTags(patch.tags);
@@ -531,8 +591,10 @@ export function planWorkspaceSeed(
     cloudLinkIds.add(l.id);
     cloudLinkIds.add(sanitizeCloudId(l.id, 'lnk'));
   }
-  const cloudUrlKeys = new Set(
-    cloud.links.map((l) => normalizeLinkUrlKey(l.url)).filter(Boolean)
+  const cloudLaneUrlKeys = new Set(
+    cloud.links
+      .map((l) => laneUrlDedupKey(l.folder_id ? sanitizeCloudId(l.folder_id, 'fld') : null, l.url))
+      .filter(Boolean)
   );
   const cloudFolderIds = new Set<string>();
   for (const f of cloud.folders) {
@@ -572,7 +634,7 @@ export function planWorkspaceSeed(
 
   const realLinks = guest.links.filter((l) => !isLegacyMockLink(l));
   const seenLinkIds = new Set<string>();
-  const seenCandidateUrlKeys = new Set<string>();
+  const seenCandidateLaneUrlKeys = new Set<string>();
   const candidateLinks: LinkItem[] = [];
   const usedByGuestLinks = new Set<string>();
 
@@ -599,11 +661,14 @@ export function planWorkspaceSeed(
     }
     // The rules accept only http(s) URLs; one such link would fail the whole batch.
     if (!toHttpUrlOrEmpty(rawLink.url)) continue;
-    const urlKey = normalizeLinkUrlKey(rawLink.url);
-    if (urlKey && (cloudUrlKeys.has(urlKey) || seenCandidateUrlKeys.has(urlKey))) {
+    const laneKey = laneUrlDedupKey(safeFolderId, rawLink.url);
+    if (
+      laneKey &&
+      (cloudLaneUrlKeys.has(laneKey) || seenCandidateLaneUrlKeys.has(laneKey))
+    ) {
       continue;
     }
-    if (urlKey) seenCandidateUrlKeys.add(urlKey);
+    if (laneKey) seenCandidateLaneUrlKeys.add(laneKey);
 
     candidateLinks.push({
       ...rawLink,

@@ -28,6 +28,11 @@ import {
   setAuthSessionHint,
 } from '@/lib/auth-session';
 import {
+  SEEDED_GUEST_IDS_KEY_PREFIX,
+  WORKSPACE_CACHE_KEY_PREFIX,
+  clearWorkspaceFromIndexedDB,
+} from '@/lib/workspace-storage';
+import {
   type AuthMode,
   MIN_PASSWORD_LENGTH,
   authErrorCode,
@@ -307,11 +312,20 @@ export function AuthDialogModal({
           email: trimmedEmail.toLowerCase(),
           displayName: trimmedName,
         });
-        const cred = await fb.createUserWithEmailAndPassword(
-          fb.auth,
-          trimmedEmail,
-          password
-        );
+        const currentUser = fb.auth.currentUser;
+        let cred;
+        let linkedInPlace = false;
+        if (currentUser?.isAnonymous) {
+          const emailCred = fb.EmailAuthProvider.credential(trimmedEmail, password);
+          cred = await fb.linkWithCredential(currentUser, emailCred);
+          linkedInPlace = true;
+        } else {
+          cred = await fb.createUserWithEmailAndPassword(
+            fb.auth,
+            trimmedEmail,
+            password
+          );
+        }
         if (trimmedName) {
           await fb.updateProfile(cred.user, { displayName: trimmedName });
         }
@@ -319,14 +333,20 @@ export function AuthDialogModal({
           ...toAuthUserSummary(cred.user),
           displayName: trimmedName || cred.user.displayName,
         };
-        await syncAuthUser(registeredSummary);
-        await loadFirebase()
-          .then((cloudFb) =>
-            cloudFb.upsertUserProfileInFirestore(registeredSummary)
-          )
-          .catch((profileErr) => {
-            console.warn('Registered profile save skipped:', profileErr);
-          });
+        // When linking in-place the UID stays unchanged so onAuthStateChanged does not fire;
+        // refresh the store directly. For brand-new registrations, syncAuthUser upserts the profile.
+        if (linkedInPlace) {
+          await syncAuthUser(registeredSummary);
+          await loadFirebase()
+            .then((cloudFb) =>
+              cloudFb.upsertUserProfileInFirestore(registeredSummary)
+            )
+            .catch((profileErr) => {
+              console.warn('Linked profile save skipped:', profileErr);
+            });
+        } else {
+          await syncAuthUser(registeredSummary);
+        }
         void fb.sendEmailVerification(cred.user).catch(() => {
           // Ignore verification email rate limits.
         });
@@ -1582,9 +1602,20 @@ export function DeleteAccountConfirmModal({
         try {
           setAuthSessionHint(window.localStorage, false);
           clearStaleSignedInSnapshotCaches(window.localStorage);
+          window.localStorage.removeItem(
+            `${SEEDED_GUEST_IDS_KEY_PREFIX}${currentUser.uid}`
+          );
         } catch {
           // Ignore storage access errors
         }
+        await Promise.allSettled([
+          clearWorkspaceFromIndexedDB(
+            `${WORKSPACE_CACHE_KEY_PREFIX}${currentUser.uid}`
+          ),
+          clearWorkspaceFromIndexedDB(
+            `${SEEDED_GUEST_IDS_KEY_PREFIX}${currentUser.uid}`
+          ),
+        ]);
       }
 
       await syncAuthUser(null);

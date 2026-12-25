@@ -229,6 +229,24 @@ export function sanitizeVideoDuration(
   return clean || null;
 }
 
+export function sanitizeOriginalTitle(
+  originalTitle: string | null | undefined,
+  maxBytes = MAX_LINK_TITLE_LENGTH
+): string | null {
+  if (typeof originalTitle !== 'string') return null;
+  const clean = truncateUtf8(stripBidiControls(originalTitle).trim(), maxBytes).trim();
+  return clean || null;
+}
+
+export function clampHttpStatus(status: unknown): number | null {
+  if (status === null || status === undefined || status === '') return null;
+  const numeric = typeof status === 'number' ? status : Number(status);
+  if (!Number.isFinite(numeric)) return null;
+  const rounded = Math.round(numeric);
+  if (rounded < 0 || rounded > 999) return null;
+  return rounded;
+}
+
 export function sanitizeDisplayName(
   displayName: string | null | undefined,
   fallback = 'TabFlow User',
@@ -966,6 +984,7 @@ export interface LinkPatchInput {
   url?: string;
   domain?: string;
   title?: string;
+  original_title?: string | null;
   description?: string;
   folder_id?: string | null;
   status?: LinkStatus;
@@ -975,6 +994,8 @@ export interface LinkPatchInput {
   favicon?: string;
   reading_minutes?: number;
   scrape_status?: 'ok' | 'degraded' | 'manual';
+  http_status?: number | null;
+  pinned?: boolean;
   video_duration?: string | null;
   channel_name?: string | null;
 }
@@ -1006,6 +1027,9 @@ export function sanitizeLinkPatch(patch: LinkPatchInput): LinkPatchInput {
   if (patch.title !== undefined) {
     next.title = truncateUtf8(patch.title.trim(), MAX_LINK_TITLE_LENGTH).trim();
   }
+  if (patch.original_title !== undefined) {
+    next.original_title = sanitizeOriginalTitle(patch.original_title);
+  }
   if (patch.description !== undefined) {
     next.description = sanitizeLinkDescription(patch.description);
   }
@@ -1030,13 +1054,40 @@ export function sanitizeLinkPatch(patch: LinkPatchInput): LinkPatchInput {
       ? Math.max(0, Math.min(1000, Math.round(num)))
       : 0;
   }
+  if (patch.http_status !== undefined) {
+    next.http_status = clampHttpStatus(patch.http_status);
+  }
+  if (patch.pinned !== undefined) {
+    next.pinned = Boolean(patch.pinned);
+  }
 
   return next;
 }
 
+const MIRROR_HOST_MAP: Record<string, string> = {
+  'twitter.com': 'x.com',
+  'old.reddit.com': 'reddit.com',
+  'np.reddit.com': 'reddit.com',
+  'amp.reddit.com': 'reddit.com',
+  'i.reddit.com': 'reddit.com',
+};
+
+function canonicalizeMirrorHost(host: string): string {
+  const mapped = MIRROR_HOST_MAP[host];
+  if (mapped) return mapped;
+  const wikiMobileMatch = /^([a-z0-9-]+)\.m\.wikipedia\.org$/i.exec(host);
+  if (wikiMobileMatch) {
+    return `${wikiMobileMatch[1].toLowerCase()}.wikipedia.org`;
+  }
+  return host;
+}
+
 /**
- * Duplicate-detection key: lowercases only the host and drops scheme, `www.`/`m.`, trailing slashes, and trackers.
- * Preserves path, query, and full fragment (e.g. bit.ly, Gmail `#inbox/<id>`, SPA `#/route`) since they select content.
+ * Duplicate-detection key: lowercases and canonicalizes mirror hosts (`twitter.com` -> `x.com`,
+ * `old.reddit.com` -> `reddit.com`, `*.m.wikipedia.org` -> `*.wikipedia.org`), drops scheme,
+ * `www.`/`m.`/`mobile.`, trailing slashes, trackers, and `#hash` fragments so hash-routed
+ * variants (e.g. `site.app/#/section/1` and `site.app`) match as the same link while distinct
+ * real paths remain separate.
  */
 export function normalizeLinkUrlKey(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim();
@@ -1051,9 +1102,10 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
     }
     const candidate = hasScheme ? trimmed : `https://${trimmed}`;
     const { url: parsed } = unwrapRedirectUrl(new URL(candidate));
-    const host = parsed.hostname
+    const baseHost = parsed.hostname
       .replace(/^(www|m|mobile)\./i, '')
       .toLowerCase();
+    const host = canonicalizeMirrorHost(baseHost);
     const ytId = extractCanonicalYouTubeVideoId(parsed, host);
     if (ytId) {
       return `youtube.com/watch?v=${ytId}`;
@@ -1082,10 +1134,10 @@ export function normalizeLinkUrlKey(rawUrl: string): string {
             .join('&')}`
         : '';
 
-    // `parsed.hash` is '' for both `x` and `x#`, so a bare trailing `#` still matches.
-    return `${userInfo}${host}${port}${path}${queryString}${parsed.hash}`;
+    return `${userInfo}${host}${port}${path}${queryString}`;
   } catch {
     return trimmed
+      .replace(/#.*$/, '')
       .replace(URL_SCHEME_PREFIX_REGEX, '')
       .replace(/^(www|m|mobile)\./i, '')
       .replace(/\/+$/, '');
@@ -1252,11 +1304,21 @@ function mergeDuplicateLinkMetadata(kept: LinkItem, duplicate: LinkItem): {
     changed = true;
   }
 
+  if (!kept.original_title && duplicate.original_title) {
+    next.original_title = duplicate.original_title;
+    changed = true;
+  }
+
+  if (!kept.pinned && duplicate.pinned) {
+    next.pinned = true;
+    changed = true;
+  }
+
   return { merged: next, changed };
 }
 
 /**
- * Finds the earliest existing tab with the exact same normalized URL key.
+ * Finds the earliest existing tab with the exact same normalized URL key across the workspace.
  */
 export function findDuplicateLinkByUrl(
   rawUrl: string,
@@ -1283,6 +1345,65 @@ export function findDuplicateLinkByUrl(
   return matches[0] ?? null;
 }
 
+/**
+ * Finds an existing tab with the same normalized URL inside the specified target folder lane.
+ */
+export function findDuplicateLinkInFolder(
+  rawUrl: string,
+  folderId: string | null | undefined,
+  existingLinks: readonly LinkItem[],
+  folders: readonly Folder[] = [],
+  excludeLinkId?: string
+): LinkItem | null {
+  const targetKey = normalizeLinkUrlKey(rawUrl);
+  if (!targetKey) return null;
+  const targetLaneKey = getFolderLaneKey(folderId);
+
+  const folderOrderMap = new Map<string, number>();
+  folders.forEach((folder, idx) => {
+    folderOrderMap.set(folder.id, folder.order_index ?? idx);
+  });
+
+  const matches = existingLinks.filter((item) => {
+    if (excludeLinkId && item.id === excludeLinkId) return false;
+    if (getFolderLaneKey(item.folder_id) !== targetLaneKey) return false;
+    return normalizeLinkUrlKey(item.url) === targetKey;
+  });
+
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => compareLinksByFirstAppearance(a, b, folderOrderMap));
+  return matches[0] ?? null;
+}
+
+/**
+ * Finds all existing tabs with the same normalized URL living in OTHER folder lanes.
+ */
+export function findCrossFolderDuplicateLinks(
+  rawUrl: string,
+  targetFolderId: string | null | undefined,
+  existingLinks: readonly LinkItem[],
+  folders: readonly Folder[] = [],
+  excludeLinkId?: string
+): LinkItem[] {
+  const targetKey = normalizeLinkUrlKey(rawUrl);
+  if (!targetKey) return [];
+  const targetLaneKey = getFolderLaneKey(targetFolderId);
+
+  const folderOrderMap = new Map<string, number>();
+  folders.forEach((folder, idx) => {
+    folderOrderMap.set(folder.id, folder.order_index ?? idx);
+  });
+
+  const matches = existingLinks.filter((item) => {
+    if (excludeLinkId && item.id === excludeLinkId) return false;
+    if (getFolderLaneKey(item.folder_id) === targetLaneKey) return false;
+    return normalizeLinkUrlKey(item.url) === targetKey;
+  });
+
+  matches.sort((a, b) => compareLinksByFirstAppearance(a, b, folderOrderMap));
+  return matches;
+}
+
 export interface DeduplicateLinksResult {
   links: LinkItem[];
   removedLinks: LinkItem[];
@@ -1290,7 +1411,9 @@ export interface DeduplicateLinksResult {
 }
 
 /**
- * Hides duplicate URLs, keeping the pinned/earliest tab with merged metadata and 0..n-1 lane indices.
+ * Deduplicates identical normalized URLs within the same folder lane (preserving cross-folder
+ * copies so users can organize one link across multiple groups with paired duplicate highlights).
+ * Keeps existing sparse `order_index` values intact so memory never diverges from Firestore.
  * `removedLinks` is informational only; callers must never hard-delete them from storage.
  */
 export function deduplicateLinks(
@@ -1318,7 +1441,7 @@ export function deduplicateLinks(
       return compareLinksByFirstAppearance(a, b, folderOrderMap);
     });
 
-  const keptByUrlKey = new Map<string, LinkItem>();
+  const keptByLaneUrlKey = new Map<string, LinkItem>();
   const changedKeptIds = new Set<string>();
   const removedLinks: LinkItem[] = [];
   const removedIds = new Set<string>();
@@ -1326,19 +1449,20 @@ export function deduplicateLinks(
   for (const link of sortedByAppearance) {
     const urlKey = normalizeLinkUrlKey(link.url);
     if (!urlKey) {
-      keptByUrlKey.set(`__id__:${link.id}`, link);
+      keptByLaneUrlKey.set(`__id__:${link.id}`, link);
       continue;
     }
 
-    const existingKept = keptByUrlKey.get(urlKey);
+    const laneUrlKey = `${getFolderLaneKey(link.folder_id)}::${urlKey}`;
+    const existingKept = keptByLaneUrlKey.get(laneUrlKey);
     if (!existingKept) {
-      keptByUrlKey.set(urlKey, link);
+      keptByLaneUrlKey.set(laneUrlKey, link);
     } else {
       removedLinks.push(link);
       removedIds.add(link.id);
       const { merged, changed } = mergeDuplicateLinkMetadata(existingKept, link);
       if (changed) {
-        keptByUrlKey.set(urlKey, merged);
+        keptByLaneUrlKey.set(laneUrlKey, merged);
         changedKeptIds.add(merged.id);
       }
     }
@@ -1349,7 +1473,7 @@ export function deduplicateLinks(
   }
 
   const keptById = new Map<string, LinkItem>();
-  for (const item of keptByUrlKey.values()) {
+  for (const item of keptByLaneUrlKey.values()) {
     keptById.set(item.id, item);
   }
 
@@ -1371,14 +1495,12 @@ export function deduplicateLinks(
 
   for (const key of laneKeys) {
     const laneItems = sortGroupLinks(laneMap.get(key) ?? []);
-    laneItems.forEach((item, idx) => {
-      const normalizedItem =
-        item.order_index !== idx ? { ...item, order_index: idx } : item;
-      normalizedLinks.push(normalizedItem);
+    for (const item of laneItems) {
+      normalizedLinks.push(item);
       if (changedKeptIds.has(item.id)) {
-        updatedKeptLinks.push(normalizedItem);
+        updatedKeptLinks.push(item);
       }
-    });
+    }
   }
 
   return {

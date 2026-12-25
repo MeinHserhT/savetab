@@ -4,14 +4,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Check,
+  Copy,
   ExternalLink,
   Folder as FolderIcon,
   Globe,
   Link2,
   Loader2,
-  Pencil,
+  Pin,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Tag,
   X,
 } from 'lucide-react';
@@ -31,14 +33,21 @@ import {
   ScrapedMetadata,
 } from '@/lib/types';
 import {
+  clampHttpStatus,
+  findCrossFolderDuplicateLinks,
+  findDuplicateLinkInFolder,
   sanitizeFaviconUrl,
   sanitizeImageUrl,
   sanitizeLinkPatch,
+  sanitizeOriginalTitle,
   toHttpUrlOrEmpty,
   validateUserUrlInput,
 } from '@/lib/kanban-rules';
 import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
-import { INTERNAL_DEFAULT_TAGS } from '@/lib/workspace-search';
+import {
+  collectAvailableTags,
+  INTERNAL_DEFAULT_TAGS,
+} from '@/lib/workspace-search';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
@@ -89,19 +98,14 @@ function buildHierarchicalFolderOptions(
     visited.add(node.id);
     const prefix = depth > 0 ? `${'\u00A0\u00A0'.repeat(depth)}↳ ` : '';
     options.push({ id: node.id, label: `${prefix}${node.name}` });
-    const children = childrenByParent.get(node.id) ?? [];
-    for (const child of children) {
+    for (const child of childrenByParent.get(node.id) ?? []) {
       visit(child, depth + 1);
     }
   };
 
-  for (const root of roots) {
-    visit(root, 0);
-  }
+  for (const root of roots) visit(root, 0);
   for (const folder of folders) {
-    if (!visited.has(folder.id)) {
-      visit(folder, 0);
-    }
+    if (!visited.has(folder.id)) visit(folder, 0);
   }
 
   return options;
@@ -133,7 +137,11 @@ function appendTagsFromInput(
   const next = [...existing];
   for (const part of parts) {
     if (next.length >= MAX_LINK_TAGS) break;
-    const trimmed = part.trim().slice(0, MAX_TAG_LENGTH);
+    const trimmed = part
+      .trim()
+      .replace(/^#+/, '')
+      .trim()
+      .slice(0, MAX_TAG_LENGTH);
     if (!trimmed) continue;
     const lower = trimmed.toLowerCase();
     if (INTERNAL_DEFAULT_TAGS.has(lower) || seen.has(lower)) continue;
@@ -206,17 +214,19 @@ function EditLinkModalBody({
 }: EditLinkModalBodyProps) {
   const updateLink = useLinkStore((s) => s.updateLink);
   const folders = useLinkStore((s) => s.folders);
+  const links = useLinkStore((s) => s.links);
   const authUser = useLinkStore((s) => s.authUser);
   const autoTranslateCjk = useLinkStore((s) => s.autoTranslateCjk);
   const t = useLanguageStore((s) => s.t);
 
-  const [title, setTitle] = useState(link.title);
   const [url, setUrl] = useState(link.url);
-  const [folderId, setFolderId] = useState<string | null>(link.folder_id ?? null);
+  const [folderId, setFolderId] = useState<string | null>(
+    link.folder_id ?? null
+  );
   const [status, setStatus] = useState<LinkStatus>(
     link.status ?? LinkStatus.UNREAD
   );
-  const [description, setDescription] = useState(link.description ?? '');
+  const [pinned, setPinned] = useState(Boolean(link.pinned));
   const [tags, setTags] = useState<string[]>(() =>
     extractVisibleTags(link.tags)
   );
@@ -232,10 +242,9 @@ function EditLinkModalBody({
   >(null);
   const [isSaving, setIsSaving] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [shakeField, setShakeField] = useState<'title' | 'url' | null>(null);
+  const [shakeUrl, setShakeUrl] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement>(null);
-  const titleInputRef = useRef<HTMLInputElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const refreshAbortRef = useRef<AbortController | null>(null);
   const isOpenRef = useRef(isOpen);
@@ -249,11 +258,10 @@ function EditLinkModalBody({
       return;
     }
 
-    setTitle(link.title);
     setUrl(link.url);
     setFolderId(link.folder_id ?? null);
     setStatus(link.status ?? LinkStatus.UNREAD);
-    setDescription(link.description ?? '');
+    setPinned(Boolean(link.pinned));
     setTags(extractVisibleTags(link.tags));
     setTagInput('');
     setDraftFavicon(link.favicon ?? '');
@@ -261,12 +269,11 @@ function EditLinkModalBody({
     setRefreshedMeta(null);
     setRefreshStatus(null);
     setValidationError(null);
-    setShakeField(null);
+    setShakeUrl(false);
     setIsSaving(false);
 
     const frame = requestAnimationFrame(() => {
-      titleInputRef.current?.focus();
-      titleInputRef.current?.select();
+      urlInputRef.current?.focus();
     });
     return () => {
       cancelAnimationFrame(frame);
@@ -280,7 +287,7 @@ function EditLinkModalBody({
     refreshAbortRef.current = null;
     setIsRefreshing(false);
     setValidationError(null);
-    setShakeField(null);
+    setShakeUrl(false);
     onClose();
   }, [onClose]);
 
@@ -304,6 +311,12 @@ function EditLinkModalBody({
     return allowNoGroupOption ? '' : (folderOptions[0]?.id ?? '');
   }, [folderId, folders, allowNoGroupOption, folderOptions]);
 
+  const folderNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of folders) map.set(f.id, f.name);
+    return map;
+  }, [folders]);
+
   const previewUrl = useMemo(() => {
     const check = validateEditableHttpUrl(url);
     return check.ok ? check.url : link.url;
@@ -317,12 +330,83 @@ function EditLinkModalBody({
     }
   }, [previewUrl, link.domain]);
 
+  const previewTitle = useMemo(() => {
+    if (refreshedMeta?.title && refreshedMeta.title.trim()) {
+      return refreshedMeta.title.trim();
+    }
+    return autoTranslateCjk ? link.title : link.original_title || link.title;
+  }, [refreshedMeta, autoTranslateCjk, link.title, link.original_title]);
+
+  const previewOriginalTitle = useMemo(() => {
+    const orig = refreshedMeta?.original_title ?? link.original_title ?? null;
+    return orig && orig !== previewTitle ? orig : null;
+  }, [refreshedMeta, link.original_title, previewTitle]);
+
+  const previewSummary = useMemo(() => {
+    const raw = refreshedMeta?.description ?? link.description ?? '';
+    return raw.trim();
+  }, [refreshedMeta, link.description]);
+
   const faviconCandidates = useMemo(
     () => getFaviconCandidates(draftFavicon, previewDomain, previewUrl),
     [draftFavicon, previewDomain, previewUrl]
   );
   const activeFaviconUrl = faviconCandidates[faviconStage] ?? '';
   const safeHref = useMemo(() => toHttpUrlOrEmpty(previewUrl), [previewUrl]);
+
+  const workspaceTags = useMemo(() => collectAvailableTags(links), [links]);
+  const tagSuggestions = useMemo(() => {
+    const existingSet = new Set(tags.map((item) => item.toLowerCase()));
+    const query = tagInput.trim().replace(/^#+/, '').toLowerCase();
+    return workspaceTags
+      .filter(
+        (entry) =>
+          !existingSet.has(entry.normalized) &&
+          (!query || entry.normalized.includes(query))
+      )
+      .slice(0, 6);
+  }, [workspaceTags, tags, tagInput]);
+
+  // Live duplicate validation when changing URL or target folder.
+  const duplicateCheck = useMemo(() => {
+    const urlCheck = validateEditableHttpUrl(url);
+    if (!urlCheck.ok) return { sameFolder: null, crossFolderNames: '' };
+    const nextFolderId = effectiveSelectedFolderId || null;
+    const sameFolder = findDuplicateLinkInFolder(
+      urlCheck.url,
+      nextFolderId,
+      links,
+      folders,
+      link.id
+    );
+    const crossFolder = sameFolder
+      ? []
+      : findCrossFolderDuplicateLinks(
+          urlCheck.url,
+          nextFolderId,
+          links,
+          folders,
+          link.id
+        );
+    const crossFolderNames = Array.from(
+      new Set(
+        crossFolder.map((item) =>
+          item.folder_id
+            ? folderNameById.get(item.folder_id) ?? t.board.ungroupedGroupTitle
+            : t.board.ungroupedGroupTitle
+        )
+      )
+    ).join(', ');
+    return { sameFolder, crossFolderNames };
+  }, [
+    url,
+    effectiveSelectedFolderId,
+    links,
+    folders,
+    link.id,
+    folderNameById,
+    t.board.ungroupedGroupTitle,
+  ]);
 
   const canAddMoreTags = tags.length < MAX_LINK_TAGS;
 
@@ -359,7 +443,7 @@ function EditLinkModalBody({
           ? t.storeErrors.urlTooLong
           : t.editModal.urlInvalid
       );
-      setShakeField('url');
+      setShakeUrl(true);
       urlInputRef.current?.focus();
       return;
     }
@@ -376,6 +460,7 @@ function EditLinkModalBody({
       const metadata = await fetchScrapedMetadata(urlCheck.url, {
         signal: controller.signal,
         translateCjk: autoTranslateCjk,
+        bypassCache: true,
       });
       if (controller.signal.aborted || !isOpenRef.current) return;
 
@@ -387,15 +472,6 @@ function EditLinkModalBody({
           favicon: safeFavicon,
           image_url: safeImage,
         });
-        if (metadata.title && metadata.title.trim()) {
-          setTitle(metadata.title.trim().slice(0, MAX_LINK_TITLE_LENGTH));
-          if (validationError) setValidationError(null);
-        }
-        if (typeof metadata.description === 'string') {
-          setDescription(
-            metadata.description.slice(0, MAX_LINK_DESCRIPTION_LENGTH)
-          );
-        }
         setDraftFavicon(safeFavicon);
         setFaviconStage(0);
         setRefreshStatus('success');
@@ -419,14 +495,6 @@ function EditLinkModalBody({
     e.preventDefault();
     if (isSaving) return;
 
-    const trimmedTitle = title.trim().slice(0, MAX_LINK_TITLE_LENGTH);
-    if (!trimmedTitle) {
-      setValidationError(t.editModal.errEmptyTitle);
-      setShakeField('title');
-      titleInputRef.current?.focus();
-      return;
-    }
-
     const urlCheck = validateEditableHttpUrl(url);
     if (!urlCheck.ok) {
       setValidationError(
@@ -434,45 +502,67 @@ function EditLinkModalBody({
           ? t.storeErrors.urlTooLong
           : t.editModal.urlInvalid
       );
-      setShakeField('url');
+      setShakeUrl(true);
       urlInputRef.current?.focus();
+      return;
+    }
+
+    const nextFolderId = effectiveSelectedFolderId || null;
+    if (duplicateCheck.sameFolder) {
+      const targetName = nextFolderId
+        ? folderNameById.get(nextFolderId) ?? t.board.defaultSavedGroupName
+        : t.board.ungroupedGroupTitle;
+      setValidationError(t.editModal.sameFolderDuplicateErr(targetName));
+      setShakeUrl(true);
       return;
     }
 
     const finalVisibleTags = tagInput.trim()
       ? appendTagsFromInput(tags, tagInput)
       : tags;
-    const hadInternalDefaultTag = (link.tags ?? []).some((tag) =>
-      INTERNAL_DEFAULT_TAGS.has(tag.trim().toLowerCase())
-    );
-    const persistedTags =
-      finalVisibleTags.length > 0
-        ? finalVisibleTags
-        : hadInternalDefaultTag
-        ? ['saved-tab']
-        : [];
 
-    const nextFolderId = effectiveSelectedFolderId || null;
     const folderChanged =
       nextFolderId !== (link.folder_id ?? null) &&
       !(Boolean(authUser) && nextFolderId === null);
     const urlChanged = urlCheck.url !== link.url;
 
     const sanitizedPatch = sanitizeLinkPatch({
-      title: trimmedTitle,
-      description: description.trim().slice(0, MAX_LINK_DESCRIPTION_LENGTH),
-      tags: persistedTags,
+      tags: finalVisibleTags,
       status,
+      pinned,
       ...(urlChanged ? { url: urlCheck.url } : {}),
       ...(folderChanged ? { folder_id: nextFolderId } : {}),
       ...(refreshedMeta
         ? {
+            ...(refreshedMeta.title && refreshedMeta.title.trim()
+              ? {
+                  title: refreshedMeta.title
+                    .trim()
+                    .slice(0, MAX_LINK_TITLE_LENGTH),
+                }
+              : {}),
+            ...(refreshedMeta.original_title !== undefined
+              ? {
+                  original_title: sanitizeOriginalTitle(
+                    refreshedMeta.original_title
+                  ),
+                }
+              : {}),
+            ...(typeof refreshedMeta.description === 'string'
+              ? {
+                  description: refreshedMeta.description.slice(
+                    0,
+                    MAX_LINK_DESCRIPTION_LENGTH
+                  ),
+                }
+              : {}),
             favicon: sanitizeFaviconUrl(refreshedMeta.favicon, ''),
             image_url: sanitizeImageUrl(refreshedMeta.image_url),
             reading_minutes: refreshedMeta.reading_minutes,
             video_duration: refreshedMeta.video_duration ?? null,
             channel_name: refreshedMeta.channel_name ?? null,
             scrape_status: refreshedMeta.scrape_status,
+            http_status: clampHttpStatus(refreshedMeta.http_status),
           }
         : {}),
     });
@@ -493,6 +583,11 @@ function EditLinkModalBody({
       }
     }
   };
+
+  const targetGroupName = effectiveSelectedFolderId
+    ? folderNameById.get(effectiveSelectedFolderId) ??
+      t.board.defaultSavedGroupName
+    : t.board.ungroupedGroupTitle;
 
   return (
     <div
@@ -523,7 +618,7 @@ function EditLinkModalBody({
             id="edit-link-modal-title"
             className="tf-heading text-[var(--tf-text)] flex items-center gap-2 min-w-0"
           >
-            <Pencil
+            <SlidersHorizontal
               className="w-4 h-4 text-[var(--tf-text-secondary)] shrink-0"
               aria-hidden="true"
             />
@@ -545,9 +640,13 @@ function EditLinkModalBody({
           className="flex-1 min-h-0 flex flex-col overflow-hidden"
         >
           <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3 rounded-[var(--tf-radius-md)] border border-[var(--tf-border)] bg-[var(--tf-surface)]">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <span className="w-7 h-7 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border)] bg-[var(--tf-card)] flex items-center justify-center shrink-0">
+            {/* Read-only scraped metadata header (no manual title or note inputs) */}
+            <div
+              data-testid="edit-link-readonly-meta"
+              className="p-3.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border)] bg-[var(--tf-surface)] space-y-2.5"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span className="w-7 h-7 mt-0.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border)] bg-[var(--tf-card)] flex items-center justify-center shrink-0">
                   {activeFaviconUrl ? (
                     <img
                       src={activeFaviconUrl}
@@ -571,55 +670,77 @@ function EditLinkModalBody({
                     />
                   )}
                 </span>
-                <div className="min-w-0 flex-1">
-                  <p className="tf-text-sm font-semibold text-[var(--tf-text)] truncate">
-                    {previewDomain || link.domain}
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p
+                    data-testid="edit-link-readonly-title"
+                    className="tf-text-body font-semibold text-[var(--tf-text)] leading-snug line-clamp-2 break-words"
+                  >
+                    {previewTitle}
                   </p>
+                  {previewOriginalTitle && (
+                    <p className="tf-card-meta text-[var(--tf-text-muted)] line-clamp-1 break-words">
+                      {t.editModal.originalTitleLabel}: {previewOriginalTitle}
+                    </p>
+                  )}
                   {safeHref ? (
                     <a
                       href={safeHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 max-w-full min-h-[44px] md:min-h-0 touch:min-h-[44px] tf-text-sm text-[var(--tf-text-muted)] hover:text-[var(--tf-accent-text)] transition-colors"
+                      className="inline-flex items-center gap-1 max-w-full tf-card-meta text-[var(--tf-text-muted)] hover:text-[var(--tf-accent-text)] transition-colors"
                     >
-                      <span className="truncate">{previewUrl}</span>
+                      <span className="truncate">{previewDomain}</span>
                       <ExternalLink
                         className="w-3 h-3 shrink-0"
                         aria-hidden="true"
                       />
                     </a>
                   ) : (
-                    <p className="tf-text-sm text-[var(--tf-text-muted)] truncate">
-                      {previewUrl}
+                    <p className="tf-card-meta text-[var(--tf-text-muted)] truncate">
+                      {previewDomain}
                     </p>
                   )}
                 </div>
               </div>
 
-              <button
-                type="button"
-                data-testid="edit-link-refresh-btn"
-                disabled={isRefreshing || isSaving}
-                aria-busy={isRefreshing}
-                onClick={handleRefreshMetadata}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] disabled:opacity-50 transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
-              >
-                <IconSwap
-                  active={isRefreshing}
-                  className="w-3.5 h-3.5 shrink-0"
-                  idle={<RefreshCw className="w-3.5 h-3.5" />}
-                  busy={
-                    <Loader2
-                      className={`w-3.5 h-3.5${isRefreshing ? ' animate-spin' : ''}`}
-                    />
-                  }
-                />
-                <span>
-                  {isRefreshing
-                    ? t.editModal.refreshingMeta
-                    : t.editModal.refreshMetaBtn}
+              {previewSummary && (
+                <p
+                  data-testid="edit-link-readonly-summary"
+                  className="tf-text-sm text-[var(--tf-text-secondary)] line-clamp-2 break-words"
+                >
+                  {previewSummary}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--tf-border)]/70">
+                <span className="tf-card-meta text-[var(--tf-text-muted)]">
+                  {t.editModal.metadataReadOnlyHint}
                 </span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="edit-link-refresh-btn"
+                  disabled={isRefreshing || isSaving}
+                  aria-busy={isRefreshing}
+                  onClick={handleRefreshMetadata}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-card-meta font-semibold text-[var(--tf-text)] disabled:opacity-50 transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
+                >
+                  <IconSwap
+                    active={isRefreshing}
+                    className="w-3.5 h-3.5 shrink-0"
+                    idle={<RefreshCw className="w-3.5 h-3.5" />}
+                    busy={
+                      <Loader2
+                        className={`w-3.5 h-3.5${isRefreshing ? ' animate-spin' : ''}`}
+                      />
+                    }
+                  />
+                  <span>
+                    {isRefreshing
+                      ? t.editModal.refreshingMeta
+                      : t.editModal.refreshMetaBtn}
+                  </span>
+                </button>
+              </div>
             </div>
 
             {refreshStatus && (
@@ -648,38 +769,9 @@ function EditLinkModalBody({
 
             <div
               onAnimationEnd={(e) => {
-                if (e.animationName === 'tf-shake') setShakeField(null);
+                if (e.animationName === 'tf-shake') setShakeUrl(false);
               }}
-              className={`space-y-1.5 ${shakeField === 'title' ? 'tf-shake' : ''}`}
-            >
-              <label
-                htmlFor="edit-link-title"
-                className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
-              >
-                {t.editModal.titleLabel}
-              </label>
-              <input
-                ref={titleInputRef}
-                id="edit-link-title"
-                data-testid="edit-link-title-input"
-                type="text"
-                required
-                maxLength={MAX_LINK_TITLE_LENGTH}
-                value={title}
-                onChange={(e) => {
-                  setTitle(e.target.value.slice(0, MAX_LINK_TITLE_LENGTH));
-                  if (validationError) setValidationError(null);
-                }}
-                placeholder={t.editModal.titlePlaceholder}
-                className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-3 py-1.5 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150"
-              />
-            </div>
-
-            <div
-              onAnimationEnd={(e) => {
-                if (e.animationName === 'tf-shake') setShakeField(null);
-              }}
-              className={`space-y-1.5 ${shakeField === 'url' ? 'tf-shake' : ''}`}
+              className={`space-y-1.5 ${shakeUrl ? 'tf-shake' : ''}`}
             >
               <label
                 htmlFor="edit-link-url"
@@ -708,7 +800,36 @@ function EditLinkModalBody({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {duplicateCheck.sameFolder && (
+              <p
+                role="alert"
+                className="p-2.5 rounded-[var(--tf-radius-md)] bg-[var(--tf-danger-soft)] border border-[var(--tf-danger-border)] text-[var(--tf-danger)] tf-text-sm flex items-start gap-2"
+              >
+                <AlertCircle
+                  className="w-4 h-4 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>
+                  {t.editModal.sameFolderDuplicateErr(targetGroupName)}
+                </span>
+              </p>
+            )}
+
+            {!duplicateCheck.sameFolder && duplicateCheck.crossFolderNames && (
+              <p className="p-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] tf-text-sm flex items-start gap-2">
+                <Copy
+                  className="w-4 h-4 shrink-0 mt-0.5 text-[var(--tf-accent)]"
+                  aria-hidden="true"
+                />
+                <span>
+                  {t.duplicates.crossFolderWarning(
+                    duplicateCheck.crossFolderNames
+                  )}
+                </span>
+              </p>
+            )}
+
+            <div className="space-y-4">
               <div className="space-y-1.5">
                 <label
                   htmlFor="edit-link-folder"
@@ -760,7 +881,7 @@ function EditLinkModalBody({
                         data-testid={`edit-link-status-${option.value.toLowerCase()}`}
                         aria-pressed={isSelected}
                         onClick={() => setStatus(option.value)}
-                        className={`min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors duration-150 tf-press truncate ${
+                        className={`min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-1 rounded-[var(--tf-radius-sm)] tf-text-sm transition-colors duration-150 tf-press whitespace-nowrap ${
                           isSelected
                             ? 'bg-[var(--tf-elevated)] border border-[var(--tf-border-strong)] font-semibold text-[var(--tf-text)]'
                             : 'border border-transparent font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
@@ -774,28 +895,26 @@ function EditLinkModalBody({
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="edit-link-description"
-                className="block tf-text-sm font-medium text-[var(--tf-text-secondary)]"
-              >
-                {t.editModal.descriptionLabel}
-              </label>
-              <textarea
-                id="edit-link-description"
-                data-testid="edit-link-description-input"
-                rows={3}
-                maxLength={MAX_LINK_DESCRIPTION_LENGTH}
-                value={description}
-                onChange={(e) =>
-                  setDescription(
-                    e.target.value.slice(0, MAX_LINK_DESCRIPTION_LENGTH)
-                  )
-                }
-                placeholder={t.editModal.descriptionPlaceholder}
-                className="w-full px-3 py-2 tf-text-body bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] transition-colors duration-150 resize-y min-h-[76px] max-h-40"
-              />
-            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={pinned}
+              data-testid="edit-link-pin-toggle"
+              onClick={() => setPinned((prev) => !prev)}
+              className={`w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border flex items-center justify-between gap-2 tf-text-sm font-medium transition-colors tf-press ${
+                pinned
+                  ? 'border-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] font-semibold'
+                  : 'border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Pin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t.editModal.pinLabel}</span>
+              </span>
+              {pinned && (
+                <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+            </button>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -818,14 +937,17 @@ function EditLinkModalBody({
                       key={tag}
                       className="inline-flex items-center gap-1 pl-2.5 pr-0.5 md:pr-1 touch:pr-0.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] py-0 md:py-0.5 touch:py-0 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] tf-text-sm text-[var(--tf-text)] max-w-full"
                     >
-                      <span className="truncate max-w-[180px]">{tag}</span>
+                      <span className="truncate max-w-[180px]">#{tag}</span>
                       <button
                         type="button"
                         onClick={() => handleRemoveTag(tag)}
                         aria-label={t.editModal.removeTagAria(tag)}
                         className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-5 md:h-5 touch:min-w-[44px] touch:min-h-[44px] rounded-[var(--tf-radius-xs)] text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] transition-colors shrink-0"
                       >
-                        <X className="w-3.5 h-3.5 md:w-3 md:h-3 touch:w-3.5 touch:h-3.5" aria-hidden="true" />
+                        <X
+                          className="w-3.5 h-3.5 md:w-3 md:h-3 touch:w-3.5 touch:h-3.5"
+                          aria-hidden="true"
+                        />
                       </button>
                     </span>
                   ))}
@@ -879,6 +1001,24 @@ function EditLinkModalBody({
                   <span>{t.editModal.addTagBtn}</span>
                 </button>
               </div>
+
+              {canAddMoreTags && tagSuggestions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {tagSuggestions.map((entry) => (
+                    <button
+                      key={entry.normalized}
+                      type="button"
+                      onClick={() => {
+                        setTags((prev) => appendTagsFromInput(prev, entry.tag));
+                        setTagInput('');
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--tf-border)] bg-[var(--tf-surface)] hover:border-[var(--tf-accent)] hover:text-[var(--tf-accent-text)] tf-card-meta text-[var(--tf-text-secondary)] transition-colors"
+                    >
+                      <span>#{entry.tag}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -913,7 +1053,7 @@ function EditLinkModalBody({
             <button
               type="submit"
               data-testid="edit-link-save-btn"
-              disabled={isSaving}
+              disabled={isSaving || Boolean(duplicateCheck.sameFolder)}
               aria-busy={isSaving}
               className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-text)] hover:opacity-90 text-[var(--tf-canvas)] transition-opacity duration-150 ease-out tf-press disabled:opacity-50 whitespace-nowrap"
             >
@@ -931,4 +1071,3 @@ function EditLinkModalBody({
     </div>
   );
 }
-

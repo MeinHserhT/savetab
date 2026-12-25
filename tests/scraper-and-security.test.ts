@@ -1420,3 +1420,126 @@ describe('CSP nonce builder & structured API security logging', () => {
     }
   });
 });
+
+describe('Smart Scraper adapters, comment stripping, original_title, and http_status', () => {
+  it('ignores meta and title tags inside HTML comments and script blocks', () => {
+    const html = `<!doctype html><html><head>
+      <!-- <meta property="og:title" content="Commented Spoof Title" /> <title>Commented</title> -->
+      <script>const s = '<title>Script Fake Title</title><meta property="og:title" content="Script Meta" />';</script>
+      <title>Real Article Title</title>
+    </head><body><nav>${'menu '.repeat(400)}</nav><article>${'content '.repeat(260)}</article></body></html>`;
+    const meta = parseHtmlMetadata(html, 'https://example.com/article');
+    assert.equal(meta.title, 'Real Article Title');
+    assert.equal(meta.reading_minutes, 1);
+  });
+
+  it('resolves X/Twitter oEmbed, Reddit oEmbed, arXiv PDFs, generic PDFs, original_title, and public vs blocked http_status', async () => {
+    resetScrapeCache();
+    const deps: SafeFetchDeps = {
+      lookup: async (host) => {
+        if (host === 'private.internal') return [{ address: '127.0.0.1', family: 4 }];
+        return [{ address: '93.184.216.34', family: 4 }];
+      },
+      transport: async (req) => {
+        if (req.url.hostname === 'publish.twitter.com') {
+          return makeTransportResponse(
+            200,
+            { 'content-type': 'application/json' },
+            JSON.stringify({
+              author_name: 'Vercel',
+              html: '<blockquote class="twitter-tweet"><p>Next.js 16 ships today!</p>&mdash; Vercel</blockquote>',
+            })
+          );
+        }
+        if (req.url.hostname === 'www.reddit.com' && req.url.pathname === '/oembed') {
+          return makeTransportResponse(
+            200,
+            { 'content-type': 'application/json' },
+            JSON.stringify({
+              title: 'Best Kanban workflows for devs',
+              author_name: 'dev_user',
+            })
+          );
+        }
+        if (req.url.hostname === 'arxiv.org' && req.url.pathname === '/abs/1706.03762') {
+          return makeTransportResponse(
+            200,
+            { 'content-type': 'text/html' },
+            '<html><head><meta property="og:title" content="Attention Is All You Need" /></head></html>'
+          );
+        }
+        if (req.url.pathname.endsWith('/architecture-spec.pdf')) {
+          return makeTransportResponse(200, { 'content-type': 'application/pdf' }, '%PDF-1.7');
+        }
+        if (req.url.pathname === '/missing-page') {
+          return makeTransportResponse(404, { 'content-type': 'text/html' }, 'Not Found');
+        }
+        if (req.url.pathname === '/cjk-post') {
+          return makeTransportResponse(
+            200,
+            { 'content-type': 'text/html' },
+            '<html><head><title>東京の最新技術ガイド</title></head></html>'
+          );
+        }
+        return makeTransportResponse(500, { 'content-type': 'text/html' }, '');
+      },
+    };
+
+    const xMeta = await scrapeUrlMetadata('https://x.com/vercel/status/123456789', {
+      fetchDeps: deps,
+      bypassCache: true,
+    });
+    assert.equal(xMeta.scrape_status, 'ok');
+    assert.equal(xMeta.channel_name, 'Vercel');
+    assert.ok(xMeta.title.includes('Next.js 16 ships today!'));
+
+    const redditMeta = await scrapeUrlMetadata(
+      'https://old.reddit.com/r/webdev/comments/abc123/best_kanban/',
+      { fetchDeps: deps, bypassCache: true }
+    );
+    assert.equal(redditMeta.scrape_status, 'ok');
+    assert.equal(redditMeta.title, 'Best Kanban workflows for devs');
+    assert.equal(redditMeta.channel_name, 'dev_user');
+
+    const arxivMeta = await scrapeUrlMetadata('https://arxiv.org/pdf/1706.03762.pdf', {
+      fetchDeps: deps,
+      bypassCache: true,
+    });
+    assert.equal(arxivMeta.scrape_status, 'ok');
+    assert.equal(arxivMeta.title, 'Attention Is All You Need');
+    assert.equal(arxivMeta.url, 'https://arxiv.org/pdf/1706.03762.pdf');
+
+    const pdfMeta = await scrapeUrlMetadata('https://docs.example.com/files/architecture-spec.pdf', {
+      fetchDeps: deps,
+      bypassCache: true,
+    });
+    assert.equal(pdfMeta.scrape_status, 'ok');
+    assert.equal(pdfMeta.title, 'architecture spec (PDF)');
+
+    const notFoundMeta = await scrapeUrlMetadata('https://example.com/missing-page', {
+      fetchDeps: deps,
+      bypassCache: true,
+    });
+    assert.equal(notFoundMeta.scrape_status, 'degraded');
+    assert.equal(notFoundMeta.http_status, 404);
+
+    // SSRF-blocked internal address MUST NOT expose any HTTP status code
+    const blockedMeta = await scrapeUrlMetadata('https://private.internal/admin', {
+      fetchDeps: deps,
+      bypassCache: true,
+    });
+    assert.equal(blockedMeta.scrape_status, 'degraded');
+    assert.equal(blockedMeta.http_status, null);
+
+    // CJK translation preserves original_title
+    const cjkMeta = await scrapeUrlMetadata('https://example.com/cjk-post', {
+      fetchDeps: deps,
+      bypassCache: true,
+      targetLang: 'en',
+      translateCjk: true,
+      translateTitle: async () => 'Latest Tech Guide in Tokyo',
+    });
+    assert.equal(cjkMeta.title, 'Latest Tech Guide in Tokyo');
+    assert.equal(cjkMeta.original_title, '東京の最新技術ガイド');
+  });
+});

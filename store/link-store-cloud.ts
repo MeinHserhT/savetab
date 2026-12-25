@@ -36,7 +36,11 @@ import {
   pickNextTabGroupColor,
   resolveOriginFaviconUrl,
 } from '@/lib/tab-ui-helpers';
-import { KeyValueStorage, recordSeededGuestIds } from '@/lib/workspace-storage';
+import {
+  KeyValueStorage,
+  recordSeededGuestIds,
+  recordSeededGuestIdsInIndexedDB,
+} from '@/lib/workspace-storage';
 import { loadFirebase } from '@/lib/firebase-loader';
 import {
   canCreateUnconfirmedLink,
@@ -55,6 +59,11 @@ import {
   storeErr,
   writeVideoMetaCache,
 } from './link-store-helpers';
+import {
+  applyCloudPreferencesSilently,
+  setActivePreferencesSyncUid,
+} from './usePreferencesStore';
+import { useThemeStore } from './useThemeStore';
 import type {
   AuthUserSummary,
   CloudSyncStatus,
@@ -82,6 +91,9 @@ export interface CloudSessionState {
   hasConfirmedServerLinksSnapshot: boolean;
   hasConfirmedServerFoldersSnapshot: boolean;
   pendingFolderReorderUntil: number;
+  activeCloudLinks: LinkItem[];
+  archivedCloudLinks: LinkItem[];
+  archivedUnsubscribe: (() => void) | null;
 }
 
 export interface CloudStoreContext {
@@ -98,6 +110,101 @@ export interface CloudStoreContext {
   stopFirestoreSubscription: () => void;
   setFirestoreUnsubscribe: (unsub: (() => void) | null) => void;
   sessionState: CloudSessionState;
+}
+
+function combineActiveAndArchivedLinks(
+  activeLinks: LinkItem[],
+  archivedLinks: LinkItem[],
+  archivedLoaded: boolean,
+  currentLinks: LinkItem[],
+  explicitlyDeletedIds: ReadonlySet<string>
+): LinkItem[] {
+  const byId = new Map<string, LinkItem>();
+  for (const item of activeLinks) {
+    if (!explicitlyDeletedIds.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  if (archivedLoaded) {
+    for (const item of archivedLinks) {
+      if (!explicitlyDeletedIds.has(item.id) && !byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+  } else {
+    // Retain locally archived tabs (e.g. just archived this session or loaded from IDB cache)
+    // until the lazy ARCHIVED listener attaches so instant Undo / status filter transitions work.
+    for (const item of currentLinks) {
+      if (
+        item.status === LinkStatus.ARCHIVED &&
+        !explicitlyDeletedIds.has(item.id) &&
+        !byId.has(item.id)
+      ) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export async function attachArchivedLinksSubscription(options: {
+  uid: string;
+  session: number;
+  ctx: CloudStoreContext;
+}): Promise<void> {
+  const { uid, session, ctx } = options;
+  const { get, set, sessionState } = ctx;
+  const isStale = () => session !== ctx.getAuthSessionToken();
+  if (isStale() || get().archivedLoaded || sessionState.archivedUnsubscribe) {
+    return;
+  }
+
+  try {
+    const fb = await loadFirebase();
+    if (isStale() || get().archivedLoaded || sessionState.archivedUnsubscribe) {
+      return;
+    }
+    const unsub = fb.subscribeToArchivedLinks(
+      uid,
+      (archivedLinks, meta) => {
+        if (isStale()) return;
+        sessionState.archivedCloudLinks = archivedLinks;
+        for (const item of archivedLinks) {
+          sessionState.everSeenCloudIds.add(item.id);
+          sessionState.pendingLocalCreateIds.delete(item.id);
+        }
+        const combined = combineActiveAndArchivedLinks(
+          sessionState.activeCloudLinks,
+          archivedLinks,
+          true,
+          get().links,
+          sessionState.explicitlyDeletedLinkIds
+        );
+        const merged = mergeCachedVideoDuration(combined, get().links);
+        const consolidated = consolidateLinksAcrossGroups(
+          merged,
+          get().folders,
+          ctx.activePinnedIds()
+        );
+        set({
+          links: consolidated.links,
+          archivedLoaded: true,
+          archivedCloudCount: archivedLinks.length,
+          hasPendingCloudWrites: meta.hasPendingWrites,
+        });
+      },
+      (error) => {
+        console.error('Archived cloud sync listener error:', error);
+      }
+    );
+    if (isStale()) {
+      unsub();
+      return;
+    }
+    sessionState.archivedUnsubscribe = unsub;
+  } catch (error) {
+    console.warn('Failed to attach lazy archived listener:', error);
+  }
 }
 
 export async function startCloudSyncForUser(options: {
@@ -127,6 +234,19 @@ export async function startCloudSyncForUser(options: {
     const fb = await loadFirebase();
     if (isStale()) return;
 
+    setActivePreferencesSyncUid(user.uid);
+    void fb
+      .loadUserPreferencesFromFirestore(user.uid)
+      .then((prefs) => {
+        if (!prefs || isStale()) return;
+        applyCloudPreferencesSilently(prefs, {
+          setTheme: (mode) => useThemeStore.getState().setMode(mode),
+          setCardDensity: (density) => get().setCardDensity(density),
+          setAutoTranslateCjk: (enabled) => get().setAutoTranslateCjk(enabled),
+        });
+      })
+      .catch(() => {});
+
     const unsubscribe = await runCloudSyncSetup({
       upsertProfile: () => fb.upsertUserProfileInFirestore(user),
       seed: async () => {
@@ -138,9 +258,9 @@ export async function startCloudSyncForUser(options: {
           alreadySeededIds,
           defaultSavedGroupName()
         );
-        // Record uploaded guest ids (raw + sanitized) so tabs later deleted in the cloud are never re-uploaded;
-        // skip when seeding did not run or the session went stale.
-        if (seeded && storage && !isStale()) {
+        // Record uploaded guest ids (raw + sanitized) in both localStorage & IndexedDB
+        // so tabs later deleted in the cloud are never re-uploaded even if localStorage clears.
+        if (seeded && !isStale()) {
           const recordedIds: string[] = [];
           for (const folder of seedFolders) {
             recordedIds.push(folder.id);
@@ -152,7 +272,12 @@ export async function startCloudSyncForUser(options: {
             const safeId = sanitizeCloudId(link.id, 'lnk');
             if (safeId !== link.id) recordedIds.push(safeId);
           }
-          recordSeededGuestIds(storage, user.uid, recordedIds);
+          if (storage) {
+            recordSeededGuestIds(storage, user.uid, recordedIds);
+          }
+          void recordSeededGuestIdsInIndexedDB(user.uid, recordedIds).catch(
+            () => {}
+          );
         }
       },
       isStale,
@@ -254,6 +379,7 @@ export async function startCloudSyncForUser(options: {
               links: nextLinks,
               activeFolderId: nextActiveFolderId,
               cloudSyncStatus: nextCloudSyncStatus,
+              hasPendingCloudWrites: meta.hasPendingWrites,
               ...(isSynced ? { cloudLoadFailed: false } : {}),
             });
           },
@@ -305,6 +431,8 @@ export async function startCloudSyncForUser(options: {
                   })
                 : [...cloudLinks];
 
+            sessionState.activeCloudLinks = mappedCloudLinks;
+
             // Pre-sync offline snapshot (e.g. local write before initial server sync):
             // union with cached local tabs so cached server tabs are never evicted.
             if (isPreSyncCacheSnapshot) {
@@ -342,6 +470,7 @@ export async function startCloudSyncForUser(options: {
               );
               set({
                 links: consolidated.links,
+                hasPendingCloudWrites: meta.hasPendingWrites,
                 isLoading: false,
               });
               return;
@@ -355,8 +484,6 @@ export async function startCloudSyncForUser(options: {
                 sessionState.pendingReorderOverrides.delete(pendingId);
                 continue;
               }
-              // Only keep unconfirmed local creates during a transient snapshot omission;
-              // keeping previously seen or cached-only links would let reorder sync resurrect deletions.
               if (
                 !cloudIds.has(pendingId) &&
                 !sessionState.explicitlyDeletedLinkIds.has(pendingId) &&
@@ -377,11 +504,18 @@ export async function startCloudSyncForUser(options: {
             }
 
             const currentFolders = get().folders;
+            const combinedCloudLinks = combineActiveAndArchivedLinks(
+              mappedCloudLinks,
+              sessionState.archivedCloudLinks,
+              get().archivedLoaded,
+              get().links,
+              sessionState.explicitlyDeletedLinkIds
+            );
             const {
               links: mergedSnapshotLinks,
               toRestore: linksToRestoreToCloud,
             } = mergeCloudSnapshotLinks({
-              cloudLinks: mappedCloudLinks,
+              cloudLinks: combinedCloudLinks,
               localLinks: get().links,
               folderIds: new Set(currentFolders.map((f) => f.id)),
               explicitlyDeletedIds: sessionState.explicitlyDeletedLinkIds,
@@ -393,8 +527,6 @@ export async function startCloudSyncForUser(options: {
             for (const item of linksToRestoreToCloud) {
               sessionState.restoredMissingCloudLinkIds.add(item.id);
             }
-            // Ids in this snapshot are confirmed: they are no longer pending local creates,
-            // and if a later snapshot misses them they were deleted, not "not yet synced".
             for (const item of cloudLinks) {
               sessionState.everSeenCloudIds.add(item.id);
               sessionState.pendingLocalCreateIds.delete(item.id);
@@ -413,7 +545,8 @@ export async function startCloudSyncForUser(options: {
                     itemToRestore,
                     itemToRestore.folder_id || fallbackFid,
                     targetFolderObj,
-                    defaultSavedGroupName()
+                    defaultSavedGroupName(),
+                    { preserveCreatedAt: true }
                   )
                   .catch(() => {
                     sessionState.restoredMissingCloudLinkIds.delete(
@@ -436,12 +569,11 @@ export async function startCloudSyncForUser(options: {
               links: consolidated.links,
               cloudSyncStatus: 'synced',
               cloudLoadFailed: false,
+              hasPendingCloudWrites: meta.hasPendingWrites,
               isLoading: false,
             });
           },
           (error) => {
-            // Listener stopped (permission-denied, revoked token, ...): keep the board but
-            // tell the user it no longer follows the cloud.
             console.error('Cloud sync listener error:', error);
             if (isStale()) return;
             const hasVisibleWorkspaceData =
@@ -457,7 +589,14 @@ export async function startCloudSyncForUser(options: {
               errorMessage: storeErr().cloudSyncFailed,
             });
           },
-          defaultSavedGroupName()
+          defaultSavedGroupName(),
+          {
+            lazyArchived: true,
+            onArchivedCountChange: (count) => {
+              if (isStale() || get().archivedLoaded) return;
+              set({ archivedCloudCount: count });
+            },
+          }
         ),
     });
     if (!unsubscribe || isStale()) {
@@ -601,19 +740,22 @@ export async function runBackupImport(
           ),
           color: bf.color ?? pickNextTabGroupColor(currentFolders.length + idx),
           collapsed: Boolean(bf.collapsed),
+          ...(bf.pinned === true ? { pinned: true } : {}),
         };
       });
 
     const newFolders = sanitizeFolderHierarchy(rawNewFolders);
     const newFolderIds = new Set(newFolders.map((f) => f.id));
 
-    const existingUrlKeys = new Set<string>();
+    const existingLaneUrlKeys = new Set<string>();
     for (const existing of currentLinks) {
       const key = normalizeLinkUrlKey(existing.url);
-      if (key) existingUrlKeys.add(key);
+      if (key) {
+        existingLaneUrlKeys.add(`${existing.folder_id ?? '__ungrouped__'}::${key}`);
+      }
     }
 
-    const seenBackupKeys = new Set<string>();
+    const seenBackupLaneKeys = new Set<string>();
     const newLinks: LinkItem[] = [];
     let skippedDuplicates = 0;
 
@@ -639,12 +781,6 @@ export async function runBackupImport(
         continue;
       }
       const linkUrl = parsedUrl.toString();
-      const urlKey = normalizeLinkUrlKey(linkUrl) || linkUrl;
-      if (existingUrlKeys.has(urlKey) || seenBackupKeys.has(urlKey)) {
-        skippedDuplicates += 1;
-        continue;
-      }
-      seenBackupKeys.add(urlKey);
 
       let mappedFolderId: string | null =
         bl.folder_id && folderIdMap.has(bl.folder_id)
@@ -672,6 +808,14 @@ export async function runBackupImport(
         }
         mappedFolderId = fallbackFolderId;
       }
+
+      const urlKey = normalizeLinkUrlKey(linkUrl) || linkUrl;
+      const laneKey = `${mappedFolderId ?? '__ungrouped__'}::${urlKey}`;
+      if (existingLaneUrlKeys.has(laneKey) || seenBackupLaneKeys.has(laneKey)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      seenBackupLaneKeys.add(laneKey);
 
       const fallbackDomain =
         truncateUtf8(
@@ -711,6 +855,7 @@ export async function runBackupImport(
         title:
           sanitizeLinkTitle(bl.title || '', fallbackDomain, MAX_LINK_TITLE_LENGTH) ||
           fallbackDomain,
+        ...(bl.original_title ? { original_title: bl.original_title } : {}),
         description: sanitizeLinkDescription(
           bl.description || '',
           MAX_LINK_DESCRIPTION_LENGTH
@@ -730,6 +875,10 @@ export async function runBackupImport(
         ),
         tags: sanitizeTags(bl.tags),
         scrape_status: bl.scrape_status ?? 'ok',
+        ...(bl.http_status !== undefined && bl.http_status !== null
+          ? { http_status: bl.http_status }
+          : {}),
+        ...(bl.pinned === true ? { pinned: true } : {}),
         created_at: bl.created_at || nowIso,
         updated_at: bl.updated_at || nowIso,
       });
@@ -803,7 +952,8 @@ export async function runBackupImport(
         await fb.batchCreateWorkspaceItemsInFirestore(
           authUser.uid,
           newFolders,
-          newLinks
+          newLinks,
+          { preserveCreatedAt: true }
         );
       } catch (cloudErr) {
         console.warn('Cloud backup import failed:', cloudErr);
@@ -1024,7 +1174,8 @@ export async function runRestoreDeletedLinksInCloud(options: {
     await fb.batchCreateWorkspaceItemsInFirestore(
       uid,
       createdFolders,
-      restoredLinks
+      restoredLinks,
+      { preserveCreatedAt: true }
     );
 
     if (siblingUpdates.length > 0 && ctx.isActiveWorkspace(uid, sessionToken)) {
