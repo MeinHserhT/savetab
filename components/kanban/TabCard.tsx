@@ -3,20 +3,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  Archive,
-  ArchiveRestore,
-  BookOpen,
   Check,
   Clock,
-  ExternalLink,
   Globe,
   GripVertical,
   Loader2,
   MoreHorizontal,
   Pin,
   RefreshCw,
-  SlidersHorizontal,
-  X,
 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -48,6 +42,7 @@ import {
   DesktopPreviewPopover,
   DesktopPreviewRect,
 } from '@/components/kanban/DesktopPreviewPopover';
+import { TabActionsMenu } from '@/components/kanban/TabActionsMenu';
 
 export type TabCardMetaPatch = Partial<
   Pick<
@@ -153,6 +148,7 @@ export const TabCard = React.memo(function TabCard({
   const [faviconStage, setFaviconStage] = useState(0);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   const [isRetryingMeta, setIsRetryingMeta] = useState(false);
+  const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
   const lang = useLanguageStore((s) => s.lang);
   const t = useLanguageStore((s) => s.t);
   const autoTranslateCjk = useLinkStore((s) => s.autoTranslateCjk);
@@ -273,7 +269,10 @@ export const TabCard = React.memo(function TabCard({
   );
   const needsTitle = isPlaceholderLikeTitle(link.title, link.domain);
   const isPreviewOpen =
-    hoverState.open && !effectiveIsDragging && hoverState.rect !== null;
+    hoverState.open &&
+    !effectiveIsDragging &&
+    !isActionsMenuOpen &&
+    hoverState.rect !== null;
   const previewPresence = useAnimatedPresence(isPreviewOpen, 140);
   const wantsTranslate =
     autoTranslateCjk && !needsTitle && shouldTranslateCJKTitle(link.title);
@@ -372,32 +371,46 @@ export const TabCard = React.memo(function TabCard({
     onUpdateLinkMeta,
   ]);
 
+  const handleRefreshMetadata = useCallback(async () => {
+    if (isRetryingMeta) return;
+    dismissHoverPreview();
+    setIsRetryingMeta(true);
+    try {
+      await refreshLinkMetadata(link.id, { bypassCache: true });
+    } finally {
+      setIsRetryingMeta(false);
+    }
+  }, [dismissHoverPreview, isRetryingMeta, link.id, refreshLinkMetadata]);
+
   const handleRetryMetadata = useCallback(
-    async (e: React.MouseEvent<HTMLButtonElement>) => {
+    (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
-      if (isRetryingMeta) return;
-      dismissHoverPreview();
-      setIsRetryingMeta(true);
-      try {
-        await refreshLinkMetadata(link.id, { bypassCache: true });
-      } finally {
-        setIsRetryingMeta(false);
+      void handleRefreshMetadata();
+    },
+    [handleRefreshMetadata]
+  );
+
+  const handleActionsMenuOpenChange = useCallback(
+    (open: boolean) => {
+      setIsActionsMenuOpen(open);
+      if (open) {
+        dismissHoverPreview();
       }
     },
-    [dismissHoverPreview, isRetryingMeta, link.id, refreshLinkMetadata]
+    [dismissHoverPreview]
   );
 
   const safeHref = useMemo(() => toHttpUrlOrEmpty(link.url), [link.url]);
 
   const updateHoverPosition = useCallback(
     (instant: boolean) => {
-      if (effectiveIsDragging) return;
+      if (effectiveIsDragging || isActionsMenuOpen) return;
       if (typeof window === 'undefined' || typeof document === 'undefined') {
         return;
       }
       // Desktop hover previews should never open on touch-only viewports.
       if (window.matchMedia?.('(pointer: coarse)').matches) return;
-      if (document.querySelector('[role="dialog"]')) {
+      if (document.querySelector('[role="dialog"], [role="menu"]')) {
         setHoverState((prev) => (prev.open ? { ...prev, open: false } : prev));
         return;
       }
@@ -463,14 +476,14 @@ export const TabCard = React.memo(function TabCard({
         });
       }
     },
-    [effectiveIsDragging]
+    [effectiveIsDragging, isActionsMenuOpen]
   );
 
   const scheduleHoverOpen = useCallback(() => {
-    if (effectiveIsDragging) return;
+    if (effectiveIsDragging || isActionsMenuOpen) return;
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window.matchMedia?.('(pointer: coarse)').matches) return;
-    if (document.querySelector('[role="dialog"]')) return;
+    if (document.querySelector('[role="dialog"], [role="menu"]')) return;
     clearCloseGraceTimer();
     clearHoverTimer();
     if (performance.now() - lastPreviewClosedAt < PREVIEW_SKIP_DELAY_WINDOW_MS) {
@@ -483,6 +496,7 @@ export const TabCard = React.memo(function TabCard({
     }, PREVIEW_OPEN_DELAY_MS);
   }, [
     effectiveIsDragging,
+    isActionsMenuOpen,
     clearCloseGraceTimer,
     clearHoverTimer,
     updateHoverPosition,
@@ -571,28 +585,6 @@ export const TabCard = React.memo(function TabCard({
   const activeTagKey = normalizeTagFilterKey(activeTagFilter);
   const trimmedDescription = (link.description || '').trim();
 
-  const handleToggleReading = useCallback(
-    (e: React.MouseEvent<HTMLButtonElement>) => {
-      e.stopPropagation();
-      dismissHoverPreview();
-      onUpdateLinkMeta(link.id, {
-        status: isReading ? LinkStatus.UNREAD : LinkStatus.READING,
-      });
-    },
-    [dismissHoverPreview, isReading, link.id, onUpdateLinkMeta]
-  );
-
-  const handleToggleArchive = useCallback(
-    (e: React.MouseEvent<HTMLButtonElement>) => {
-      e.stopPropagation();
-      dismissHoverPreview();
-      onUpdateLinkMeta(link.id, {
-        status: isArchived ? LinkStatus.UNREAD : LinkStatus.ARCHIVED,
-      });
-    },
-    [dismissHoverPreview, isArchived, link.id, onUpdateLinkMeta]
-  );
-
   const handleTogglePin = useCallback(() => {
     dismissHoverPreview();
     onUpdateLinkMeta(link.id, { pinned: !link.pinned });
@@ -610,7 +602,7 @@ export const TabCard = React.memo(function TabCard({
   const activePreviewImageUrl =
     primaryImageUrl && !coverImageFailed ? primaryImageUrl : null;
   const contentVisibilityClass =
-    !effectiveIsDragging && !isHighlighted && !isPreviewOpen
+    !effectiveIsDragging && !isHighlighted && !isPreviewOpen && !isActionsMenuOpen
       ? density === 'compact'
         ? 'tf-card-cv-compact'
         : 'tf-card-cv'
@@ -680,118 +672,6 @@ export const TabCard = React.memo(function TabCard({
       dismissHoverPreview();
     },
     [dismissHoverPreview]
-  );
-
-  // Desktop-only flex-aligned hover actions so action buttons NEVER overlap card titles.
-  const desktopHoverActions = (
-    <div className="hidden md:group-hover:flex md:group-focus-within:flex touch:hidden items-center gap-0.5 shrink-0">
-      {!isArchived && safeHref && onOpenAndArchive && (
-        <button
-          type="button"
-          data-testid={`open-archive-btn-${link.id}`}
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          onMouseEnter={handleActionButtonMouseEnter}
-          onClick={(e) => {
-            e.stopPropagation();
-            dismissHoverPreview();
-            onOpenAndArchive(link);
-          }}
-          aria-label={t.board.openAndArchive}
-          title={t.board.openAndArchive}
-          className="w-[var(--tf-ctl-sm)] h-[var(--tf-ctl-sm)] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-accent-text)] hover:bg-[var(--tf-accent-soft)] transition-colors tf-press"
-        >
-          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
-      )}
-
-      <button
-        type="button"
-        data-testid={`toggle-pin-btn-${link.id}`}
-        aria-pressed={Boolean(link.pinned)}
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onMouseEnter={handleActionButtonMouseEnter}
-        onClick={(e) => {
-          e.stopPropagation();
-          handleTogglePin();
-        }}
-        aria-label={link.pinned ? t.board.unpinTab : t.board.pinTab}
-        title={link.pinned ? t.board.unpinTab : t.board.pinTab}
-        className={`w-[var(--tf-ctl-sm)] h-[var(--tf-ctl-sm)] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors tf-press ${
-          link.pinned
-            ? 'text-[var(--tf-accent-text)] bg-[var(--tf-accent-soft)]'
-            : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
-        }`}
-      >
-        <Pin className="w-3.5 h-3.5" aria-hidden="true" />
-      </button>
-
-      <button
-        type="button"
-        data-testid={`toggle-reading-btn-${link.id}`}
-        aria-pressed={isReading}
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onMouseEnter={handleActionButtonMouseEnter}
-        onClick={handleToggleReading}
-        aria-label={t.filters.statusCycleAria(
-          displayTitle,
-          isReading
-            ? t.filters.reading
-            : isArchived
-            ? t.filters.archived
-            : t.filters.unread
-        )}
-        title={isReading ? t.filters.markUnread : t.filters.markReading}
-        className={`w-[var(--tf-ctl-sm)] h-[var(--tf-ctl-sm)] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors tf-press ${
-          isReading
-            ? 'text-[var(--tf-accent-text)] bg-[var(--tf-accent-soft)] hover:bg-[var(--tf-accent-soft-hover)]'
-            : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
-        }`}
-      >
-        <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-      </button>
-
-      <button
-        type="button"
-        data-testid={`toggle-archive-btn-${link.id}`}
-        aria-pressed={isArchived}
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onMouseEnter={handleActionButtonMouseEnter}
-        onClick={handleToggleArchive}
-        aria-label={isArchived ? t.filters.unarchiveTab : t.filters.archiveTab}
-        title={isArchived ? t.filters.unarchiveTab : t.filters.archiveTab}
-        className="w-[var(--tf-ctl-sm)] h-[var(--tf-ctl-sm)] inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] transition-colors tf-press"
-      >
-        {isArchived ? (
-          <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
-        ) : (
-          <Archive className="w-3.5 h-3.5" aria-hidden="true" />
-        )}
-      </button>
-
-      {onEditLink && (
-        <button
-          type="button"
-          data-testid={`edit-link-btn-${link.id}`}
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          onMouseEnter={handleActionButtonMouseEnter}
-          onClick={(e) => {
-            e.stopPropagation();
-            dismissHoverPreview();
-            onEditLink(link);
-          }}
-          aria-label={t.editModal.editLinkAria(displayTitle)}
-          title={t.editModal.editLinkTitle}
-          className="w-[var(--tf-ctl-sm)] h-[var(--tf-ctl-sm)] inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-sm)] transition-colors tf-press"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
-      )}
-    </div>
   );
 
   return (
@@ -1063,25 +943,27 @@ export const TabCard = React.memo(function TabCard({
               )}
             </a>
 
-            {/* Flex-aligned desktop hover actions + desktop delete button */}
-            <div className="hidden md:flex touch:hidden items-center gap-0.5 shrink-0">
-              {desktopHoverActions}
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                onMouseEnter={handleActionButtonMouseEnter}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDelete(link.id);
-                }}
-                aria-label={t.board.deleteLinkAria(displayTitle)}
-                className={`w-[var(--tf-ctl-sm)] h-[var(--tf-ctl-sm)] -mr-1 ${
+            {/* Desktop single ⋯ dropdown menu consolidating all tab actions */}
+            <div className="hidden md:flex touch:hidden items-center shrink-0">
+              <TabActionsMenu
+                link={link}
+                displayTitle={displayTitle}
+                safeHref={safeHref}
+                disabled={effectiveIsDragging}
+                triggerTestId={`desktop-card-more-btn-${link.id}`}
+                triggerClassName={`w-[var(--tf-ctl-sm)] h-[var(--tf-ctl-sm)] -mr-1 ${
                   density === 'compact' ? 'my-0' : '-my-1'
-                } inline-flex items-center justify-center text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press`}
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+                } inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] data-[open=true]:text-[var(--tf-text)] data-[open=true]:bg-[var(--tf-card-hover)]`}
+                onTriggerMouseEnter={handleActionButtonMouseEnter}
+                onOpenChange={handleActionsMenuOpenChange}
+                onUpdateLinkMeta={onUpdateLinkMeta}
+                onDelete={onDelete}
+                onEditLink={onEditLink}
+                onCopyUrl={onCopyUrl}
+                onOpenAndArchive={onOpenAndArchive}
+                onRefreshMetadata={handleRefreshMetadata}
+                isRefreshingMetadata={isRetryingMeta}
+              />
             </div>
 
             {/* Mobile / Touch single 44x44px ⋯ trigger opening MobileLinkSheet */}
