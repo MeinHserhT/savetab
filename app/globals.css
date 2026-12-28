@@ -65,6 +65,11 @@
   --tf-accent-soft-hover: rgba(93, 188, 199, 0.22);
   --tf-accent-text: #79ccd6;
   --tf-accent-fg: #13110f;
+  --tf-logo-teal-start: #72ced8;
+  --tf-logo-teal-end: #4eb2be;
+  --tf-logo-ink-start: #f6f0e7;
+  --tf-logo-ink-end: #e8dfd2;
+  --tf-logo-stone: #a89e90;
   --tf-danger: #f08080;
   --tf-danger-soft: rgba(240, 128, 128, 0.13);
   --tf-danger-border: rgba(240, 128, 128, 0.38);
@@ -119,6 +124,11 @@
   --tf-accent-soft-hover: rgba(21, 89, 97, 0.18);
   --tf-accent-text: #124c53;
   --tf-accent-fg: #fcfbf8;
+  --tf-logo-teal-start: #1b6d77;
+  --tf-logo-teal-end: #124e56;
+  --tf-logo-ink-start: #26221e;
+  --tf-logo-ink-end: #181513;
+  --tf-logo-stone: #5e564c;
   --tf-danger: #a6212c;
   --tf-danger-soft: rgba(166, 33, 44, 0.09);
   --tf-danger-border: rgba(166, 33, 44, 0.34);
