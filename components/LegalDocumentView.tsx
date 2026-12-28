@@ -16,6 +16,7 @@ import { useThemeStore } from '@/store/useThemeStore';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { TabFlowLogo } from '@/components/TabFlowLogo';
+import { TabFlowWordmark } from '@/components/TabFlowWordmark';
 
 export type LegalDocKind = 'privacy' | 'terms';
 
@@ -122,8 +123,9 @@ export function LegalDocumentView({ doc }: LegalDocumentViewProps) {
         <div className="mx-auto max-w-[42rem] px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 tf-text-sm text-[var(--tf-text-muted)]">
           <span className="inline-flex items-center gap-1.5">
             <TabFlowLogo variant="mono" className="w-3.5 h-3.5 shrink-0" />
+            <TabFlowWordmark variant="mono" size="footer" />
             <span>
-              {SITE_NAME} · {t.legal.operatedBy}{' '}
+              · {t.legal.operatedBy}{' '}
               <strong className="font-medium text-[var(--tf-text-secondary)]">
                 {OPERATOR_NAME}
               </strong>

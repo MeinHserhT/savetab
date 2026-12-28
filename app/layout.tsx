@@ -36,10 +36,34 @@ const newsreader = localFont({
   style: 'normal',
   variable: '--font-ui-serif',
   display: 'swap',
-  // Used only for wordmark and dialog headings; keep preload budget for body sans font.
+  // Used only for dialog and legal headings; keep preload budget for body sans and masthead wordmark.
   preload: false,
   fallback: ['Georgia', 'Times New Roman', 'serif'],
   adjustFontFallback: 'Times New Roman',
+});
+
+const gloockWordmark = localFont({
+  src: './fonts/gloock-wordmark.woff2',
+  weight: '400',
+  style: 'normal',
+  variable: '--font-wordmark-serif',
+  display: 'swap',
+  // 3.3 KB glyph subset for the above-the-fold masthead wordmark ("Tab").
+  preload: true,
+  fallback: ['Georgia', 'Times New Roman', 'serif'],
+  adjustFontFallback: false,
+});
+
+const windsongWordmark = localFont({
+  src: './fonts/windsong-wordmark.woff2',
+  weight: '500',
+  style: 'normal',
+  variable: '--font-wordmark-script',
+  display: 'swap',
+  // 6.1 KB glyph subset for the above-the-fold masthead wordmark ("flow").
+  preload: true,
+  fallback: ['Georgia', 'cursive', 'serif'],
+  adjustFontFallback: false,
 });
 
 export const viewport: Viewport = {
@@ -157,7 +181,7 @@ export default async function RootLayout({
     <html
       lang="vi"
       suppressHydrationWarning
-      className={`dark ${hankenGrotesk.variable} ${newsreader.variable}`}
+      className={`dark ${hankenGrotesk.variable} ${newsreader.variable} ${gloockWordmark.variable} ${windsongWordmark.variable}`}
     >
       <head>
         {/* Pre-paint theme & language sync authorized by per-request CSP nonce from middleware.ts. */}

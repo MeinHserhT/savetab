@@ -17,6 +17,7 @@ import { useThemeStore } from '@/store/useThemeStore';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { TabFlowLogo } from '@/components/TabFlowLogo';
+import { TabFlowWordmark } from '@/components/TabFlowWordmark';
 import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
 import {
   decodeSharePayload,
@@ -373,7 +374,7 @@ export function ShareViewClient() {
 
             <footer className="flex items-center justify-center gap-1.5 tf-card-meta text-[var(--tf-text-muted)] pt-2">
               <TabFlowLogo variant="mono" className="w-3.5 h-3.5 shrink-0" />
-              <span>TabFlow</span>
+              <TabFlowWordmark variant="mono" size="footer" />
             </footer>
           </div>
         )}

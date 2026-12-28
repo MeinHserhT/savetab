@@ -9,6 +9,14 @@ Bundled Self-Hosted Fonts — SIL Open Font License 1.1
    Copyright (c) 2020–2024, Production Type
    Source: https://github.com/productiontype/Newsreader
 
+3. Gloock (app/fonts/gloock-wordmark.woff2, subset for wordmark glyphs)
+   Copyright (c) 2022, The Gloock Project Authors
+   Source: https://github.com/duartp/gloock
+
+4. WindSong (app/fonts/windsong-wordmark.woff2, subset for wordmark glyphs)
+   Copyright (c) 2013, The WindSong Project Authors
+   Source: https://github.com/googlefonts/windsong
+
 ------------------------------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 ------------------------------------------------------------------------------

@@ -13,6 +13,7 @@ import { WorkspaceDndProvider } from '@/components/WorkspaceDndProvider';
 import { HeaderToolsMenu } from '@/components/HeaderToolsMenu';
 import { AuthControl } from '@/components/AuthControl';
 import { TabFlowLogo } from '@/components/TabFlowLogo';
+import { TabFlowWordmark } from '@/components/TabFlowWordmark';
 import {
   createRetryableModal,
   ModalErrorBoundary,
@@ -825,7 +826,7 @@ export default function HomePage() {
             className="inline-flex items-center gap-1.5 sm:gap-2 min-h-[44px] sm:min-h-0 touch:min-h-[44px] py-1 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] tf-press whitespace-nowrap shrink-0"
           >
             <TabFlowLogo className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
-            <span className="tf-wordmark">TabFlow</span>
+            <TabFlowWordmark />
           </button>
         </h1>
 
