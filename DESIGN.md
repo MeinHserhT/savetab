@@ -6,7 +6,7 @@ Design Read: TabFlow is a bilingual Kanban browser-tab workspace for power reade
 
 Dial: ENERGY 1 / RHYTHM 1 / MOTION 2
 
-TabFlow prioritizes scan speed, dense multi-column legibility, and low-glare reading sessions across both themes. Every token is extracted directly from `@app/globals.css` and `@components/kanban/tab-group-styles.ts`: warm neutral surfaces replace pure black/white, Newsreader marks editorial headings and the wordmark, Hanken Grotesk drives dense card typography with `tabular-nums`, primary workspace CTAs use inverted monochrome ink on canvas (`--tf-text` / `--tf-canvas`), and mineral teal (`--tf-accent`) is reserved for active states, links, toggles, and focus indicators alongside user-selected folder jackets.
+TabFlow prioritizes scan speed, dense multi-column legibility, and low-glare reading sessions across both themes. Every token is extracted directly from `@app/globals.css` and `@components/kanban/tab-group-styles.ts`: warm neutral surfaces replace pure black/white, Gloock and WindSong pair for the sculpted G6 masthead wordmark (`TabFlowWordmark`), Newsreader marks dialog and legal headings, Hanken Grotesk drives dense card typography with `tabular-nums`, primary workspace CTAs use inverted monochrome ink on canvas (`--tf-text` / `--tf-canvas`), and mineral teal (`--tf-accent`) is reserved for active states, links, toggles, and focus indicators alongside user-selected folder jackets.
 
 ## Colors
 
@@ -130,20 +130,21 @@ Source: `@components/kanban/tab-group-styles.ts`. Dark Vivid Pop values are cali
 
 ## Typography
 
-TabFlow uses two self-hosted variable `.woff2` families committed under `app/fonts/` and loaded with `next/font/local` (`display: swap`, combined Latin + Vietnamese coverage):
+TabFlow uses self-hosted `.woff2` families committed under `app/fonts/` and loaded with `next/font/local` (`display: swap`, zero external CDN font requests):
 
-- **Hanken Grotesk (`--font-ui-sans`, `wght` 100 to 900, preloaded):** Primary UI sans for body copy, controls, navigation, and dense tab cards. Also reused for `--font-mono` with `font-variant-numeric: tabular-nums` (`.tf-tabular`) so counters and keyboard shortcuts align cleanly without loading a third font family. Fallbacks: `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`.
-- **Newsreader (`--font-ui-serif`, `opsz` 6 to 72 and `wght` 200 to 800, `preload: false`):** Editorial serif reserved strictly for `.tf-wordmark` (`clamp(1.3125rem, 1.2rem + 0.45vw, 1.5625rem)`, weight 600), legal document `<h1>` titles (`1.5rem` mobile / `1.75rem` desktop), and `.tf-heading` section/dialog headings (`1.125rem`, weight 500), using `font-optical-sizing: auto`. Fallbacks: `Georgia, "Times New Roman", serif`.
+- **Hanken Grotesk (`--font-ui-sans`, `wght` 100 to 900, preloaded):** Primary UI sans (combined Latin + Vietnamese coverage) for body copy, controls, navigation, and dense tab cards. Also reused for `--font-mono` with `font-variant-numeric: tabular-nums` (`.tf-tabular`) so counters and keyboard shortcuts align cleanly without loading a separate monospace family. Fallbacks: `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`.
+- **Newsreader (`--font-ui-serif`, `opsz` 6 to 72 and `wght` 200 to 800, `preload: false`):** Editorial serif reserved for legal document `<h1>` titles (`1.5rem` mobile / `1.75rem` desktop) and `.tf-heading` section/dialog headings (`1.125rem`, weight 500), using `font-optical-sizing: auto`. Fallbacks: `Georgia, "Times New Roman", serif`.
+- **Gloock + WindSong G6 Wordmark (`--font-wordmark-serif` 400 + `--font-wordmark-script` 500, glyph-subsetted `3.3 KB` + `6.1 KB`, preloaded):** Dedicated masthead wordmark pairing (`TabFlowWordmark`, `.tf-wordmark` at `clamp(1.3125rem, 1.2rem + 0.45vw, 1.5625rem)` header / `0.9375rem` mono footer) pairing sculpted high-contrast Gloock serif (`Tab` in `--tf-text`) with flowing WindSong ink script (`flow` at `1.18em` in `--tf-accent-text`, switching to `currentColor` in `mono` mode).
 - **Scale discipline:** Chrome and modals adhere to a 3-size body scale (`--text-heading`, `--text-body`, `--text-sm`). Dense Kanban tab cards use dedicated `--text-card-title` (12px) and `--text-card-meta` (11px) tokens. Headings apply `text-wrap: balance`, paragraphs apply `text-wrap: pretty`, long-form legal prose stays within `65ch`, and inline prose links always keep visible underlines.
 
 ```yaml
 typography:
   wordmark:
-    fontFamily: Newsreader
+    fontFamily: "Gloock, WindSong"
     fontSize: 1.5625rem
-    fontWeight: 600
+    fontWeight: 400
     lineHeight: 1
-    letterSpacing: -0.025em
+    letterSpacing: -0.015em
   legal-title:
     fontFamily: Newsreader
     fontSize: 1.75rem

@@ -311,26 +311,61 @@ body {
 }
 
 .tf-wordmark {
-  font-family: var(--font-serif);
-  font-optical-sizing: auto;
+  display: inline-flex;
+  align-items: baseline;
   font-size: var(--text-wordmark);
-  font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.015em;
   line-height: 1;
-  text-decoration-line: underline;
-  text-decoration-color: transparent;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 4px;
+  white-space: nowrap;
+  padding-top: 0.06em;
+}
+
+.tf-wordmark-tab {
+  font-family: var(--font-wordmark-serif), var(--font-serif);
+  font-weight: 400;
+  font-style: normal;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.tf-wordmark-flow {
+  position: relative;
+  top: 0.07em;
+  display: inline-block;
+  margin-left: 0.01em;
+  padding-right: 0.06em;
+  font-family: var(--font-wordmark-script), var(--font-serif);
+  font-weight: 500;
+  font-style: normal;
+  font-size: 1.18em;
+  color: var(--tf-accent-text);
   transition:
     color var(--dur-fast) var(--ease-out),
-    text-decoration-color var(--dur-fast) var(--ease-out);
+    transform var(--dur-base) var(--ease-out);
+}
+
+.tf-wordmark--mono .tf-wordmark-flow {
+  color: currentColor;
+}
+
+.tf-wordmark--footer {
+  font-size: 0.9375rem;
+  padding-top: 0;
 }
 
 @media (hover: hover) {
-  .tf-wordmark:hover,
-  :is(a, button):hover > .tf-wordmark {
+  .tf-wordmark:hover .tf-wordmark-tab,
+  :is(a, button):hover > .tf-wordmark .tf-wordmark-tab {
     color: var(--tf-accent-text);
-    text-decoration-color: currentColor;
+  }
+
+  .tf-wordmark:hover .tf-wordmark-flow,
+  :is(a, button):hover > .tf-wordmark .tf-wordmark-flow {
+    transform: translateX(1.5px);
+  }
+
+  .tf-wordmark--mono:hover .tf-wordmark-tab,
+  :is(a, button):hover > .tf-wordmark--mono .tf-wordmark-tab {
+    color: currentColor;
   }
 }
 
@@ -1888,7 +1923,9 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   .tf-lane-action:hover .tf-lane-swatch,
   .tf-color-swatch-btn:hover .tf-color-swatch-dot,
   .tf-color-swatch-dot[data-selected="true"],
-  .tf-color-swatch-btn:hover .tf-color-swatch-dot[data-selected="true"] {
+  .tf-color-swatch-btn:hover .tf-color-swatch-dot[data-selected="true"],
+  .tf-wordmark:hover .tf-wordmark-flow,
+  :is(a, button):hover > .tf-wordmark .tf-wordmark-flow {
     transform: none;
   }
 
