@@ -1,9 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Image from 'next/image';
 import { Check, Search, X } from 'lucide-react';
-import logoMark from '../public/assets/aistudio/logo-mark.png';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useEnrichmentStore } from '@/store/link-store-enrichment';
 import { usePreferencesStore } from '@/store/usePreferencesStore';
@@ -14,6 +12,7 @@ import { KanbanBoard } from '@/components/KanbanBoard';
 import { WorkspaceDndProvider } from '@/components/WorkspaceDndProvider';
 import { HeaderToolsMenu } from '@/components/HeaderToolsMenu';
 import { AuthControl } from '@/components/AuthControl';
+import { TabFlowLogo } from '@/components/TabFlowLogo';
 import {
   createRetryableModal,
   ModalErrorBoundary,
@@ -825,16 +824,7 @@ export default function HomePage() {
             onClick={() => setActiveFolderId(null)}
             className="inline-flex items-center gap-1.5 sm:gap-2 min-h-[44px] sm:min-h-0 touch:min-h-[44px] py-1 rounded-[var(--tf-radius-sm)] text-[var(--tf-text)] tf-press whitespace-nowrap shrink-0"
           >
-            <Image
-              src={logoMark}
-              alt=""
-              width={28}
-              height={28}
-              priority
-              sizes="28px"
-              referrerPolicy="no-referrer"
-              className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 object-contain"
-            />
+            <TabFlowLogo className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
             <span className="tf-wordmark">TabFlow</span>
           </button>
         </h1>

@@ -11,12 +11,12 @@ import {
   Download,
   ExternalLink,
   Globe,
-  Layers,
 } from 'lucide-react';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { TabFlowLogo } from '@/components/TabFlowLogo';
 import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
 import {
   decodeSharePayload,
@@ -372,7 +372,7 @@ export function ShareViewClient() {
             </section>
 
             <footer className="flex items-center justify-center gap-1.5 tf-card-meta text-[var(--tf-text-muted)] pt-2">
-              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              <TabFlowLogo variant="mono" className="w-3.5 h-3.5 shrink-0" />
               <span>TabFlow</span>
             </footer>
           </div>

@@ -2,9 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import Image from 'next/image';
 import Link from 'next/link';
-import logoMark from '../public/assets/aistudio/logo-mark.png';
 import {
   AlertCircle,
   AlertTriangle,
@@ -46,6 +44,7 @@ import {
   loadFirebase,
 } from '@/lib/firebase-loader';
 import { IconSwap } from '@/components/IconSwap';
+import { TabFlowLogo } from '@/components/TabFlowLogo';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import {
@@ -414,16 +413,7 @@ export function AuthDialogModal({
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--tf-border)] bg-[var(--tf-surface)]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Image
-              src={logoMark}
-              alt=""
-              width={22}
-              height={22}
-              loading="eager"
-              sizes="22px"
-              referrerPolicy="no-referrer"
-              className="w-[22px] h-[22px] shrink-0 object-contain"
-            />
+            <TabFlowLogo className="w-[22px] h-[22px] shrink-0" />
             <h2
               id="auth-modal-title"
               className="tf-heading text-[var(--tf-text)] truncate"
