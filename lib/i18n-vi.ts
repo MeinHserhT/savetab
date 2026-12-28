@@ -106,6 +106,7 @@ export const VI_TRANSLATIONS: Translations = {
     groupActionsAria: (name) => `Tùy chọn cho nhóm ${name}`,
     dropToAdd: (name) => `Thả tab hoặc URL để thêm vào ${name}`,
     deleteLinkAria: (title) => `Xóa ${title}`,
+    deleteTab: 'Xóa tab',
     dragLinkAria: (title) => `Kéo để sắp xếp ${title}`,
     bottomNavAria: 'Thanh chọn nhanh nhóm tab',
     scrollLeftAria: 'Cuộn bảng sang trái',

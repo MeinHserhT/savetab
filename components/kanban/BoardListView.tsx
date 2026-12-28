@@ -1,21 +1,14 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  Archive,
-  ArchiveRestore,
   ArrowUpDown,
-  BookOpen,
   Check,
   Clock,
-  Copy,
-  ExternalLink,
   Globe,
   Pin,
   RefreshCw,
-  SlidersHorizontal,
-  X,
 } from 'lucide-react';
 import type { DuplicateLinkInfo } from '@/lib/duplicate-highlight';
 import { Folder, LinkItem, LinkStatus, TabGroupColor } from '@/lib/types';
@@ -28,6 +21,7 @@ import { toHttpUrlOrEmpty } from '@/lib/kanban-rules';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useLinkStore } from '@/store/useLinkStore';
 import { DuplicateJumpPopover } from '@/components/kanban/DuplicateJumpPopover';
+import { TabActionsMenu } from '@/components/kanban/TabActionsMenu';
 import type { TabGroupStyleEntry } from '@/components/kanban/tab-group-styles';
 import type { TabCardMetaPatch } from '@/components/kanban/TabCard';
 
@@ -91,7 +85,25 @@ export const BoardListView = React.memo(function BoardListView({
   const refreshLinkMetadata = useLinkStore((s) => s.refreshLinkMetadata);
   const [sortMode, setSortMode] = useState<ListSortMode>('pinned-newest');
   const [visibleLimit, setVisibleLimit] = useState(LIST_WINDOW_STEP);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [refreshingLinkId, setRefreshingLinkId] = useState<string | null>(null);
+  const refreshingLinkIdRef = useRef<string | null>(null);
+
+  const handleRefreshMetadata = useCallback(
+    async (targetId: string) => {
+      if (refreshingLinkIdRef.current === targetId) return;
+      refreshingLinkIdRef.current = targetId;
+      setRefreshingLinkId(targetId);
+      try {
+        await refreshLinkMetadata(targetId, { bypassCache: true });
+      } finally {
+        if (refreshingLinkIdRef.current === targetId) {
+          refreshingLinkIdRef.current = null;
+        }
+        setRefreshingLinkId((curr) => (curr === targetId ? null : curr));
+      }
+    },
+    [refreshLinkMetadata]
+  );
 
   const folderById = useMemo(
     () => new Map(folders.map((f) => [f.id, f])),
@@ -235,7 +247,7 @@ export const BoardListView = React.memo(function BoardListView({
                       }
                     : undefined
                 }
-                className={`group rounded-[var(--tf-radius-md)] border px-3 py-2.5 flex flex-col sm:flex-row sm:items-center gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
+                className={`group rounded-[var(--tf-radius-md)] border px-3 py-2.5 flex items-start sm:items-center gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--tf-accent)] focus-visible:outline-offset-1 ${
                   isHighlighted
                     ? 'border-[var(--tf-accent)] ring-2 ring-[var(--tf-accent)] bg-[var(--tf-accent-soft)]'
                     : isSelected
@@ -393,129 +405,23 @@ export const BoardListView = React.memo(function BoardListView({
                   </div>
                 </div>
 
-                {/* Quick triage actions */}
-                <div className="flex items-center justify-end gap-0.5 shrink-0 pl-8 sm:pl-0">
-                  {!isArchived && safeHref && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenAndArchive(link)}
-                      title={t.board.openAndArchive}
-                      aria-label={t.board.openAndArchive}
-                      className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-sm)] md:px-2 touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center gap-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] hover:bg-[var(--tf-card-hover)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] tf-card-meta font-medium tf-press"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span className="hidden md:inline">{t.board.openAndArchive}</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    aria-pressed={Boolean(link.pinned)}
-                    onClick={() =>
-                      onUpdateLinkMeta(link.id, { pinned: !link.pinned })
-                    }
-                    title={link.pinned ? t.board.unpinTab : t.board.pinTab}
-                    aria-label={link.pinned ? t.board.unpinTab : t.board.pinTab}
-                    className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors tf-press ${
-                      link.pinned
-                        ? 'text-[var(--tf-accent-text)] bg-[var(--tf-accent-soft)]'
-                        : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)]'
-                    }`}
-                  >
-                    <Pin className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onCopyUrl(link.url);
-                      setCopiedId(link.id);
-                      window.setTimeout(() => {
-                        setCopiedId((curr) => (curr === link.id ? null : curr));
-                      }, 1600);
-                    }}
-                    title={copiedId === link.id ? t.board.copiedUrl : t.board.copyUrl}
-                    aria-label={t.board.copyUrl}
-                    className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors tf-press"
-                  >
-                    {copiedId === link.id ? (
-                      <Check className="w-3.5 h-3.5 text-[var(--tf-success)]" aria-hidden="true" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={isReading}
-                    onClick={() =>
-                      onUpdateLinkMeta(link.id, {
-                        status: isReading
-                          ? LinkStatus.UNREAD
-                          : LinkStatus.READING,
-                      })
-                    }
-                    title={isReading ? t.filters.markUnread : t.filters.markReading}
-                    aria-label={
-                      isReading ? t.filters.markUnread : t.filters.markReading
-                    }
-                    className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] transition-colors tf-press ${
-                      isReading
-                        ? 'text-[var(--tf-accent-text)] bg-[var(--tf-accent-soft)]'
-                        : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)]'
-                    }`}
-                  >
-                    <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={isArchived}
-                    onClick={() =>
-                      onUpdateLinkMeta(link.id, {
-                        status: isArchived
-                          ? LinkStatus.UNREAD
-                          : LinkStatus.ARCHIVED,
-                      })
-                    }
-                    title={
-                      isArchived ? t.filters.unarchiveTab : t.filters.archiveTab
-                    }
-                    aria-label={
-                      isArchived ? t.filters.unarchiveTab : t.filters.archiveTab
-                    }
-                    className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors tf-press"
-                  >
-                    {isArchived ? (
-                      <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
-                    ) : (
-                      <Archive className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-
-                  {onEditLink && (
-                    <button
-                      type="button"
-                      onClick={() => onEditLink(link)}
-                      title={t.editModal.editLinkTitle}
-                      aria-label={t.editModal.editLinkAria(displayTitle)}
-                      className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] transition-colors tf-press"
-                    >
-                      <SlidersHorizontal
-                        className="w-3.5 h-3.5"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => onDeleteLink(link.id)}
-                    aria-label={t.board.deleteLinkAria(displayTitle)}
-                    className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] transition-colors tf-press"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                {/* Single compact ⋯ dropdown menu for all tab actions */}
+                <div className="flex items-center shrink-0">
+                  <TabActionsMenu
+                    link={link}
+                    displayTitle={displayTitle}
+                    safeHref={safeHref}
+                    triggerTestId={`list-card-more-btn-${link.id}`}
+                    triggerClassName="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:mr-0 md:my-0 touch:min-w-[44px] touch:min-h-[44px] touch:-mr-2 touch:-my-1.5 inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 transition-colors duration-150 ease-out tf-press text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-surface)] data-[open=true]:text-[var(--tf-text)] data-[open=true]:bg-[var(--tf-surface)]"
+                    iconClassName="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4"
+                    onUpdateLinkMeta={onUpdateLinkMeta}
+                    onDelete={onDeleteLink}
+                    onEditLink={onEditLink}
+                    onCopyUrl={onCopyUrl}
+                    onOpenAndArchive={onOpenAndArchive}
+                    isRefreshingMetadata={refreshingLinkId === link.id}
+                    onRefreshMetadata={handleRefreshMetadata}
+                  />
                 </div>
               </article>
             );

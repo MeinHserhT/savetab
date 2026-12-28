@@ -106,6 +106,7 @@ export const EN_TRANSLATIONS: Translations = {
     groupActionsAria: (name) => `Actions for ${name}`,
     dropToAdd: (name) => `Drop to add to ${name}`,
     deleteLinkAria: (title) => `Delete ${title}`,
+    deleteTab: 'Delete tab',
     dragLinkAria: (title) => `Drag to reorder ${title}`,
     bottomNavAria: 'Jump to tab group',
     scrollLeftAria: 'Scroll board left',

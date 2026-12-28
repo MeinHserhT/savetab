@@ -100,6 +100,7 @@ export interface Translations {
     groupActionsAria: (name: string) => string;
     dropToAdd: (name: string) => string;
     deleteLinkAria: (title: string) => string;
+    deleteTab: string;
     dragLinkAria: (title: string) => string;
     bottomNavAria: string;
     scrollLeftAria: string;
