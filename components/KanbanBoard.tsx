@@ -153,6 +153,8 @@ const EMPTY_DUPLICATE_MAP: ReadonlyMap<string, DuplicateLinkInfo> = new Map();
 const BOARD_NEW_GROUP_DROP_DATA = { type: 'new-group' } as const;
 const OPEN_ALL_CONFIRM_THRESHOLD = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const COLLAPSE_WAVE_STEP_MS = 30;
+const COLLAPSE_WAVE_MAX_SPREAD_MS = 210;
 
 function isLinkOlderThanDays(link: LinkItem, days: number, nowMs: number): boolean {
   if (link.status !== LinkStatus.UNREAD) return false;
@@ -710,10 +712,15 @@ export function KanbanBoard({
   );
   const [isBulkMutating, setIsBulkMutating] = useState(false);
   const [bulkNotice, setBulkNotice] = useState<BoardActionNotice | null>(null);
+  const [collapseWaveByFolderId, setCollapseWaveByFolderId] = useState<
+    ReadonlyMap<string, { delayMs: number; nonce: number }>
+  >(() => new Map());
 
   const boardScrollRef = useRef<HTMLDivElement | null>(null);
   const bottomNavListRef = useRef<HTMLDivElement | null>(null);
   const boardBookmarkFileInputRef = useRef<HTMLInputElement | null>(null);
+  const collapseWaveNonceRef = useRef(0);
+  const visibleGroupsRef = useRef<Folder[]>([]);
   const lastSelectedAnchorRef = useRef<{
     linkId: string;
     groupId: string;
@@ -1553,6 +1560,10 @@ export function KanbanBoard({
     showEmptyLanesOverride,
   ]);
 
+  useEffect(() => {
+    visibleGroupsRef.current = visibleGroups;
+  }, [visibleGroups]);
+
   const listViewLinks = useMemo(() => {
     if (!focusedFolderIdSet) return filteredLinks;
     return filteredLinks.filter(
@@ -2383,7 +2394,39 @@ export function KanbanBoard({
   );
 
   const handleToggleCollapseAll = useCallback(() => {
-    void setAllFoldersCollapsed(!allFoldersCollapsed);
+    const nextCollapsed = !allFoldersCollapsed;
+    const changingVisible = visibleGroupsRef.current.filter(
+      (group) =>
+        group.id !== '__ungrouped__' &&
+        Boolean(group.collapsed) !== nextCollapsed
+    );
+    if (changingVisible.length > 1) {
+      const nextNonce = collapseWaveNonceRef.current + 1;
+      collapseWaveNonceRef.current = nextNonce;
+      const stepMs = Math.min(
+        COLLAPSE_WAVE_STEP_MS,
+        COLLAPSE_WAVE_MAX_SPREAD_MS / (changingVisible.length - 1)
+      );
+      const activeFolderIds = new Set(
+        useLinkStore.getState().folders.map((folder) => folder.id)
+      );
+      setCollapseWaveByFolderId((prev) => {
+        const next = new Map<string, { delayMs: number; nonce: number }>();
+        for (const [id, entry] of prev.entries()) {
+          if (activeFolderIds.has(id)) {
+            next.set(id, entry);
+          }
+        }
+        changingVisible.forEach((group, idx) => {
+          next.set(group.id, {
+            delayMs: Math.round(idx * stepMs),
+            nonce: nextNonce,
+          });
+        });
+        return next;
+      });
+    }
+    void setAllFoldersCollapsed(nextCollapsed);
   }, [allFoldersCollapsed, setAllFoldersCollapsed]);
 
   const handleCopyUrl = useCallback(
@@ -3054,7 +3097,10 @@ export function KanbanBoard({
         </div>
       )}
 
-      {(links.length > 0 || isBoardFiltered || focusBreadcrumb.length > 0) && (
+      {(links.length > 0 ||
+        archivedBadgeCount > 0 ||
+        isBoardFiltered ||
+        focusBreadcrumb.length > 0) && (
         <BoardFilterBar
           viewMode={viewMode}
           onViewModeChange={setViewMode}
@@ -3415,6 +3461,7 @@ export function KanbanBoard({
               draggedFolderId !== group.id
                 ? folderDropTarget.position
                 : null;
+            const collapseWave = collapseWaveByFolderId.get(group.id);
 
             return (
               <LaneColumn
@@ -3437,6 +3484,8 @@ export function KanbanBoard({
                 isEditingName={editingGroupId === group.id}
                 isColorPickerOpen={openColorPickerId === group.id}
                 isActionsMenuOpen={openActionsMenuId === group.id}
+                collapseWaveDelayMs={collapseWave?.delayMs ?? 0}
+                collapseWaveNonce={collapseWave?.nonce ?? 0}
                 laneHighlightedLinkId={laneHighlightedLinkId}
                 selectedLinkIds={
                   laneSelectedIdMap.get(group.id) ?? EMPTY_SELECTED_IDS

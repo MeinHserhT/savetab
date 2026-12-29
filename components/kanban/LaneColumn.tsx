@@ -72,6 +72,19 @@ import {
 
 const NOOP_SORTING_STRATEGY = () => null;
 
+type CollapsePhase = 'expanded' | 'collapsing' | 'collapsed' | 'expanding';
+
+const LANE_COLLAPSE_MS = 220;
+const LANE_EXPAND_MS = 250;
+const LANE_SPINE_ENTER_MS = 220;
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 interface LaneActionsMenuBodyProps {
   group: Folder;
   isVirtualUngrouped: boolean;
@@ -532,6 +545,8 @@ export interface LaneColumnProps {
   isEditingName: boolean;
   isColorPickerOpen: boolean;
   isActionsMenuOpen: boolean;
+  collapseWaveDelayMs?: number;
+  collapseWaveNonce?: number;
   laneHighlightedLinkId: string | null;
   selectedLinkIds: ReadonlySet<string>;
   isSelectionMode: boolean;
@@ -608,6 +623,8 @@ export const LaneColumn = React.memo(function LaneColumn({
   isEditingName,
   isColorPickerOpen,
   isActionsMenuOpen,
+  collapseWaveDelayMs = 0,
+  collapseWaveNonce = 0,
   laneHighlightedLinkId,
   selectedLinkIds,
   isSelectionMode,
@@ -664,6 +681,120 @@ export const LaneColumn = React.memo(function LaneColumn({
 
   const isVirtualUngrouped = group.id === '__ungrouped__';
   const isCollapsed = Boolean(group.collapsed) && !isVirtualUngrouped;
+  const [collapsePhase, setCollapsePhase] = useState<CollapsePhase>(() =>
+    isCollapsed ? 'collapsed' : 'expanded'
+  );
+  const [isSpineEntering, setIsSpineEntering] = useState(false);
+
+  const phaseRef = useRef<CollapsePhase>(collapsePhase);
+  const prevCollapsedRef = useRef(isCollapsed);
+  const lastWaveNonceRef = useRef(collapseWaveNonce);
+  const waveTimerRef = useRef<number | null>(null);
+  const phaseTimerRef = useRef<number | null>(null);
+  const spineEnterTimerRef = useRef<number | null>(null);
+
+  const clearCollapseTimers = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (waveTimerRef.current !== null) {
+      window.clearTimeout(waveTimerRef.current);
+      waveTimerRef.current = null;
+    }
+    if (phaseTimerRef.current !== null) {
+      window.clearTimeout(phaseTimerRef.current);
+      phaseTimerRef.current = null;
+    }
+    if (spineEnterTimerRef.current !== null) {
+      window.clearTimeout(spineEnterTimerRef.current);
+      spineEnterTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearCollapseTimers, [clearCollapseTimers]);
+
+  useLayoutEffect(() => {
+    if (prevCollapsedRef.current === isCollapsed) {
+      lastWaveNonceRef.current = collapseWaveNonce;
+      return;
+    }
+
+    prevCollapsedRef.current = isCollapsed;
+    const isNewWave = collapseWaveNonce !== lastWaveNonceRef.current;
+    lastWaveNonceRef.current = collapseWaveNonce;
+    const waveDelay =
+      isNewWave && collapseWaveDelayMs > 0 ? collapseWaveDelayMs : 0;
+
+    clearCollapseTimers();
+
+    const setPhase = (next: CollapsePhase) => {
+      phaseRef.current = next;
+      setCollapsePhase(next);
+    };
+
+    if (prefersReducedMotion()) {
+      setIsSpineEntering(false);
+      setPhase(isCollapsed ? 'collapsed' : 'expanded');
+      return;
+    }
+
+    if (isCollapsed) {
+      if (phaseRef.current === 'collapsed') {
+        setIsSpineEntering(false);
+        return;
+      }
+
+      const beginCollapse = () => {
+        setIsSpineEntering(false);
+        setPhase('collapsing');
+        phaseTimerRef.current = window.setTimeout(() => {
+          phaseTimerRef.current = null;
+          setPhase('collapsed');
+          setIsSpineEntering(true);
+          spineEnterTimerRef.current = window.setTimeout(() => {
+            spineEnterTimerRef.current = null;
+            setIsSpineEntering(false);
+          }, LANE_SPINE_ENTER_MS);
+        }, LANE_COLLAPSE_MS);
+      };
+
+      if (waveDelay > 0 && phaseRef.current === 'expanded') {
+        waveTimerRef.current = window.setTimeout(() => {
+          waveTimerRef.current = null;
+          beginCollapse();
+        }, waveDelay);
+      } else {
+        beginCollapse();
+      }
+    } else {
+      setIsSpineEntering(false);
+      if (phaseRef.current === 'expanded') {
+        return;
+      }
+
+      const beginExpand = () => {
+        setPhase('expanding');
+        phaseTimerRef.current = window.setTimeout(() => {
+          phaseTimerRef.current = null;
+          setPhase('expanded');
+        }, LANE_EXPAND_MS);
+      };
+
+      if (waveDelay > 0 && phaseRef.current === 'collapsed') {
+        waveTimerRef.current = window.setTimeout(() => {
+          waveTimerRef.current = null;
+          beginExpand();
+        }, waveDelay);
+      } else {
+        beginExpand();
+      }
+    }
+  }, [
+    isCollapsed,
+    collapseWaveNonce,
+    collapseWaveDelayMs,
+    clearCollapseTimers,
+  ]);
+
+  const isShowingCollapsedView = collapsePhase === 'collapsed';
   const showColorPicker = isColorPickerOpen && !isVirtualUngrouped && !isCollapsed;
   const showActionsMenu = isActionsMenuOpen && !isCollapsed;
   const colorPopoverPresence = useAnimatedPresence(showColorPicker, 140);
@@ -755,7 +886,7 @@ export const LaneColumn = React.memo(function LaneColumn({
   }, [requiredEntryIndex, visibleEntryLimit]);
 
   useEffect(() => {
-    if (isLoading || !hasMoreClusteredItems || isCollapsed) return;
+    if (isLoading || !hasMoreClusteredItems || isShowingCollapsedView) return;
     const sentinel = loadMoreSentinelRef.current;
     const root = scrollContainerRef.current;
     if (!sentinel || typeof IntersectionObserver === 'undefined') return;
@@ -772,7 +903,12 @@ export const LaneColumn = React.memo(function LaneColumn({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [clusteredItems.length, hasMoreClusteredItems, isCollapsed, isLoading]);
+  }, [
+    clusteredItems.length,
+    hasMoreClusteredItems,
+    isShowingCollapsedView,
+    isLoading,
+  ]);
 
   useEffect(() => {
     if (isEditingName && !wasEditingRef.current) {
@@ -963,7 +1099,7 @@ export const LaneColumn = React.memo(function LaneColumn({
   const laneAriaName = parentPath ? `${parentPath} / ${group.name}` : group.name;
   const colorPopoverId = `lane-color-picker-${group.id}`;
 
-  if (isCollapsed) {
+  if (isShowingCollapsedView) {
     return (
       <section
         ref={setNodeRef}
@@ -975,6 +1111,9 @@ export const LaneColumn = React.memo(function LaneColumn({
         style={getTabGroupCssVars(style)}
         data-testid={`lane-collapsed-${group.id}`}
         data-collapsed="true"
+        data-entering={isSpineEntering ? 'true' : undefined}
+        data-drop-target={effectiveIsDropTarget ? 'true' : undefined}
+        data-reorder-target={isGroupReorderTarget ? 'true' : undefined}
         data-focused={
           isFocused &&
           !isDraggingThisGroup &&
@@ -1025,7 +1164,7 @@ export const LaneColumn = React.memo(function LaneColumn({
           }}
           aria-label={t.lane.expandLaneAria(laneAriaName)}
           title={`${laneAriaName}: ${t.lane.expandLane}`}
-          className="w-full min-h-[44px] flex-1 flex flex-col items-center gap-2.5 py-2.5 px-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--tf-accent)] tf-press"
+          className="w-full min-h-[44px] flex-1 flex flex-col items-center gap-2.5 py-2.5 px-1 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--tf-accent)] tf-press"
         >
           <ChevronsRight className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span className="tf-lane-collapsed-count shrink-0">
@@ -1045,6 +1184,11 @@ export const LaneColumn = React.memo(function LaneColumn({
       id={`tab-group-col-${group.id}`}
       tabIndex={-1}
       style={getTabGroupCssVars(style)}
+      data-collapse-phase={
+        collapsePhase === 'collapsing' || collapsePhase === 'expanding'
+          ? collapsePhase
+          : undefined
+      }
       data-focused={
         isFocused &&
         !isDraggingThisGroup &&
@@ -1414,6 +1558,7 @@ export const LaneColumn = React.memo(function LaneColumn({
       <div
         ref={scrollContainerRef}
         data-tab-list-scroll="true"
+        inert={collapsePhase === 'collapsing'}
         onDragOver={(e) => onDragOverTabList(e, group.id)}
         onDrop={(e) => onDropOnLane(e, group.id)}
         className={`tf-lane-body p-2 rounded-b-[calc(var(--tf-radius-lg)-1px)] ${

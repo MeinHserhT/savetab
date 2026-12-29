@@ -364,6 +364,32 @@ export function countLinksByStatus(
   };
 }
 
+/**
+ * Returns status filter pills to display in canonical order.
+ * Hides zero-count pills and suppresses 'unread' when no 'reading' tabs exist
+ * (since 'unread' would duplicate 'active'), while always keeping the active filter visible.
+ */
+export function getVisibleStatusFilters(
+  statusCounts: BoardStatusCounts,
+  archivedBadgeCount: number,
+  activeStatusFilter: BoardStatusFilter
+): BoardStatusFilter[] {
+  const visible: BoardStatusFilter[] = ['active'];
+  if (
+    (statusCounts.unread > 0 && statusCounts.reading > 0) ||
+    activeStatusFilter === 'unread'
+  ) {
+    visible.push('unread');
+  }
+  if (statusCounts.reading > 0 || activeStatusFilter === 'reading') {
+    visible.push('reading');
+  }
+  if (archivedBadgeCount > 0 || activeStatusFilter === 'archived') {
+    visible.push('archived');
+  }
+  return visible;
+}
+
 export function matchesBoardFilters(
   link: Pick<LinkItem, 'status' | 'tags'>,
   statusFilter: BoardStatusFilter,
