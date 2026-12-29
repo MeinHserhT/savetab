@@ -6,8 +6,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  Pin,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { LinkItem, LinkStatus } from '@/lib/types';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -44,8 +42,6 @@ export interface DesktopPreviewPopoverProps {
   onFilterByTag?: (tag: string) => void;
   onCopyUrl?: (url: string) => void;
   onOpenAndArchive?: (link: LinkItem) => void;
-  onTogglePin?: () => void;
-  onEditLink?: (link: LinkItem) => void;
   onDismiss: () => void;
 }
 
@@ -71,8 +67,6 @@ export const DesktopPreviewPopover = React.memo(function DesktopPreviewPopover({
   onFilterByTag,
   onCopyUrl,
   onOpenAndArchive,
-  onTogglePin,
-  onEditLink,
   onDismiss,
 }: DesktopPreviewPopoverProps) {
   const t = useLanguageStore((s) => s.t);
@@ -83,6 +77,7 @@ export const DesktopPreviewPopover = React.memo(function DesktopPreviewPopover({
   const displayedTags = visibleTags.slice(0, 4);
   const overflowCount = Math.max(0, visibleTags.length - displayedTags.length);
   const isArchived = link.status === LinkStatus.ARCHIVED;
+  const hasQuickActions = (!isArchived && Boolean(onOpenAndArchive)) || Boolean(onCopyUrl);
 
   return createPortal(
     <div
@@ -201,8 +196,8 @@ export const DesktopPreviewPopover = React.memo(function DesktopPreviewPopover({
       )}
 
       {/* Interactive quick actions strip inside desktop preview */}
-      <div className="shrink-0 px-2 py-1.5 border-t border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1 min-w-0">
+      {hasQuickActions && (
+        <div className="shrink-0 px-2 py-1.5 border-t border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center gap-1">
           {!isArchived && onOpenAndArchive && (
             <button
               type="button"
@@ -240,42 +235,7 @@ export const DesktopPreviewPopover = React.memo(function DesktopPreviewPopover({
             </button>
           )}
         </div>
-
-        <div className="flex items-center gap-0.5 shrink-0">
-          {onTogglePin && (
-            <button
-              type="button"
-              aria-pressed={Boolean(link.pinned)}
-              onClick={() => {
-                onTogglePin();
-              }}
-              title={link.pinned ? t.board.unpinTab : t.board.pinTab}
-              aria-label={link.pinned ? t.board.unpinTab : t.board.pinTab}
-              className={`w-6 h-6 inline-flex items-center justify-center rounded-[var(--tf-radius-xs)] transition-colors ${
-                link.pinned
-                  ? 'text-[var(--tf-accent-text)] bg-[var(--tf-accent-soft)]'
-                  : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
-              }`}
-            >
-              <Pin className="w-3 h-3" aria-hidden="true" />
-            </button>
-          )}
-          {onEditLink && (
-            <button
-              type="button"
-              onClick={() => {
-                onDismiss();
-                onEditLink(link);
-              }}
-              title={t.editModal.editLinkTitle}
-              aria-label={t.editModal.editLinkAria(displayTitle)}
-              className="w-6 h-6 inline-flex items-center justify-center rounded-[var(--tf-radius-xs)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors"
-            >
-              <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </div>
+      )}
     </div>,
     document.body
   );

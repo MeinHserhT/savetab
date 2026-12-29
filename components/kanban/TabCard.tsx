@@ -587,11 +587,6 @@ export const TabCard = React.memo(function TabCard({
   const activeTagKey = normalizeTagFilterKey(activeTagFilter);
   const trimmedDescription = (link.description || '').trim();
 
-  const handleTogglePin = useCallback(() => {
-    dismissHoverPreview();
-    onUpdateLinkMeta(link.id, { pinned: !link.pinned });
-  }, [dismissHoverPreview, link.id, link.pinned, onUpdateLinkMeta]);
-
   const rawPrimaryImageUrl =
     link.image_url ||
     (ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/mqdefault.jpg` : null);
@@ -1140,8 +1135,6 @@ export const TabCard = React.memo(function TabCard({
             onFilterByTag={onFilterByTag}
             onCopyUrl={onCopyUrl}
             onOpenAndArchive={onOpenAndArchive}
-            onTogglePin={handleTogglePin}
-            onEditLink={onEditLink}
             onDismiss={dismissHoverPreview}
           />
         )}
