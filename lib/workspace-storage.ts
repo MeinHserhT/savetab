@@ -2,6 +2,7 @@ import {
   Folder,
   LinkItem,
   LinkStatus,
+  MAX_ORDER_INDEX,
   TAB_GROUP_COLORS,
   TabGroupColor,
 } from './types';
@@ -9,8 +10,11 @@ import {
   clampHttpStatus,
   createRandomSuffix,
   isLinkStatus,
+  sanitizeFaviconUrl,
+  sanitizeImageUrl,
   sanitizeLinkTags,
   sanitizeOriginalTitle,
+  toHttpUrlOrEmpty,
 } from './kanban-rules';
 
 /**
@@ -43,6 +47,10 @@ export const SEEDED_GUEST_IDS_KEY_PREFIX = 'tabflow_seeded_guest_ids_v1:';
 
 const ALLOWED_FOLDER_COLORS = new Set<string>(TAB_GROUP_COLORS);
 const FALLBACK_EPOCH_ISO = '1970-01-01T00:00:00.000Z';
+
+function getLocalStorageNewerKey(key: string): string {
+  return `${key}.ls_newer`;
+}
 
 /** A `storage` event for this key (or `null` = `localStorage.clear()`) may change the guest workspace. */
 export function isGuestWorkspaceStorageKey(key: string | null): boolean {
@@ -86,17 +94,23 @@ function isSalvageableFolder(f: unknown): f is Record<string, unknown> {
 }
 
 function isSalvageableLink(l: unknown): l is Record<string, unknown> {
-  return isObject(l) && isNonEmptyString(l.id) && isNonEmptyString(l.url);
+  return (
+    isObject(l) &&
+    isNonEmptyString(l.id) &&
+    isNonEmptyString(l.url) &&
+    Boolean(toHttpUrlOrEmpty(l.url, Number.POSITIVE_INFINITY))
+  );
 }
 
 /** Constructs a clean `Folder` without spreading unknown extra keys; normalizes null optional fields. */
 function sanitizeLoadedFolder(raw: Record<string, unknown>, index: number): Folder {
   const id = (raw.id as string).trim();
+  const name = (raw.name as string).trim() || 'Untitled Group';
   const rawParent = isNonEmptyString(raw.parent_id) ? raw.parent_id.trim() : null;
   const parent_id = rawParent && rawParent !== id ? rawParent : null;
   const order_index = isFiniteNonNegNumber(raw.order_index)
-    ? raw.order_index
-    : index;
+    ? Math.max(0, Math.min(MAX_ORDER_INDEX, raw.order_index))
+    : Math.max(0, Math.min(MAX_ORDER_INDEX, index));
   const user_id = isNonEmptyString(raw.user_id) ? raw.user_id : 'usr-local';
   const color =
     isString(raw.color) && ALLOWED_FOLDER_COLORS.has(raw.color)
@@ -106,7 +120,7 @@ function sanitizeLoadedFolder(raw: Record<string, unknown>, index: number): Fold
   return {
     id,
     user_id,
-    name: raw.name as string,
+    name,
     parent_id,
     order_index,
     ...(color !== undefined ? { color } : {}),
@@ -126,8 +140,8 @@ function sanitizeLoadedLink(raw: Record<string, unknown>, index: number): LinkIt
   );
   const tags = sanitizeLinkTags(raw.tags);
   const order_index = isFiniteNonNegNumber(raw.order_index)
-    ? raw.order_index
-    : index;
+    ? Math.max(0, Math.min(MAX_ORDER_INDEX, raw.order_index))
+    : Math.max(0, Math.min(MAX_ORDER_INDEX, index));
   const reading_minutes = isFiniteNonNegNumber(raw.reading_minutes)
     ? Math.min(1000, Math.round(raw.reading_minutes))
     : 0;
@@ -155,8 +169,8 @@ function sanitizeLoadedLink(raw: Record<string, unknown>, index: number): LinkIt
     title,
     ...(original_title ? { original_title } : {}),
     description: isString(raw.description) ? raw.description : '',
-    image_url: isNonEmptyString(raw.image_url) ? raw.image_url : null,
-    favicon: isString(raw.favicon) ? raw.favicon : '',
+    image_url: sanitizeImageUrl(raw.image_url),
+    favicon: sanitizeFaviconUrl(raw.favicon, ''),
     status,
     order_index,
     reading_minutes,
@@ -535,14 +549,36 @@ function openWorkspaceDb(
   return openPromise;
 }
 
+async function openWorkspaceTransaction(
+  resolvedIdb: IDBFactory | null,
+  mode: IDBTransactionMode
+): Promise<{ db: IDBDatabase; tx: IDBTransaction } | { missingStore: true } | null> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const db = await openWorkspaceDb(resolvedIdb);
+    if (!db) return null;
+    try {
+      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+        return { missingStore: true };
+      }
+      const tx = db.transaction(WORKSPACE_IDB_STORE, mode);
+      return { db, tx };
+    } catch {
+      evictPooledWorkspaceDb(resolvedIdb);
+      safeCloseDb(db);
+    }
+  }
+  return null;
+}
+
 /** Loads and sanitizes a workspace record from IndexedDB (`tabflow_workspace_db_v1`). */
 export async function loadWorkspaceFromIndexedDB(
   key: string,
   idb?: IDBFactory | null
 ): Promise<WorkspaceData | null> {
   const resolvedIdb = resolveIndexedDB(idb);
-  const db = await openWorkspaceDb(resolvedIdb);
-  if (!db) return null;
+  const opened = await openWorkspaceTransaction(resolvedIdb, 'readonly');
+  if (!opened || 'missingStore' in opened) return null;
+  const { db, tx } = opened;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -553,11 +589,6 @@ export async function loadWorkspaceFromIndexedDB(
     };
 
     try {
-      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
-        finish(null);
-        return;
-      }
-      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readonly');
       const req = tx.objectStore(WORKSPACE_IDB_STORE).get(key);
       req.onsuccess = () => {
         const value: unknown = req.result;
@@ -589,8 +620,9 @@ export async function saveWorkspaceToIndexedDB(
   idb?: IDBFactory | null
 ): Promise<boolean> {
   const resolvedIdb = resolveIndexedDB(idb);
-  const db = await openWorkspaceDb(resolvedIdb);
-  if (!db) return false;
+  const opened = await openWorkspaceTransaction(resolvedIdb, 'readwrite');
+  if (!opened || 'missingStore' in opened) return false;
+  const { db, tx } = opened;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -601,11 +633,6 @@ export async function saveWorkspaceToIndexedDB(
     };
 
     try {
-      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
-        finish(false);
-        return;
-      }
-      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readwrite');
       tx.objectStore(WORKSPACE_IDB_STORE).put(
         { folders: data.folders, links: data.links },
         key
@@ -630,8 +657,9 @@ export async function loadSeededGuestIdsFromIndexedDB(
   const trimmedUid = uid.trim();
   if (!trimmedUid) return result;
   const resolvedIdb = resolveIndexedDB(idb);
-  const db = await openWorkspaceDb(resolvedIdb);
-  if (!db) return result;
+  const opened = await openWorkspaceTransaction(resolvedIdb, 'readonly');
+  if (!opened || 'missingStore' in opened) return result;
+  const { db, tx } = opened;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -641,11 +669,6 @@ export async function loadSeededGuestIdsFromIndexedDB(
       resolve(result);
     };
     try {
-      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
-        finish();
-        return;
-      }
-      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readonly');
       const req = tx
         .objectStore(WORKSPACE_IDB_STORE)
         .get(`${SEEDED_GUEST_IDS_KEY_PREFIX}${trimmedUid}`);
@@ -663,6 +686,8 @@ export async function loadSeededGuestIdsFromIndexedDB(
       tx.onabort = finish;
       tx.onerror = finish;
     } catch {
+      evictPooledWorkspaceDb(resolvedIdb);
+      safeCloseDb(db);
       finish();
     }
   });
@@ -684,16 +709,22 @@ export async function recordSeededGuestIdsInIndexedDB(
   }
   if (incoming.length === 0) return true;
 
-  const existing = await loadSeededGuestIdsFromIndexedDB(trimmedUid, idb);
-  const merged = Array.from(new Set([...existing, ...incoming]));
+  const mergedSet = await loadSeededGuestIdsFromIndexedDB(trimmedUid, idb);
+  for (const id of incoming) {
+    // Refresh recency when re-recorded so active IDs stay near the tail.
+    mergedSet.delete(id);
+    mergedSet.add(id);
+  }
+  const merged = [...mergedSet];
   const capped =
     merged.length > MAX_SEEDED_GUEST_IDS
       ? merged.slice(merged.length - MAX_SEEDED_GUEST_IDS)
       : merged;
 
   const resolvedIdb = resolveIndexedDB(idb);
-  const db = await openWorkspaceDb(resolvedIdb);
-  if (!db) return false;
+  const opened = await openWorkspaceTransaction(resolvedIdb, 'readwrite');
+  if (!opened || 'missingStore' in opened) return false;
+  const { db, tx } = opened;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -703,11 +734,6 @@ export async function recordSeededGuestIdsInIndexedDB(
       resolve(ok);
     };
     try {
-      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
-        finish(false);
-        return;
-      }
-      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readwrite');
       tx.objectStore(WORKSPACE_IDB_STORE).put(
         capped,
         `${SEEDED_GUEST_IDS_KEY_PREFIX}${trimmedUid}`
@@ -716,6 +742,8 @@ export async function recordSeededGuestIdsInIndexedDB(
       tx.onerror = () => finish(false);
       tx.onabort = () => finish(false);
     } catch {
+      evictPooledWorkspaceDb(resolvedIdb);
+      safeCloseDb(db);
       finish(false);
     }
   });
@@ -760,8 +788,10 @@ export async function clearWorkspaceFromIndexedDB(
 ): Promise<boolean> {
   const resolvedIdb = resolveIndexedDB(idb);
   invalidateInFlightMigrations(key, resolvedIdb);
-  const db = await openWorkspaceDb(resolvedIdb);
-  if (!db) return false;
+  const opened = await openWorkspaceTransaction(resolvedIdb, 'readwrite');
+  if (!opened) return false;
+  if ('missingStore' in opened) return true;
+  const { db, tx } = opened;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -772,11 +802,6 @@ export async function clearWorkspaceFromIndexedDB(
     };
 
     try {
-      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
-        finish(true);
-        return;
-      }
-      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readwrite');
       tx.objectStore(WORKSPACE_IDB_STORE).delete(key);
       tx.oncomplete = () => finish(true);
       tx.onerror = () => finish(false);
@@ -798,6 +823,8 @@ async function canOpenWorkspaceIndexedDB(idb?: IDBFactory | null): Promise<boole
  * Dual-layer workspace loader: prefers IndexedDB and performs an automatic one-time
  * migration from `localStorage` into IndexedDB (clearing the bulky `localStorage` key
  * once safely persisted in IDB), falling back to `localStorage` when IDB is unavailable.
+ * When `${key}.ls_newer === '1'`, prefers valid `localStorage` data and migrates it into IDB
+ * so an earlier fallback/unload write is never overwritten by a stale IndexedDB copy.
  * Coalesces concurrent calls for the same key/storage/IDB so a second caller never observes
  * the post-removal `localStorage` gap before the first caller's IDB write completes.
  */
@@ -832,11 +859,62 @@ export async function loadWorkspaceWithMigration(options: {
   }
 
   const runLoad = async (): Promise<WorkspaceMigrationLoad> => {
+    const lsNewerKey = getLocalStorageNewerKey(key);
+    let lsMarkedNewer = false;
+    if (storage) {
+      try {
+        lsMarkedNewer = storage.getItem(lsNewerKey) === '1';
+      } catch {
+        lsMarkedNewer = false;
+      }
+    }
+
+    if (lsMarkedNewer && storage) {
+      const lsLoad: WorkspaceLoad = isGuest
+        ? loadGuestWorkspace(storage, now)
+        : loadWorkspace(storage, key, now, { quarantine });
+      if (lsLoad.status === 'ok' && lsLoad.raw !== null) {
+        const migrated = await saveWorkspaceToIndexedDB(
+          key,
+          lsLoad.data,
+          resolvedIdb
+        );
+        if (migrated) {
+          try {
+            storage.removeItem?.(key);
+            storage.removeItem?.(lsNewerKey);
+          } catch {
+            // Ignore cleanup failure
+          }
+          return {
+            status: 'ok',
+            data: lsLoad.data,
+            raw: serializeWorkspaceData(lsLoad.data),
+            source: 'indexeddb',
+            migrated: true,
+          };
+        }
+        return {
+          ...lsLoad,
+          source: 'localstorage',
+          migrated: false,
+        };
+      }
+      if (lsLoad.status === 'ok' && lsLoad.raw === null) {
+        try {
+          storage.removeItem?.(lsNewerKey);
+        } catch {
+          // Ignore cleanup failure
+        }
+      }
+    }
+
     const idbData = await loadWorkspaceFromIndexedDB(key, resolvedIdb);
     if (idbData !== null) {
       // Reclaim bulky localStorage copy if it still exists after IDB is populated.
       try {
         storage?.removeItem?.(key);
+        storage?.removeItem?.(lsNewerKey);
       } catch {
         // Ignore storage cleanup failure
       }
@@ -864,6 +942,7 @@ export async function loadWorkspaceWithMigration(options: {
       if (migrated) {
         try {
           storage?.removeItem?.(key);
+          storage?.removeItem?.(lsNewerKey);
         } catch {
           // Ignore cleanup failure
         }
@@ -932,6 +1011,41 @@ export async function loadWorkspaceWithMigration(options: {
 }
 
 /**
+ * Synchronous `localStorage` fallback for `pagehide`/`beforeunload` handlers where async
+ * IndexedDB transactions cannot be awaited. Sets `${key}.ls_newer = '1'` so the next
+ * `loadWorkspaceWithMigration` prefers this snapshot over a stale IndexedDB copy.
+ */
+export function saveWorkspaceSyncFallback(
+  key: string,
+  data: WorkspaceData,
+  storage: KeyValueStorage | null,
+  options?: { preSerialized?: string; isGuest?: boolean }
+): boolean {
+  if (!storage) return false;
+  for (let i = inFlightMigrationLoads.length - 1; i >= 0; i -= 1) {
+    const entry = inFlightMigrationLoads[i];
+    if (entry.key === key && entry.storage === storage) {
+      inFlightMigrationLoads.splice(i, 1);
+    }
+  }
+  if (!saveWorkspace(storage, key, data, options?.preSerialized)) {
+    return false;
+  }
+  try {
+    storage.setItem(getLocalStorageNewerKey(key), '1');
+    if (options?.isGuest ?? key === GUEST_WORKSPACE_KEY) {
+      storage.setItem(
+        GUEST_WORKSPACE_IDB_SYNC_KEY,
+        `${Date.now()}-${createRandomSuffix()}`
+      );
+    }
+  } catch {
+    // Ignore marker/ping quota errors; workspace payload was already written.
+  }
+  return true;
+}
+
+/**
  * Dual-layer workspace writer: persists to IndexedDB first and clears the bulky
  * `localStorage` key once committed (touching a tiny sync revision ping for guest tabs),
  * falling back to `localStorage` only when IndexedDB is unavailable or fails.
@@ -946,12 +1060,14 @@ export async function saveWorkspaceWithFallback(options: {
 }): Promise<{ ok: boolean; target: 'indexeddb' | 'localstorage' | 'none' }> {
   const { key, data, preSerialized, storage, idb, isGuest = false } = options;
   const resolvedIdb = resolveIndexedDB(idb);
+  const lsNewerKey = getLocalStorageNewerKey(key);
   invalidateInFlightMigrations(key, resolvedIdb);
 
   const savedIdb = await saveWorkspaceToIndexedDB(key, data, resolvedIdb);
   if (savedIdb) {
     try {
       storage?.removeItem?.(key);
+      storage?.removeItem?.(lsNewerKey);
       if (isGuest) {
         storage?.setItem(
           GUEST_WORKSPACE_IDB_SYNC_KEY,
@@ -965,6 +1081,11 @@ export async function saveWorkspaceWithFallback(options: {
   }
 
   if (storage && saveWorkspace(storage, key, data, preSerialized)) {
+    try {
+      storage.setItem(lsNewerKey, '1');
+    } catch {
+      // Ignore marker quota failure; payload itself was persisted.
+    }
     return { ok: true, target: 'localstorage' };
   }
 
@@ -1017,8 +1138,10 @@ export async function clearAllWorkspacesFromIndexedDB(
 ): Promise<boolean> {
   const resolvedIdb = resolveIndexedDB(idb);
   inFlightMigrationLoads.length = 0;
-  const db = await openWorkspaceDb(resolvedIdb);
-  if (!db) return false;
+  const opened = await openWorkspaceTransaction(resolvedIdb, 'readwrite');
+  if (!opened) return false;
+  if ('missingStore' in opened) return true;
+  const { db, tx } = opened;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -1029,11 +1152,6 @@ export async function clearAllWorkspacesFromIndexedDB(
     };
 
     try {
-      if (!db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
-        finish(true);
-        return;
-      }
-      const tx = db.transaction(WORKSPACE_IDB_STORE, 'readwrite');
       tx.objectStore(WORKSPACE_IDB_STORE).clear();
       tx.oncomplete = () => finish(true);
       tx.onerror = () => finish(false);

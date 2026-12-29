@@ -160,6 +160,7 @@ export function createCJKTranslator(options: CJKTranslatorOptions = {}) {
     const boundedTimeoutMs = Number.isFinite(timeoutMs)
       ? Math.max(100, Math.min(Math.floor(timeoutMs), DEFAULT_TRANSLATE_TIMEOUT_MS))
       : DEFAULT_TRANSLATE_TIMEOUT_MS;
+    const isFullBudget = boundedTimeoutMs >= DEFAULT_TRANSLATE_TIMEOUT_MS;
 
     const task = (async () => {
       const translated = await translateViaGoogleGtx(trimmed, targetLang, boundedTimeoutMs);
@@ -168,15 +169,23 @@ export function createCJKTranslator(options: CJKTranslatorOptions = {}) {
         setCachedTranslation(cacheKey, translated);
         return translated;
       }
-      recordNegativeCache(cacheKey);
+      if (isFullBudget) {
+        recordNegativeCache(cacheKey);
+      }
       return trimmed;
     })();
+
+    if (!isFullBudget) {
+      return task;
+    }
 
     inFlight.set(cacheKey, task);
     try {
       return await task;
     } finally {
-      inFlight.delete(cacheKey);
+      if (inFlight.get(cacheKey) === task) {
+        inFlight.delete(cacheKey);
+      }
     }
   }
 

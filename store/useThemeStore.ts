@@ -1,8 +1,8 @@
 'use client';
 
 import { create } from 'zustand';
-import { syncThemeColorMeta } from '@/lib/theme-dom';
-import { ThemeMode } from '@/lib/types';
+import { syncThemeColorMeta } from '../lib/theme-dom';
+import { ThemeMode } from '../lib/types';
 import { scheduleCloudPreferencesSync } from './usePreferencesStore';
 
 const STORAGE_MODE_KEY = 'tabflow_theme_mode';
@@ -67,6 +67,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   },
 
   setMode: (mode) => {
+    if (get().mode === mode) return;
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(STORAGE_MODE_KEY, mode);

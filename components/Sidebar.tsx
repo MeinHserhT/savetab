@@ -40,12 +40,16 @@ import { DeleteGroupConfirmModal } from '@/components/sidebar/DeleteGroupConfirm
 import { Folder, LinkStatus, TabGroupColor } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import {
+  FolderTreeIndex,
   MAX_FOLDER_DEPTH,
   MAX_FOLDER_NAME_BYTES,
+  buildFolderTreeIndex,
   canSetFolderParent,
+  computeReparentTargets,
   getDescendantFolderIds,
   getFolderAncestors,
   sanitizeFolderNameInput,
+  truncateUtf8,
 } from '@/lib/kanban-rules';
 import type { ParsedTabGroupDrop } from '@/lib/tab-group-drop';
 import {
@@ -60,25 +64,8 @@ const SIDEBAR_NEW_GROUP_DROP_DATA = { type: 'new-group' } as const;
 const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 interface ReparentTargetOption {
-  id: string;
-  label: string;
-  color: TabGroupColor;
-  depth: number;
-}
-
-interface FolderTreeEntry {
   folder: Folder;
   label: string;
-  depth: number;
-}
-
-interface FolderTreeIndex {
-  rootFolders: Folder[];
-  childrenByParentId: Map<string, Folder[]>;
-  sortableIdsByParent: Map<string, string[]>;
-  parentPathByFolderId: Map<string, string>;
-  validParentOptions: { id: string; label: string }[];
-  orderedEntries: FolderTreeEntry[];
 }
 
 function readPersistedCollapsedTreeIds(): Record<string, boolean> {
@@ -138,96 +125,11 @@ function writePersistedCollapsedTreeIds(map: Record<string, boolean>): void {
   }
 }
 
-function buildFolderTreeIndex(folders: readonly Folder[]): FolderTreeIndex {
-  const folderIds = new Set(folders.map((f) => f.id));
-  const rawRoots: Folder[] = [];
-  const rawChildMap = new Map<string, Folder[]>();
-
-  for (const folder of folders) {
-    if (
-      folder.parent_id &&
-      folder.parent_id !== folder.id &&
-      folderIds.has(folder.parent_id)
-    ) {
-      const list = rawChildMap.get(folder.parent_id) ?? [];
-      list.push(folder);
-      rawChildMap.set(folder.parent_id, list);
-    } else {
-      rawRoots.push(folder);
-    }
-  }
-
-  // Traverse with a visited set so cycles can neither recurse infinitely nor hide folders.
-  const visited = new Set<string>();
-  const safeRoots: Folder[] = [];
-  const safeChildMap = new Map<string, Folder[]>();
-  const parentPaths = new Map<string, string>();
-  const parentOptions: { id: string; label: string }[] = [];
-  const orderedEntries: FolderTreeEntry[] = [];
-
-  const visitNode = (node: Folder, ancestorPath: string, depth: number) => {
-    visited.add(node.id);
-    if (ancestorPath) {
-      parentPaths.set(node.id, ancestorPath);
-    }
-    const fullPath = ancestorPath ? `${ancestorPath} / ${node.name}` : node.name;
-    orderedEntries.push({ folder: node, label: fullPath, depth });
-    if (depth + 1 < MAX_FOLDER_DEPTH) {
-      parentOptions.push({ id: node.id, label: fullPath });
-    }
-    const rawChildren = rawChildMap.get(node.id) ?? [];
-    const safeChildren: Folder[] = [];
-    for (const child of rawChildren) {
-      if (visited.has(child.id)) continue;
-      safeChildren.push(child);
-      visitNode(child, fullPath, depth + 1);
-    }
-    if (safeChildren.length > 0) {
-      safeChildMap.set(node.id, safeChildren);
-    }
-  };
-
-  for (const root of rawRoots) {
-    if (visited.has(root.id)) continue;
-    safeRoots.push(root);
-    visitNode(root, '', 0);
-  }
-  for (const folder of folders) {
-    if (visited.has(folder.id)) continue;
-    safeRoots.push(folder);
-    visitNode(folder, '', 0);
-  }
-
-  const sortableIds = new Map<string, string[]>();
-  sortableIds.set(
-    '__root__',
-    safeRoots.map((f) => `sidebar-folder:${f.id}`)
-  );
-  for (const [parentId, kids] of safeChildMap.entries()) {
-    sortableIds.set(
-      parentId,
-      kids.map((f) => `sidebar-folder:${f.id}`)
-    );
-  }
-
-  return {
-    rootFolders: safeRoots,
-    childrenByParentId: safeChildMap,
-    sortableIdsByParent: sortableIds,
-    parentPathByFolderId: parentPaths,
-    validParentOptions: parentOptions,
-    orderedEntries,
-  };
-}
-
 function getFolderSiblingMoveFlags(
-  allFolders: readonly Folder[],
+  tree: FolderTreeIndex,
   folder: Folder
 ): { canMoveUp: boolean; canMoveDown: boolean } {
-  const parentKey = folder.parent_id ?? null;
-  const siblings = allFolders
-    .filter((f) => (f.parent_id ?? null) === parentKey)
-    .sort((a, b) => a.order_index - b.order_index);
+  const siblings = tree.childrenByParent.get(folder.parent_id ?? null) ?? [];
   const idx = siblings.findIndex((f) => f.id === folder.id);
   if (idx === -1) return { canMoveUp: false, canMoveDown: false };
   return {
@@ -236,37 +138,139 @@ function getFolderSiblingMoveFlags(
   };
 }
 
-function computeReparentTargets(
-  allFolders: readonly Folder[],
-  orderedEntries: readonly FolderTreeEntry[],
-  targetFolder: Folder
-): ReparentTargetOption[] {
-  const currentParentId = targetFolder.parent_id ?? null;
-  const options: ReparentTargetOption[] = [];
-  for (const entry of orderedEntries) {
-    if (
-      entry.folder.id === targetFolder.id ||
-      entry.folder.id === currentParentId
-    ) {
-      continue;
-    }
-    if (
-      canSetFolderParent(
-        allFolders,
-        targetFolder.id,
-        entry.folder.id,
-        MAX_FOLDER_DEPTH
-      )
-    ) {
-      options.push({
-        id: entry.folder.id,
-        label: entry.label,
-        color: entry.folder.color ?? 'blue',
-        depth: entry.depth,
-      });
-    }
-  }
-  return options;
+function usePortalMenuDismiss(
+  isOpen: boolean,
+  menuRef: React.RefObject<HTMLDivElement | null>,
+  triggerRef: React.RefObject<HTMLButtonElement | null>,
+  onClose: (restoreFocus?: boolean) => void
+) {
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const frame = requestAnimationFrame(() => {
+      const firstEnabled = menuRef.current?.querySelector<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled)'
+      );
+      if (firstEnabled) {
+        firstEnabled.focus();
+      } else {
+        menuRef.current?.focus();
+      }
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        onClose(false);
+        return;
+      }
+      if (document.querySelector('[role="dialog"]:not(#sidebar-drawer)')) {
+        return;
+      }
+      const activeEl = document.activeElement;
+      const isFocusInside =
+        activeEl instanceof Node &&
+        (Boolean(menuRef.current?.contains(activeEl)) ||
+          Boolean(triggerRef.current?.contains(activeEl)));
+      if (!isFocusInside) return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose(true);
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        onClose(true);
+        return;
+      }
+      if (
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'Home' ||
+        e.key === 'End'
+      ) {
+        const items = Array.from(
+          menuRef.current?.querySelectorAll<HTMLButtonElement>(
+            '[role="menuitem"]:not(:disabled)'
+          ) ?? []
+        );
+        if (items.length === 0) return;
+        e.preventDefault();
+        if (e.key === 'Home') {
+          items[0]?.focus();
+          return;
+        }
+        if (e.key === 'End') {
+          items[items.length - 1]?.focus();
+          return;
+        }
+        const activeIdx = items.findIndex(
+          (el) => el === document.activeElement
+        );
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? (activeIdx + 1) % items.length
+            : activeIdx <= 0
+            ? items.length - 1
+            : activeIdx - 1;
+        items[nextIdx]?.focus();
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (menuRef.current?.contains(target) ||
+          triggerRef.current?.contains(target))
+      ) {
+        return;
+      }
+      onClose(false);
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (menuRef.current?.contains(target) ||
+          triggerRef.current?.contains(target))
+      ) {
+        return;
+      }
+      onClose(false);
+    };
+
+    const handleViewportChange = (e: Event) => {
+      if (e.type === 'scroll') {
+        if (
+          !(e.target instanceof Node) ||
+          menuRef.current?.contains(e.target) ||
+          !triggerRef.current ||
+          !e.target.contains(triggerRef.current)
+        ) {
+          return;
+        }
+      }
+      onClose(false);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('focusin', handleFocusIn);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('focusin', handleFocusIn);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [isOpen, menuRef, triggerRef, onClose]);
 }
 
 export interface SidebarProps {
@@ -467,6 +471,17 @@ export function Sidebar({
   const exportFeedbackTimerRef = useRef<number | null>(null);
   const cancelledEditRef = useRef(false);
   const editingNameRef = useRef('');
+  const isComposingNewGroupRef = useRef(false);
+
+  useEffect(() => {
+    const clearDragOver = () => setDragOverFolderId(null);
+    window.addEventListener('dragend', clearDragOver);
+    window.addEventListener('drop', clearDragOver);
+    return () => {
+      window.removeEventListener('dragend', clearDragOver);
+      window.removeEventListener('drop', clearDragOver);
+    };
+  }, []);
 
   useEffect(() => {
     const persisted = readPersistedCollapsedTreeIds();
@@ -612,33 +627,29 @@ export function Sidebar({
     [onMobileDrawerOpenChange]
   );
 
-  const closeRowMenu = useCallback(
-    (restoreFocus = false, fallbackFolderId?: string) => {
-      const targetFolderId =
-        fallbackFolderId ?? openRowMenuFolderIdRef.current ?? undefined;
-      openRowMenuFolderIdRef.current = null;
-      setOpenRowMenuFolderId(null);
-      setIsReparentSubmenuOpen(false);
-      if (restoreFocus) {
-        const trigger = rowMenuTriggerElRef.current;
-        requestAnimationFrame(() => {
-          if (trigger?.isConnected) {
-            trigger.focus();
-            return;
+  const closeRowMenu = useCallback((restoreFocus = false) => {
+    const targetFolderId = openRowMenuFolderIdRef.current ?? undefined;
+    openRowMenuFolderIdRef.current = null;
+    setOpenRowMenuFolderId(null);
+    setIsReparentSubmenuOpen(false);
+    if (restoreFocus) {
+      const trigger = rowMenuTriggerElRef.current;
+      requestAnimationFrame(() => {
+        if (trigger?.isConnected) {
+          trigger.focus();
+          return;
+        }
+        if (targetFolderId) {
+          const remountedTrigger = document
+            .getElementById(`sidebar-folder-${targetFolderId}`)
+            ?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+          if (remountedTrigger?.isConnected) {
+            remountedTrigger.focus();
           }
-          if (targetFolderId) {
-            const remountedTrigger = document
-              .getElementById(`sidebar-folder-${targetFolderId}`)
-              ?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
-            if (remountedTrigger?.isConnected) {
-              remountedTrigger.focus();
-            }
-          }
-        });
-      }
-    },
-    []
-  );
+        }
+      });
+    }
+  }, []);
 
   const handleToggleRowMenu = useCallback(
     (folderId: string, triggerEl: HTMLButtonElement) => {
@@ -650,16 +661,10 @@ export function Sidebar({
         return;
       }
       if (typeof window === 'undefined') return;
-      const latestFolders = useLinkStore.getState().folders;
-      const targetFolder = latestFolders.find((f) => f.id === folderId) ?? null;
-      if (!targetFolder) return;
-      const latestTree = buildFolderTreeIndex(latestFolders);
-      const siblingFlags = getFolderSiblingMoveFlags(latestFolders, targetFolder);
-      const reparentTargets = computeReparentTargets(
-        latestFolders,
-        latestTree.orderedEntries,
-        targetFolder
-      );
+      const exists = useLinkStore
+        .getState()
+        .folders.some((f) => f.id === folderId);
+      if (!exists) return;
       const rect = triggerEl.getBoundingClientRect();
       const vw = window.innerWidth;
       const vh = window.innerHeight;
@@ -675,18 +680,6 @@ export function Sidebar({
       const maxHeight = Math.max(140, placeAbove ? spaceAbove : spaceBelow);
       rowMenuTriggerElRef.current = triggerEl;
       setIsReparentSubmenuOpen(false);
-      setRowMenuSnapshot({
-        folder: targetFolder,
-        canAddSubgroup: canSetFolderParent(
-          latestFolders,
-          null,
-          targetFolder.id,
-          MAX_FOLDER_DEPTH
-        ),
-        canMoveUp: siblingFlags.canMoveUp,
-        canMoveDown: siblingFlags.canMoveDown,
-        reparentTargets,
-      });
       setRowMenuPos({
         left,
         ...(placeAbove
@@ -835,107 +828,12 @@ export function Sidebar({
     };
   }, []);
 
-  useEffect(() => {
-    if (!isExportMenuOpen) return;
-
-    const frame = requestAnimationFrame(() => {
-      const firstEnabled = exportMenuRef.current?.querySelector<HTMLButtonElement>(
-        '[role="menuitem"]:not(:disabled)'
-      );
-      if (firstEnabled) {
-        firstEnabled.focus();
-      } else {
-        exportMenuRef.current?.focus();
-      }
-    });
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        closeExportMenu(false);
-        return;
-      }
-      if (document.querySelector('[role="dialog"]:not(#sidebar-drawer)')) return;
-      const activeEl = document.activeElement;
-      const isFocusInside =
-        activeEl instanceof Node &&
-        (Boolean(exportMenuRef.current?.contains(activeEl)) ||
-          Boolean(exportTriggerRef.current?.contains(activeEl)));
-      if (!isFocusInside) return;
-
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeExportMenu(true);
-        return;
-      }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const items = Array.from(
-          exportMenuRef.current?.querySelectorAll<HTMLButtonElement>(
-            '[role="menuitem"]:not(:disabled)'
-          ) ?? []
-        );
-        if (items.length === 0) return;
-        e.preventDefault();
-        const activeIdx = items.findIndex((el) => el === document.activeElement);
-        const nextIdx =
-          e.key === 'ArrowDown'
-            ? (activeIdx + 1 + items.length) % items.length
-            : (activeIdx - 1 + items.length) % items.length;
-        items[nextIdx]?.focus();
-      }
-    };
-
-    const handlePointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (
-        target &&
-        (exportMenuRef.current?.contains(target) ||
-          exportTriggerRef.current?.contains(target))
-      ) {
-        return;
-      }
-      closeExportMenu(false);
-    };
-
-    const handleFocusIn = (e: FocusEvent) => {
-      const target = e.target as Node | null;
-      if (
-        target &&
-        (exportMenuRef.current?.contains(target) ||
-          exportTriggerRef.current?.contains(target))
-      ) {
-        return;
-      }
-      closeExportMenu(false);
-    };
-
-    const handleViewportChange = (e: Event) => {
-      if (e.type === 'scroll') {
-        if (
-          !(e.target instanceof Node) ||
-          exportMenuRef.current?.contains(e.target) ||
-          !exportTriggerRef.current ||
-          !e.target.contains(exportTriggerRef.current)
-        ) {
-          return;
-        }
-      }
-      closeExportMenu(false);
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('focusin', handleFocusIn);
-    window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('scroll', handleViewportChange, true);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('focusin', handleFocusIn);
-      window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('scroll', handleViewportChange, true);
-    };
-  }, [isExportMenuOpen, closeExportMenu]);
+  usePortalMenuDismiss(
+    isExportMenuOpen,
+    exportMenuRef,
+    exportTriggerRef,
+    closeExportMenu
+  );
 
   useEffect(() => {
     setIsExportMenuOpen(false);
@@ -944,36 +842,75 @@ export function Sidebar({
   }, [isCollapsed, isMobileDrawerOpen]);
 
   const {
+    folderTree,
     rootFolders,
     childrenByParentId,
     sortableIdsByParent,
     parentPathByFolderId,
     validParentOptions,
-    orderedEntries,
-  } = useMemo(() => buildFolderTreeIndex(folders), [folders]);
+  } = useMemo(() => {
+    const tree = buildFolderTreeIndex(folders);
+    const roots = tree.childrenByParent.get(null) ?? [];
+    const sortableIds = new Map<string, string[]>();
+    sortableIds.set(
+      '__root__',
+      roots.map((f) => `sidebar-folder:${f.id}`)
+    );
+    for (const [parentId, kids] of tree.childrenByParent.entries()) {
+      if (parentId !== null) {
+        sortableIds.set(
+          parentId,
+          kids.map((f) => `sidebar-folder:${f.id}`)
+        );
+      }
+    }
+    const parentOptions: { id: string; label: string }[] = [];
+    for (const row of tree.rows) {
+      if (row.depth + 1 < MAX_FOLDER_DEPTH) {
+        const label = row.parentPath
+          ? `${row.parentPath} / ${row.folder.name}`
+          : row.folder.name;
+        parentOptions.push({ id: row.folder.id, label });
+      }
+    }
+    return {
+      folderTree: tree,
+      rootFolders: roots,
+      childrenByParentId: tree.childrenByParent,
+      sortableIdsByParent: sortableIds,
+      parentPathByFolderId: tree.parentPathById,
+      validParentOptions: parentOptions,
+    };
+  }, [folders]);
 
   const rowMenuFolder = openRowMenuFolderId
     ? folders.find((f) => f.id === openRowMenuFolderId) ?? null
     : null;
   const rowMenuMeta = useMemo(() => {
     if (!rowMenuFolder) return null;
-    const siblingFlags = getFolderSiblingMoveFlags(folders, rowMenuFolder);
+    const siblingFlags = getFolderSiblingMoveFlags(folderTree, rowMenuFolder);
+    const row = folderTree.byId.get(rowMenuFolder.id);
     return {
-      canAddSubgroup: canSetFolderParent(
-        folders,
-        null,
-        rowMenuFolder.id,
-        MAX_FOLDER_DEPTH
-      ),
+      folder: rowMenuFolder,
+      canAddSubgroup: row
+        ? row.depth + 1 < MAX_FOLDER_DEPTH
+        : canSetFolderParent(folders, null, rowMenuFolder.id, MAX_FOLDER_DEPTH),
       canMoveUp: siblingFlags.canMoveUp,
       canMoveDown: siblingFlags.canMoveDown,
       reparentTargets: computeReparentTargets(
-        folders,
-        orderedEntries,
-        rowMenuFolder
+        folderTree,
+        rowMenuFolder,
+        MAX_FOLDER_DEPTH
       ),
     };
-  }, [folders, orderedEntries, rowMenuFolder]);
+  }, [folders, folderTree, rowMenuFolder]);
+
+  useEffect(() => {
+    if (rowMenuMeta) {
+      setRowMenuSnapshot(rowMenuMeta);
+    }
+  }, [rowMenuMeta]);
+
   const isRowMenuOpenAny = Boolean(rowMenuFolder);
   const rowMenuPresence = useAnimatedPresence(isRowMenuOpenAny, 140);
   const exportMenuPresence = useAnimatedPresence(isExportMenuOpen, 140);
@@ -1012,126 +949,12 @@ export function Sidebar({
     return () => cancelAnimationFrame(frame);
   }, [isReparentSubmenuOpen]);
 
-  useEffect(() => {
-    if (!isRowMenuOpenAny) return;
-
-    const frame = requestAnimationFrame(() => {
-      const firstEnabled = rowMenuRef.current?.querySelector<HTMLButtonElement>(
-        '[role="menuitem"]:not(:disabled)'
-      );
-      if (firstEnabled) {
-        firstEnabled.focus();
-      } else {
-        rowMenuRef.current?.focus();
-      }
-    });
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        closeRowMenu(false);
-        return;
-      }
-      if (document.querySelector('[role="dialog"]:not(#sidebar-drawer)')) return;
-      const activeEl = document.activeElement;
-      const isFocusInside =
-        activeEl instanceof Node &&
-        (Boolean(rowMenuRef.current?.contains(activeEl)) ||
-          Boolean(rowMenuTriggerElRef.current?.contains(activeEl)));
-      if (!isFocusInside) return;
-
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        closeRowMenu(true);
-        return;
-      }
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        closeRowMenu(true);
-        return;
-      }
-      if (
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowUp' ||
-        e.key === 'Home' ||
-        e.key === 'End'
-      ) {
-        const items = Array.from(
-          rowMenuRef.current?.querySelectorAll<HTMLButtonElement>(
-            '[role="menuitem"]:not(:disabled)'
-          ) ?? []
-        );
-        if (items.length === 0) return;
-        e.preventDefault();
-        if (e.key === 'Home') {
-          items[0]?.focus();
-          return;
-        }
-        if (e.key === 'End') {
-          items[items.length - 1]?.focus();
-          return;
-        }
-        const activeIdx = items.findIndex((el) => el === document.activeElement);
-        const nextIdx =
-          e.key === 'ArrowDown'
-            ? (activeIdx + 1 + items.length) % items.length
-            : (activeIdx - 1 + items.length) % items.length;
-        items[nextIdx]?.focus();
-      }
-    };
-
-    const handlePointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (
-        target &&
-        (rowMenuRef.current?.contains(target) ||
-          rowMenuTriggerElRef.current?.contains(target))
-      ) {
-        return;
-      }
-      closeRowMenu(false);
-    };
-
-    const handleFocusIn = (e: FocusEvent) => {
-      const target = e.target as Node | null;
-      if (
-        target &&
-        (rowMenuRef.current?.contains(target) ||
-          rowMenuTriggerElRef.current?.contains(target))
-      ) {
-        return;
-      }
-      closeRowMenu(false);
-    };
-
-    const handleViewportChange = (e: Event) => {
-      if (e.type === 'scroll') {
-        if (
-          !(e.target instanceof Node) ||
-          rowMenuRef.current?.contains(e.target) ||
-          !rowMenuTriggerElRef.current ||
-          !e.target.contains(rowMenuTriggerElRef.current)
-        ) {
-          return;
-        }
-      }
-      closeRowMenu(false);
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('focusin', handleFocusIn);
-    window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('scroll', handleViewportChange, true);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('focusin', handleFocusIn);
-      window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('scroll', handleViewportChange, true);
-    };
-  }, [isRowMenuOpenAny, closeRowMenu]);
+  usePortalMenuDismiss(
+    isRowMenuOpenAny,
+    rowMenuRef,
+    rowMenuTriggerElRef,
+    closeRowMenu
+  );
 
   const folderPendingDelete =
     folders.find((f) => f.id === confirmDeleteFolderId) ?? null;
@@ -1222,9 +1045,11 @@ export function Sidebar({
         return changed ? next : prev;
       });
       requestAnimationFrame(() => {
-        if (newGroupTriggerRef.current?.isConnected) {
-          newGroupTriggerRef.current.focus();
-        }
+        requestAnimationFrame(() => {
+          if (newGroupTriggerRef.current?.isConnected) {
+            newGroupTriggerRef.current.focus();
+          }
+        });
       });
     },
     [closeDeleteModal, deleteFolder]
@@ -1518,10 +1343,16 @@ export function Sidebar({
                 MAX_FOLDER_DEPTH
               )
             ) {
-              await updateFolder(sourceFolder.id, {
-                parent_id: targetParentId,
-              });
-              await reorderFolders(sourceFolder.id, targetFolder.id, position);
+              await reparentFolder(sourceFolder.id, targetParentId);
+              const updatedSource = useLinkStore
+                .getState()
+                .folders.find((f) => f.id === sourceFolder.id);
+              if ((updatedSource?.parent_id ?? null) === targetParentId) {
+                if (targetParentId) {
+                  expandTreeAncestors(targetParentId);
+                }
+                await reorderFolders(sourceFolder.id, targetFolder.id, position);
+              }
             }
           } else {
             await reorderFolders(sourceFolder.id, targetFolder.id, position);
@@ -1540,8 +1371,8 @@ export function Sidebar({
       if (parsed.tabs.length > 0 || parsed.backup) {
         if (
           parsed.backup ||
-          parsed.isFolderPayload ||
-          parsed.isGroupPayload ||
+          parsed.isStructuredBookmark ||
+          Boolean(parsed.groupName) ||
           (parsed.groups && parsed.groups.length > 1)
         ) {
           await createGroupsFromParsedDrop(parsed);
@@ -1565,8 +1396,9 @@ export function Sidebar({
       addLinksBatchToFolder,
       createEmptyBookmarkGroupFromSidebar,
       createGroupsFromParsedDrop,
+      expandTreeAncestors,
       reorderFolders,
-      updateFolder,
+      reparentFolder,
     ]
   );
 
@@ -1575,6 +1407,15 @@ export function Sidebar({
       e.preventDefault();
       e.stopPropagation();
       setDragOverFolderId(null);
+
+      if (
+        e.dataTransfer.getData('application/x-tabflow-folder-id') ||
+        Array.from(e.dataTransfer?.types ?? []).includes(
+          'application/x-tabflow-folder-id'
+        )
+      ) {
+        return;
+      }
 
       const dataTransferSnapshot = snapshotDataTransfer(e.dataTransfer);
       const { parseTabGroupFromDataTransferAsync } = await import(
@@ -1729,6 +1570,13 @@ export function Sidebar({
 
   const handleNewGroupDropDragOver = useCallback(
     (e: React.DragEvent<HTMLElement>) => {
+      if (
+        Array.from(e.dataTransfer?.types ?? []).includes(
+          'application/x-tabflow-folder-id'
+        )
+      ) {
+        return;
+      }
       e.preventDefault();
       setDragOverFolderId((prev) =>
         prev === '__sidebar_new_group__' ? prev : '__sidebar_new_group__'
@@ -1894,11 +1742,29 @@ export function Sidebar({
                 autoFocus
                 maxLength={MAX_FOLDER_NAME_BYTES}
                 value={newGroupName}
+                onCompositionStart={() => {
+                  isComposingNewGroupRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  isComposingNewGroupRef.current = false;
+                  setNewGroupName(
+                    truncateUtf8(e.currentTarget.value, MAX_FOLDER_NAME_BYTES)
+                  );
+                }}
                 onChange={(e) => {
-                  setNewGroupName(e.target.value);
+                  const raw = e.target.value;
+                  const isComposing =
+                    isComposingNewGroupRef.current ||
+                    Boolean((e.nativeEvent as InputEvent).isComposing);
+                  setNewGroupName(
+                    isComposing ? raw : truncateUtf8(raw, MAX_FOLDER_NAME_BYTES)
+                  );
                   if (showEmptyGroupNameError) {
                     setShowEmptyGroupNameError(false);
                   }
+                }}
+                onBlur={() => {
+                  isComposingNewGroupRef.current = false;
                 }}
                 placeholder={t.sidebar.groupNamePlaceholder}
                 aria-required="true"
@@ -2460,19 +2326,20 @@ export function Sidebar({
 
                 {displayedRowMenuReparentTargets.map((target) => {
                   const targetStyle =
-                    groupStyles[target.color] ?? groupStyles.blue;
+                    groupStyles[target.folder.color ?? 'blue'] ??
+                    groupStyles.blue;
                   return (
                     <button
-                      key={target.id}
+                      key={target.folder.id}
                       type="button"
                       role="menuitem"
-                      data-testid={`sidebar-folder-reparent-target-${target.id}`}
+                      data-testid={`sidebar-folder-reparent-target-${target.folder.id}`}
                       title={target.label}
                       onClick={() => {
                         if (rowMenuPresence.isClosing) return;
                         handleReparentFolderFromMenu(
                           displayedRowMenuFolder.id,
-                          target.id
+                          target.folder.id
                         );
                       }}
                       className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] flex items-center gap-2 px-2 py-1.5 md:py-1 touch:py-1.5 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press"

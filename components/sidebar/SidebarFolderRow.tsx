@@ -17,7 +17,7 @@ import {
   TabGroupStyleEntry,
 } from '@/components/kanban/tab-group-styles';
 import { Folder } from '@/lib/types';
-import { MAX_FOLDER_NAME_BYTES } from '@/lib/kanban-rules';
+import { MAX_FOLDER_NAME_BYTES, truncateUtf8 } from '@/lib/kanban-rules';
 
 const SORTABLE_TRANSITION = {
   duration: 200,
@@ -108,6 +108,8 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
   onNativeDrop,
 }: SidebarFolderRowProps) {
   const { activeLink, activeFolder } = useWorkspaceDndActive();
+  const titleBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const isComposingRef = React.useRef(false);
   // Keep sidebar folder reordering within the same parent level so board order never scrambles.
   const isIncompatibleFolderDrag =
     activeFolder !== null &&
@@ -274,18 +276,48 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
               maxLength={MAX_FOLDER_NAME_BYTES}
               value={editingName}
               onClick={(e) => e.stopPropagation()}
-              onChange={(e) => onChangeEditingName(e.target.value)}
-              onBlur={() => onCommitEditing(folder.id)}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={(e) => {
+                isComposingRef.current = false;
+                onChangeEditingName(
+                  truncateUtf8(e.currentTarget.value, MAX_FOLDER_NAME_BYTES)
+                );
+              }}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const isComposing =
+                  isComposingRef.current ||
+                  Boolean((e.nativeEvent as InputEvent).isComposing);
+                onChangeEditingName(
+                  isComposing ? raw : truncateUtf8(raw, MAX_FOLDER_NAME_BYTES)
+                );
+              }}
+              onBlur={() => {
+                isComposingRef.current = false;
+                onCommitEditing(folder.id);
+              }}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   e.currentTarget.blur();
+                  requestAnimationFrame(() => {
+                    if (titleBtnRef.current?.isConnected) {
+                      titleBtnRef.current.focus();
+                    }
+                  });
                 } else if (e.key === 'Escape') {
                   e.preventDefault();
                   e.stopPropagation();
                   onCancelEditing(folder);
                   e.currentTarget.blur();
+                  requestAnimationFrame(() => {
+                    if (titleBtnRef.current?.isConnected) {
+                      titleBtnRef.current.focus();
+                    }
+                  });
                 }
               }}
               aria-label={editGroupNameAria}
@@ -293,6 +325,7 @@ export const SidebarFolderRow = React.memo(function SidebarFolderRow({
             />
           ) : (
             <button
+              ref={titleBtnRef}
               type="button"
               onClick={() => onFocusGroupOnBoard(folder.id)}
               onDoubleClick={(e) => {

@@ -1,19 +1,18 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
   ExternalLink,
-  Globe,
   Play,
 } from 'lucide-react';
 import type { DuplicateLinkInfo } from '@/lib/duplicate-highlight';
 import type { TabSubGroup as TabSubGroupModel } from '@/lib/kanban-rules';
 import { LinkItem } from '@/lib/types';
-import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
 import { useLanguageStore } from '@/store/useLanguageStore';
+import { LinkFavicon } from '@/components/kanban/LinkFavicon';
 import { TabCard, TabCardMetaPatch } from '@/components/kanban/TabCard';
 
 export interface TabSubGroupProps {
@@ -79,12 +78,7 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   onDropOnLink,
 }: TabSubGroupProps) {
   const t = useLanguageStore((s) => s.t);
-  const [iconStage, setIconStage] = useState(0);
   const [isCollapsed, setIsCollapsed] = useState(false);
-
-  useEffect(() => {
-    setIconStage(0);
-  }, [subGroup.favicon, subGroup.domain]);
 
   // Auto-expand if a link inside this subgroup is highlighted or targeted by drop.
   useEffect(() => {
@@ -100,12 +94,7 @@ export const TabSubGroup = React.memo(function TabSubGroup({
     }
   }, [isCollapsed, highlightedLinkId, activeDropLinkId, subGroup.links]);
 
-  const firstLinkUrl = subGroup.links[0]?.url;
-  const iconCandidates = useMemo(
-    () => getFaviconCandidates(subGroup.favicon, subGroup.domain, firstLinkUrl),
-    [subGroup.favicon, subGroup.domain, firstLinkUrl]
-  );
-  const activeIconUrl = iconCandidates[iconStage] ?? '';
+  const firstLinkUrl = subGroup.links[0]?.url ?? '';
 
   return (
     <div
@@ -142,27 +131,14 @@ export const TabSubGroup = React.memo(function TabSubGroup({
               aria-hidden="true"
               className="w-3 h-3 text-[var(--tf-text-muted)] shrink-0"
             />
-          ) : activeIconUrl ? (
-            <img
-              src={activeIconUrl}
-              alt=""
-              width={14}
-              height={14}
-              loading="lazy"
-              decoding="async"
-              draggable={false}
-              referrerPolicy="no-referrer"
-              onError={() => {
-                setIconStage((prev) =>
-                  prev < iconCandidates.length ? prev + 1 : prev
-                );
-              }}
-              className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain shrink-0"
-            />
           ) : (
-            <Globe
-              aria-hidden="true"
-              className="w-3 h-3 text-[var(--tf-text-muted)] shrink-0"
+            <LinkFavicon
+              favicon={subGroup.favicon}
+              domain={subGroup.domain}
+              url={firstLinkUrl}
+              size={14}
+              className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain shrink-0"
+              globeClassName="w-3 h-3 text-[var(--tf-text-muted)] shrink-0"
             />
           )}
           <span

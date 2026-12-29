@@ -190,4 +190,63 @@ describe('Markdown and standalone HTML exports', () => {
     const htmlFile = buildExportFilename('html', new Date('2026-06-15T00:00:00.000Z'));
     assert.equal(htmlFile, 'tabflow-tabs-2026-06-15.html');
   });
+
+  it('escapes URL parentheses, backtick tags, and multiline titles in Markdown exports', () => {
+    const folders = [makeFolder({ id: 'f1', name: 'Wiki', parent_id: null, order_index: 0 })];
+    const links = [
+      makeLink({
+        id: 'l1',
+        folder_id: 'f1',
+        url: 'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+        domain: 'en.wikipedia.org',
+        title: 'Rust\nLanguage [Guide]',
+        tags: ['rust`lang', 'saved-tab'],
+      }),
+    ];
+
+    const md = buildMarkdownExport(folders, links, { rootTitle: 'Export' });
+    assert.ok(
+      md.includes('- [Rust Language \\[Guide\\]](https://en.wikipedia.org/wiki/Rust_%28programming_language%29)')
+    );
+    assert.ok(md.includes('``#rust`lang``'));
+  });
 });
+
+describe('share codec UTF-8 tag byte cap & BiDi sanitization', () => {
+  it('truncates multibyte UTF-8 tags to <= 40 bytes without breaking surrogates and strips BiDi RLO controls', async () => {
+    const emojiTag = '🔥'.repeat(15); // 60 UTF-8 bytes, 30 UTF-16 code units
+    const viTag = 'tiếng-việt-rất-dài-quá-giới-hạn-bốn-mươi-byte';
+    const folder = makeFolder({ id: 'f-bidi', name: 'Group \u202Egpj.exe', color: 'blue' });
+    const links = [
+      makeLink({
+        id: 'l-bidi',
+        url: 'https://example.com/doc',
+        title: 'Safe \u202ETitle\u2066Doc',
+        tags: [emojiTag, viTag, 'saved-tab'],
+      }),
+    ];
+
+    const payload = buildSharePayloadFromGroup(folder, links);
+    assert.equal(payload.t.length, 1);
+    const [title, , tags] = payload.t[0];
+    assert.equal(title.includes('\u202E'), false);
+    assert.equal(title.includes('\u2066'), false);
+    assert.ok(Array.isArray(tags) && tags.length === 2);
+    for (const tag of tags) {
+      assert.ok(Buffer.byteLength(tag, 'utf8') <= 40);
+      // No lone UTF-16 surrogate halves
+      assert.equal(/[\uD800-\uDFFF]/.test(tag.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), false);
+    }
+
+    const encoded = await encodeSharePayload(payload);
+    assert.equal(encoded.ok, true);
+    if (!encoded.ok) return;
+    const decoded = await decodeSharePayload(encoded.hash);
+    assert.ok(decoded);
+    assert.equal(decoded.t[0][0].includes('\u202E'), false);
+    for (const tag of decoded.t[0][2] ?? []) {
+      assert.ok(Buffer.byteLength(tag, 'utf8') <= 40);
+    }
+  });
+});
+

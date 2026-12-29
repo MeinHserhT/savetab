@@ -36,36 +36,14 @@ import {
 import { useAnimatedPresence } from '@/lib/usePresence';
 import type { AvailableTagEntry } from '@/lib/workspace-search';
 import type { TabGroupStyleEntry } from '@/components/kanban/tab-group-styles';
-
-interface AbovePopoverPosition {
-  left: number;
-  bottom: number;
-  maxHeight: number;
-}
+import {
+  computePopoverPosition,
+  handleMenuListKeyDown,
+  type PopoverPosition,
+} from './popover-utils';
 
 type ActiveBulkPopover = 'move' | 'tag' | 'more' | null;
-
-function computeAbovePosition(
-  triggerEl: HTMLElement,
-  estimatedWidth: number
-): AbovePopoverPosition {
-  const margin = 8;
-  const gap = 8;
-  const viewportW = window.innerWidth;
-  const viewportH = window.innerHeight;
-  const rect = triggerEl.getBoundingClientRect();
-  const width = Math.min(estimatedWidth, viewportW - margin * 2);
-  const left = Math.min(
-    Math.max(margin, rect.left),
-    Math.max(margin, viewportW - width - margin)
-  );
-  const bottom = Math.max(margin, viewportH - rect.top + gap);
-  const maxHeight = Math.max(
-    120,
-    Math.min(280, Math.floor(viewportH - bottom - margin))
-  );
-  return { left, bottom, maxHeight };
-}
+type BulkPopoverKind = Exclude<ActiveBulkPopover, null>;
 
 export interface BulkActionBarProps {
   selectedCount: number;
@@ -107,7 +85,9 @@ export function BulkActionBar({
   const t = useLanguageStore((s) => s.t);
   const isOpen = selectedCount > 0;
   const [activePopover, setActivePopover] = useState<ActiveBulkPopover>(null);
-  const [popoverPos, setPopoverPos] = useState<AbovePopoverPosition | null>(null);
+  const [popoverPos, setPopoverPos] = useState<
+    Partial<Record<BulkPopoverKind, PopoverPosition>>
+  >({});
   const [tagDraft, setTagDraft] = useState('');
 
   const moveTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -145,21 +125,32 @@ export function BulkActionBar({
 
   useLayoutEffect(() => {
     if (!activePopover) return;
+    const kind = activePopover;
     const triggerEl = getActiveTriggerEl();
     if (!triggerEl) return;
 
-    const estimatedWidth =
-      activePopover === 'tag' ? 248 : activePopover === 'more' ? 204 : 232;
-    setPopoverPos(computeAbovePosition(triggerEl, estimatedWidth));
+    const estimatedWidth = kind === 'tag' ? 264 : kind === 'more' ? 204 : 232;
+    const initialPos = computePopoverPosition(triggerEl, estimatedWidth, 280, {
+      preferAbove: true,
+      align: 'left',
+      gap: 8,
+    });
+    setPopoverPos((prev) => ({ ...prev, [kind]: initialPos }));
 
     const frame = requestAnimationFrame(() => {
       if (triggerEl.isConnected && activePopoverRef.current) {
         const popRect = activePopoverRef.current.getBoundingClientRect();
-        if (popRect.width > 0) {
-          setPopoverPos(computeAbovePosition(triggerEl, popRect.width));
+        if (popRect.width > 0 && popRect.height > 0) {
+          const measuredPos = computePopoverPosition(
+            triggerEl,
+            popRect.width,
+            popRect.height,
+            { preferAbove: true, align: 'left', gap: 8 }
+          );
+          setPopoverPos((prev) => ({ ...prev, [kind]: measuredPos }));
         }
       }
-      if (activePopover === 'tag') {
+      if (kind === 'tag') {
         tagInputRef.current?.focus();
       } else {
         const firstItem =
@@ -192,7 +183,15 @@ export function BulkActionBar({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        setActivePopover(null);
+        return;
+      }
       if (e.key === 'Escape') {
+        const hasExternalDialog = Array.from(
+          document.querySelectorAll('[role="dialog"]')
+        ).some((el) => !activePopoverRef.current?.contains(el));
+        if (hasExternalDialog) return;
         e.preventDefault();
         e.stopPropagation();
         setActivePopover(null);
@@ -201,51 +200,31 @@ export function BulkActionBar({
             triggerEl.focus();
           }
         });
+      } else if (e.key === 'Tab' && activePopover !== 'tag') {
+        setActivePopover(null);
       }
     };
 
     const handleResize = () => setActivePopover(null);
 
+    const handleExternalModal = (e: Event) => {
+      const delta = (e as CustomEvent<{ delta?: number }>).detail?.delta;
+      if (typeof delta === 'number' && delta > 0) {
+        setActivePopover(null);
+      }
+    };
+
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('resize', handleResize);
+    window.addEventListener('tabflow:external-modal', handleExternalModal);
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('tabflow:external-modal', handleExternalModal);
     };
   }, [activePopover, getActiveTriggerEl]);
-
-  const handleMenuKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (
-        e.key !== 'ArrowDown' &&
-        e.key !== 'ArrowUp' &&
-        e.key !== 'Home' &&
-        e.key !== 'End'
-      ) {
-        return;
-      }
-      const items = Array.from(
-        e.currentTarget.querySelectorAll<HTMLButtonElement>(
-          '[role="menuitem"]:not([disabled])'
-        )
-      );
-      if (items.length === 0) return;
-      e.preventDefault();
-      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === 'Home') {
-        items[0].focus();
-      } else if (e.key === 'End') {
-        items[items.length - 1].focus();
-      } else if (e.key === 'ArrowDown') {
-        items[(idx + 1) % items.length].focus();
-      } else if (e.key === 'ArrowUp') {
-        items[(idx - 1 + items.length) % items.length].focus();
-      }
-    },
-    []
-  );
 
   const handleTagSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -423,7 +402,7 @@ export function BulkActionBar({
       </div>
 
       {moveMenuPresence.shouldRender &&
-        popoverPos &&
+        popoverPos.move &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -435,16 +414,20 @@ export function BulkActionBar({
             inert={moveMenuPresence.isClosing}
             data-state={moveMenuPresence.dataState}
             onAnimationEnd={moveMenuPresence.handleAnimationEnd}
-            onKeyDown={handleMenuKeyDown}
+            onKeyDown={handleMenuListKeyDown}
             style={{
               position: 'fixed',
-              left: `${popoverPos.left}px`,
-              bottom: `${popoverPos.bottom}px`,
-              maxHeight: `${popoverPos.maxHeight}px`,
+              left: `${popoverPos.move.left}px`,
+              ...(popoverPos.move.placeAbove
+                ? { bottom: `${popoverPos.move.bottom}px` }
+                : { top: `${popoverPos.move.top}px` }),
+              maxHeight: `${Math.min(280, popoverPos.move.maxHeight)}px`,
             }}
-            className={`z-40 overflow-y-auto min-w-[210px] max-w-[min(320px,calc(100vw-1rem))] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop origin-bottom-left flex flex-col gap-0.5 ${
-              moveMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
-            }`}
+            className={`z-40 overflow-y-auto min-w-[210px] max-w-[min(320px,calc(100vw-1rem))] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop flex flex-col gap-0.5 ${
+              popoverPos.move.placeAbove
+                ? 'origin-bottom-left'
+                : 'origin-top-left'
+            } ${moveMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'}`}
           >
             {folders.map((folder) => {
               const colorKey: TabGroupColor = folder.color ?? 'blue';
@@ -487,7 +470,7 @@ export function BulkActionBar({
         )}
 
       {tagPopoverPresence.shouldRender &&
-        popoverPos &&
+        popoverPos.tag &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -501,12 +484,17 @@ export function BulkActionBar({
             onAnimationEnd={tagPopoverPresence.handleAnimationEnd}
             style={{
               position: 'fixed',
-              left: `${popoverPos.left}px`,
-              bottom: `${popoverPos.bottom}px`,
+              left: `${popoverPos.tag.left}px`,
+              ...(popoverPos.tag.placeAbove
+                ? { bottom: `${popoverPos.tag.bottom}px` }
+                : { top: `${popoverPos.tag.top}px` }),
+              maxHeight: `${popoverPos.tag.maxHeight}px`,
             }}
-            className={`z-40 w-[min(264px,calc(100vw-1rem))] p-2 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop origin-bottom-left ${
-              tagPopoverPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
-            }`}
+            className={`z-40 overflow-y-auto w-[min(264px,calc(100vw-1rem))] p-2 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop ${
+              popoverPos.tag.placeAbove
+                ? 'origin-bottom-left'
+                : 'origin-top-left'
+            } ${tagPopoverPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'}`}
           >
             <form onSubmit={handleTagSubmit} className="space-y-1.5">
               <label
@@ -602,7 +590,7 @@ export function BulkActionBar({
         )}
 
       {moreMenuPresence.shouldRender &&
-        popoverPos &&
+        popoverPos.more &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -614,16 +602,20 @@ export function BulkActionBar({
             inert={moreMenuPresence.isClosing}
             data-state={moreMenuPresence.dataState}
             onAnimationEnd={moreMenuPresence.handleAnimationEnd}
-            onKeyDown={handleMenuKeyDown}
+            onKeyDown={handleMenuListKeyDown}
             style={{
               position: 'fixed',
-              left: `${popoverPos.left}px`,
-              bottom: `${popoverPos.bottom}px`,
-              maxHeight: `${popoverPos.maxHeight}px`,
+              left: `${popoverPos.more.left}px`,
+              ...(popoverPos.more.placeAbove
+                ? { bottom: `${popoverPos.more.bottom}px` }
+                : { top: `${popoverPos.more.top}px` }),
+              maxHeight: `${Math.min(280, popoverPos.more.maxHeight)}px`,
             }}
-            className={`z-40 overflow-y-auto min-w-[196px] max-w-[min(280px,calc(100vw-1rem))] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop origin-bottom-left flex flex-col gap-0.5 ${
-              moreMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
-            }`}
+            className={`z-40 overflow-y-auto min-w-[196px] max-w-[min(280px,calc(100vw-1rem))] p-1 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop flex flex-col gap-0.5 ${
+              popoverPos.more.placeAbove
+                ? 'origin-bottom-left'
+                : 'origin-top-left'
+            } ${moreMenuPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'}`}
           >
             {onCopySelected && (
               <>

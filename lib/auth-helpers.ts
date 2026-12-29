@@ -1,7 +1,7 @@
 import type { User } from 'firebase/auth';
-import type { Translations } from '@/lib/i18n';
-import { sanitizeImageUrl } from '@/lib/kanban-rules';
-import type { AuthUserSummary } from '@/store/useLinkStore';
+import type { Translations } from './i18n';
+import { sanitizeImageUrl } from './kanban-rules';
+import type { AuthUserSummary } from '../store/useLinkStore';
 
 export type AuthMode = 'login' | 'register';
 
@@ -41,9 +41,11 @@ export function toAuthUserSummary(
 }
 
 export function authErrorCode(err: unknown): string {
-  return typeof err === 'object' && err !== null && 'code' in err
-    ? String((err as { code?: string }).code)
-    : '';
+  if (typeof err !== 'object' || err === null || !('code' in err)) {
+    return '';
+  }
+  const code = (err as { code?: unknown }).code;
+  return typeof code === 'string' ? code : '';
 }
 
 export function isChunkLoadError(err: unknown): boolean {
@@ -54,7 +56,7 @@ export function isChunkLoadError(err: unknown): boolean {
   );
 }
 
-export function isUnauthorizedDomainError(err: unknown): boolean {
+function isUnauthorizedDomainError(err: unknown): boolean {
   const code = authErrorCode(err);
   if (code === 'auth/unauthorized-domain') return true;
   return err instanceof Error && err.message.includes('auth/unauthorized-domain');
@@ -105,6 +107,7 @@ export function mapAuthError(
     case 'auth/invalid-login-credentials':
       return authText.errInvalidCredential;
     case 'auth/email-already-in-use':
+    case 'auth/credential-already-in-use':
       return authText.errEmailInUse;
     case 'auth/invalid-email':
       return authText.errInvalidEmail;

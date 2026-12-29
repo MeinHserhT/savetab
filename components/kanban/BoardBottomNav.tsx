@@ -10,7 +10,6 @@ import {
   getTabGroupCssVars,
   TabGroupStyleEntry,
 } from '@/components/kanban/tab-group-styles';
-import type { LaneClusterEntry } from '@/components/kanban/LaneColumn';
 
 interface BottomNavFolderButtonProps {
   group: Folder;
@@ -103,7 +102,6 @@ export interface BoardBottomNavProps {
   activeFolderId: string | null;
   dragOverGroupId: string | null;
   groupStyles: Record<TabGroupColor, TabGroupStyleEntry>;
-  groupedClusterMap: Map<string, LaneClusterEntry>;
   folderCountById?: ReadonlyMap<string, number>;
   folderParentPathMap: Map<string, string>;
   bottomNavListRef: React.RefObject<HTMLDivElement | null>;
@@ -123,7 +121,6 @@ export function BoardBottomNav({
   activeFolderId,
   dragOverGroupId,
   groupStyles,
-  groupedClusterMap,
   folderCountById,
   folderParentPathMap,
   bottomNavListRef,
@@ -198,10 +195,7 @@ export function BoardBottomNav({
           {folders.map((group) => {
             const colorKey: TabGroupColor = group.color ?? 'blue';
             const style = groupStyles[colorKey] ?? groupStyles.blue;
-            const count =
-              folderCountById?.get(group.id) ??
-              groupedClusterMap.get(group.id)?.groupLinks.length ??
-              0;
+            const count = folderCountById?.get(group.id) ?? 0;
 
             return (
               <BottomNavFolderButton

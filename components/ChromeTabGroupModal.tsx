@@ -25,16 +25,21 @@ import { IconSwap } from '@/components/IconSwap';
 import { normalizeLinkUrlKey } from '@/lib/kanban-rules';
 import { formatShortcutCopy, useIsMacPlatform } from '@/lib/platform';
 import {
+  buildHierarchicalFolderOptions,
+  copyTextToClipboard,
+  pickNextTabGroupColor,
+  scrollToBoardColumn,
+} from '@/lib/tab-ui-helpers';
+import {
   createFoldersFromParsedDrop,
+  MAX_DROP_FILE_BYTES,
   ParsedTabGroupDrop,
+  ParsedTabGroupSection,
   ParsedTabItem,
-  parseTabFlowBackupJson,
   parseTabGroupFromDataTransferAsync,
   parseTabGroupFromTextOrHtml,
-  pickNextTabGroupColor,
   readBookmarkFileText,
   readClipboardTextAndHtml,
-  scrollToBoardColumn,
 } from '@/lib/tab-group-drop';
 import { Folder, LinkStatus, TabGroupColor } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
@@ -74,54 +79,6 @@ function formatDisplayUrlParts(rawUrl: string): {
   } catch {
     return { host: rawUrl, pathAndQuery: '' };
   }
-}
-
-function buildOrderedFolderOptions(
-  folders: Folder[],
-  linkCountsByFolderId: Map<string, number>
-): Array<{ id: string; label: string; name: string; count: number }> {
-  const byId = new Map<string, Folder>();
-  const childrenByParent = new Map<string | null, Folder[]>();
-  for (const folder of folders) {
-    byId.set(folder.id, folder);
-  }
-  for (const folder of folders) {
-    const parentKey =
-      folder.parent_id && byId.has(folder.parent_id) ? folder.parent_id : null;
-    const list = childrenByParent.get(parentKey) ?? [];
-    list.push(folder);
-    childrenByParent.set(parentKey, list);
-  }
-  for (const list of childrenByParent.values()) {
-    list.sort((a, b) => a.order_index - b.order_index);
-  }
-
-  const result: Array<{
-    id: string;
-    label: string;
-    name: string;
-    count: number;
-  }> = [];
-  const visited = new Set<string>();
-
-  const walk = (parentId: string | null, prefix: string[]) => {
-    const children = childrenByParent.get(parentId) ?? [];
-    for (const folder of children) {
-      if (visited.has(folder.id)) continue;
-      visited.add(folder.id);
-      const pathParts = [...prefix, folder.name];
-      result.push({
-        id: folder.id,
-        name: folder.name,
-        label: pathParts.join(' / '),
-        count: linkCountsByFolderId.get(folder.id) ?? 0,
-      });
-      walk(folder.id, pathParts);
-    }
-  };
-
-  walk(null, []);
-  return result;
 }
 
 export function ChromeTabGroupModal({
@@ -192,7 +149,7 @@ function ChromeTabGroupModalBody({
   const addLinksBatchToFolder = useLinkStore((s) => s.addLinksBatchToFolder);
   const updateFolder = useLinkStore((s) => s.updateFolder);
   const importWorkspaceBackup = useLinkStore((s) => s.importWorkspaceBackup);
-  const { t } = useLanguageStore();
+  const t = useLanguageStore((s) => s.t);
   const isMac = useIsMacPlatform();
 
   const resolveInitialFolderId = useCallback(
@@ -242,6 +199,9 @@ function ChromeTabGroupModalBody({
   const [excludedKeys, setExcludedKeys] = useState<ReadonlySet<string>>(
     () => new Set()
   );
+  const [includedCrossFolderKeys, setIncludedCrossFolderKeys] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const [isAddingToExisting, setIsAddingToExisting] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -288,6 +248,7 @@ function ChromeTabGroupModalBody({
     setIsAddingToExisting(false);
     setCleanUrls(true);
     setExcludedKeys(new Set());
+    setIncludedCrossFolderKeys(new Set());
     setGroupName('');
     setRawInput(initialText ?? '');
     setRawHtml(initialHtml);
@@ -336,6 +297,7 @@ function ChromeTabGroupModalBody({
 
   useEffect(() => {
     return () => {
+      isOpenRef.current = false;
       if (
         copyFeedbackTimerRef.current !== null &&
         typeof window !== 'undefined'
@@ -366,10 +328,7 @@ function ChromeTabGroupModalBody({
     [rawInput, rawHtml, cleanUrls]
   );
 
-  const detectedBackup = useMemo(
-    () => parsedPayload.backup ?? parseTabFlowBackupJson(rawInput),
-    [parsedPayload.backup, rawInput]
-  );
+  const detectedBackup = parsedPayload.backup ?? null;
 
   const detectedFolderSections = useMemo(
     () =>
@@ -388,9 +347,23 @@ function ChromeTabGroupModalBody({
     return counts;
   }, [links]);
 
+  const folderNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const folder of folders) {
+      map.set(folder.id, folder.name);
+    }
+    return map;
+  }, [folders]);
+
   const folderOptions = useMemo(
-    () => buildOrderedFolderOptions(folders, linkCountsByFolderId),
-    [folders, linkCountsByFolderId]
+    () =>
+      buildHierarchicalFolderOptions(folders, 'path').map((opt) => ({
+        id: opt.id,
+        label: opt.label,
+        name: folderNameById.get(opt.id) ?? opt.label,
+        count: linkCountsByFolderId.get(opt.id) ?? 0,
+      })),
+    [folders, folderNameById, linkCountsByFolderId]
   );
 
   const canChooseExistingGroup =
@@ -419,15 +392,7 @@ function ChromeTabGroupModalBody({
     [folderOptions, effectiveSelectedFolderId]
   );
 
-  const [includedCrossFolderKeys, setIncludedCrossFolderKeys] = useState<
-    ReadonlySet<string>
-  >(() => new Set());
-
   const existingLocationsByKey = useMemo(() => {
-    const folderNameById = new Map<string, string>();
-    for (const folder of folders) {
-      folderNameById.set(folder.id, folder.name);
-    }
     const byKey = new Map<
       string,
       Array<{ folderId: string | null; folderName: string | null }>
@@ -445,7 +410,7 @@ function ChromeTabGroupModalBody({
       byKey.set(key, list);
     }
     return byKey;
-  }, [links, folders]);
+  }, [links, folderNameById]);
 
   const reviewItems: Array<ReviewLinkItem & { isSameFolderBlocked: boolean }> =
     useMemo(() => {
@@ -579,47 +544,20 @@ function ChromeTabGroupModalBody({
 
   const handleCopyBookmarkletCode = async () => {
     if (!bookmarkletCode) return;
-    let copied = false;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(bookmarkletCode);
-        copied = true;
-      }
-    } catch {
-      copied = false;
+    const copied = await copyTextToClipboard(bookmarkletCode);
+    if (!copied || !isOpenRef.current) return;
+    setCopiedBookmarklet(true);
+    if (
+      copyFeedbackTimerRef.current !== null &&
+      typeof window !== 'undefined'
+    ) {
+      window.clearTimeout(copyFeedbackTimerRef.current);
     }
-
-    if (!copied && typeof document !== 'undefined') {
-      try {
-        const helper = document.createElement('textarea');
-        helper.value = bookmarkletCode;
-        helper.setAttribute('readonly', '');
-        helper.style.position = 'fixed';
-        helper.style.opacity = '0';
-        helper.style.pointerEvents = 'none';
-        document.body.appendChild(helper);
-        helper.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(helper);
-      } catch {
-        copied = false;
-      }
-    }
-
-    if (copied) {
-      setCopiedBookmarklet(true);
-      if (
-        copyFeedbackTimerRef.current !== null &&
-        typeof window !== 'undefined'
-      ) {
-        window.clearTimeout(copyFeedbackTimerRef.current);
-      }
-      if (typeof window !== 'undefined') {
-        copyFeedbackTimerRef.current = window.setTimeout(() => {
-          copyFeedbackTimerRef.current = null;
-          setCopiedBookmarklet(false);
-        }, 2200);
-      }
+    if (typeof window !== 'undefined') {
+      copyFeedbackTimerRef.current = window.setTimeout(() => {
+        copyFeedbackTimerRef.current = null;
+        setCopiedBookmarklet(false);
+      }, 2200);
     }
   };
 
@@ -639,13 +577,17 @@ function ChromeTabGroupModalBody({
     });
 
   const handlePasteFromClipboard = async () => {
+    if (isBusy) return;
     setLocalError(null);
     if (errorMessage) clearError();
+    const opId = ++importRunIdRef.current;
     try {
       const clip = await readClipboardTextAndHtml();
+      if (opId !== importRunIdRef.current || !isOpenRef.current) return;
       if (clip && (clip.text.trim() || clip.html?.trim())) {
-        justPastedHtmlRef.current = Boolean(clip.html);
+        justPastedHtmlRef.current = false;
         setExcludedKeys(new Set());
+        setIncludedCrossFolderKeys(new Set());
         setRawHtml((prev) =>
           clip.html
             ? prev
@@ -661,6 +603,7 @@ function ChromeTabGroupModalBody({
         textareaRef.current?.focus();
       }
     } catch {
+      if (opId !== importRunIdRef.current || !isOpenRef.current) return;
       setLocalError(
         formatShortcutCopy(t.chromeImport.errClipboardBlocked, isMac)
       );
@@ -671,12 +614,20 @@ function ChromeTabGroupModalBody({
   const handleFileInputChange = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    setLocalError(null);
-    if (errorMessage) clearError();
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (isBusy || !file) return;
+    setLocalError(null);
+    if (errorMessage) clearError();
+    if (file.size > MAX_DROP_FILE_BYTES) {
+      const maxMb = Math.round(MAX_DROP_FILE_BYTES / (1024 * 1024));
+      setLocalError(`${t.storeErrors.importGroupFailed} (≤ ${maxMb} MB)`);
+      setShake(true);
+      return;
+    }
+    const opId = ++importRunIdRef.current;
     const loaded = await readBookmarkFileText(file);
+    if (opId !== importRunIdRef.current || !isOpenRef.current) return;
     if (!loaded) {
       setLocalError(t.chromeImport.errNoValidUrls);
       setShake(true);
@@ -684,6 +635,7 @@ function ChromeTabGroupModalBody({
     }
     justPastedHtmlRef.current = false;
     setExcludedKeys(new Set());
+    setIncludedCrossFolderKeys(new Set());
     setRawInput(loaded.text);
     setRawHtml(loaded.isHtml ? loaded.text : undefined);
   };
@@ -710,6 +662,7 @@ function ChromeTabGroupModalBody({
       setRawInput('');
       setRawHtml(undefined);
       setExcludedKeys(new Set());
+      setIncludedCrossFolderKeys(new Set());
       handleClose();
       return;
     }
@@ -725,6 +678,7 @@ function ChromeTabGroupModalBody({
       setRawInput('');
       setRawHtml(undefined);
       setExcludedKeys(new Set());
+      setIncludedCrossFolderKeys(new Set());
       handleClose();
       return;
     }
@@ -743,11 +697,26 @@ function ChromeTabGroupModalBody({
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
+    if (isBusy) return;
     setLocalError(null);
     if (errorMessage) clearError();
 
+    const droppedFiles = Array.from(e.dataTransfer.files ?? []);
+    const hasOversizeFile = droppedFiles.some(
+      (file) => file.size > MAX_DROP_FILE_BYTES
+    );
+
+    const opId = ++importRunIdRef.current;
     const dropped = await parseTabGroupFromDataTransferAsync(e.dataTransfer);
+    if (opId !== importRunIdRef.current || !isOpenRef.current) return;
+
     if (dropped.tabs.length === 0 && !dropped.backup) {
+      if (hasOversizeFile) {
+        const maxMb = Math.round(MAX_DROP_FILE_BYTES / (1024 * 1024));
+        setLocalError(`${t.storeErrors.importGroupFailed} (≤ ${maxMb} MB)`);
+        setShake(true);
+        return;
+      }
       if (dropped.groupName && !groupName.trim()) {
         setGroupName(dropped.groupName);
       }
@@ -774,11 +743,7 @@ function ChromeTabGroupModalBody({
     }
 
     if (isRestoringBackup && detectedBackup) {
-      const payloadToSubmit: ParsedTabGroupDrop =
-        parsedPayload.backup
-          ? parsedPayload
-          : { ...parsedPayload, backup: detectedBackup };
-      await runPayloadImport(payloadToSubmit, '');
+      await runPayloadImport(parsedPayload, '');
       return;
     }
 
@@ -835,6 +800,7 @@ function ChromeTabGroupModalBody({
           setRawInput('');
           setRawHtml(undefined);
           setExcludedKeys(new Set());
+          setIncludedCrossFolderKeys(new Set());
           handleClose();
           return;
         }
@@ -853,16 +819,39 @@ function ChromeTabGroupModalBody({
 
     const selectedKeySet = new Set(selectedItems.map((item) => item.urlKey));
     const filteredTabs = selectedItems.map((item) => item.tab);
-    const filteredGroups = parsedPayload.groups
-      ?.map((sec) => ({
+    let filteredGroups: ParsedTabGroupSection[] | undefined;
+    if (parsedPayload.groups && parsedPayload.groups.length > 0) {
+      const mapped = parsedPayload.groups.map((sec) => ({
         ...sec,
         tabs: sec.tabs.filter((tab) => {
           const key =
             normalizeLinkUrlKey(tab.url) || tab.url.trim().toLowerCase();
           return selectedKeySet.has(key);
         }),
-      }))
-      .filter((sec) => sec.tabs.length > 0);
+      }));
+      const byTempId = new Map<string, ParsedTabGroupSection>();
+      for (const sec of mapped) {
+        if (sec.tempId) byTempId.set(sec.tempId, sec);
+      }
+      // Retain empty intermediate parent folders that have kept descendants so 2–3 level
+      // bookmark trees are never flattened during selective import.
+      const keptAncestorTempIds = new Set<string>();
+      for (const sec of mapped) {
+        if (sec.tabs.length === 0) continue;
+        let cursor = sec.parentTempId ?? null;
+        const visited = new Set<string>();
+        while (cursor && !visited.has(cursor)) {
+          visited.add(cursor);
+          keptAncestorTempIds.add(cursor);
+          cursor = byTempId.get(cursor)?.parentTempId ?? null;
+        }
+      }
+      filteredGroups = mapped.filter(
+        (sec) =>
+          sec.tabs.length > 0 ||
+          (Boolean(sec.tempId) && keptAncestorTempIds.has(sec.tempId!))
+      );
+    }
 
     const payloadToSubmit: ParsedTabGroupDrop = {
       ...parsedPayload,
@@ -962,16 +951,18 @@ function ChromeTabGroupModalBody({
                   <button
                     type="button"
                     data-testid="upload-bookmarks-file-btn"
+                    disabled={isBusy}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-md)] tf-text-sm font-medium bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-md)] tf-text-sm font-medium bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>{t.chromeImport.uploadBookmarkFileBtn}</span>
                   </button>
                   <button
                     type="button"
+                    disabled={isBusy}
                     onClick={handlePasteFromClipboard}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-md)] tf-text-sm font-medium bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1 rounded-[var(--tf-radius-md)] tf-text-sm font-medium bg-[var(--tf-card)] border border-[var(--tf-border-control)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] transition-colors duration-150 tf-press disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     <ClipboardPaste
                       className="w-3.5 h-3.5 shrink-0"

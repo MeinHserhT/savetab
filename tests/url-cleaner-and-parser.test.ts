@@ -7,7 +7,11 @@ import {
   isUrlLikeLabel,
   stripTrailingUrlPunctuation,
 } from '../lib/url-cleaner';
-import { parseTabGroupFromTextOrHtml } from '../lib/tab-group-drop';
+import {
+  MAX_DROP_FILE_BYTES,
+  parseTabFlowBackupJson,
+  parseTabGroupFromTextOrHtml,
+} from '../lib/tab-group-drop';
 import {
   isPlaceholderLikeTitle,
   normalizeLinkUrlKey,
@@ -477,4 +481,104 @@ https://react.dev/reference | React Reference Documentation
     assert.equal(parsedFf.tabs[0].title, 'Attention Paper');
     assert.deepEqual(parsedFf.tabs[0].tags, ['ai', 'transformers']);
   });
+
+  it('preserves trailing !, ., ... and ) on structured JSON/HTML URLs while stripping double dots in prose', () => {
+    // Prose trailing punctuation keeps `...` (ellipsis) for truncation checks, strips `..`
+    assert.equal(
+      stripTrailingUrlPunctuation('https://example.com/path..'),
+      'https://example.com/path'
+    );
+    assert.equal(
+      stripTrailingUrlPunctuation('https://example.com/path...'),
+      'https://example.com/path...'
+    );
+
+    // Structured JSON backup preserves URLs ending in !, ., ...
+    const backup = parseTabFlowBackupJson(
+      JSON.stringify({
+        folders: [{ id: 'f1', name: 'Docs', parent_id: null, order_index: 0 }],
+        links: [
+          { id: 'l1', folder_id: 'f1', url: 'https://en.wikipedia.org/wiki/Yahoo!', title: 'Yahoo!' },
+          { id: 'l2', folder_id: 'f1', url: 'https://example.com/releases/v1.0...', title: 'Range' },
+          {
+            id: 'l3',
+            folder_id: 'f1',
+            url: 'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+            title: 'Rust',
+          },
+        ],
+      })
+    );
+    assert.ok(backup);
+    assert.deepEqual(
+      backup.links.map((l) => l.url),
+      [
+        'https://en.wikipedia.org/wiki/Yahoo!',
+        'https://example.com/releases/v1.0...',
+        'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      ]
+    );
+
+    // Structured HTML <a href> preserves trailing !
+    const htmlParsed = parseTabGroupFromTextOrHtml(
+      '',
+      '<a href="https://en.wikipedia.org/wiki/Yahoo!">Yahoo!</a>'
+    );
+    assert.equal(htmlParsed.tabs.length, 1);
+    assert.equal(htmlParsed.tabs[0].url, 'https://en.wikipedia.org/wiki/Yahoo!');
+  });
+
+  it('handles escaped Markdown brackets, OneTab pipe-separated URLs, extraTextTabs on multi-group HTML, 4-level ghost folders, and 15MB limit', () => {
+    assert.equal(MAX_DROP_FILE_BYTES, 15 * 1024 * 1024);
+
+    // Escaped brackets in Markdown link title
+    const mdParsed = parseTabGroupFromTextOrHtml(
+      '- [Spec \\[v2\\] Guide](https://example.com/spec-v2)'
+    );
+    assert.equal(mdParsed.tabs.length, 1);
+    assert.equal(mdParsed.tabs[0].url, 'https://example.com/spec-v2');
+    assert.equal(mdParsed.tabs[0].title, 'Spec [v2] Guide');
+
+    // Pipe-separated two URLs must keep BOTH URLs (not treat 2nd URL as title)
+    const pipeParsed = parseTabGroupFromTextOrHtml('https://a.example/one | https://b.example/two');
+    assert.deepEqual(
+      pipeParsed.tabs.map((t) => t.url),
+      ['https://a.example/one', 'https://b.example/two']
+    );
+
+    // Multi-group HTML drop combined with an extra plain-text URL keeps the extra tab
+    const multiHtml = `
+      <DL><p>
+        <DT><H3>Group A</H3><DL><p><DT><A HREF="https://a.example/1">A1</A></DL><p>
+        <DT><H3>Group B</H3><DL><p><DT><A HREF="https://b.example/1">B1</A></DL><p>
+      </DL><p>`;
+    const mergedDrop = parseTabGroupFromTextOrHtml('https://extra.example/loose', multiHtml);
+    assert.ok(mergedDrop.tabs.some((t) => t.url === 'https://extra.example/loose'));
+
+    // 4-level deep Netscape bookmark tree flattens depth >= 3 without creating an empty ghost folder
+    const deepBookmarks = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+      <DL><p>
+        <DT><H3>Level 1</H3>
+        <DL><p>
+          <DT><H3>Level 2</H3>
+          <DL><p>
+            <DT><H3>Level 3</H3>
+            <DL><p>
+              <DT><H3>Level 4 Empty Parent</H3>
+              <DL><p>
+                <DT><A HREF="https://deep.example/leaf">Leaf</A>
+              </DL><p>
+            </DL><p>
+          </DL><p>
+        </DL><p>
+      </DL><p>`;
+    const deepParsed = parseTabGroupFromTextOrHtml(deepBookmarks);
+    assert.equal(deepParsed.tabs.length, 1);
+    assert.equal(deepParsed.tabs[0].url, 'https://deep.example/leaf');
+    assert.equal(
+      deepParsed.groups?.some((g) => g.groupName === 'Level 4 Empty Parent' && g.tabs.length === 0),
+      false
+    );
+  });
 });
+

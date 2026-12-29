@@ -1,9 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCloudFolderFields,
   buildCloudLinkFields,
   buildCloudLinkUpdateFields,
   buildRepairedCloudLinkFieldsFromPatch,
+  cascadeLinkIds,
+  chunkWrites,
   clampOrderIndex,
   clampReadingMinutes,
   mergeCloudSnapshotLinks,
@@ -12,6 +15,7 @@ import {
   sanitizeCloudId,
   sanitizeFavicon,
   sanitizeTags,
+  sanitizeUserPreferences,
 } from '../lib/cloud-sync';
 import { parseTabFlowBackupJson } from '../lib/tab-group-drop';
 import {
@@ -534,3 +538,118 @@ describe('parseTabFlowBackupJson domain spoofing protection', () => {
     assert.equal(parsed.links[1].order_index, 40960.5);
   });
 });
+
+describe('cloud-sync hardening regressions (Wave A)', () => {
+  it('buildCloudFolderFields enforces UTF-8 caps, color fallback, self-parent prevention, and order_index clamping', () => {
+    const fields = buildCloudFolderFields(
+      {
+        name: 'Nhóm Tiếng Việt '.repeat(20),
+        parent_id: 'fld-self',
+        color: 'not-a-color' as Folder['color'],
+        collapsed: true,
+        pinned: true,
+        order_index: MAX_ORDER_INDEX + 999,
+      },
+      { id: 'fld-self', userId: 'uid-1' }
+    );
+    assert.equal(fields.user_id, 'uid-1');
+    assert.equal(fields.parent_id, null);
+    assert.equal(fields.color, 'blue');
+    assert.equal(fields.collapsed, true);
+    assert.equal(fields.pinned, true);
+    assert.equal(fields.order_index, MAX_ORDER_INDEX);
+    assert.ok(utf8Bytes(String(fields.name)) <= 120);
+  });
+
+  it('sanitizeUserPreferences preserves valid fields and drops invalid or empty objects', () => {
+    assert.equal(sanitizeUserPreferences(null), null);
+    assert.equal(sanitizeUserPreferences({ theme: 'neon', viewMode: 'grid' }), null);
+    assert.deepEqual(
+      sanitizeUserPreferences({
+        theme: 'light',
+        cardDensity: 'compact',
+        viewMode: 'list',
+        autoTranslateCjk: false,
+        bogus: 123,
+      }),
+      {
+        theme: 'light',
+        cardDensity: 'compact',
+        viewMode: 'list',
+        autoTranslateCjk: false,
+      }
+    );
+  });
+
+  it('chunkWrites splits operations at exact chunk boundaries and cascadeLinkIds includes visible and hidden cloud twins', () => {
+    assert.deepEqual(chunkWrites([], 200), []);
+    assert.equal(chunkWrites(Array.from({ length: 200 }, (_, i) => i), 200).length, 1);
+    const chunks = chunkWrites(Array.from({ length: 450 }, (_, i) => i), 200);
+    assert.deepEqual(
+      chunks.map((c) => c.length),
+      [200, 200, 50]
+    );
+
+    const ids = cascadeLinkIds({
+      folderIds: new Set(['f1', 'f1-child']),
+      visibleLinks: [
+        makeLink({ id: 'l1', folder_id: 'f1', url: 'https://a.com' }),
+        makeLink({ id: 'l-keep', folder_id: 'f2', url: 'https://keep.com' }),
+      ],
+      cloudLinks: [
+        makeLink({ id: 'l1', folder_id: 'f1', url: 'https://a.com' }),
+        makeLink({ id: 'l-twin', folder_id: 'f1-child', url: 'https://a.com' }),
+      ],
+    });
+    assert.deepEqual(ids.sort(), ['l-twin', 'l1']);
+  });
+
+  it('rejects backslash root-relative favicons, normalizes Firestore reserved __id__ names, and blocks blank folder_id updates', () => {
+    assert.equal(sanitizeFavicon('/\\evil.com/icon.png'), '');
+    assert.equal(sanitizeFavicon('//evil.com/icon.png'), '');
+    assert.equal(sanitizeFavicon('/favicon.ico'), '/favicon.ico');
+
+    const safeReserved1 = sanitizeCloudId('__ungrouped__', 'fld');
+    const safeReserved2 = sanitizeCloudId('__name__', 'fld');
+    assert.equal(/^__.*__$/.test(safeReserved1), false);
+    assert.equal(/^__.*__$/.test(safeReserved2), false);
+    assert.ok(safeReserved1.length > 0 && safeReserved2.length > 0);
+    assert.notEqual(sanitizeCloudId('   ', 'lnk'), sanitizeCloudId('   ', 'lnk'));
+
+    const blankFolderUpdate = buildCloudLinkUpdateFields({ folder_id: '   ' });
+    assert.equal('folder_id' in blankFolderUpdate, false);
+    const validFolderUpdate = buildCloudLinkUpdateFields({ folder_id: 'fld-target' });
+    assert.equal(validFolderUpdate.folder_id, 'fld-target');
+  });
+
+  it('deduplicates ungrouped Guest links falling back into an existing cloud default folder during planWorkspaceSeed', () => {
+    const cloudFolder = makeFolder({ id: 'fld-cloud-default', name: 'Saved Tabs' });
+    const existingCloudLink = makeLink({
+      id: 'lnk-cloud-1',
+      folder_id: 'fld-cloud-default',
+      url: 'https://example.com/already-there',
+    });
+    const guestUngroupedDup = makeLink({
+      id: 'lnk-guest-dup',
+      folder_id: null,
+      url: 'https://example.com/already-there#section',
+    });
+    const guestUngroupedNew = makeLink({
+      id: 'lnk-guest-new',
+      folder_id: 'missing-folder',
+      url: 'https://example.com/brand-new',
+    });
+
+    const plan = planWorkspaceSeed(
+      { folders: [], links: [guestUngroupedDup, guestUngroupedNew] },
+      { folders: [cloudFolder], links: [existingCloudLink] },
+      'uid-test-123'
+    );
+    assert.equal(plan.folders.length, 0);
+    assert.deepEqual(
+      plan.links.map((l) => [l.id, l.folder_id]),
+      [['lnk-guest-new', 'fld-cloud-default']]
+    );
+  });
+});
+

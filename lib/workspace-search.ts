@@ -4,6 +4,7 @@ import {
   resolveYouTubeChannelFromLink,
 } from './kanban-rules';
 import { getDuplicateLinkIds } from './duplicate-highlight';
+import { getVisibleLinkTags } from './tab-ui-helpers';
 
 export interface SearchLinkHit {
   kind: 'link';
@@ -72,6 +73,7 @@ interface IndexedLinkEntry {
   updatedAtMs: number;
   createdAtMs: number;
   normTitle: string;
+  normOriginalTitle: string;
   normChannel: string;
   normDomain: string;
   normFolder: string;
@@ -96,13 +98,16 @@ interface IndexedFolderEntry {
 export interface WorkspaceSearchIndex {
   links: readonly IndexedLinkEntry[];
   folders: readonly IndexedFolderEntry[];
-  duplicateLinkIds: ReadonlySet<string>;
+  duplicateLinkIds: ReadonlySet<string> | null;
   recentHitsCache: SearchLinkHit[] | null;
 }
 
 const DEFAULT_MAX_LINKS = 50;
 const DEFAULT_MAX_FOLDERS = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const tieBreakCollator = new Intl.Collator();
+const tagNameCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 /**
  * Strips Unicode combining marks and maps Vietnamese đ/Đ to d for diacritic-insensitive search.
@@ -121,12 +126,7 @@ export function normalizeSearchText(input: string): string {
 export const INTERNAL_DEFAULT_TAGS: ReadonlySet<string> = new Set(['saved-tab']);
 
 export function filterVisibleTags(tags?: readonly string[]): string[] {
-  if (!Array.isArray(tags) || tags.length === 0) return [];
-  return tags.filter((tag): tag is string => {
-    if (typeof tag !== 'string') return false;
-    const normalized = normalizeSearchText(tag.replace(/^#+/, ''));
-    return Boolean(normalized) && !INTERNAL_DEFAULT_TAGS.has(normalized);
-  });
+  return getVisibleLinkTags(tags);
 }
 
 export interface AvailableTagEntry {
@@ -144,16 +144,8 @@ export function collectAvailableTags(
 ): AvailableTagEntry[] {
   const counts = new Map<string, { tag: string; count: number }>();
   for (const link of links) {
-    if (!Array.isArray(link.tags) || link.tags.length === 0) continue;
-    const seenOnLink = new Set<string>();
-    for (const raw of link.tags) {
-      if (typeof raw !== 'string') continue;
-      const display = raw.trim().replace(/^#+/, '').trim();
+    for (const display of getVisibleLinkTags(link.tags)) {
       const key = display.toLowerCase();
-      if (!key || INTERNAL_DEFAULT_TAGS.has(key) || seenOnLink.has(key)) {
-        continue;
-      }
-      seenOnLink.add(key);
       const existing = counts.get(key);
       if (existing) {
         existing.count += 1;
@@ -170,7 +162,7 @@ export function collectAvailableTags(
     }))
     .sort((a, b) => {
       if (b.count !== a.count) return b.count - a.count;
-      return a.tag.localeCompare(b.tag);
+      return tagNameCollator.compare(a.tag, b.tag);
     });
 }
 
@@ -221,7 +213,7 @@ function compareParsedTimestampDesc(
   if (aValid !== bValid) {
     return aValid ? -1 : 1;
   }
-  return (rawB || '').localeCompare(rawA || '');
+  return tieBreakCollator.compare(rawB || '', rawA || '');
 }
 
 interface FolderAncestorInfo {
@@ -488,7 +480,7 @@ function sortRecentEntries(
     if (a.hit.link.order_index !== b.hit.link.order_index) {
       return a.hit.link.order_index - b.hit.link.order_index;
     }
-    return a.hit.link.id.localeCompare(b.hit.link.id);
+    return tieBreakCollator.compare(a.hit.link.id, b.hit.link.id);
   });
   return sorted.map((item) => item.hit);
 }
@@ -572,6 +564,9 @@ export function createWorkspaceSearchIndex(
       updatedAtMs: parseTimestampMs(link.updated_at),
       createdAtMs: parseTimestampMs(link.created_at),
       normTitle: normalizeSearchText(link.title || ''),
+      normOriginalTitle: link.original_title
+        ? normalizeSearchText(link.original_title)
+        : '',
       normChannel: channelName ? normalizeSearchText(channelName) : '',
       normDomain: normalizeSearchText(cleanDomain),
       normFolder: folder ? (normFolderNameById.get(folder.id) ?? '') : '',
@@ -586,7 +581,7 @@ export function createWorkspaceSearchIndex(
   return {
     links: indexedLinks,
     folders: indexedFolders,
-    duplicateLinkIds: getDuplicateLinkIds(links),
+    duplicateLinkIds: null,
     recentHitsCache: null,
   };
 }
@@ -692,7 +687,7 @@ export function parseWorkspaceQuery(rawQuery: string): ParsedWorkspaceQuery {
         trimmed
           .slice(5)
           .replace(/^https?:\/\//i, '')
-          .replace(/^www\./i, '')
+          .replace(/^(www|m|mobile)\./i, '')
       );
       if (value) {
         parsed.sites.push(value);
@@ -777,6 +772,12 @@ export function searchWorkspaceWithIndex(
     };
   }
 
+  let duplicateIds = index.duplicateLinkIds;
+  if (parsed.duplicate && duplicateIds === null) {
+    duplicateIds = getDuplicateLinkIds(index.links.map((entry) => entry.link));
+    index.duplicateLinkIds = duplicateIds;
+  }
+
   const matchedLinkEntries: Array<{ hit: SearchLinkHit; updatedAtMs: number }> = [];
 
   for (const entry of index.links) {
@@ -818,16 +819,16 @@ export function searchWorkspaceWithIndex(
     }
 
     if (parsed.duplicate) {
-      if (!index.duplicateLinkIds.has(entry.link.id)) continue;
+      if (!duplicateIds?.has(entry.link.id)) continue;
       operatorScore += 20;
     }
 
     if (parsed.sites.length > 0) {
       let sitesMatched = true;
       for (const siteNeedle of parsed.sites) {
-        const domainHit =
-          entry.normDomain.includes(siteNeedle) ||
-          entry.normUrl.includes(siteNeedle);
+        const domainHit = siteNeedle.includes('/')
+          ? entry.normUrl.includes(siteNeedle)
+          : entry.normDomain.includes(siteNeedle);
         if (!domainHit) {
           sitesMatched = false;
           break;
@@ -894,6 +895,25 @@ export function searchWorkspaceWithIndex(
         }
       }
 
+      if (entry.normOriginalTitle) {
+        let origScore = 0;
+        if (entry.normOriginalTitle === token) {
+          origScore = 115;
+        } else if (entry.normOriginalTitle.startsWith(token)) {
+          origScore = 75;
+        } else if (hasWordBoundaryMatch(entry.normOriginalTitle, token)) {
+          origScore = 52;
+        } else if (entry.normOriginalTitle.includes(token)) {
+          origScore = 38;
+        }
+        if (origScore > 0) {
+          if (bestTokenScore > 0 && entry.normOriginalTitle !== entry.normTitle) {
+            extraMatches += 1;
+          }
+          bestTokenScore = Math.max(bestTokenScore, origScore);
+        }
+      }
+
       if (entry.normChannel && entry.normChannel.includes(token)) {
         const s = entry.normChannel.startsWith(token) ? 50 : 32;
         if (bestTokenScore > 0) extraMatches += 1;
@@ -955,11 +975,17 @@ export function searchWorkspaceWithIndex(
 
     if (!allTokensMatched) continue;
 
-    // Bonus when the complete free-text query matches the title directly
+    // Bonus when the complete free-text query matches the title (or original title) directly
     if (normalizedTextQuery) {
-      if (entry.normTitle === normalizedTextQuery) {
+      if (
+        entry.normTitle === normalizedTextQuery ||
+        (entry.normOriginalTitle && entry.normOriginalTitle === normalizedTextQuery)
+      ) {
         totalScore += 60;
-      } else if (entry.normTitle.startsWith(normalizedTextQuery)) {
+      } else if (
+        entry.normTitle.startsWith(normalizedTextQuery) ||
+        (entry.normOriginalTitle && entry.normOriginalTitle.startsWith(normalizedTextQuery))
+      ) {
         totalScore += 30;
       }
     } else if (entry.link.pinned) {
@@ -991,9 +1017,12 @@ export function searchWorkspaceWithIndex(
       b.hit.link.updated_at
     );
     if (updatedCmp !== 0) return updatedCmp;
-    const titleCmp = (a.hit.link.title || '').localeCompare(b.hit.link.title || '');
+    const titleCmp = tieBreakCollator.compare(
+      a.hit.link.title || '',
+      b.hit.link.title || ''
+    );
     if (titleCmp !== 0) return titleCmp;
-    return a.hit.link.id.localeCompare(b.hit.link.id);
+    return tieBreakCollator.compare(a.hit.link.id, b.hit.link.id);
   });
 
   const matchedFolders: SearchFolderHit[] = [];
@@ -1074,9 +1103,9 @@ export function searchWorkspaceWithIndex(
     }
     const aName = typeof a.folder.name === 'string' ? a.folder.name : '';
     const bName = typeof b.folder.name === 'string' ? b.folder.name : '';
-    const nameCmp = aName.localeCompare(bName);
+    const nameCmp = tieBreakCollator.compare(aName, bName);
     if (nameCmp !== 0) return nameCmp;
-    return a.folder.id.localeCompare(b.folder.id);
+    return tieBreakCollator.compare(a.folder.id, b.folder.id);
   });
 
   return {

@@ -10,6 +10,7 @@ import {
 import {
   MAX_FOLDER_NAME_BYTES,
   sanitizeFolderNameInput,
+  sanitizeLinkTitle,
   toHttpUrlOrEmpty,
   truncateUtf8,
 } from './kanban-rules';
@@ -83,9 +84,13 @@ async function compressDeflateRaw(bytes: Uint8Array): Promise<Uint8Array | null>
   try {
     const stream = new CompressionStream('deflate-raw');
     const writer = stream.writable.getWriter();
+    let writeFailed = false;
     const writePromise = writer
       .write(bytes as BufferSource)
-      .then(() => writer.close());
+      .then(() => writer.close())
+      .catch(() => {
+        writeFailed = true;
+      });
     const reader = stream.readable.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -98,6 +103,7 @@ async function compressDeflateRaw(bytes: Uint8Array): Promise<Uint8Array | null>
       }
     }
     await writePromise;
+    if (writeFailed) return null;
     const out = new Uint8Array(total);
     let offset = 0;
     for (const chunk of chunks) {
@@ -158,7 +164,10 @@ function sanitizeSharedTags(raw: unknown): string[] {
   for (const item of raw) {
     if (result.length >= MAX_LINK_TAGS) break;
     if (typeof item !== 'string') continue;
-    const clean = item.trim().replace(/^#+/, '').trim().slice(0, MAX_TAG_LENGTH);
+    const clean = truncateUtf8(
+      item.trim().replace(/^#+/, '').trim(),
+      MAX_TAG_LENGTH
+    ).trim();
     const key = clean.toLowerCase();
     if (!key || key === 'saved-tab' || seen.has(key)) continue;
     seen.add(key);
@@ -183,7 +192,7 @@ function sanitizePayload(input: ShareGroupPayload): ShareGroupPayload {
     const rawUrl = typeof entry[1] === 'string' ? entry[1].trim() : '';
     const safeUrl = toHttpUrlOrEmpty(rawUrl, MAX_LINK_URL_LENGTH);
     if (!safeUrl) continue;
-    const title = truncateUtf8(rawTitle, 240);
+    const title = sanitizeLinkTitle(rawTitle, '', 240);
     const tags = sanitizeSharedTags(entry[2]);
     if (tags.length > 0) {
       tabs.push([title, safeUrl, tags]);
@@ -208,7 +217,7 @@ export function buildSharePayloadFromGroup(
     if (tabs.length >= MAX_SHARED_TABS) break;
     const safeUrl = toHttpUrlOrEmpty(link.url, MAX_LINK_URL_LENGTH);
     if (!safeUrl) continue;
-    const title = truncateUtf8((link.title || link.domain || '').trim(), 240);
+    const title = sanitizeLinkTitle(link.title || '', link.domain || '', 240);
     const tags = sanitizeSharedTags(link.tags);
     if (tags.length > 0) {
       tabs.push([title, safeUrl, tags]);

@@ -79,12 +79,11 @@ const YOUTUBE_TRACKING_PARAMS = new Set([
   'ab_channel',
 ]);
 
-const SI_TRACKING_HOSTS = new Set([
+const SI_TRACKING_HOSTS = [
   'spotify.com',
-  'open.spotify.com',
   'instagram.com',
   'reddit.com',
-]);
+] as const;
 
 const X_TWITTER_TRACKING_PARAMS = new Set(['s', 't']);
 
@@ -189,7 +188,7 @@ export function stripTrailingUrlPunctuation(raw: string): string {
       last === '`'
     ) {
       // Keep trailing `...` intact so truncated-URL detection can still identify it.
-      if (last === '.' && value.endsWith('..')) {
+      if (last === '.' && value.endsWith('...')) {
         break;
       }
       value = value.slice(0, -1);
@@ -303,7 +302,7 @@ export function isTrackingQueryParam(key: string, hostname?: string): boolean {
   if (
     lowerKey === 'si' &&
     (isGoogleDomainHost(host) ||
-      Array.from(SI_TRACKING_HOSTS).some((base) => hostMatches(host, base)))
+      SI_TRACKING_HOSTS.some((base) => hostMatches(host, base)))
   ) {
     return true;
   }

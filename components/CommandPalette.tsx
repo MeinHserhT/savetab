@@ -43,6 +43,7 @@ import { computeDuplicateHighlightMap } from '@/lib/duplicate-highlight';
 import { cleanTrackingUrl } from '@/lib/url-cleaner';
 import {
   type BoardStatusFilter,
+  copyTextToClipboard,
   getFaviconCandidates,
   pickNextTabGroupColor,
   scrollToBoardColumn,
@@ -235,6 +236,26 @@ function CommandPaletteBody({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const keyboardNavRef = useRef(false);
+  const isOpenRef = useRef(isOpen);
+  const isExportingRef = useRef(false);
+  const copyNoticeTimerRef = useRef<number | null>(null);
+
+  const clearCopyNoticeTimer = useCallback(() => {
+    if (
+      copyNoticeTimerRef.current !== null &&
+      typeof window !== 'undefined'
+    ) {
+      window.clearTimeout(copyNoticeTimerRef.current);
+      copyNoticeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      isOpenRef.current = false;
+      clearCopyNoticeTimer();
+    };
+  }, [clearCopyNoticeTimer]);
 
   const closeAndRestoreFocus = useCallback(() => {
     onClose(true);
@@ -245,7 +266,9 @@ function CommandPaletteBody({
   }, [onClose]);
 
   useEffect(() => {
+    isOpenRef.current = isOpen;
     if (!isOpen) return;
+    clearCopyNoticeTimer();
     setQuery('');
     setActiveIndex(0);
     setVisibleLinkLimit(INITIAL_LINK_LIMIT);
@@ -256,7 +279,7 @@ function CommandPaletteBody({
       inputRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [isOpen, ensureArchivedLinksLoaded]);
+  }, [isOpen, ensureArchivedLinksLoaded, clearCopyNoticeTimer]);
 
   useModalFocusTrap({
     isOpen,
@@ -359,19 +382,16 @@ function CommandPaletteBody({
 
   const indexedTags = useMemo<PaletteTagItem[]>(() => {
     const byKey = new Map<string, { tag: string; count: number }>();
-    for (const link of links) {
-      const visible = filterVisibleTags(link.tags);
+    for (const entry of searchIndex.links) {
       const seenOnLink = new Set<string>();
-      for (const rawTag of visible) {
-        const cleanTag = rawTag.trim();
-        const norm = normalizeSearchText(cleanTag.replace(/^#+/, ''));
+      for (const { raw, norm } of entry.normTags) {
         if (!norm || seenOnLink.has(norm)) continue;
         seenOnLink.add(norm);
         const existing = byKey.get(norm);
         if (existing) {
           existing.count += 1;
         } else {
-          byKey.set(norm, { tag: cleanTag, count: 1 });
+          byKey.set(norm, { tag: raw, count: 1 });
         }
       }
     }
@@ -383,7 +403,7 @@ function CommandPaletteBody({
         count: entry.count,
       }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-  }, [links]);
+  }, [searchIndex.links]);
 
   const matchedTags = useMemo<PaletteTagItem[]>(() => {
     if (!trimmedQuery || indexedTags.length === 0) return [];
@@ -441,12 +461,11 @@ function CommandPaletteBody({
     return map;
   }, [searchResult.links]);
 
-  const paletteActions = useMemo<PaletteActionItem[]>(() => {
-    if (parsedQuery.hasOperators) return [];
-    const allActions: PaletteActionItem[] = [];
+  const allActions = useMemo<PaletteActionItem[]>(() => {
+    const actions: PaletteActionItem[] = [];
 
     if (onOpenAddModal) {
-      allActions.push({
+      actions.push({
         kind: 'action',
         id: 'add-tab',
         label: t.commandPalette.actionAddTab,
@@ -457,7 +476,7 @@ function CommandPaletteBody({
       });
     }
 
-    allActions.push({
+    actions.push({
       kind: 'action',
       id: 'create-group',
       label: t.commandPalette.actionCreateGroup,
@@ -468,7 +487,7 @@ function CommandPaletteBody({
     });
 
     if (onOpenImportModal) {
-      allActions.push({
+      actions.push({
         kind: 'action',
         id: 'import-tabs',
         label: t.commandPalette.actionImportTabs,
@@ -479,7 +498,7 @@ function CommandPaletteBody({
       });
     }
 
-    allActions.push({
+    actions.push({
       kind: 'action',
       id: 'toggle-view',
       label: t.commandPalette.actionToggleView,
@@ -491,7 +510,7 @@ function CommandPaletteBody({
     });
 
     if (onOpenShortcutsModal) {
-      allActions.push({
+      actions.push({
         kind: 'action',
         id: 'open-shortcuts',
         label: t.commandPalette.actionShortcuts,
@@ -503,7 +522,7 @@ function CommandPaletteBody({
     }
 
     if (onOpenBackgroundModal) {
-      allActions.push({
+      actions.push({
         kind: 'action',
         id: 'customize-background',
         label: t.background.commandLabel,
@@ -515,7 +534,7 @@ function CommandPaletteBody({
     }
 
     const themeDesc = mode === 'dark' ? t.theme.lightTitle : t.theme.darkTitle;
-    allActions.push({
+    actions.push({
       kind: 'action',
       id: 'toggle-theme',
       label: t.commandPalette.actionToggleTheme,
@@ -529,7 +548,7 @@ function CommandPaletteBody({
       cardDensity === 'compact'
         ? t.header.densitySwitchToComfortableTitle
         : t.header.densitySwitchToCompactTitle;
-    allActions.push({
+    actions.push({
       kind: 'action',
       id: 'toggle-density',
       label: t.commandPalette.actionToggleDensity,
@@ -540,7 +559,7 @@ function CommandPaletteBody({
     });
 
     const langDesc = lang === 'vi' ? t.header.langEnTitle : t.header.langViTitle;
-    allActions.push({
+    actions.push({
       kind: 'action',
       id: 'toggle-language',
       label: t.commandPalette.actionToggleLanguage,
@@ -554,7 +573,7 @@ function CommandPaletteBody({
       ? t.header.autoTranslateCjkOn
       : t.header.autoTranslateCjkOff;
     const cjkDesc = `${t.header.autoTranslateCjkDesc} (${cjkStateLabel})`;
-    allActions.push({
+    actions.push({
       kind: 'action',
       id: 'toggle-auto-cjk',
       label: t.commandPalette.actionToggleAutoCjk,
@@ -565,7 +584,7 @@ function CommandPaletteBody({
     });
 
     if (hasWorkspaceData) {
-      allActions.push(
+      actions.push(
         {
           kind: 'action',
           id: 'export-bookmarks',
@@ -605,15 +624,8 @@ function CommandPaletteBody({
       );
     }
 
-    if (isTagQuery) return [];
-    const normQuery = normalizeSearchText(query);
-    if (!normQuery) return allActions;
-    const tokens = normQuery.split(/\s+/).filter(Boolean);
-    return allActions.filter((action) =>
-      tokens.every((token) => action.keywords.includes(token))
-    );
+    return actions;
   }, [
-    parsedQuery.hasOperators,
     hasWorkspaceData,
     onOpenAddModal,
     onOpenImportModal,
@@ -624,8 +636,6 @@ function CommandPaletteBody({
     cardDensity,
     lang,
     autoTranslateCjk,
-    isTagQuery,
-    query,
     t.commandPalette,
     t.board,
     t.background,
@@ -633,6 +643,16 @@ function CommandPaletteBody({
     t.header,
     t.exportWorkspace,
   ]);
+
+  const paletteActions = useMemo<PaletteActionItem[]>(() => {
+    if (parsedQuery.hasOperators || isTagQuery) return [];
+    const normQuery = normalizeSearchText(query);
+    if (!normQuery) return allActions;
+    const tokens = normQuery.split(/\s+/).filter(Boolean);
+    return allActions.filter((action) =>
+      tokens.every((token) => action.keywords.includes(token))
+    );
+  }, [allActions, parsedQuery.hasOperators, isTagQuery, query]);
 
   const showLoadingState = isLoading && !hasWorkspaceData;
 
@@ -709,6 +729,8 @@ function CommandPaletteBody({
         | 'export-markdown'
         | 'export-html'
     ) => {
+      if (isExportingRef.current) return;
+      isExportingRef.current = true;
       let ok = false;
       try {
         await ensureArchivedLinksLoaded();
@@ -748,11 +770,15 @@ function CommandPaletteBody({
         }
       } catch {
         ok = false;
+      } finally {
+        isExportingRef.current = false;
       }
       if (!ok) {
         useLinkStore.setState({ errorMessage: t.exportWorkspace.exportFailed });
       }
-      closeAndRestoreFocus();
+      if (isOpenRef.current) {
+        closeAndRestoreFocus();
+      }
     },
     [
       ensureArchivedLinksLoaded,
@@ -761,15 +787,21 @@ function CommandPaletteBody({
     ]
   );
 
-  const handleCopyActiveLinkUrl = useCallback(async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
+  const handleCopyActiveLinkUrl = useCallback(
+    async (url: string) => {
+      const copied = await copyTextToClipboard(url);
+      if (!copied || !isOpenRef.current) return;
       setCopiedUrlNotice(true);
-      window.setTimeout(() => setCopiedUrlNotice(false), 1800);
-    } catch {
-      // Ignore clipboard permission denial
-    }
-  }, []);
+      clearCopyNoticeTimer();
+      if (typeof window !== 'undefined') {
+        copyNoticeTimerRef.current = window.setTimeout(() => {
+          copyNoticeTimerRef.current = null;
+          setCopiedUrlNotice(false);
+        }, 1800);
+      }
+    },
+    [clearCopyNoticeTimer]
+  );
 
   const activateItem = useCallback(
     (
@@ -951,7 +983,7 @@ function CommandPaletteBody({
   );
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 
     if (e.key === 'ArrowDown') {
       if (!showListbox) return;
@@ -1012,6 +1044,20 @@ function CommandPaletteBody({
     0,
     searchResult.totalMatchedLinks - searchResult.links.length
   );
+  const quickAddOptionId = quickAddItem ? getOptionId(quickAddItem) : '';
+  const quickAddFlatIdx = quickAddItem
+    ? (flatIndexById.get(quickAddOptionId) ?? 0)
+    : -1;
+  const isQuickAddActive =
+    quickAddItem !== null && quickAddFlatIdx === clampedActiveIndex;
+  const applyFilterOptionId = applyFilterItem
+    ? getOptionId(applyFilterItem)
+    : '';
+  const applyFilterFlatIdx = applyFilterItem
+    ? (flatIndexById.get(applyFilterOptionId) ?? 0)
+    : -1;
+  const isApplyFilterActive =
+    applyFilterItem !== null && applyFilterFlatIdx === clampedActiveIndex;
 
   const renderActionIcon = (id: PaletteActionId, isActive: boolean) => {
     const cls = `w-4 h-4 shrink-0 ${
@@ -1082,7 +1128,7 @@ function CommandPaletteBody({
               aria-selected={isActive}
               data-testid={`command-palette-tag-${tagItem.id}`}
               onMouseMove={() => {
-                if (flatIdx >= 0 && activeIndex !== flatIdx) {
+                if (flatIdx >= 0 && clampedActiveIndex !== flatIdx) {
                   setActiveIndex(flatIdx);
                 }
               }}
@@ -1149,7 +1195,7 @@ function CommandPaletteBody({
         }
       }}
       className={`fixed inset-0 z-[60] flex items-start justify-center px-3 sm:px-4 pt-[6svh] sm:pt-[12svh] bg-[var(--tf-scrim)] ${
-        isClosing ? 'tf-fade-out' : 'tf-fade-in'
+        isClosing ? 'tf-fade-out pointer-events-none' : 'tf-fade-in'
       }`}
     >
       <div
@@ -1188,6 +1234,7 @@ function CommandPaletteBody({
             onChange={(e) => {
               setQuery(e.target.value);
               setActiveIndex(0);
+              setVisibleLinkLimit(INITIAL_LINK_LIMIT);
             }}
             onKeyDown={handleInputKeyDown}
             placeholder={t.commandPalette.inputPlaceholder}
@@ -1200,6 +1247,7 @@ function CommandPaletteBody({
               onClick={() => {
                 setQuery('');
                 setActiveIndex(0);
+                setVisibleLinkLimit(INITIAL_LINK_LIMIT);
                 inputRef.current?.focus();
               }}
               aria-label={t.commandPalette.clearSearchAria}
@@ -1326,105 +1374,99 @@ function CommandPaletteBody({
                   aria-label={t.commandPalette.resultsAria}
                   className="space-y-3"
                 >
-                  {quickAddItem && (() => {
-                    const optionId = getOptionId(quickAddItem);
-                    const flatIdx = flatIndexById.get(optionId) ?? 0;
-                    const isActive = flatIdx === clampedActiveIndex;
-                    return (
+                  {quickAddItem && (
+                    <div
+                      role="group"
+                      aria-labelledby="command-palette-section-quick-add"
+                      className="space-y-0.5"
+                    >
                       <div
-                        role="group"
-                        aria-labelledby="command-palette-section-quick-add"
-                        className="space-y-0.5"
+                        id="command-palette-section-quick-add"
+                        role="presentation"
+                        className="sr-only"
                       >
-                        <div
-                          id="command-palette-section-quick-add"
-                          role="presentation"
-                          className="sr-only"
-                        >
-                          {t.commandPalette.actionAddTab}
-                        </div>
-                        <div
-                          id={optionId}
-                          role="option"
-                          aria-selected={isActive}
-                          data-testid="command-palette-quick-add"
-                          onMouseMove={() => {
-                            if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
-                          }}
-                          onClick={() => activateItem(quickAddItem, false)}
-                          className={`flex items-center gap-2.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
-                            isActive
-                              ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
-                              : 'border-l-transparent bg-[var(--tf-surface)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
-                          }`}
-                        >
-                          <PlusCircle
-                            className="w-4 h-4 shrink-0 text-[var(--tf-accent-text)]"
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="tf-text-body font-semibold text-[var(--tf-text)] truncate">
-                              {t.commandPalette.quickAddUrl(quickAddItem.displayUrl)}
-                            </p>
-                            <p className="tf-text-sm text-[var(--tf-text-secondary)] truncate">
-                              {t.commandPalette.quickAddUrlHint}
-                            </p>
-                          </div>
+                        {t.commandPalette.actionAddTab}
+                      </div>
+                      <div
+                        id={quickAddOptionId}
+                        role="option"
+                        aria-selected={isQuickAddActive}
+                        data-testid="command-palette-quick-add"
+                        onMouseMove={() => {
+                          if (clampedActiveIndex !== quickAddFlatIdx) {
+                            setActiveIndex(quickAddFlatIdx);
+                          }
+                        }}
+                        onClick={() => activateItem(quickAddItem, false)}
+                        className={`flex items-center gap-2.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
+                          isQuickAddActive
+                            ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
+                            : 'border-l-transparent bg-[var(--tf-surface)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
+                        }`}
+                      >
+                        <PlusCircle
+                          className="w-4 h-4 shrink-0 text-[var(--tf-accent-text)]"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="tf-text-body font-semibold text-[var(--tf-text)] truncate">
+                            {t.commandPalette.quickAddUrl(quickAddItem.displayUrl)}
+                          </p>
+                          <p className="tf-text-sm text-[var(--tf-text-secondary)] truncate">
+                            {t.commandPalette.quickAddUrlHint}
+                          </p>
                         </div>
                       </div>
-                    );
-                  })()}
+                    </div>
+                  )}
 
-                  {applyFilterItem && (() => {
-                    const optionId = getOptionId(applyFilterItem);
-                    const flatIdx = flatIndexById.get(optionId) ?? 0;
-                    const isActive = flatIdx === clampedActiveIndex;
-                    return (
+                  {applyFilterItem && (
+                    <div
+                      role="group"
+                      aria-labelledby="command-palette-section-apply-filter"
+                      className="space-y-0.5"
+                    >
                       <div
-                        role="group"
-                        aria-labelledby="command-palette-section-apply-filter"
-                        className="space-y-0.5"
+                        id="command-palette-section-apply-filter"
+                        role="presentation"
+                        className="sr-only"
                       >
-                        <div
-                          id="command-palette-section-apply-filter"
-                          role="presentation"
-                          className="sr-only"
-                        >
-                          {t.commandPalette.applyFilterToBoard}
-                        </div>
-                        <div
-                          id={optionId}
-                          role="option"
-                          aria-selected={isActive}
-                          data-testid="command-palette-apply-filter"
-                          onMouseMove={() => {
-                            if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
-                          }}
-                          onClick={() => activateItem(applyFilterItem, false)}
-                          className={`flex items-center gap-2.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
-                            isActive
-                              ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
-                              : 'border-l-transparent bg-[var(--tf-surface)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
-                          }`}
-                        >
-                          <Filter
-                            className="w-4 h-4 shrink-0 text-[var(--tf-accent-text)]"
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="tf-text-body font-semibold text-[var(--tf-text)] truncate">
-                              {t.commandPalette.applyFilterToBoard}
-                            </p>
-                            <p className="tf-text-sm text-[var(--tf-text-secondary)] truncate">
-                              {t.commandPalette.applyFilterToBoardDesc(
-                                applyFilterItem.summary
-                              )}
-                            </p>
-                          </div>
+                        {t.commandPalette.applyFilterToBoard}
+                      </div>
+                      <div
+                        id={applyFilterOptionId}
+                        role="option"
+                        aria-selected={isApplyFilterActive}
+                        data-testid="command-palette-apply-filter"
+                        onMouseMove={() => {
+                          if (clampedActiveIndex !== applyFilterFlatIdx) {
+                            setActiveIndex(applyFilterFlatIdx);
+                          }
+                        }}
+                        onClick={() => activateItem(applyFilterItem, false)}
+                        className={`flex items-center gap-2.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] px-2.5 py-2 rounded-[var(--tf-radius-md)] border-l-2 transition-colors duration-150 ${
+                          isApplyFilterActive
+                            ? 'border-l-[var(--tf-accent)] bg-[var(--tf-accent-soft)] text-[var(--tf-text)]'
+                            : 'border-l-transparent bg-[var(--tf-surface)] text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)]'
+                        }`}
+                      >
+                        <Filter
+                          className="w-4 h-4 shrink-0 text-[var(--tf-accent-text)]"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="tf-text-body font-semibold text-[var(--tf-text)] truncate">
+                            {t.commandPalette.applyFilterToBoard}
+                          </p>
+                          <p className="tf-text-sm text-[var(--tf-text-secondary)] truncate">
+                            {t.commandPalette.applyFilterToBoardDesc(
+                              applyFilterItem.summary
+                            )}
+                          </p>
                         </div>
                       </div>
-                    );
-                  })()}
+                    </div>
+                  )}
 
                   {isTagQuery &&
                     renderTagsSection(
@@ -1473,7 +1515,7 @@ function CommandPaletteBody({
                             aria-selected={isActive}
                             data-testid={`command-palette-folder-${hit.folder.id}`}
                             onMouseMove={() => {
-                              if (flatIdx >= 0 && activeIndex !== flatIdx) {
+                              if (flatIdx >= 0 && clampedActiveIndex !== flatIdx) {
                                 setActiveIndex(flatIdx);
                               }
                             }}
@@ -1593,7 +1635,7 @@ function CommandPaletteBody({
                             aria-selected={isActive}
                             data-testid={`command-palette-link-${hit.link.id}`}
                             onMouseMove={() => {
-                              if (flatIdx >= 0 && activeIndex !== flatIdx) {
+                              if (flatIdx >= 0 && clampedActiveIndex !== flatIdx) {
                                 setActiveIndex(flatIdx);
                               }
                             }}
@@ -1779,7 +1821,7 @@ function CommandPaletteBody({
                             aria-selected={isActive}
                             data-testid={`command-palette-action-${action.id}`}
                             onMouseMove={() => {
-                              if (flatIdx >= 0 && activeIndex !== flatIdx) {
+                              if (flatIdx >= 0 && clampedActiveIndex !== flatIdx) {
                                 setActiveIndex(flatIdx);
                               }
                             }}

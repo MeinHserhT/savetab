@@ -118,7 +118,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
             data-testid="focus-breadcrumb-all-btn"
             onClick={() => onSelectFocusFolder(null)}
             aria-label={t.board.exitFocusAria}
-            className="min-h-[36px] md:min-h-[26px] touch:min-h-[44px] px-1 rounded-[var(--tf-radius-xs)] hover:underline whitespace-nowrap shrink-0"
+            className="min-h-[44px] md:min-h-[26px] touch:min-h-[44px] px-1.5 md:px-1 touch:px-1.5 rounded-[var(--tf-radius-xs)] hover:underline whitespace-nowrap shrink-0"
           >
             {t.board.focusBreadcrumbAll}
           </button>
@@ -135,7 +135,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
                   <button
                     type="button"
                     onClick={() => onSelectFocusFolder(crumb.id)}
-                    className="min-h-[36px] md:min-h-[26px] touch:min-h-[44px] px-1 rounded-[var(--tf-radius-xs)] hover:underline truncate max-w-[140px]"
+                    className="min-h-[44px] md:min-h-[26px] touch:min-h-[44px] px-1.5 md:px-1 touch:px-1.5 rounded-[var(--tf-radius-xs)] hover:underline truncate max-w-[140px]"
                   >
                     {crumb.name}
                   </button>
@@ -148,7 +148,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
             onClick={() => onSelectFocusFolder(null)}
             aria-label={t.board.exitFocusAria}
             title={t.board.exitFocusAria}
-            className="ml-0.5 inline-flex items-center justify-center w-6 h-6 md:w-5 md:h-5 rounded-full hover:bg-[var(--tf-accent)]/20 transition-colors shrink-0"
+            className="ml-0.5 inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 md:min-w-0 md:min-h-0 md:w-5 md:h-5 md:mr-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-mr-2 rounded-full hover:bg-[var(--tf-accent)]/20 transition-colors shrink-0"
           >
             <X className="w-3 h-3" aria-hidden="true" />
           </button>
@@ -168,7 +168,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           aria-pressed={viewMode === 'kanban'}
           onClick={() => onViewModeChange('kanban')}
           title={t.board.viewKanban}
-          className={`inline-flex items-center gap-1 min-h-[40px] md:min-h-[26px] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-sm)] tf-card-meta font-semibold transition-colors ${
+          className={`inline-flex items-center justify-center gap-1 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-[26px] touch:min-w-[44px] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-sm)] tf-card-meta font-semibold transition-colors ${
             viewMode === 'kanban'
               ? 'bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-xs'
               : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)]'
@@ -183,7 +183,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           aria-pressed={viewMode === 'list'}
           onClick={() => onViewModeChange('list')}
           title={t.board.viewList}
-          className={`inline-flex items-center gap-1 min-h-[40px] md:min-h-[26px] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-sm)] tf-card-meta font-semibold transition-colors ${
+          className={`inline-flex items-center justify-center gap-1 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-[26px] touch:min-w-[44px] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-sm)] tf-card-meta font-semibold transition-colors ${
             viewMode === 'list'
               ? 'bg-[var(--tf-elevated)] text-[var(--tf-text)] shadow-xs'
               : 'text-[var(--tf-text-muted)] hover:text-[var(--tf-text)]'
@@ -228,7 +228,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
             data-active={isActive ? 'true' : undefined}
             aria-pressed={isActive}
             onClick={() => onStatusFilterChange(item.key)}
-            className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
+            className="tf-filter-chip"
           >
             <span>{item.label}</span>
             <span className="tf-tabular opacity-80">{item.count}</span>
@@ -244,7 +244,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           data-active={activeFacets.has('pinned') ? 'true' : undefined}
           aria-pressed={activeFacets.has('pinned')}
           onClick={() => onToggleFacet('pinned')}
-          className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
+          className="tf-filter-chip"
         >
           <Pin className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span>{t.filters.filterPinned}</span>
@@ -267,7 +267,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
               onToggleFacet(isStale90 ? 'stale90' : 'stale30');
             }
           }}
-          className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
+          className="tf-filter-chip"
         >
           <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span>
@@ -286,7 +286,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           data-active={activeFacets.has('broken') ? 'true' : undefined}
           aria-pressed={activeFacets.has('broken')}
           onClick={() => onToggleFacet('broken')}
-          className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
+          className="tf-filter-chip"
         >
           <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span>{t.filters.filterBroken}</span>
@@ -301,7 +301,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           data-active={activeFacets.has('duplicates') ? 'true' : undefined}
           aria-pressed={activeFacets.has('duplicates')}
           onClick={() => onToggleFacet('duplicates')}
-          className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
+          className="tf-filter-chip"
         >
           <Copy className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span>{t.filters.filterDuplicates}</span>
@@ -319,7 +319,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           aria-pressed={isTagExplorerOpen}
           aria-label={t.filters.tagsExplorerAria}
           onClick={onToggleTagExplorer}
-          className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
+          className="tf-filter-chip"
         >
           <Tag className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span>{t.filters.tagsExplorerBtn}</span>
@@ -335,7 +335,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           aria-label={t.filters.removeTagFilterAria(activeTagFilter)}
           title={t.filters.removeTagFilterAria(activeTagFilter)}
           onClick={onClearTagFilter}
-          className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
+          className="tf-filter-chip"
         >
           <Tag className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span className="max-w-[140px] truncate">
@@ -350,8 +350,9 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           type="button"
           data-testid="clear-filters-btn"
           onClick={onClearAllFilters}
-          className="tf-filter-chip min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px]"
+          className="tf-filter-chip tf-btn-danger-soft"
         >
+          <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{t.filters.clearFilters}</span>
         </button>
       )}
@@ -362,13 +363,14 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
           <button
             type="button"
             data-testid="show-hidden-lanes-btn"
+            aria-pressed={showEmptyLanesOverride}
             onClick={onToggleShowEmptyLanes}
-            className="inline-flex items-center gap-1 min-h-[40px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2.5 py-1 rounded-full border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] tf-card-meta font-medium whitespace-nowrap"
+            className="inline-flex items-center gap-1 min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2.5 py-1 rounded-full border border-[var(--tf-border)] bg-[var(--tf-surface)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] tf-card-meta font-medium whitespace-nowrap"
           >
             <Eye className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span>
               {showEmptyLanesOverride
-                ? t.board.hiddenEmptyLanesNotice(0)
+                ? t.board.hideEmptyLanesBtn
                 : `${t.board.hiddenEmptyLanesNotice(hiddenEmptyLaneCount)} · ${t.board.showAllLanesBtn}`}
             </span>
           </button>
@@ -427,7 +429,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
               onClick={onCancelEnrichment}
               aria-label={t.board.cancelEnrichingAria}
               title={t.board.cancelEnrichingAria}
-              className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -my-2.5 -mr-2.5 md:min-w-0 md:min-h-0 md:w-5 md:h-5 md:my-0 md:mr-0 touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 touch:-my-2.5 touch:-mr-2.5 rounded-full text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors"
             >
               <X className="w-3 h-3" aria-hidden="true" />
             </button>

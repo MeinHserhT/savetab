@@ -146,13 +146,19 @@ export function HeaderToolsMenu({
       }
     };
 
+    const handleClosePopovers = () => {
+      closeMenu(false);
+    };
+
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('tabflow:external-modal', handleExternalModal);
+    window.addEventListener('tabflow:close-popovers', handleClosePopovers);
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('tabflow:external-modal', handleExternalModal);
+      window.removeEventListener('tabflow:close-popovers', handleClosePopovers);
     };
   }, [isOpen, closeMenu]);
 

@@ -2,24 +2,33 @@ const CACHE_VERSION = 'v6';
 const CACHE_PREFIX = 'tabflow-shell-';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const IMAGE_CACHE_PREFIX = 'tabflow-img-';
-const IMAGE_CACHE_NAME = `${IMAGE_CACHE_PREFIX}${CACHE_VERSION}`;
 
 const MAX_STATIC_ENTRIES = 160;
-const MAX_IMAGE_ENTRIES = 80;
 
 const PRECACHE_URLS = [
   '/',
   '/assets/icons/icon-192.png',
   '/assets/icons/icon-512.png',
 ];
+const PRECACHE_PATHNAMES = new Set(PRECACHE_URLS);
+
+function isProtectedPrecacheRequest(req) {
+  try {
+    return PRECACHE_PATHNAMES.has(new URL(req.url, self.location.origin).pathname);
+  } catch {
+    return PRECACHE_PATHNAMES.has(req.url);
+  }
+}
 
 async function trimCache(cacheName, maxEntries) {
   try {
     const cache = await caches.open(cacheName);
     const keys = await cache.keys();
     if (keys.length <= maxEntries) return;
+    const evictable = keys.filter((req) => !isProtectedPrecacheRequest(req));
     const excess = keys.length - maxEntries;
-    await Promise.all(keys.slice(0, excess).map((req) => cache.delete(req)));
+    if (excess <= 0 || evictable.length === 0) return;
+    await Promise.all(evictable.slice(0, excess).map((req) => cache.delete(req)));
   } catch {
     // Ignore cache trimming errors in restricted storage contexts.
   }
@@ -54,7 +63,7 @@ self.addEventListener('activate', (event) => {
             .filter(
               (key) =>
                 (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME) ||
-                (key.startsWith(IMAGE_CACHE_PREFIX) && key !== IMAGE_CACHE_NAME)
+                key.startsWith(IMAGE_CACHE_PREFIX)
             )
             .map((key) => caches.delete(key))
         )
@@ -91,19 +100,22 @@ self.addEventListener('message', (event) => {
     if (safeUrls.length === 0) return;
 
     event.waitUntil(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        await Promise.allSettled(
-          safeUrls.map(async (href) => {
-            const existing = await cache.match(href);
-            if (existing) return;
-            const res = await fetch(href, { credentials: 'same-origin' });
-            if (isCacheableResponse(res)) {
-              await cache.put(href, res);
-            }
-          })
-        );
-        await trimCache(CACHE_NAME, MAX_STATIC_ENTRIES);
-      })
+      caches
+        .open(CACHE_NAME)
+        .then(async (cache) => {
+          await Promise.allSettled(
+            safeUrls.map(async (href) => {
+              const existing = await cache.match(href);
+              if (existing) return;
+              const res = await fetch(href, { credentials: 'same-origin' });
+              if (isCacheableResponse(res)) {
+                await cache.put(href, res).catch(() => {});
+              }
+            })
+          );
+          await trimCache(CACHE_NAME, MAX_STATIC_ENTRIES);
+        })
+        .catch(() => {})
     );
   }
 });
@@ -145,16 +157,25 @@ self.addEventListener('fetch', (event) => {
           if (isCacheableResponse(response)) {
             const copy = response.clone();
             const cacheKey = url.pathname === '/' ? '/' : request;
-            void caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, copy));
+            event.waitUntil(
+              caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(cacheKey, copy))
+                .catch(() => {})
+            );
           }
           return response;
         })
         .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const exact = await cache.match(request);
-          if (exact) return exact;
-          const shell = await cache.match('/');
-          if (shell) return shell;
+          try {
+            const cache = await caches.open(CACHE_NAME);
+            const exact = await cache.match(request);
+            if (exact) return exact;
+            const shell = await cache.match('/');
+            if (shell) return shell;
+          } catch {
+            // Fall through to offline response when Cache Storage is unavailable.
+          }
           return new Response('Offline', {
             status: 503,
             statusText: 'Service Unavailable',
@@ -166,47 +187,21 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.pathname.startsWith('/_next/static/')) {
-    // Content-hashed build assets: cache-first with LRU eviction.
+    // Content-hashed build assets: cache-first with FIFO eviction.
     event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(request);
-        if (cached) return cached;
+      (async () => {
+        const cache = await caches.open(CACHE_NAME).catch(() => null);
+        if (cache) {
+          const cached = await cache.match(request).catch(() => undefined);
+          if (cached) return cached;
+        }
         const response = await fetch(request);
-        if (isCacheableResponse(response)) {
-          await cache.put(request, response.clone());
+        if (cache && isCacheableResponse(response)) {
+          await cache.put(request, response.clone()).catch(() => {});
           event.waitUntil(trimCache(CACHE_NAME, MAX_STATIC_ENTRIES));
         }
         return response;
-      })
-    );
-    return;
-  }
-
-  if (url.pathname.startsWith('/_next/image')) {
-    // Optimized Next.js image responses: stale-while-revalidate in a dedicated bounded cache.
-    event.respondWith(
-      caches.open(IMAGE_CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(request);
-        const networkPromise = fetch(request)
-          .then(async (response) => {
-            if (isCacheableResponse(response)) {
-              await cache.put(request, response.clone());
-              await trimCache(IMAGE_CACHE_NAME, MAX_IMAGE_ENTRIES);
-            }
-            return response;
-          })
-          .catch(() => null);
-
-        if (cached) {
-          event.waitUntil(networkPromise);
-          return cached;
-        }
-        const networkResponse = await networkPromise;
-        return (
-          networkResponse ||
-          new Response('', { status: 504, statusText: 'Gateway Timeout' })
-        );
-      })
+      })()
     );
     return;
   }
@@ -214,12 +209,15 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/assets/')) {
     // Non-hashed static assets: stale-while-revalidate.
     event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(request);
+      (async () => {
+        const cache = await caches.open(CACHE_NAME).catch(() => null);
+        const cached = cache
+          ? await cache.match(request).catch(() => undefined)
+          : undefined;
         const networkPromise = fetch(request)
-          .then((response) => {
-            if (isCacheableResponse(response)) {
-              void cache.put(request, response.clone());
+          .then(async (response) => {
+            if (cache && isCacheableResponse(response)) {
+              await cache.put(request, response.clone()).catch(() => {});
             }
             return response;
           })
@@ -234,7 +232,7 @@ self.addEventListener('fetch', (event) => {
           networkResponse ||
           new Response('', { status: 504, statusText: 'Gateway Timeout' })
         );
-      })
+      })()
     );
   }
 });

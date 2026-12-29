@@ -107,24 +107,52 @@ export function saveStoredBackgroundConfig(
   }
 }
 
-function openBackgroundDb(): Promise<IDBDatabase | null> {
+const BG_IDB_OPEN_TIMEOUT_MS = 2000;
+
+function safeCloseDb(db: IDBDatabase | null | undefined): void {
+  if (!db) return;
+  try {
+    db.close();
+  } catch {
+    // Ignore close errors
+  }
+}
+
+function openBackgroundDb(
+  timeoutMs = BG_IDB_OPEN_TIMEOUT_MS
+): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !('indexedDB' in window)) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) {
+        safeCloseDb(db);
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(db);
+    };
+    const timer = setTimeout(() => finish(null), Math.max(0, timeoutMs));
     try {
       const req = window.indexedDB.open(IDB_DB_NAME, 1);
       req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
-          db.createObjectStore(IDB_STORE_NAME);
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+            db.createObjectStore(IDB_STORE_NAME);
+          }
+        } catch {
+          // Handled by onerror/onabort
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -133,73 +161,89 @@ export async function saveCustomBackgroundBlob(blob: Blob): Promise<boolean> {
   const db = await openBackgroundDb();
   if (!db) return false;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      safeCloseDb(db);
+      resolve(ok);
+    };
     try {
       const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
       tx.objectStore(IDB_STORE_NAME).put(blob, IDB_ACTIVE_KEY);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve(false);
-      };
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
     } catch {
-      db.close();
-      resolve(false);
+      finish(false);
+    }
+  });
+}
+
+export type BackgroundBlobReadResult =
+  | { status: 'found'; blob: Blob }
+  | { status: 'missing' }
+  | { status: 'error' };
+
+export async function loadCustomBackgroundBlobWithStatus(): Promise<BackgroundBlobReadResult> {
+  const db = await openBackgroundDb();
+  if (!db) return { status: 'error' };
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: BackgroundBlobReadResult) => {
+      if (settled) return;
+      settled = true;
+      safeCloseDb(db);
+      resolve(result);
+    };
+    try {
+      if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+        finish({ status: 'missing' });
+        return;
+      }
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const req = tx.objectStore(IDB_STORE_NAME).get(IDB_ACTIVE_KEY);
+      req.onsuccess = () => {
+        const value = req.result;
+        if (value instanceof Blob) {
+          finish({ status: 'found', blob: value });
+        } else {
+          finish({ status: 'missing' });
+        }
+      };
+      req.onerror = () => finish({ status: 'error' });
+      tx.onerror = () => finish({ status: 'error' });
+      tx.onabort = () => finish({ status: 'error' });
+    } catch {
+      finish({ status: 'error' });
     }
   });
 }
 
 export async function loadCustomBackgroundBlob(): Promise<Blob | null> {
-  const db = await openBackgroundDb();
-  if (!db) return null;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
-      const req = tx.objectStore(IDB_STORE_NAME).get(IDB_ACTIVE_KEY);
-      req.onsuccess = () => {
-        const value = req.result;
-        db.close();
-        resolve(value instanceof Blob ? value : null);
-      };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
-    } catch {
-      db.close();
-      resolve(null);
-    }
-  });
+  const res = await loadCustomBackgroundBlobWithStatus();
+  return res.status === 'found' ? res.blob : null;
 }
 
 export async function deleteCustomBackgroundBlob(): Promise<void> {
   const db = await openBackgroundDb();
   if (!db) return;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      safeCloseDb(db);
+      resolve();
+    };
     try {
       const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
       tx.objectStore(IDB_STORE_NAME).delete(IDB_ACTIVE_KEY);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve();
-      };
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      db.close();
-      resolve();
+      finish();
     }
   });
 }

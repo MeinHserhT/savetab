@@ -1,6 +1,6 @@
 'use client';
 
-import { useLanguageStore } from '@/store/useLanguageStore';
+import { useLanguageStore } from './useLanguageStore';
 import {
   Folder,
   LinkItem,
@@ -10,7 +10,7 @@ import {
   MAX_LINK_TITLE_LENGTH,
   ScrapedMetadata,
   TabGroupColor,
-} from '@/lib/types';
+} from '../lib/types';
 import {
   MAX_FOLDER_NAME_BYTES,
   computeSparseOrderIndex,
@@ -29,11 +29,11 @@ import {
   sanitizeLinkTitle,
   sanitizeVideoDuration,
   truncateUtf8,
-} from '@/lib/kanban-rules';
+} from '../lib/kanban-rules';
 import {
   pickNextTabGroupColor,
   resolveOriginFaviconUrl,
-} from '@/lib/tab-ui-helpers';
+} from '../lib/tab-ui-helpers';
 import {
   GUEST_WORKSPACE_KEY,
   KeyValueStorage,
@@ -41,18 +41,17 @@ import {
   WorkspaceLoad,
   clearWorkspaceFromIndexedDB,
   isGuestWorkspaceStorageKey,
-  loadGuestWorkspace,
   loadWorkspaceWithMigration,
+  saveWorkspaceSyncFallback,
   saveWorkspaceWithFallback,
   serializeWorkspaceData,
-} from '@/lib/workspace-storage';
+} from '../lib/workspace-storage';
 
 export const CLIENT_SCRAPE_TIMEOUT_MS = 10_000;
 export const VIDEO_META_STORAGE_KEY = 'tabflow_video_meta_v1';
 export const MAX_VIDEO_META_ENTRIES = 300;
 export const CARD_DENSITY_STORAGE_KEY = 'tabflow_card_density';
 export const AUTO_TRANSLATE_CJK_STORAGE_KEY = 'tabflow_auto_translate_cjk';
-export const MAX_UNDO_STACK_SIZE = 30;
 export const PERSIST_DEBOUNCE_MS = 400;
 
 export const storeErr = () => useLanguageStore.getState().t.storeErrors;
@@ -214,6 +213,53 @@ export function buildFolder(
   };
 }
 
+export interface PartialBatchIds {
+  hasCommitted: boolean;
+  committedFolderIds: string[];
+  committedLinkIds: string[];
+  failedFolderIds: string[];
+  failedLinkIds: string[];
+}
+
+export function extractPartialBatchIds(err: unknown): PartialBatchIds | null {
+  if (typeof err !== 'object' || err === null) return null;
+  const rec = err as Record<string, unknown>;
+  if (!Array.isArray(rec.failedFolderIds) || !Array.isArray(rec.failedLinkIds)) {
+    return null;
+  }
+  const committedFolderIds = Array.isArray(rec.committedFolderIds)
+    ? (rec.committedFolderIds as string[])
+    : [];
+  const committedLinkIds = Array.isArray(rec.committedLinkIds)
+    ? (rec.committedLinkIds as string[])
+    : [];
+  const failedFolderIds = rec.failedFolderIds as string[];
+  const failedLinkIds = rec.failedLinkIds as string[];
+  return {
+    hasCommitted: committedFolderIds.length > 0 || committedLinkIds.length > 0,
+    committedFolderIds,
+    committedLinkIds,
+    failedFolderIds,
+    failedLinkIds,
+  };
+}
+
+export function defaultLinkFavicon(
+  url: string,
+  domain: string,
+  ytId: string | null,
+  fallbackFavicon?: string
+): string {
+  if (ytId) {
+    return 'https://www.youtube.com/favicon.ico';
+  }
+  return (
+    resolveOriginFaviconUrl(url, domain) ||
+    fallbackFavicon ||
+    `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=24`
+  );
+}
+
 export interface ImmediateLinkMetaOptions {
   title?: string;
   original_title?: string | null;
@@ -264,10 +310,7 @@ export function buildImmediateLinkItem(
       : ytId
       ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
       : null;
-  const defaultFavicon = ytId
-    ? 'https://www.youtube.com/favicon.ico'
-    : resolveOriginFaviconUrl(linkUrl, fallbackDomain) ||
-      `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`;
+  const defaultFavicon = defaultLinkFavicon(linkUrl, fallbackDomain, ytId);
   const resolvedFavicon =
     sanitizeFaviconUrl(opts.favicon, '') || defaultFavicon;
   const resolvedTags =
@@ -301,49 +344,6 @@ export function buildImmediateLinkItem(
       : {}),
     ...(opts.pinned ? { pinned: true } : {}),
   };
-}
-
-/**
- * Renumbers contiguous `0..n-1` `order_index` values for links belonging to `affectedFolderKeys`
- * (or all folders when omitted), preserving each folder's existing relative order.
- */
-export function renumberFolderLinks(
-  links: LinkItem[],
-  affectedFolderKeys?: ReadonlySet<string>
-): LinkItem[] {
-  const laneBuckets = new Map<string, LinkItem[]>();
-  for (const link of links) {
-    const laneKey = link.folder_id ?? '__ungrouped__';
-    if (affectedFolderKeys && !affectedFolderKeys.has(laneKey)) continue;
-    const bucket = laneBuckets.get(laneKey);
-    if (bucket) {
-      bucket.push(link);
-    } else {
-      laneBuckets.set(laneKey, [link]);
-    }
-  }
-
-  const nextOrderById = new Map<string, number>();
-  for (const bucket of laneBuckets.values()) {
-    const sorted = bucket
-      .map((item, idx) => ({ item, idx }))
-      .sort((a, b) =>
-        a.item.order_index !== b.item.order_index
-          ? a.item.order_index - b.item.order_index
-          : a.idx - b.idx
-      );
-    sorted.forEach(({ item }, index) => {
-      nextOrderById.set(item.id, index);
-    });
-  }
-
-  return links.map((link) => {
-    const nextOrder = nextOrderById.get(link.id);
-    if (nextOrder === undefined || nextOrder === link.order_index) {
-      return link;
-    }
-    return { ...link, order_index: nextOrder };
-  });
 }
 
 export interface CachedVideoMeta {
@@ -496,6 +496,35 @@ export function writeVideoMetaCache(
   }
 }
 
+export function writeVideoMetaCacheBatch(
+  links: readonly Pick<
+    LinkItem,
+    'id' | 'url' | 'video_duration' | 'reading_minutes' | 'channel_name'
+  >[]
+): void {
+  if (typeof window === 'undefined' || links.length === 0) return;
+  let cache: Record<string, CachedVideoMeta> | null = null;
+  let dirty = false;
+  for (const link of links) {
+    if (!link.video_duration && !link.channel_name) continue;
+    if (!cache) {
+      cache = readVideoMetaCache();
+    }
+    if (
+      applyVideoMetaToCache(cache, link.id, link.url, {
+        video_duration: link.video_duration ?? undefined,
+        reading_minutes: link.reading_minutes,
+        channel_name: link.channel_name ?? undefined,
+      })
+    ) {
+      dirty = true;
+    }
+  }
+  if (dirty && cache) {
+    persistVideoMetaCache(cache);
+  }
+}
+
 export function pruneVideoMetaCache(
   links: readonly Pick<LinkItem, 'id' | 'url'>[]
 ): void {
@@ -628,7 +657,7 @@ export interface WorkspacePersister {
   flushAsync: () => Promise<void>;
   cancel: () => void;
   invalidateGuestRead: () => void;
-  readGuestWorkspace: (manuallyMovedLinkIds: Set<string>) => GuestWorkspaceReadResult;
+  resetGuestState: () => void;
   readGuestWorkspaceAsync: (
     manuallyMovedLinkIds: Set<string>
   ) => Promise<GuestWorkspaceReadResult>;
@@ -645,7 +674,7 @@ export interface WorkspacePersister {
 }
 
 /**
- * Debounced workspace persistence controller (200ms debounce, `raw === lastRaw` dedupe,
+ * Debounced workspace persistence controller (400ms debounce, `raw === lastRaw` dedupe,
  * IndexedDB primary persistence with one-time `localStorage` migration and fallback,
  * hidden-twin preservation, and `beforeunload`/`pagehide`/`storage` browser hooks).
  */
@@ -676,10 +705,20 @@ export function debouncedPersistWorkspace(
   let storageReloadToken = 0;
   let guestReadGeneration = 0;
   let inFlightGuestReadPromise: Promise<GuestWorkspaceReadResult> | null = null;
+  let prevFoldersRef: Folder[] = [];
+  let prevLinksRef: LinkItem[] = [];
 
   function invalidateGuestRead(): void {
     guestReadGeneration += 1;
     inFlightGuestReadPromise = null;
+  }
+
+  function resetGuestState(): void {
+    guestWriteSeq += 1;
+    guestStorageBlocked = false;
+    lastGuestRaw = null;
+    inFlightGuestRaw = null;
+    guestSaveFailed = false;
   }
 
   function guestPersistPayload(folders: Folder[], links: LinkItem[]) {
@@ -795,6 +834,39 @@ export function debouncedPersistWorkspace(
     void flushAsync();
   }
 
+  function flushOnPageHide(): void {
+    if (!hasPendingPersist && persistTimer === null) return;
+    const state = getState();
+    if (state.isLoading || state.cloudLoadFailed) {
+      cancel();
+      return;
+    }
+    if (!state.authUser && !guestStorageBlocked) {
+      const storage = getBrowserStorage();
+      const payload = guestPersistPayload(state.folders, state.links);
+      const raw = serializeWorkspaceData(payload);
+      if (raw === lastGuestRaw || raw === inFlightGuestRaw) {
+        cancel();
+        return;
+      }
+      if (
+        saveWorkspaceSyncFallback(GUEST_WORKSPACE_KEY, payload, storage, {
+          preSerialized: raw,
+          isGuest: true,
+        })
+      ) {
+        cancel();
+        invalidateGuestRead();
+        guestWriteSeq += 1;
+        lastGuestRaw = raw;
+        inFlightGuestRaw = null;
+        guestSaveFailed = false;
+        return;
+      }
+    }
+    flush();
+  }
+
   function schedule(): void {
     hasPendingPersist = true;
     if (persistTimer !== null) {
@@ -829,6 +901,7 @@ export function debouncedPersistWorkspace(
   }
 
   function setSignedInCacheTracking(uid: string | null, raw: string | null): void {
+    signedInWriteSeq += 1;
     lastSignedInCacheUid = uid;
     lastSignedInRaw = raw;
     inFlightSignedInRaw = null;
@@ -855,13 +928,17 @@ export function debouncedPersistWorkspace(
       // Stored data passed validation but still broke consolidation: show an empty
       // board and never write the guest key this session (the stored value stays intact).
       console.error('Guest workspace load error:', error);
+      const emptyFolders: Folder[] = [];
+      const emptyLinks: LinkItem[] = [];
       if (commitPersisterState) {
         guestStorageBlocked = true;
         hiddenGuestDuplicates = [];
+        prevFoldersRef = emptyFolders;
+        prevLinksRef = emptyLinks;
       }
       return {
-        folders: [],
-        links: [],
+        folders: emptyFolders,
+        links: emptyLinks,
         errorMessage: storeErr().guestStorageBlocked,
       };
     }
@@ -872,6 +949,8 @@ export function debouncedPersistWorkspace(
         guestPersistPayload(sanitizedFolders, consolidated.links)
       );
       inFlightGuestRaw = null;
+      prevFoldersRef = sanitizedFolders;
+      prevLinksRef = consolidated.links;
     }
     if (load.status === 'quarantined') {
       console.error(
@@ -891,18 +970,6 @@ export function debouncedPersistWorkspace(
             : corruptErr
           : null,
     };
-  }
-
-  // Synchronous fallback read (SSR / tests without IndexedDB).
-  function readGuestWorkspace(
-    manuallyMovedLinkIds: Set<string>
-  ): GuestWorkspaceReadResult {
-    invalidateGuestRead();
-    const storage = getBrowserStorage();
-    const load: WorkspaceLoad = storage
-      ? loadGuestWorkspace(storage)
-      : { status: 'blocked', data: { folders: [], links: [] } };
-    return finalizeLoadedGuestWorkspace(load, manuallyMovedLinkIds);
   }
 
   // Primary async read: hydrates from IndexedDB and performs one-time localStorage migration.
@@ -961,8 +1028,6 @@ export function debouncedPersistWorkspace(
     manuallyMovedLinkIds: Set<string>
   ): void {
     if (typeof window === 'undefined') return;
-    let prevFoldersRef: Folder[] = [];
-    let prevLinksRef: LinkItem[] = [];
     subscribe((state) => {
       if (state.isLoading || state.cloudLoadFailed) return;
       if (state.folders === prevFoldersRef && state.links === prevLinksRef) {
@@ -973,8 +1038,8 @@ export function debouncedPersistWorkspace(
       schedule();
     });
 
-    window.addEventListener('beforeunload', flush);
-    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flushOnPageHide);
+    window.addEventListener('pagehide', flushOnPageHide);
 
     // Another tab changed the guest workspace: reload it so this tab never overwrites it with stale data.
     // `key === null` means localStorage.clear(): reload too, so stale memory is not written back.
@@ -1005,6 +1070,8 @@ export function debouncedPersistWorkspace(
         if (guest.errorMessage === null) {
           guestSaveFailed = false;
         }
+        prevFoldersRef = guest.folders;
+        prevLinksRef = guest.links;
         setState({
           folders: guest.folders,
           links: guest.links,
@@ -1021,7 +1088,7 @@ export function debouncedPersistWorkspace(
     flushAsync,
     cancel,
     invalidateGuestRead,
-    readGuestWorkspace,
+    resetGuestState,
     readGuestWorkspaceAsync,
     readSignedInCacheAsync,
     mergeHiddenGuestDuplicates,

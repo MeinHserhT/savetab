@@ -107,7 +107,6 @@ export const EN_TRANSLATIONS: Translations = {
     dropToAdd: (name) => `Drop to add to ${name}`,
     deleteLinkAria: (title) => `Delete ${title}`,
     deleteTab: 'Delete tab',
-    dragLinkAria: (title) => `Drag to reorder ${title}`,
     bottomNavAria: 'Jump to tab group',
     scrollLeftAria: 'Scroll board left',
     scrollLeftTitle: 'Scroll left',
@@ -174,6 +173,7 @@ export const EN_TRANSLATIONS: Translations = {
     hiddenEmptyLanesNotice: (count) =>
       `Hiding ${count} empty ${count === 1 ? 'lane' : 'lanes'}`,
     showAllLanesBtn: 'Show all',
+    hideEmptyLanesBtn: 'Hide empty lanes',
     openAndArchive: 'Open & archive',
     copyUrl: 'Copy URL',
     copiedUrl: 'URL copied',
@@ -238,7 +238,6 @@ export const EN_TRANSLATIONS: Translations = {
     unread: 'Unread',
     reading: 'Reading',
     archived: 'Archived',
-    active: 'All active',
     filterAll: 'All active',
     filterUnread: 'Unread',
     filterReading: 'Reading',
@@ -269,8 +268,6 @@ export const EN_TRANSLATIONS: Translations = {
     unarchiveTab: 'Unarchive',
     archivedBadge: 'Archived',
     readingBadge: 'Reading',
-    statusCycleAria: (title, statusLabel) =>
-      `Status of "${title}": ${statusLabel}. Click to change`,
   },
   lane: {
     collapseLane: 'Collapse lane',
@@ -410,10 +407,6 @@ export const EN_TRANSLATIONS: Translations = {
   editModal: {
     dialogTitle: 'Organize tab',
     closeAria: 'Close organize tab dialog',
-    titleLabel: 'Title',
-    titlePlaceholder: 'Fetched automatically from page',
-    descriptionLabel: 'Summary',
-    descriptionPlaceholder: 'Fetched automatically from page',
     tagsLabel: 'Tags',
     tagsPlaceholder: 'Add a tag and press Enter...',
     addTagBtn: 'Add',
@@ -435,7 +428,6 @@ export const EN_TRANSLATIONS: Translations = {
     cancel: 'Cancel',
     save: 'Save changes',
     saving: 'Saving...',
-    errEmptyTitle: 'Title cannot be empty.',
     editLinkAria: (title) => `Organize ${title}`,
     editLinkTitle: 'Organize tab',
   },
@@ -452,7 +444,6 @@ export const EN_TRANSLATIONS: Translations = {
       `Moved ${count} ${count === 1 ? 'tab' : 'tabs'} to "${groupName}".`,
     deletedNotice: (count) =>
       `Deleted ${count} ${count === 1 ? 'tab' : 'tabs'}.`,
-    undoDelete: 'Undo',
     openSelected: (count) => `Open (${count})`,
     openSelectedAria: (count) =>
       `Open ${count} selected ${count === 1 ? 'tab' : 'tabs'}`,
@@ -673,9 +664,9 @@ export const EN_TRANSLATIONS: Translations = {
     filterTagHint: (tag) => `Filter board by #${tag}`,
     applyFilterToBoard: 'Apply this filter to board',
     applyFilterToBoardDesc: (summary) => `Filter workspace by: ${summary}`,
-    showMoreResults: (remaining) => `Show ${remaining} more results`,
+    showMoreResults: (remaining) =>
+      `Show ${remaining} more ${remaining === 1 ? 'result' : 'results'}`,
     hintOpenArchive: 'open & archive',
-    hintCopyUrl: 'copy URL',
     operatorsTip:
       'Operators: is:unread, is:reading, is:archived, is:pinned, is:stale, is:broken, is:dup, site:, in:, #tag',
     actionShortcuts: 'Keyboard shortcuts',
@@ -809,7 +800,7 @@ export const EN_TRANSLATIONS: Translations = {
     autoSuggestedHint: (groupName) => `Suggested by site: "${groupName}"`,
     selectAllLabel: 'Select all',
     saveBtn: 'Save tab',
-    saveCountBtn: (count) => `Save ${count} tabs`,
+    saveCountBtn: (count) => `Save ${count} ${count === 1 ? 'tab' : 'tabs'}`,
     savingBtn: 'Saving...',
     autoCloseLabel: 'Auto-close window after saving',
     savedAndClosing: 'Saved! Closing window...',

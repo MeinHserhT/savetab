@@ -10,14 +10,14 @@ import {
   normalizeBackgroundFit,
   WORKSPACE_BACKGROUND_STORAGE_KEY,
   WorkspaceBackgroundConfig,
-} from '@/lib/background-presets';
+} from '../lib/background-presets';
 import {
   deleteCustomBackgroundBlob,
-  loadCustomBackgroundBlob,
+  loadCustomBackgroundBlobWithStatus,
   loadStoredBackgroundConfig,
   saveCustomBackgroundBlob,
   saveStoredBackgroundConfig,
-} from '@/lib/background-storage';
+} from '../lib/background-storage';
 
 export const BACKGROUND_MOTION_PAUSED_STORAGE_KEY =
   'tabflow_bg_motion_paused_v1';
@@ -96,7 +96,6 @@ export interface ApplyBackgroundSettingsOptions {
 }
 
 interface BackgroundState {
-  initialized: boolean;
   config: WorkspaceBackgroundConfig;
   motionPaused: boolean;
   uploadedObjectUrl: string | null;
@@ -116,7 +115,6 @@ interface BackgroundState {
 
 export const useBackgroundStore = create<BackgroundState>((set, get) => ({
   // Match SSR HTML on initial render; initBackground() syncs persisted state post-hydration.
-  initialized: false,
   config: { ...DEFAULT_BACKGROUND_CONFIG },
   motionPaused: false,
   uploadedObjectUrl: null,
@@ -130,31 +128,16 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     if (initPromise) return initPromise;
 
     initPromise = (async () => {
-      try {
-        const startGeneration = mutationGeneration;
-        if (startGeneration > 0) {
-          if (!get().initialized) {
-            set({ initialized: true });
-          }
-          return;
-        }
+      const startGeneration = mutationGeneration;
+      if (startGeneration > 0) {
+        return;
+      }
 
-        const stored = loadStoredBackgroundConfig();
-        const storedMotionPaused = loadStoredMotionPaused();
-        const needsUploadBlob = stored.kind === 'custom-upload';
+      const stored = loadStoredBackgroundConfig();
+      const storedMotionPaused = loadStoredMotionPaused();
+      const needsUploadBlob = stored.kind === 'custom-upload';
 
-        if (!needsUploadBlob) {
-          set({
-            initialized: true,
-            config: stored,
-            motionPaused: storedMotionPaused,
-            uploadedFileName: stored.customFileName,
-            uploadedMediaType: stored.mediaType,
-            imageLoadError: false,
-          });
-          return;
-        }
-
+      if (!needsUploadBlob) {
         set({
           config: stored,
           motionPaused: storedMotionPaused,
@@ -162,53 +145,59 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
           uploadedMediaType: stored.mediaType,
           imageLoadError: false,
         });
-
-        const blob = await loadCustomBackgroundBlob();
-        if (startGeneration !== mutationGeneration) {
-          if (!get().initialized) {
-            set({ initialized: true });
-          }
-          return;
-        }
-
-        storedUploadChecked = true;
-        if (blob) {
-          const url = replaceActiveUploadUrl(blob);
-          const resolvedMediaType = inferBlobMediaType(blob, stored.mediaType);
-          const syncedConfig: WorkspaceBackgroundConfig =
-            resolvedMediaType === stored.mediaType
-              ? stored
-              : { ...stored, mediaType: resolvedMediaType };
-          set({
-            initialized: true,
-            config: syncedConfig,
-            uploadedObjectUrl: url,
-            uploadedMediaType: resolvedMediaType,
-            imageLoadError: false,
-          });
-        } else {
-          // Stored metadata referenced a local upload whose blob was evicted: fall back cleanly to solid canvas.
-          const fallback: WorkspaceBackgroundConfig = {
-            ...stored,
-            kind: 'none',
-            customFileName: null,
-            mediaType: 'image',
-          };
-          saveStoredBackgroundConfig(fallback);
-          set({
-            initialized: true,
-            config: fallback,
-            uploadedObjectUrl: null,
-            uploadedFileName: null,
-            uploadedMediaType: 'image',
-            imageLoadError: false,
-          });
-        }
-      } finally {
-        if (!get().initialized) {
-          set({ initialized: true });
-        }
+        return;
       }
+
+      set({
+        config: stored,
+        motionPaused: storedMotionPaused,
+        uploadedFileName: stored.customFileName,
+        uploadedMediaType: stored.mediaType,
+        imageLoadError: false,
+      });
+
+      const readResult = await loadCustomBackgroundBlobWithStatus();
+      if (startGeneration !== mutationGeneration) {
+        return;
+      }
+
+      if (readResult.status === 'found') {
+        storedUploadChecked = true;
+        const url = replaceActiveUploadUrl(readResult.blob);
+        const resolvedMediaType = inferBlobMediaType(
+          readResult.blob,
+          stored.mediaType
+        );
+        const syncedConfig: WorkspaceBackgroundConfig =
+          resolvedMediaType === stored.mediaType
+            ? stored
+            : { ...stored, mediaType: resolvedMediaType };
+        set({
+          config: syncedConfig,
+          uploadedObjectUrl: url,
+          uploadedMediaType: resolvedMediaType,
+          imageLoadError: false,
+        });
+      } else if (readResult.status === 'missing') {
+        storedUploadChecked = true;
+        // Stored metadata referenced a local upload whose blob was evicted: fall back cleanly to solid canvas.
+        const fallback: WorkspaceBackgroundConfig = {
+          ...stored,
+          kind: 'none',
+          customFileName: null,
+          mediaType: 'image',
+        };
+        saveStoredBackgroundConfig(fallback);
+        set({
+          config: fallback,
+          uploadedObjectUrl: null,
+          uploadedFileName: null,
+          uploadedMediaType: 'image',
+          imageLoadError: false,
+        });
+      }
+      // On readResult.status === 'error' (transient IDB lock/timeout), preserve stored config
+      // in localStorage and keep storedUploadChecked false so later opens can retry.
     })();
 
     return initPromise;
@@ -222,15 +211,16 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
     const startGeneration = mutationGeneration;
     storedUploadLoadPromise = (async () => {
       try {
-        const existingBlob = await loadCustomBackgroundBlob();
+        const readResult = await loadCustomBackgroundBlobWithStatus();
         if (startGeneration !== mutationGeneration) return;
+        if (readResult.status === 'error') return;
         storedUploadChecked = true;
-        if (existingBlob && !get().uploadedObjectUrl) {
-          const url = replaceActiveUploadUrl(existingBlob);
+        if (readResult.status === 'found' && !get().uploadedObjectUrl) {
+          const url = replaceActiveUploadUrl(readResult.blob);
           set({
             uploadedObjectUrl: url,
             uploadedMediaType: inferBlobMediaType(
-              existingBlob,
+              readResult.blob,
               get().uploadedMediaType
             ),
           });
@@ -259,12 +249,22 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       fit: normalizeBackgroundFit(nextConfig.fit),
     };
 
+    let savedBlob = true;
+    if (options?.pendingUpload) {
+      savedBlob = await saveCustomBackgroundBlob(options.pendingUpload.blob);
+    } else if (options?.clearCustomUpload) {
+      await deleteCustomBackgroundBlob();
+    }
+
+    if (myGeneration !== mutationGeneration) {
+      return { persisted: false };
+    }
+
     const nextMotionPaused =
       options?.motionPaused !== undefined
         ? Boolean(options.motionPaused)
         : get().motionPaused;
 
-    let savedBlob = true;
     let nextUploadedUrl = get().uploadedObjectUrl;
     let nextUploadedName = get().uploadedFileName;
     let nextUploadedMediaType = get().uploadedMediaType;
@@ -274,18 +274,12 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
       nextUploadedName = options.pendingUpload.fileName;
       nextUploadedMediaType = options.pendingUpload.mediaType;
       storedUploadChecked = true;
-      savedBlob = await saveCustomBackgroundBlob(options.pendingUpload.blob);
     } else if (options?.clearCustomUpload) {
       replaceActiveUploadUrl(null);
       storedUploadChecked = true;
-      await deleteCustomBackgroundBlob();
       nextUploadedUrl = null;
       nextUploadedName = null;
       nextUploadedMediaType = 'image';
-    }
-
-    if (myGeneration !== mutationGeneration) {
-      return { persisted: false };
     }
 
     const savedMeta = saveStoredBackgroundConfig(normalized);
@@ -295,7 +289,6 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
 
     const persisted = savedBlob && savedMeta;
     set({
-      initialized: true,
       config: normalized,
       motionPaused: nextMotionPaused,
       uploadedObjectUrl: nextUploadedUrl,
@@ -309,8 +302,6 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
 
   resetLocalBackground: async () => {
     const myGeneration = ++mutationGeneration;
-    replaceActiveUploadUrl(null);
-    storedUploadChecked = true;
     await deleteCustomBackgroundBlob();
     if (myGeneration !== mutationGeneration) return;
     if (typeof window !== 'undefined') {
@@ -321,8 +312,9 @@ export const useBackgroundStore = create<BackgroundState>((set, get) => ({
         // Ignore storage errors
       }
     }
+    replaceActiveUploadUrl(null);
+    storedUploadChecked = true;
     set({
-      initialized: true,
       config: { ...DEFAULT_BACKGROUND_CONFIG },
       motionPaused: false,
       uploadedObjectUrl: null,

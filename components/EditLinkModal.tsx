@@ -11,39 +11,40 @@ import {
   Link2,
   Loader2,
   Pin,
-  Plus,
   RefreshCw,
   SlidersHorizontal,
-  Tag,
   X,
 } from 'lucide-react';
 import { IconSwap } from '@/components/IconSwap';
+import {
+  appendTagsFromInput,
+  TagEditorField,
+} from '@/components/TagEditorField';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { fetchScrapedMetadata } from '@/store/link-store-helpers';
 import {
-  Folder,
   LinkItem,
   LinkStatus,
-  MAX_LINK_DESCRIPTION_LENGTH,
   MAX_LINK_TAGS,
-  MAX_LINK_TITLE_LENGTH,
   MAX_LINK_URL_LENGTH,
   MAX_TAG_LENGTH,
   ScrapedMetadata,
 } from '@/lib/types';
 import {
-  clampHttpStatus,
   findCrossFolderDuplicateLinks,
   findDuplicateLinkInFolder,
+  normalizeLinkUrlKey,
   sanitizeFaviconUrl,
   sanitizeImageUrl,
-  sanitizeLinkPatch,
-  sanitizeOriginalTitle,
   toHttpUrlOrEmpty,
+  truncateUtf8,
   validateUserUrlInput,
 } from '@/lib/kanban-rules';
-import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
+import {
+  buildHierarchicalFolderOptions,
+  getFaviconCandidates,
+} from '@/lib/tab-ui-helpers';
 import {
   collectAvailableTags,
   INTERNAL_DEFAULT_TAGS,
@@ -57,66 +58,12 @@ export interface EditLinkModalProps {
   onClose: () => void;
 }
 
-interface HierarchicalFolderOption {
-  id: string;
-  label: string;
-}
-
-function buildHierarchicalFolderOptions(
-  folders: readonly Folder[]
-): HierarchicalFolderOption[] {
-  if (folders.length === 0) return [];
-  const folderIds = new Set(folders.map((f) => f.id));
-  const roots: Folder[] = [];
-  const childrenByParent = new Map<string, Folder[]>();
-
-  for (const folder of folders) {
-    if (
-      folder.parent_id &&
-      folder.parent_id !== folder.id &&
-      folderIds.has(folder.parent_id)
-    ) {
-      const list = childrenByParent.get(folder.parent_id) ?? [];
-      list.push(folder);
-      childrenByParent.set(folder.parent_id, list);
-    } else {
-      roots.push(folder);
-    }
-  }
-
-  const byOrder = (a: Folder, b: Folder) => a.order_index - b.order_index;
-  roots.sort(byOrder);
-  for (const list of childrenByParent.values()) {
-    list.sort(byOrder);
-  }
-
-  const options: HierarchicalFolderOption[] = [];
-  const visited = new Set<string>();
-
-  const visit = (node: Folder, depth: number) => {
-    if (visited.has(node.id)) return;
-    visited.add(node.id);
-    const prefix = depth > 0 ? `${'\u00A0\u00A0'.repeat(depth)}↳ ` : '';
-    options.push({ id: node.id, label: `${prefix}${node.name}` });
-    for (const child of childrenByParent.get(node.id) ?? []) {
-      visit(child, depth + 1);
-    }
-  };
-
-  for (const root of roots) visit(root, 0);
-  for (const folder of folders) {
-    if (!visited.has(folder.id)) visit(folder, 0);
-  }
-
-  return options;
-}
-
 function extractVisibleTags(tags: readonly string[] | undefined): string[] {
   if (!tags || tags.length === 0) return [];
   const seen = new Set<string>();
   const result: string[] = [];
   for (const raw of tags) {
-    const trimmed = raw.trim().slice(0, MAX_TAG_LENGTH);
+    const trimmed = truncateUtf8(raw.trim(), MAX_TAG_LENGTH).trim();
     if (!trimmed) continue;
     const lower = trimmed.toLowerCase();
     if (INTERNAL_DEFAULT_TAGS.has(lower) || seen.has(lower)) continue;
@@ -125,30 +72,6 @@ function extractVisibleTags(tags: readonly string[] | undefined): string[] {
     if (result.length >= MAX_LINK_TAGS) break;
   }
   return result;
-}
-
-function appendTagsFromInput(
-  existing: readonly string[],
-  rawInput: string
-): string[] {
-  const parts = rawInput.split(',');
-  if (parts.length === 0) return [...existing];
-  const seen = new Set(existing.map((tag) => tag.toLowerCase()));
-  const next = [...existing];
-  for (const part of parts) {
-    if (next.length >= MAX_LINK_TAGS) break;
-    const trimmed = part
-      .trim()
-      .replace(/^#+/, '')
-      .trim()
-      .slice(0, MAX_TAG_LENGTH);
-    if (!trimmed) continue;
-    const lower = trimmed.toLowerCase();
-    if (INTERNAL_DEFAULT_TAGS.has(lower) || seen.has(lower)) continue;
-    seen.add(lower);
-    next.push(trimmed);
-  }
-  return next;
 }
 
 function validateEditableHttpUrl(
@@ -213,6 +136,7 @@ function EditLinkModalBody({
   onClose,
 }: EditLinkModalBodyProps) {
   const updateLink = useLinkStore((s) => s.updateLink);
+  const clearError = useLinkStore((s) => s.clearError);
   const folders = useLinkStore((s) => s.folders);
   const links = useLinkStore((s) => s.links);
   const authUser = useLinkStore((s) => s.authUser);
@@ -355,27 +279,33 @@ function EditLinkModalBody({
   const safeHref = useMemo(() => toHttpUrlOrEmpty(previewUrl), [previewUrl]);
 
   const workspaceTags = useMemo(() => collectAvailableTags(links), [links]);
-  const tagSuggestions = useMemo(() => {
-    const existingSet = new Set(tags.map((item) => item.toLowerCase()));
-    const query = tagInput.trim().replace(/^#+/, '').toLowerCase();
-    return workspaceTags
-      .filter(
-        (entry) =>
-          !existingSet.has(entry.normalized) &&
-          (!query || entry.normalized.includes(query))
-      )
-      .slice(0, 6);
-  }, [workspaceTags, tags, tagInput]);
 
-  // Live duplicate validation when changing URL or target folder.
+  const linksByUrlKey = useMemo(() => {
+    const map = new Map<string, LinkItem[]>();
+    for (const item of links) {
+      const key = normalizeLinkUrlKey(item.url);
+      if (!key) continue;
+      const bucket = map.get(key);
+      if (bucket) bucket.push(item);
+      else map.set(key, [item]);
+    }
+    return map;
+  }, [links]);
+
+  // Live O(1) duplicate validation when changing URL or target folder.
   const duplicateCheck = useMemo(() => {
     const urlCheck = validateEditableHttpUrl(url);
     if (!urlCheck.ok) return { sameFolder: null, crossFolderNames: '' };
+    const urlKey = normalizeLinkUrlKey(urlCheck.url);
+    const bucket = urlKey ? linksByUrlKey.get(urlKey) : undefined;
+    if (!bucket || bucket.length === 0) {
+      return { sameFolder: null, crossFolderNames: '' };
+    }
     const nextFolderId = effectiveSelectedFolderId || null;
     const sameFolder = findDuplicateLinkInFolder(
       urlCheck.url,
       nextFolderId,
-      links,
+      bucket,
       folders,
       link.id
     );
@@ -384,7 +314,7 @@ function EditLinkModalBody({
       : findCrossFolderDuplicateLinks(
           urlCheck.url,
           nextFolderId,
-          links,
+          bucket,
           folders,
           link.id
         );
@@ -401,14 +331,12 @@ function EditLinkModalBody({
   }, [
     url,
     effectiveSelectedFolderId,
-    links,
+    linksByUrlKey,
     folders,
     link.id,
     folderNameById,
     t.board.ungroupedGroupTitle,
   ]);
-
-  const canAddMoreTags = tags.length < MAX_LINK_TAGS;
 
   const statusOptions = useMemo(
     () =>
@@ -419,19 +347,6 @@ function EditLinkModalBody({
       ] as const,
     [t.filters.unread, t.filters.reading, t.filters.archived]
   );
-
-  const handleCommitTagInput = () => {
-    if (!tagInput.trim()) {
-      setTagInput('');
-      return;
-    }
-    setTags((prev) => appendTagsFromInput(prev, tagInput));
-    setTagInput('');
-  };
-
-  const handleRemoveTag = (tagToRemove: string) => {
-    setTags((prev) => prev.filter((item) => item !== tagToRemove));
-  };
 
   const handleRefreshMetadata = async () => {
     if (isRefreshing || isSaving) return;
@@ -526,7 +441,7 @@ function EditLinkModalBody({
       !(Boolean(authUser) && nextFolderId === null);
     const urlChanged = urlCheck.url !== link.url;
 
-    const sanitizedPatch = sanitizeLinkPatch({
+    const updatePayload: Partial<LinkItem> = {
       tags: finalVisibleTags,
       status,
       pinned,
@@ -535,45 +450,37 @@ function EditLinkModalBody({
       ...(refreshedMeta
         ? {
             ...(refreshedMeta.title && refreshedMeta.title.trim()
-              ? {
-                  title: refreshedMeta.title
-                    .trim()
-                    .slice(0, MAX_LINK_TITLE_LENGTH),
-                }
+              ? { title: refreshedMeta.title }
               : {}),
             ...(refreshedMeta.original_title !== undefined
-              ? {
-                  original_title: sanitizeOriginalTitle(
-                    refreshedMeta.original_title
-                  ),
-                }
+              ? { original_title: refreshedMeta.original_title }
               : {}),
             ...(typeof refreshedMeta.description === 'string'
-              ? {
-                  description: refreshedMeta.description.slice(
-                    0,
-                    MAX_LINK_DESCRIPTION_LENGTH
-                  ),
-                }
+              ? { description: refreshedMeta.description }
               : {}),
-            favicon: sanitizeFaviconUrl(refreshedMeta.favicon, ''),
-            image_url: sanitizeImageUrl(refreshedMeta.image_url),
+            favicon: refreshedMeta.favicon,
+            image_url: refreshedMeta.image_url,
             reading_minutes: refreshedMeta.reading_minutes,
             video_duration: refreshedMeta.video_duration ?? null,
             channel_name: refreshedMeta.channel_name ?? null,
             scrape_status: refreshedMeta.scrape_status,
-            http_status: clampHttpStatus(refreshedMeta.http_status),
+            http_status: refreshedMeta.http_status ?? null,
           }
         : {}),
-    });
-
-    const { domain: _derivedDomain, ...updatePayload } = sanitizedPatch;
-    void _derivedDomain;
+    };
 
     setIsSaving(true);
     setValidationError(null);
+    clearError();
     try {
       await updateLink(link.id, updatePayload);
+      const saveError = useLinkStore.getState().errorMessage;
+      if (saveError) {
+        if (isOpenRef.current) {
+          setValidationError(saveError);
+        }
+        return;
+      }
       if (isOpenRef.current) {
         handleClose();
       }
@@ -792,6 +699,13 @@ function EditLinkModalBody({
                 maxLength={MAX_LINK_URL_LENGTH}
                 value={url}
                 onChange={(e) => {
+                  refreshAbortRef.current?.abort();
+                  refreshAbortRef.current = null;
+                  setIsRefreshing(false);
+                  setRefreshedMeta(null);
+                  setRefreshStatus(null);
+                  setDraftFavicon('');
+                  setFaviconStage(0);
                   setUrl(e.target.value.slice(0, MAX_LINK_URL_LENGTH));
                   if (validationError) setValidationError(null);
                 }}
@@ -916,110 +830,17 @@ function EditLinkModalBody({
               )}
             </button>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="edit-link-tags"
-                  className="inline-flex items-center gap-1.5 tf-text-sm font-medium text-[var(--tf-text-secondary)]"
-                >
-                  <Tag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t.editModal.tagsLabel}</span>
-                </label>
-                <span className="tf-text-sm tf-tabular text-[var(--tf-text-muted)]">
-                  {tags.length}/{MAX_LINK_TAGS}
-                </span>
-              </div>
-
-              {tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="inline-flex items-center gap-1 pl-2.5 pr-0.5 md:pr-1 touch:pr-0.5 min-h-[44px] md:min-h-0 touch:min-h-[44px] py-0 md:py-0.5 touch:py-0 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-surface)] tf-text-sm text-[var(--tf-text)] max-w-full"
-                    >
-                      <span className="truncate max-w-[180px]">#{tag}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveTag(tag)}
-                        aria-label={t.editModal.removeTagAria(tag)}
-                        className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-5 md:h-5 touch:min-w-[44px] touch:min-h-[44px] rounded-[var(--tf-radius-xs)] text-[var(--tf-text-muted)] hover:text-[var(--tf-danger)] hover:bg-[var(--tf-danger-soft)] transition-colors shrink-0"
-                      >
-                        <X
-                          className="w-3.5 h-3.5 md:w-3 md:h-3 touch:w-3.5 touch:h-3.5"
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex items-center gap-2">
-                <input
-                  id="edit-link-tags"
-                  data-testid="edit-link-tag-input"
-                  type="text"
-                  maxLength={MAX_TAG_LENGTH}
-                  disabled={!canAddMoreTags}
-                  value={tagInput}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val.includes(',')) {
-                      const pieces = val.split(',');
-                      const trailing = pieces.pop() ?? '';
-                      setTags((prev) =>
-                        appendTagsFromInput(prev, pieces.join(','))
-                      );
-                      setTagInput(trailing.slice(0, MAX_TAG_LENGTH));
-                    } else {
-                      setTagInput(val.slice(0, MAX_TAG_LENGTH));
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleCommitTagInput();
-                    } else if (
-                      e.key === 'Backspace' &&
-                      !tagInput &&
-                      tags.length > 0
-                    ) {
-                      setTags((prev) => prev.slice(0, -1));
-                    }
-                  }}
-                  placeholder={t.editModal.tagsPlaceholder}
-                  className="flex-1 min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 tf-text-sm bg-[var(--tf-card)] border border-[var(--tf-border-control)] rounded-[var(--tf-radius-md)] text-[var(--tf-text)] placeholder:text-[var(--tf-text-muted)] focus:border-[var(--tf-accent)] disabled:opacity-50 transition-colors duration-150"
-                />
-                <button
-                  type="button"
-                  disabled={!canAddMoreTags || !tagInput.trim()}
-                  onClick={handleCommitTagInput}
-                  className="inline-flex items-center justify-center gap-1 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-3 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] tf-text-sm font-medium text-[var(--tf-text)] disabled:opacity-50 transition-colors duration-150 tf-press whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t.editModal.addTagBtn}</span>
-                </button>
-              </div>
-
-              {canAddMoreTags && tagSuggestions.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  {tagSuggestions.map((entry) => (
-                    <button
-                      key={entry.normalized}
-                      type="button"
-                      onClick={() => {
-                        setTags((prev) => appendTagsFromInput(prev, entry.tag));
-                        setTagInput('');
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--tf-border)] bg-[var(--tf-surface)] hover:border-[var(--tf-accent)] hover:text-[var(--tf-accent-text)] tf-card-meta text-[var(--tf-text-secondary)] transition-colors"
-                    >
-                      <span>#{entry.tag}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <TagEditorField
+              id="edit-link-tags"
+              inputTestId="edit-link-tag-input"
+              label={t.editModal.tagsLabel}
+              placeholder={t.editModal.tagsPlaceholder}
+              tags={tags}
+              tagInput={tagInput}
+              workspaceTags={workspaceTags}
+              onTagsChange={setTags}
+              onTagInputChange={setTagInput}
+            />
           </div>
 
           {validationError && (

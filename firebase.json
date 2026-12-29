@@ -1,5 +1,12 @@
 {
-  "firestore": {
-    "rules": "firestore.rules"
-  }
+  "firestore": [
+    {
+      "database": "(default)",
+      "rules": "firestore.rules"
+    },
+    {
+      "database": "ai-studio-tabflow-dc350772-7f9b-4fa9-b288-24019f53c63b",
+      "rules": "firestore.rules"
+    }
+  ]
 }

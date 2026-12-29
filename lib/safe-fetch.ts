@@ -283,6 +283,7 @@ export function createDeflateDecompressor(source: Readable): Readable {
         buffered.length = 0;
         bufferedLen = 0;
         decoder.removeAllListeners();
+        decoder.on('error', () => {});
         decoder.destroy();
         startDecoder(true, retryChunks);
         return;
@@ -431,7 +432,20 @@ const pinnedNodeTransport: NonNullable<SafeFetchDeps['transport']> = (request) =
         agent: false,
       },
       (response) => {
-        const body = decompress(response);
+        if (request.signal.aborted) {
+          response.destroy();
+          reject(request.signal.reason ?? new SafeFetchError('timeout'));
+          return;
+        }
+        let bodyStream: Readable | null = null;
+        const body: AsyncIterable<Uint8Array> = {
+          [Symbol.asyncIterator]() {
+            if (!bodyStream) {
+              bodyStream = decompress(response);
+            }
+            return bodyStream[Symbol.asyncIterator]();
+          },
+        };
         resolve({
           status: response.statusCode ?? 0,
           headers: {
@@ -443,7 +457,7 @@ const pinnedNodeTransport: NonNullable<SafeFetchDeps['transport']> = (request) =
           },
           body,
           cancel() {
-            body.destroy();
+            bodyStream?.destroy();
             response.destroy();
           },
         });
@@ -685,17 +699,22 @@ export async function safeFetch(
       for (const pinned of candidates) {
         if (signal.aborted) throw new SafeFetchError('timeout');
         try {
-          response = await withDeadline(
-            transport({
-              url: current,
-              address: pinned.address,
-              family: pinned.family,
-              method,
-              headers: hopHeaders,
-              body: options.body,
-              signal,
-            })
+          const transportPromise = transport({
+            url: current,
+            address: pinned.address,
+            family: pinned.family,
+            method,
+            headers: hopHeaders,
+            body: options.body,
+            signal,
+          });
+          transportPromise.then(
+            (r) => {
+              if (signal.aborted) r.cancel();
+            },
+            () => {}
           );
+          response = await withDeadline(transportPromise);
           break;
         } catch (err) {
           if (signal.aborted || (err instanceof SafeFetchError && err.code === 'timeout')) {

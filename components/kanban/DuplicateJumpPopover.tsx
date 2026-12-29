@@ -6,50 +6,17 @@ import { ArrowUpRight, Copy } from 'lucide-react';
 import type { DuplicateLinkInfo } from '@/lib/duplicate-highlight';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useAnimatedPresence } from '@/lib/usePresence';
+import {
+  computePopoverPosition,
+  handleMenuListKeyDown,
+  type PopoverPosition,
+} from './popover-utils';
 
 export interface DuplicateJumpPopoverProps {
   info: DuplicateLinkInfo;
   linkId: string;
   onJumpToLink: (peerLinkId: string, peerFolderId: string | null) => void;
   onBeforeOpen?: () => void;
-}
-
-interface PopoverCoords {
-  left: number;
-  top?: number;
-  bottom?: number;
-  placeAbove: boolean;
-}
-
-function computeCoords(trigger: HTMLElement): PopoverCoords {
-  const margin = 8;
-  const gap = 6;
-  const width = 228;
-  const estHeight = 160;
-  const rect = trigger.getBoundingClientRect();
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-
-  const left = Math.min(
-    Math.max(margin, rect.left),
-    Math.max(margin, vw - width - margin)
-  );
-  const spaceBelow = vh - rect.bottom - gap - margin;
-  const spaceAbove = rect.top - gap - margin;
-  const placeAbove = spaceBelow < estHeight && spaceAbove > spaceBelow;
-
-  if (placeAbove) {
-    return {
-      left,
-      bottom: Math.max(margin, vh - rect.top + gap),
-      placeAbove: true,
-    };
-  }
-  return {
-    left,
-    top: Math.max(margin, rect.bottom + gap),
-    placeAbove: false,
-  };
 }
 
 export const DuplicateJumpPopover = React.memo(function DuplicateJumpPopover({
@@ -60,7 +27,7 @@ export const DuplicateJumpPopover = React.memo(function DuplicateJumpPopover({
 }: DuplicateJumpPopoverProps) {
   const t = useLanguageStore((s) => s.t);
   const [isOpen, setIsOpen] = useState(false);
-  const [coords, setCoords] = useState<PopoverCoords | null>(null);
+  const [coords, setCoords] = useState<PopoverPosition | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
@@ -68,7 +35,30 @@ export const DuplicateJumpPopover = React.memo(function DuplicateJumpPopover({
 
   useLayoutEffect(() => {
     if (!isOpen || !triggerRef.current) return;
-    setCoords(computeCoords(triggerRef.current));
+    setCoords(
+      computePopoverPosition(triggerRef.current, 228, 160, { align: 'left' })
+    );
+
+    const frame = requestAnimationFrame(() => {
+      if (triggerRef.current && popoverRef.current) {
+        const popRect = popoverRef.current.getBoundingClientRect();
+        if (popRect.width > 0 && popRect.height > 0) {
+          setCoords(
+            computePopoverPosition(
+              triggerRef.current,
+              popRect.width,
+              popRect.height,
+              { align: 'left' }
+            )
+          );
+        }
+      }
+      const firstItem = popoverRef.current?.querySelector<HTMLButtonElement>(
+        '[role="menuitem"]:not([disabled])'
+      );
+      firstItem?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [isOpen]);
 
   useEffect(() => {
@@ -85,23 +75,48 @@ export const DuplicateJumpPopover = React.memo(function DuplicateJumpPopover({
       setIsOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        setIsOpen(false);
+        return;
+      }
       if (e.key === 'Escape') {
+        if (document.querySelector('[role="dialog"]')) return;
         e.preventDefault();
         e.stopPropagation();
         setIsOpen(false);
-        triggerRef.current?.focus();
+        requestAnimationFrame(() => {
+          if (triggerRef.current?.isConnected) {
+            triggerRef.current.focus();
+          }
+        });
+      } else if (e.key === 'Tab') {
+        setIsOpen(false);
       }
     };
-    const onScrollOrResize = () => setIsOpen(false);
+    const onScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && popoverRef.current?.contains(target)) return;
+      setIsOpen(false);
+    };
+    const onResize = () => setIsOpen(false);
+    const onExternalModal = (e: Event) => {
+      const delta = (e as CustomEvent<{ delta?: number }>).detail?.delta;
+      if (typeof delta === 'number' && delta > 0) {
+        setIsOpen(false);
+      }
+    };
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('scroll', onScrollOrResize, true);
-    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('tabflow:external-modal', onExternalModal);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('scroll', onScrollOrResize, true);
-      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('tabflow:external-modal', onExternalModal);
     };
   }, [isOpen]);
 
@@ -148,21 +163,26 @@ export const DuplicateJumpPopover = React.memo(function DuplicateJumpPopover({
           <div
             ref={popoverRef}
             role="menu"
+            aria-label={t.duplicates.popoverTitle(info.totalCopies)}
+            aria-hidden={presence.isClosing || undefined}
+            inert={presence.isClosing}
             data-testid={`duplicate-popover-${linkId}`}
             data-state={presence.dataState}
             onAnimationEnd={presence.handleAnimationEnd}
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
+            onKeyDown={handleMenuListKeyDown}
             style={{
               position: 'fixed',
               left: `${coords.left}px`,
               ...(coords.placeAbove
                 ? { bottom: `${coords.bottom}px` }
                 : { top: `${coords.top}px` }),
-              width: '228px',
+              width: `${coords.width}px`,
+              maxHeight: `${coords.maxHeight}px`,
             }}
-            className={`z-[130] rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-1.5 shadow-lg ${
+            className={`z-40 flex flex-col rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover p-1.5 shadow-lg ${
               presence.isClosing
                 ? 'tf-pop-out'
                 : coords.placeAbove
@@ -170,7 +190,7 @@ export const DuplicateJumpPopover = React.memo(function DuplicateJumpPopover({
                 : 'tf-pop-in origin-top'
             }`}
           >
-            <div className="px-2 py-1 flex items-center gap-1.5 border-b border-[var(--tf-border)] mb-1">
+            <div className="shrink-0 px-2 py-1 flex items-center gap-1.5 border-b border-[var(--tf-border)] mb-1">
               <span
                 aria-hidden="true"
                 style={{ backgroundColor: info.cssVar }}
@@ -180,7 +200,7 @@ export const DuplicateJumpPopover = React.memo(function DuplicateJumpPopover({
                 {t.duplicates.popoverTitle(info.totalCopies)}
               </span>
             </div>
-            <div className="max-h-48 overflow-y-auto space-y-0.5">
+            <div className="min-h-0 flex-1 max-h-48 overflow-y-auto space-y-0.5">
               {info.peers.map((peer) => (
                 <button
                   key={peer.linkId}

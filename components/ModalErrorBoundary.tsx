@@ -12,33 +12,12 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Loader2, RefreshCw, X } from 'lucide-react';
-import { getTranslations, loadTranslations, type Translations } from '@/lib/i18n';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
 const ModalCloseContext = createContext<(() => void) | undefined>(undefined);
+const ModalExternalContext = createContext<boolean>(false);
 const ModalRetryContext = createContext<number>(0);
-
-function useModalTranslations(): Translations {
-  const lang = useLanguageStore((s) => s.lang);
-  const storeT = useLanguageStore((s) => s.t);
-  const [loadedEn, setLoadedEn] = useState<Translations | null>(null);
-
-  useEffect(() => {
-    if (lang !== 'en') return;
-    let cancelled = false;
-    void loadTranslations('en').then((translations) => {
-      if (!cancelled) {
-        setLoadedEn(translations);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [lang]);
-
-  return lang === 'en' ? (loadedEn ?? getTranslations('en')) : storeT;
-}
 
 export type ModalFallbackVariant = 'modal' | 'palette' | 'popover';
 
@@ -46,22 +25,28 @@ export interface ModalLoadingFallbackProps {
   label?: string;
   onClose?: () => void;
   variant?: ModalFallbackVariant;
+  emitExternalModal?: boolean;
 }
 
 export function ModalLoadingFallback({
   label,
   onClose,
   variant = 'modal',
+  emitExternalModal,
 }: ModalLoadingFallbackProps) {
   const inheritedOnClose = useContext(ModalCloseContext);
+  const inheritedEmitExternalModal = useContext(ModalExternalContext);
   const resolvedOnClose = onClose ?? inheritedOnClose;
-  const t = useModalTranslations();
+  const resolvedEmitExternalModal =
+    emitExternalModal ?? inheritedEmitExternalModal;
+  const t = useLanguageStore((s) => s.t);
   const resolvedLabel = label ?? t.errors.modalLoadingStatus;
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const isDialogFallback = variant !== 'popover';
 
   useEffect(() => {
-    if (variant === 'popover') return;
+    if (!isDialogFallback) return;
     const frame = requestAnimationFrame(() => {
       if (closeBtnRef.current) {
         closeBtnRef.current.focus();
@@ -70,12 +55,19 @@ export function ModalLoadingFallback({
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [variant]);
+  }, [isDialogFallback]);
+
+  useModalFocusTrap({
+    isOpen: isDialogFallback,
+    dialogRef: containerRef,
+    onClose: resolvedOnClose,
+    emitExternalModal: isDialogFallback && resolvedEmitExternalModal,
+  });
 
   useEffect(() => {
-    if (!resolvedOnClose) return;
+    if (isDialogFallback || !resolvedOnClose) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         resolvedOnClose();
@@ -83,7 +75,7 @@ export function ModalLoadingFallback({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [resolvedOnClose]);
+  }, [isDialogFallback, resolvedOnClose]);
 
   if (variant === 'popover') {
     return (
@@ -188,10 +180,15 @@ export function ModalLoadingFallback({
 interface ModalErrorDialogProps {
   onClose?: () => void;
   onRetry: () => void;
+  emitExternalModal?: boolean;
 }
 
-function ModalErrorDialog({ onClose, onRetry }: ModalErrorDialogProps) {
-  const t = useModalTranslations();
+function ModalErrorDialog({
+  onClose,
+  onRetry,
+  emitExternalModal,
+}: ModalErrorDialogProps) {
+  const t = useLanguageStore((s) => s.t);
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -208,6 +205,7 @@ function ModalErrorDialog({ onClose, onRetry }: ModalErrorDialogProps) {
     isOpen: true,
     dialogRef,
     onClose,
+    emitExternalModal,
   });
 
   const content = (
@@ -293,6 +291,7 @@ function ModalErrorDialog({ onClose, onRetry }: ModalErrorDialogProps) {
 
 export interface ModalErrorBoundaryProps {
   onClose?: () => void;
+  emitExternalModal?: boolean;
   children: React.ReactNode;
 }
 
@@ -336,17 +335,22 @@ export class ModalErrorBoundary extends Component<
         <ModalErrorDialog
           onClose={this.props.onClose ? this.handleClose : undefined}
           onRetry={this.handleRetry}
+          emitExternalModal={this.props.emitExternalModal}
         />
       );
     }
 
     return (
       <ModalCloseContext.Provider value={this.props.onClose}>
-        <ModalRetryContext.Provider value={this.state.retryAttempt}>
-          <React.Fragment key={this.state.retryAttempt}>
-            {this.props.children}
-          </React.Fragment>
-        </ModalRetryContext.Provider>
+        <ModalExternalContext.Provider
+          value={Boolean(this.props.emitExternalModal)}
+        >
+          <ModalRetryContext.Provider value={this.state.retryAttempt}>
+            <React.Fragment key={this.state.retryAttempt}>
+              {this.props.children}
+            </React.Fragment>
+          </ModalRetryContext.Provider>
+        </ModalExternalContext.Provider>
       </ModalCloseContext.Provider>
     );
   }
@@ -398,11 +402,17 @@ export function createRetryableModal<P extends object>(
       () => resolvedComponent
     );
     const [loadError, setLoadError] = useState<Error | null>(null);
+    const isExplicitlyClosed =
+      'isOpen' in props &&
+      (props as { isOpen?: boolean }).isOpen === false;
 
     useEffect(() => {
       if (resolvedComponent) {
         setLoaded(() => resolvedComponent);
         setLoadError(null);
+        return;
+      }
+      if (isExplicitlyClosed) {
         return;
       }
 
@@ -424,9 +434,13 @@ export function createRetryableModal<P extends object>(
       return () => {
         cancelled = true;
       };
-    }, [retryAttempt]);
+    }, [retryAttempt, isExplicitlyClosed]);
 
     if (typeof window === 'undefined') {
+      return null;
+    }
+
+    if (!loaded && isExplicitlyClosed) {
       return null;
     }
 
