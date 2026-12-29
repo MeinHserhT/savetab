@@ -1,9 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { LinkStatus } from '../lib/types';
+import { Folder, LinkStatus } from '../lib/types';
 import {
   CONTRAST_COLOR_SEQUENCE,
-  collectAvailableTags,
+  buildHierarchicalFolderOptions,
   countLinksByStatus,
   escapeMarkdownLinkText,
   escapeMarkdownLinkUrl,
@@ -166,13 +166,52 @@ describe('reading status & tag filtering helpers', () => {
     );
   });
 
-  it('collects unique visible tags with counts sorted by count desc then alphabetically', () => {
-    assert.deepEqual(collectAvailableTags(sampleLinks), [
-      { tag: 'docs', count: 2 },
-      { tag: 'React', count: 2 },
-      { tag: 'archive-note', count: 1 },
-      { tag: 'design', count: 1 },
-    ]);
+  it('builds hierarchical folder options in indent and path styles while handling orphans and cycles safely', () => {
+    const mk = (overrides: Partial<Folder> & { id: string; name: string }): Folder => ({
+      user_id: 'u1',
+      parent_id: null,
+      order_index: 0,
+      color: 'blue',
+      ...overrides,
+    });
+    const folders: Folder[] = [
+      mk({ id: 'f-b', name: 'Beta', order_index: 2048 }),
+      mk({ id: 'f-a', name: 'Alpha', order_index: 1024 }),
+      mk({ id: 'f-a1', name: 'Child', parent_id: 'f-a', order_index: 1024 }),
+      mk({ id: 'f-a2', name: 'Grandchild', parent_id: 'f-a1', order_index: 1024 }),
+      mk({ id: 'f-orphan', name: 'Orphan', parent_id: 'missing', order_index: 3072 }),
+      mk({ id: 'f-cyc1', name: 'Cycle 1', parent_id: 'f-cyc2', order_index: 4096 }),
+      mk({ id: 'f-cyc2', name: 'Cycle 2', parent_id: 'f-cyc1', order_index: 5120 }),
+    ];
+
+    const indented = buildHierarchicalFolderOptions(folders, 'indent');
+    assert.deepEqual(
+      indented.slice(0, 5),
+      [
+        { id: 'f-a', label: 'Alpha' },
+        { id: 'f-a1', label: '\u00A0\u00A0↳ Child' },
+        { id: 'f-a2', label: '\u00A0\u00A0\u00A0\u00A0↳ Grandchild' },
+        { id: 'f-b', label: 'Beta' },
+        { id: 'f-orphan', label: 'Orphan' },
+      ]
+    );
+    // Cycle nodes must still be included without infinite recursion
+    assert.equal(indented.length, folders.length);
+    assert.ok(indented.some((o) => o.id === 'f-cyc1'));
+    assert.ok(indented.some((o) => o.id === 'f-cyc2'));
+
+    const paths = buildHierarchicalFolderOptions(folders, 'path');
+    assert.deepEqual(
+      paths.slice(0, 5),
+      [
+        { id: 'f-a', label: 'Alpha' },
+        { id: 'f-a1', label: 'Alpha / Child' },
+        { id: 'f-a2', label: 'Alpha / Child / Grandchild' },
+        { id: 'f-b', label: 'Beta' },
+        { id: 'f-orphan', label: 'Orphan' },
+      ]
+    );
+    assert.equal(paths.length, folders.length);
   });
 });
 

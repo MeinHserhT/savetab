@@ -151,6 +151,7 @@ function usePageModal(
     } else {
       returnFocusRef.current = active instanceof HTMLElement ? active : null;
     }
+    window.dispatchEvent(new CustomEvent('tabflow:close-popovers'));
     setHasOpened(true);
     setIsOpen(true);
   }, [fallbackReturnFocusRef]);
@@ -179,6 +180,7 @@ function usePageModal(
 export default function HomePage() {
   const isLoading = useLinkStore((s) => s.isLoading);
   const activeFolderId = useLinkStore((s) => s.activeFolderId);
+  const cloudSyncStatus = useLinkStore((s) => s.cloudSyncStatus);
   const setActiveFolderId = useLinkStore((s) => s.setActiveFolderId);
   const fetchInitialData = useLinkStore((s) => s.fetchInitialData);
   const initCardDensity = useLinkStore((s) => s.initCardDensity);
@@ -211,7 +213,10 @@ export default function HomePage() {
   const [activeFacets, setActiveFacets] = useState<Set<BoardFacetFilter>>(
     () => new Set()
   );
-  const [shareToastTitle, setShareToastTitle] = useState<string | null>(null);
+  const [hasHydratedUrlFilters, setHasHydratedUrlFilters] = useState(false);
+  const [shareToastMessage, setShareToastMessage] = useState<string | null>(
+    null
+  );
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const handledQueryIntentRef = useRef(false);
   const handledShareImportRef = useRef(false);
@@ -300,6 +305,7 @@ export default function HomePage() {
     initLanguage();
     initCardDensity();
     initAutoTranslateCjk();
+    usePreferencesStore.getState().initViewMode();
     fetchInitialData();
   }, [
     initTheme,
@@ -309,21 +315,42 @@ export default function HomePage() {
     fetchInitialData,
   ]);
 
-  const workspaceLinks = useLinkStore((s) => s.links);
-  const authUid = useLinkStore((s) => s.authUser?.uid ?? null);
-  const prevAuthUidRef = useRef<string | null>(authUid);
-
+  // Subscribe imperatively so link mutations trigger enrichment without re-rendering HomePage.
   useEffect(() => {
-    if (prevAuthUidRef.current !== authUid) {
-      prevAuthUidRef.current = authUid;
-      useEnrichmentStore.getState().resetEnrichmentTracking();
-    }
-  }, [authUid]);
+    const initial = useLinkStore.getState();
+    let prevAuthUid = initial.authUser?.uid ?? null;
+    let prevLinks = initial.links;
+    let prevIsLoading = initial.isLoading;
 
-  useEffect(() => {
-    if (isLoading || workspaceLinks.length === 0) return;
-    useEnrichmentStore.getState().enqueueLinksForEnrichment(workspaceLinks);
-  }, [isLoading, workspaceLinks]);
+    const syncEnrichment = (
+      state: ReturnType<typeof useLinkStore.getState>,
+      forceEnqueue = false
+    ) => {
+      const nextAuthUid = state.authUser?.uid ?? null;
+      const authChanged = nextAuthUid !== prevAuthUid;
+      if (authChanged) {
+        prevAuthUid = nextAuthUid;
+        useEnrichmentStore.getState().resetEnrichmentTracking();
+      }
+      const linksChanged = state.links !== prevLinks;
+      prevLinks = state.links;
+      if (
+        !state.isLoading &&
+        state.links.length > 0 &&
+        (forceEnqueue || linksChanged || authChanged)
+      ) {
+        useEnrichmentStore.getState().enqueueLinksForEnrichment(state.links);
+      }
+    };
+
+    syncEnrichment(initial, true);
+
+    return useLinkStore.subscribe((state) => {
+      const becameLoaded = prevIsLoading && !state.isLoading;
+      prevIsLoading = state.isLoading;
+      syncEnrichment(state, becameLoaded);
+    });
+  }, []);
 
   // Complete serverless /share#... handoff into either Guest or Signed-in workspace once hydrated.
   useEffect(() => {
@@ -381,7 +408,11 @@ export default function HomePage() {
         focusInlineRename: false,
       });
       if (created) {
-        setShareToastTitle(created.name);
+        setShareToastMessage(
+          useLanguageStore
+            .getState()
+            .t.bookmarklet.shareTargetImported(created.name)
+        );
       }
     })();
   }, [isLoading]);
@@ -395,7 +426,11 @@ export default function HomePage() {
       setActiveTagFilter(parsed.tag);
       if (isInitial) {
         pendingUrlFolderIdRef.current = parsed.folderId;
+        if (parsed.folderId === null) {
+          setActiveFolderId(null);
+        }
       } else {
+        pendingUrlFolderIdRef.current = null;
         const folders = useLinkStore.getState().folders;
         const nextFolderId =
           parsed.folderId && folders.some((f) => f.id === parsed.folderId)
@@ -408,6 +443,7 @@ export default function HomePage() {
     if (!hasHydratedUrlFiltersRef.current) {
       hasHydratedUrlFiltersRef.current = true;
       applyFiltersFromUrl(true);
+      setHasHydratedUrlFilters(true);
     }
 
     const handlePopState = () => {
@@ -418,20 +454,23 @@ export default function HomePage() {
   }, [setActiveFolderId]);
 
   useEffect(() => {
-    if (isLoading || !hasHydratedUrlFiltersRef.current || typeof window === 'undefined') {
+    if (isLoading || !hasHydratedUrlFilters || typeof window === 'undefined') {
       return;
     }
 
     if (pendingUrlFolderIdRef.current !== null) {
       const requestedId = pendingUrlFolderIdRef.current;
-      pendingUrlFolderIdRef.current = null;
-      const exists = useLinkStore
-        .getState()
-        .folders.some((f) => f.id === requestedId);
+      const store = useLinkStore.getState();
+      const exists = store.folders.some((f) => f.id === requestedId);
       if (exists) {
+        pendingUrlFolderIdRef.current = null;
         setActiveFolderId(requestedId);
         return;
       }
+      if (store.authUser && cloudSyncStatus === 'connecting') {
+        return;
+      }
+      pendingUrlFolderIdRef.current = null;
     }
 
     const nextSearch = buildBoardFilterSearch(window.location.search, {
@@ -447,7 +486,15 @@ export default function HomePage() {
     } catch {
       // Restricted history environment: keep filters working in state.
     }
-  }, [isLoading, statusFilter, activeTagFilter, activeFolderId, setActiveFolderId]);
+  }, [
+    isLoading,
+    hasHydratedUrlFilters,
+    cloudSyncStatus,
+    statusFilter,
+    activeTagFilter,
+    activeFolderId,
+    setActiveFolderId,
+  ]);
 
   useEffect(() => {
     const handleExternalModal = (event: Event) => {
@@ -693,9 +740,12 @@ export default function HomePage() {
         }
         if (key === 'c') {
           e.preventDefault();
-          void navigator.clipboard?.writeText(link.url).then(() => {
-            setShareToastTitle(t.board.copiedUrl);
-          });
+          void navigator.clipboard
+            ?.writeText(link.url)
+            .then(() => {
+              setShareToastMessage(t.board.copiedUrl);
+            })
+            .catch(() => {});
         }
       }
     };
@@ -789,12 +839,12 @@ export default function HomePage() {
   }, [isLoading, handleOpenAddModal, openCommandPalette, openQuickSaveRaw]);
 
   useEffect(() => {
-    if (!shareToastTitle) return;
+    if (!shareToastMessage) return;
     const timer = window.setTimeout(() => {
-      setShareToastTitle(null);
+      setShareToastMessage(null);
     }, 6000);
     return () => window.clearTimeout(timer);
-  }, [shareToastTitle]);
+  }, [shareToastMessage]);
 
   const isPageModalOpen =
     addModal.isOpen ||
@@ -922,7 +972,7 @@ export default function HomePage() {
         </main>
       </WorkspaceDndProvider>
 
-      {shareToastTitle && (
+      {shareToastMessage && (
         <div
           role="status"
           aria-live="polite"
@@ -934,13 +984,11 @@ export default function HomePage() {
             aria-hidden="true"
           />
           <span className="tf-text-sm font-medium min-w-0 flex-1 truncate">
-            {shareToastTitle === t.board.copiedUrl
-              ? shareToastTitle
-              : t.bookmarklet.shareTargetImported(shareToastTitle)}
+            {shareToastMessage}
           </span>
           <button
             type="button"
-            onClick={() => setShareToastTitle(null)}
+            onClick={() => setShareToastMessage(null)}
             aria-label={t.board.dismissNoticeAria}
             className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -my-2 -mr-2 md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] md:my-0 md:mr-0 touch:min-w-[44px] touch:min-h-[44px] touch:-my-2 touch:-mr-2 rounded-[var(--tf-radius-sm)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
           >
@@ -1022,7 +1070,13 @@ export default function HomePage() {
             isOpen={quickSaveModal.isOpen}
             payload={quickSavePayload}
             onClose={handleCloseQuickSave}
-            onSaved={(summaryLabel) => setShareToastTitle(summaryLabel)}
+            onSaved={(summaryLabel) =>
+              setShareToastMessage(
+                summaryLabel === t.quickSave.savedFallbackNotice
+                  ? summaryLabel
+                  : t.bookmarklet.shareTargetImported(summaryLabel)
+              )
+            }
           />
         </ModalErrorBoundary>
       )}

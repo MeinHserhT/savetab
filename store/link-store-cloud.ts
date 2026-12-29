@@ -10,7 +10,7 @@ import {
   MAX_LINK_TITLE_LENGTH,
   MAX_VIDEO_DURATION_LENGTH,
   ORDER_INDEX_STEP,
-} from '@/lib/types';
+} from '../lib/types';
 import {
   MAX_FOLDER_NAME_BYTES,
   ConsolidateLinksResult,
@@ -29,19 +29,18 @@ import {
   sanitizeLinkTitle,
   sanitizeVideoDuration,
   truncateUtf8,
-} from '@/lib/kanban-rules';
-import type { ParsedTabFlowBackup } from '@/lib/tab-group-drop';
+} from '../lib/kanban-rules';
+import type { ParsedTabFlowBackup } from '../lib/tab-group-drop';
 import {
   isGoogleFaviconProxyUrl,
   pickNextTabGroupColor,
-  resolveOriginFaviconUrl,
-} from '@/lib/tab-ui-helpers';
+} from '../lib/tab-ui-helpers';
 import {
   KeyValueStorage,
   recordSeededGuestIds,
   recordSeededGuestIdsInIndexedDB,
-} from '@/lib/workspace-storage';
-import { loadFirebase } from '@/lib/firebase-loader';
+} from '../lib/workspace-storage';
+import { loadFirebase } from '../lib/firebase-loader';
 import {
   canCreateUnconfirmedLink,
   clampOrderIndex,
@@ -51,13 +50,16 @@ import {
   runCloudSyncSetup,
   sanitizeCloudId,
   sanitizeTags,
-} from '@/lib/cloud-sync';
+} from '../lib/cloud-sync';
 import {
+  defaultLinkFavicon,
   defaultSavedGroupName,
+  extractPartialBatchIds,
   makeUniqueId,
   mergeCachedVideoDuration,
+  pruneVideoMetaCache,
   storeErr,
-  writeVideoMetaCache,
+  writeVideoMetaCacheBatch,
 } from './link-store-helpers';
 import {
   applyCloudPreferencesSilently,
@@ -147,6 +149,67 @@ function combineActiveAndArchivedLinks(
   return Array.from(byId.values());
 }
 
+function applyPendingReorderOverrides(
+  incomingLinks: LinkItem[],
+  meta: { fromCache: boolean; hasPendingWrites: boolean },
+  pendingReorderOverrides: Map<string, PendingReorderOverrideEntry>,
+  now: number
+): LinkItem[] {
+  if (pendingReorderOverrides.size === 0) {
+    return [...incomingLinks];
+  }
+  const canClearConfirmedOverrides = !meta.hasPendingWrites && !meta.fromCache;
+  return incomingLinks.map((item) => {
+    const pending = pendingReorderOverrides.get(item.id);
+    if (!pending) return item;
+    if (now > pending.expiresAt) {
+      pendingReorderOverrides.delete(item.id);
+      return item;
+    }
+    const folderMatched =
+      pending.folder_id === undefined || item.folder_id === pending.folder_id;
+    const orderMatched = item.order_index === pending.order_index;
+    if (
+      folderMatched &&
+      orderMatched &&
+      canClearConfirmedOverrides &&
+      now >= pending.minHoldUntil
+    ) {
+      pendingReorderOverrides.delete(item.id);
+      return item;
+    }
+    return {
+      ...item,
+      ...(pending.folder_id !== undefined
+        ? { folder_id: pending.folder_id }
+        : {}),
+      order_index: pending.order_index,
+    };
+  });
+}
+
+function unionWithLocalLinks(
+  incomingLinks: LinkItem[],
+  currentLinks: LinkItem[],
+  explicitlyDeletedIds: ReadonlySet<string>
+): LinkItem[] {
+  const incomingById = new Map(incomingLinks.map((item) => [item.id, item]));
+  const combined: LinkItem[] = [];
+  const seenIds = new Set<string>();
+  for (const localItem of currentLinks) {
+    if (explicitlyDeletedIds.has(localItem.id)) continue;
+    combined.push(incomingById.get(localItem.id) ?? localItem);
+    seenIds.add(localItem.id);
+  }
+  for (const item of incomingLinks) {
+    if (!seenIds.has(item.id) && !explicitlyDeletedIds.has(item.id)) {
+      combined.push(item);
+      seenIds.add(item.id);
+    }
+  }
+  return combined;
+}
+
 export async function attachArchivedLinksSubscription(options: {
   uid: string;
   session: number;
@@ -168,28 +231,157 @@ export async function attachArchivedLinksSubscription(options: {
       uid,
       (archivedLinks, meta) => {
         if (isStale()) return;
-        sessionState.archivedCloudLinks = archivedLinks;
+        const now = Date.now();
+        const currentLinks = get().links;
+        const currentFolders = get().folders;
+        const mappedArchivedLinks = applyPendingReorderOverrides(
+          archivedLinks,
+          meta,
+          sessionState.pendingReorderOverrides,
+          now
+        );
+        sessionState.archivedCloudLinks = mappedArchivedLinks;
+
+        // Pre-sync offline/cache snapshot must not drop cached tabs before the first server snapshot.
+        if (meta.fromCache && !sessionState.hasConfirmedServerLinksSnapshot) {
+          const unioned = unionWithLocalLinks(
+            mappedArchivedLinks,
+            currentLinks,
+            sessionState.explicitlyDeletedLinkIds
+          );
+          const merged = mergeCachedVideoDuration(unioned, currentLinks);
+          const consolidated = consolidateLinksAcrossGroups(
+            merged,
+            currentFolders,
+            ctx.activePinnedIds()
+          );
+          const archivedCount = consolidated.links.reduce(
+            (count, item) =>
+              count + (item.status === LinkStatus.ARCHIVED ? 1 : 0),
+            0
+          );
+          set({
+            links: consolidated.links,
+            archivedLoaded: true,
+            archivedCloudCount: archivedCount,
+            hasPendingCloudWrites: meta.hasPendingWrites,
+          });
+          return;
+        }
+
+        const mappedActiveLinks = applyPendingReorderOverrides(
+          sessionState.activeCloudLinks,
+          { fromCache: true, hasPendingWrites: true },
+          sessionState.pendingReorderOverrides,
+          now
+        );
+        // Preserve cached non-archived local links if archived listener confirms before active links do.
+        const effectiveActiveLinks = sessionState.hasConfirmedServerLinksSnapshot
+          ? mappedActiveLinks
+          : unionWithLocalLinks(
+              mappedActiveLinks,
+              currentLinks.filter((l) => l.status !== LinkStatus.ARCHIVED),
+              sessionState.explicitlyDeletedLinkIds
+            );
+
+        const combinedCloudLinks = combineActiveAndArchivedLinks(
+          effectiveActiveLinks,
+          mappedArchivedLinks,
+          true,
+          currentLinks,
+          sessionState.explicitlyDeletedLinkIds
+        );
+        const combinedIds = new Set(combinedCloudLinks.map((item) => item.id));
+        for (const [
+          pendingId,
+          pending,
+        ] of sessionState.pendingReorderOverrides.entries()) {
+          if (now > pending.expiresAt) {
+            sessionState.pendingReorderOverrides.delete(pendingId);
+            continue;
+          }
+          if (
+            !combinedIds.has(pendingId) &&
+            !sessionState.explicitlyDeletedLinkIds.has(pendingId) &&
+            canCreateUnconfirmedLink(pendingId, {
+              pendingLocalCreateIds: sessionState.pendingLocalCreateIds,
+              everSeenCloudIds: sessionState.everSeenCloudIds,
+            })
+          ) {
+            combinedCloudLinks.push({
+              ...pending.item,
+              ...(pending.folder_id !== undefined
+                ? { folder_id: pending.folder_id }
+                : {}),
+              order_index: pending.order_index,
+            });
+            combinedIds.add(pendingId);
+          }
+        }
+
+        const {
+          links: mergedSnapshotLinks,
+          toRestore: linksToRestoreToCloud,
+        } = mergeCloudSnapshotLinks({
+          cloudLinks: combinedCloudLinks,
+          localLinks: currentLinks,
+          folderIds: new Set(currentFolders.map((f) => f.id)),
+          explicitlyDeletedIds: sessionState.explicitlyDeletedLinkIds,
+          restoringIds: sessionState.restoredMissingCloudLinkIds,
+          pendingLocalCreateIds: sessionState.pendingLocalCreateIds,
+          everSeenCloudIds: sessionState.everSeenCloudIds,
+          pendingOverrides: sessionState.pendingReorderOverrides,
+        });
+        for (const item of linksToRestoreToCloud) {
+          sessionState.restoredMissingCloudLinkIds.add(item.id);
+        }
         for (const item of archivedLinks) {
           sessionState.everSeenCloudIds.add(item.id);
           sessionState.pendingLocalCreateIds.delete(item.id);
         }
-        const combined = combineActiveAndArchivedLinks(
-          sessionState.activeCloudLinks,
-          archivedLinks,
-          true,
-          get().links,
-          sessionState.explicitlyDeletedLinkIds
+
+        if (linksToRestoreToCloud.length > 0) {
+          const fallbackFid =
+            currentFolders[0]?.id || defaultSeedFolderId(uid);
+          for (const itemToRestore of linksToRestoreToCloud) {
+            const targetFolderObj = currentFolders.find(
+              (f) => f.id === itemToRestore.folder_id
+            );
+            void fb
+              .createLinkInFirestore(
+                uid,
+                itemToRestore,
+                itemToRestore.folder_id || fallbackFid,
+                targetFolderObj,
+                defaultSavedGroupName(),
+                { preserveCreatedAt: true }
+              )
+              .catch(() => {
+                sessionState.restoredMissingCloudLinkIds.delete(
+                  itemToRestore.id
+                );
+              });
+          }
+        }
+
+        const merged = mergeCachedVideoDuration(
+          mergedSnapshotLinks,
+          currentLinks
         );
-        const merged = mergeCachedVideoDuration(combined, get().links);
         const consolidated = consolidateLinksAcrossGroups(
           merged,
-          get().folders,
+          currentFolders,
           ctx.activePinnedIds()
+        );
+        const archivedCount = consolidated.links.reduce(
+          (count, item) =>
+            count + (item.status === LinkStatus.ARCHIVED ? 1 : 0),
+          0
         );
         set({
           links: consolidated.links,
           archivedLoaded: true,
-          archivedCloudCount: archivedLinks.length,
+          archivedCloudCount: archivedCount,
           hasPendingCloudWrites: meta.hasPendingWrites,
         });
       },
@@ -235,20 +427,17 @@ export async function startCloudSyncForUser(options: {
     if (isStale()) return;
 
     setActivePreferencesSyncUid(user.uid);
-    void fb
-      .loadUserPreferencesFromFirestore(user.uid)
-      .then((prefs) => {
+
+    const unsubscribe = await runCloudSyncSetup({
+      upsertProfile: async () => {
+        const prefs = await fb.upsertUserProfileInFirestore(user);
         if (!prefs || isStale()) return;
         applyCloudPreferencesSilently(prefs, {
           setTheme: (mode) => useThemeStore.getState().setMode(mode),
           setCardDensity: (density) => get().setCardDensity(density),
           setAutoTranslateCjk: (enabled) => get().setAutoTranslateCjk(enabled),
         });
-      })
-      .catch(() => {});
-
-    const unsubscribe = await runCloudSyncSetup({
-      upsertProfile: () => fb.upsertUserProfileInFirestore(user),
+      },
       seed: async () => {
         if (skipSeed) return;
         const seeded = await fb.ensureUserWorkspaceSeededInFirestore(
@@ -286,8 +475,9 @@ export async function startCloudSyncForUser(options: {
         if (isStale() || step !== 'seed') return;
         set({ errorMessage: storeErr().cloudSeedFailed });
       },
-      subscribe: () =>
-        fb.subscribeToUserWorkspace(
+      subscribe: () => {
+        ctx.stopFirestoreSubscription();
+        return fb.subscribeToUserWorkspace(
           user.uid,
           (cloudFolders, meta) => {
             if (isStale()) return;
@@ -393,43 +583,12 @@ export async function startCloudSyncForUser(options: {
             }
 
             const cloudIds = new Set(cloudLinks.map((item) => item.id));
-            const canClearConfirmedOverrides =
-              !meta.hasPendingWrites && !meta.fromCache;
-
-            const mappedCloudLinks =
-              sessionState.pendingReorderOverrides.size > 0
-                ? cloudLinks.map((item) => {
-                    const pending = sessionState.pendingReorderOverrides.get(
-                      item.id
-                    );
-                    if (!pending) return item;
-                    if (now > pending.expiresAt) {
-                      sessionState.pendingReorderOverrides.delete(item.id);
-                      return item;
-                    }
-                    const folderMatched =
-                      pending.folder_id === undefined ||
-                      item.folder_id === pending.folder_id;
-                    const orderMatched =
-                      item.order_index === pending.order_index;
-                    if (
-                      folderMatched &&
-                      orderMatched &&
-                      canClearConfirmedOverrides &&
-                      now >= pending.minHoldUntil
-                    ) {
-                      sessionState.pendingReorderOverrides.delete(item.id);
-                      return item;
-                    }
-                    return {
-                      ...item,
-                      ...(pending.folder_id !== undefined
-                        ? { folder_id: pending.folder_id }
-                        : {}),
-                      order_index: pending.order_index,
-                    };
-                  })
-                : [...cloudLinks];
+            const mappedCloudLinks = applyPendingReorderOverrides(
+              cloudLinks,
+              meta,
+              sessionState.pendingReorderOverrides,
+              now
+            );
 
             sessionState.activeCloudLinks = mappedCloudLinks;
 
@@ -437,28 +596,11 @@ export async function startCloudSyncForUser(options: {
             // union with cached local tabs so cached server tabs are never evicted.
             if (isPreSyncCacheSnapshot) {
               const currentLinks = get().links;
-              const cloudById = new Map(
-                mappedCloudLinks.map((item) => [item.id, item])
+              const combinedLinks = unionWithLocalLinks(
+                mappedCloudLinks,
+                currentLinks,
+                sessionState.explicitlyDeletedLinkIds
               );
-              const combinedLinks: LinkItem[] = [];
-              const seenIds = new Set<string>();
-              for (const localItem of currentLinks) {
-                if (sessionState.explicitlyDeletedLinkIds.has(localItem.id)) {
-                  continue;
-                }
-                const cloudMatch = cloudById.get(localItem.id);
-                combinedLinks.push(cloudMatch ?? localItem);
-                seenIds.add(localItem.id);
-              }
-              for (const item of mappedCloudLinks) {
-                if (
-                  !seenIds.has(item.id) &&
-                  !sessionState.explicitlyDeletedLinkIds.has(item.id)
-                ) {
-                  combinedLinks.push(item);
-                  seenIds.add(item.id);
-                }
-              }
               const merged = mergeCachedVideoDuration(
                 combinedLinks,
                 currentLinks
@@ -597,13 +739,13 @@ export async function startCloudSyncForUser(options: {
               set({ archivedCloudCount: count });
             },
           }
-        ),
+        );
+      },
     });
     if (!unsubscribe || isStale()) {
       unsubscribe?.();
       return;
     }
-    ctx.stopFirestoreSubscription();
     ctx.setFirestoreUnsubscribe(unsubscribe);
   } catch (error) {
     console.error('Cloud sync setup error:', error);
@@ -659,6 +801,7 @@ export async function persistConsolidatedState(
       const targetFolder = foldersById.get(updatedItem.folder_id);
       try {
         await fb.updateLinkInFirestore(
+          authUser.uid,
           linkId,
           {
             title: updatedItem.title,
@@ -840,11 +983,7 @@ export async function runBackupImport(
         (safeBackupFavicon && !isGoogleFaviconProxyUrl(safeBackupFavicon)
           ? safeBackupFavicon
           : '') ||
-        (ytId
-          ? 'https://www.youtube.com/favicon.ico'
-          : resolveOriginFaviconUrl(linkUrl, fallbackDomain) ||
-            safeBackupFavicon ||
-            `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`);
+        defaultLinkFavicon(linkUrl, fallbackDomain, ytId, safeBackupFavicon);
 
       newLinks.push({
         id: makeUniqueId('lnk', i),
@@ -907,7 +1046,6 @@ export async function runBackupImport(
       folders: [...currentFolders, ...newFolders],
       links: mergedLinks,
       activeFolderId: null,
-      isImportingGroup: false,
       errorMessage: null,
       workspaceNotice: backupNotice,
     });
@@ -958,23 +1096,8 @@ export async function runBackupImport(
       } catch (cloudErr) {
         console.warn('Cloud backup import failed:', cloudErr);
         // Preserve any chunks already committed to Firestore so local state stays aligned with cloud.
-        const partial =
-          typeof cloudErr === 'object' &&
-          cloudErr !== null &&
-          'failedFolderIds' in cloudErr &&
-          'failedLinkIds' in cloudErr
-            ? (cloudErr as {
-                committedFolderIds?: string[];
-                committedLinkIds?: string[];
-                failedFolderIds: string[];
-                failedLinkIds: string[];
-              })
-            : null;
-        if (
-          partial &&
-          ((partial.committedFolderIds?.length ?? 0) > 0 ||
-            (partial.committedLinkIds?.length ?? 0) > 0)
-        ) {
+        const partial = extractPartialBatchIds(cloudErr);
+        if (partial?.hasCommitted) {
           rollbackOptimisticBackup(
             importToken === ctx.getActiveImportToken(),
             new Set(partial.failedFolderIds),
@@ -996,19 +1119,20 @@ export async function runBackupImport(
       : null;
   } catch (error) {
     if (importToken !== ctx.getActiveImportToken()) {
-      set({ isImportingGroup: false });
       return null;
     }
     console.error('Import workspace backup failed:', error);
     if (!ctx.isActiveWorkspace(sessionUid, sessionToken)) {
-      set({ isImportingGroup: false });
       return null;
     }
     set({
-      isImportingGroup: false,
       errorMessage: storeErr().backupImportFailed,
     });
     return null;
+  } finally {
+    if (importToken === ctx.getActiveImportToken()) {
+      set({ isImportingGroup: false });
+    }
   }
 }
 
@@ -1109,33 +1233,40 @@ export async function runBulkDeleteInCloud(options: {
     console.warn('Cloud bulk delete failed:', error);
     for (const item of deletedLinks) {
       sessionState.explicitlyDeletedLinkIds.delete(item.id);
-      if (item.video_duration || item.channel_name) {
-        writeVideoMetaCache(item.id, item.url, {
-          video_duration: item.video_duration ?? undefined,
-          reading_minutes: item.reading_minutes,
-          channel_name: item.channel_name ?? undefined,
-        });
-      }
     }
+    writeVideoMetaCacheBatch(deletedLinks);
     for (const sibling of renumberedSiblings) {
       sessionState.pendingReorderOverrides.delete(sibling.id);
     }
 
     if (ctx.isActiveWorkspace(uid, sessionToken)) {
-      const currentLinks = get().links;
-      const existingIds = new Set(currentLinks.map((l) => l.id));
-      const restored = [
-        ...currentLinks.map((item) => {
-          const prevOrder = prevOrderById.get(item.id);
-          return prevOrder !== undefined
-            ? { ...item, order_index: prevOrder }
-            : item;
-        }),
-        ...deletedLinks.filter((item) => !existingIds.has(item.id)),
-      ];
-      set({
-        links: restored,
-        errorMessage: storeErr().deleteFailed,
+      const deletedArchivedCount = deletedLinks.reduce(
+        (count, l) => count + (l.status === LinkStatus.ARCHIVED ? 1 : 0),
+        0
+      );
+      set((curr) => {
+        const existingIds = new Set(curr.links.map((l) => l.id));
+        const restored = [
+          ...curr.links.map((item) => {
+            const prevOrder = prevOrderById.get(item.id);
+            return prevOrder !== undefined
+              ? { ...item, order_index: prevOrder }
+              : item;
+          }),
+          ...deletedLinks.filter((item) => !existingIds.has(item.id)),
+        ];
+        return {
+          links: restored,
+          ...(deletedArchivedCount > 0 &&
+          !curr.archivedLoaded &&
+          curr.archivedCloudCount !== null
+            ? {
+                archivedCloudCount:
+                  curr.archivedCloudCount + deletedArchivedCount,
+              }
+            : {}),
+          errorMessage: storeErr().deleteFailed,
+        };
       });
     }
     return false;
@@ -1148,14 +1279,16 @@ export async function runRestoreDeletedLinksInCloud(options: {
   createdFolders: Folder[];
   restoredLinks: LinkItem[];
   siblingUpdates: LinkItem[];
+  prevSiblingOrders: ReadonlyMap<string, number>;
   ctx: CloudStoreContext;
-}): Promise<boolean> {
+}): Promise<LinkItem[]> {
   const {
     uid,
     sessionToken,
     createdFolders,
     restoredLinks,
     siblingUpdates,
+    prevSiblingOrders,
     ctx,
   } = options;
   const { get, set, sessionState } = ctx;
@@ -1168,7 +1301,10 @@ export async function runRestoreDeletedLinksInCloud(options: {
       for (const id of restoredIds) {
         sessionState.pendingLocalCreateIds.delete(id);
       }
-      return false;
+      for (const sibling of siblingUpdates) {
+        sessionState.pendingReorderOverrides.delete(sibling.id);
+      }
+      return [];
     }
 
     await fb.batchCreateWorkspaceItemsInFirestore(
@@ -1190,25 +1326,11 @@ export async function runRestoreDeletedLinksInCloud(options: {
         console.warn('Cloud bulk restore sibling reorder warning:', reorderErr);
       }
     }
-    return true;
+    return restoredLinks;
   } catch (error) {
     console.warn('Cloud bulk restore failed:', error);
-    const partial =
-      typeof error === 'object' &&
-      error !== null &&
-      'failedFolderIds' in error &&
-      'failedLinkIds' in error
-        ? (error as {
-            committedFolderIds?: string[];
-            committedLinkIds?: string[];
-            failedFolderIds: string[];
-            failedLinkIds: string[];
-          })
-        : null;
-    const hasCommitted =
-      Boolean(partial) &&
-      ((partial?.committedFolderIds?.length ?? 0) > 0 ||
-        (partial?.committedLinkIds?.length ?? 0) > 0);
+    const partial = extractPartialBatchIds(error);
+    const hasCommitted = Boolean(partial?.hasCommitted);
     const linkIdsToDrop = hasCommitted
       ? new Set(partial!.failedLinkIds)
       : restoredIds;
@@ -1222,22 +1344,53 @@ export async function runRestoreDeletedLinksInCloud(options: {
     for (const sibling of siblingUpdates) {
       sessionState.pendingReorderOverrides.delete(sibling.id);
     }
+    const droppedLinks = restoredLinks.filter((l) => linkIdsToDrop.has(l.id));
+    if (droppedLinks.length > 0) {
+      pruneVideoMetaCache(droppedLinks);
+    }
+    const droppedArchivedCount = droppedLinks.reduce(
+      (count, l) => count + (l.status === LinkStatus.ARCHIVED ? 1 : 0),
+      0
+    );
+
     if (ctx.isActiveWorkspace(uid, sessionToken)) {
-      const remainingLinks = get().links.filter((l) => !linkIdsToDrop.has(l.id));
-      const remainingFolders =
-        folderIdsToDrop.size > 0
-          ? get().folders.filter(
-              (f) =>
-                !folderIdsToDrop.has(f.id) ||
-                remainingLinks.some((l) => l.folder_id === f.id)
-            )
-          : get().folders;
-      set({
-        folders: remainingFolders,
-        links: remainingLinks,
-        errorMessage: storeErr().restoreFailed,
+      set((curr) => {
+        const remainingLinks = curr.links
+          .filter((l) => !linkIdsToDrop.has(l.id))
+          .map((item) => {
+            if (hasCommitted) return item;
+            const prevOrder = prevSiblingOrders.get(item.id);
+            return prevOrder !== undefined
+              ? { ...item, order_index: prevOrder }
+              : item;
+          });
+        const remainingFolders =
+          folderIdsToDrop.size > 0
+            ? curr.folders.filter(
+                (f) =>
+                  !folderIdsToDrop.has(f.id) ||
+                  remainingLinks.some((l) => l.folder_id === f.id)
+              )
+            : curr.folders;
+        return {
+          folders: remainingFolders,
+          links: remainingLinks,
+          ...(droppedArchivedCount > 0 &&
+          !curr.archivedLoaded &&
+          curr.archivedCloudCount !== null
+            ? {
+                archivedCloudCount: Math.max(
+                  0,
+                  curr.archivedCloudCount - droppedArchivedCount
+                ),
+              }
+            : {}),
+          errorMessage: storeErr().restoreFailed,
+        };
       });
     }
-    return false;
+    return hasCommitted
+      ? restoredLinks.filter((l) => !linkIdsToDrop.has(l.id))
+      : [];
   }
 }

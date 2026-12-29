@@ -7,7 +7,7 @@ import {
   loadTranslationsResult,
   Translations,
   VI_TRANSLATIONS,
-} from '@/lib/i18n';
+} from '../lib/i18n';
 
 const STORAGE_LANG_KEY = 'tabflow_language';
 

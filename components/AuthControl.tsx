@@ -130,6 +130,7 @@ export function AuthControl() {
     if (!authUser) {
       setIsMenuOpen(false);
       setHasOpenedMenu(false);
+      setIsGuestSignOutConfirmOpen(false);
       setIsDeleteAccountOpen(false);
       setHasOpenedDeleteAccount(false);
     }
@@ -531,7 +532,7 @@ export function AuthControl() {
             aria-live="polite"
             data-testid="header-offline-pill"
             title={t.auth.offlineTooltip}
-            className="inline-flex items-center gap-1.5 h-7 md:h-[var(--tf-ctl-sm)] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] tf-text-xs font-medium whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 h-7 md:h-[var(--tf-ctl-sm)] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] tf-card-meta font-medium whitespace-nowrap shrink-0"
           >
             <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">{t.auth.offlineBadge}</span>
@@ -543,7 +544,7 @@ export function AuthControl() {
             data-testid="header-sync-paused-pill"
             onClick={() => void reconnectCloudSync()}
             title={t.auth.syncPausedTooltip}
-            className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-0 md:h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-danger-border)] bg-[var(--tf-danger-soft)] text-[var(--tf-danger)] tf-text-xs font-medium whitespace-nowrap shrink-0 transition-colors tf-press"
+            className="inline-flex items-center justify-center gap-1.5 min-w-[44px] sm:min-w-0 min-h-[44px] md:min-h-0 md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-danger-border)] bg-[var(--tf-danger-soft)] text-[var(--tf-danger)] tf-card-meta font-medium whitespace-nowrap shrink-0 transition-colors tf-press"
           >
             <CloudOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">{t.auth.syncPausedBadge}</span>
@@ -555,7 +556,7 @@ export function AuthControl() {
             aria-live="polite"
             data-testid="header-sync-pending-pill"
             title={t.auth.syncPendingTooltip}
-            className="inline-flex items-center gap-1.5 h-7 md:h-[var(--tf-ctl-sm)] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] tf-text-xs font-medium whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 h-7 md:h-[var(--tf-ctl-sm)] px-2 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text-secondary)] tf-card-meta font-medium whitespace-nowrap shrink-0"
           >
             <RefreshCw
               className="w-3 h-3 animate-spin text-[var(--tf-accent)] shrink-0"
@@ -710,7 +711,7 @@ export function AuthControl() {
       </div>
 
       {hasOpenedModal && (
-        <ModalErrorBoundary onClose={abortModal}>
+        <ModalErrorBoundary onClose={abortModal} emitExternalModal>
           <AuthDialogModal
             isOpen={isModalOpen}
             initialMode={modalInitialMode}
@@ -727,7 +728,7 @@ export function AuthControl() {
       )}
 
       {hasOpenedGuestSignOutConfirm && (
-        <ModalErrorBoundary onClose={abortGuestSignOutConfirm}>
+        <ModalErrorBoundary onClose={abortGuestSignOutConfirm} emitExternalModal>
           <GuestSignOutConfirmModal
             isOpen={isGuestSignOutConfirmOpen}
             isSigningOut={isSigningOut}
@@ -738,7 +739,7 @@ export function AuthControl() {
       )}
 
       {hasOpenedDeleteAccount && authUser && (
-        <ModalErrorBoundary onClose={abortDeleteAccountModal}>
+        <ModalErrorBoundary onClose={abortDeleteAccountModal} emitExternalModal>
           <DeleteAccountConfirmModal
             isOpen={isDeleteAccountOpen}
             authUser={authUser}

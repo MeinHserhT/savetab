@@ -320,6 +320,35 @@ interface BackgroundModalProps {
 }
 
 export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(isOpen, 140);
+
+  if (!shouldRender) return null;
+
+  return (
+    <BackgroundModalBody
+      isOpen={isOpen}
+      isClosing={isClosing}
+      dataState={dataState}
+      handleAnimationEnd={handleAnimationEnd}
+      onClose={onClose}
+    />
+  );
+}
+
+interface BackgroundModalBodyProps extends BackgroundModalProps {
+  isClosing: boolean;
+  dataState: 'open' | 'closing';
+  handleAnimationEnd: (e: React.AnimationEvent<HTMLElement>) => void;
+}
+
+function BackgroundModalBody({
+  isOpen,
+  isClosing,
+  dataState,
+  handleAnimationEnd,
+  onClose,
+}: BackgroundModalBodyProps) {
   const config = useBackgroundStore((s) => s.config);
   const motionPaused = useBackgroundStore((s) => s.motionPaused);
   const uploadedObjectUrl = useBackgroundStore((s) => s.uploadedObjectUrl);
@@ -331,7 +360,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     (s) => s.applyBackgroundSettings
   );
 
-  const { t } = useLanguageStore();
+  const t = useLanguageStore((s) => s.t);
   const themeMode = useThemeStore((s) => s.mode);
 
   const [draftConfig, setDraftConfig] = useState<WorkspaceBackgroundConfig>(
@@ -511,6 +540,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
   }, []);
 
   const handleClose = useCallback(() => {
+    if (isSaving) return;
     isOpenRef.current = false;
     handleSliderScrubCleanup();
     cancelPendingUrlCheck();
@@ -519,9 +549,11 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     setPendingUpload(null);
     setPendingRemoveUpload(false);
     setAwaitingStorageAck(false);
+    setIsFileDragOver(false);
     setShake(false);
     onClose();
   }, [
+    isSaving,
     handleSliderScrubCleanup,
     cancelPendingUrlCheck,
     cancelPendingUpload,
@@ -603,6 +635,8 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     if (!isOpen) {
       urlRequestIdRef.current += 1;
       uploadRequestIdRef.current += 1;
+      handleSliderScrubCleanup();
+      setIsFileDragOver(false);
       return;
     }
     const latest = useBackgroundStore.getState();
@@ -616,6 +650,8 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     setFeedbackError(null);
     setAwaitingStorageAck(false);
     setIsProcessingUpload(false);
+    setIsFileDragOver(false);
+    setShake(false);
     const frame = requestAnimationFrame(() => {
       closeBtnRef.current?.focus();
     });
@@ -624,7 +660,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
       urlRequestIdRef.current += 1;
       uploadRequestIdRef.current += 1;
     };
-  }, [isOpen, revokePendingUploadUrl]);
+  }, [isOpen, handleSliderScrubCleanup, revokePendingUploadUrl]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -771,11 +807,6 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
     }));
   };
 
-  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
-    useAnimatedPresence(isOpen, 140);
-
-  if (!shouldRender) return null;
-
   const isDraftAtDefault =
     isDefaultBackgroundConfig(draftConfig) &&
     !effectiveUploadedUrl &&
@@ -831,9 +862,10 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
           <button
             ref={closeBtnRef}
             type="button"
+            disabled={isSaving}
             onClick={handleClose}
             aria-label={t.background.closeAria}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] rounded-[var(--tf-radius-sm)] hover:bg-[var(--tf-card-hover)] transition-colors duration-150 tf-press shrink-0 disabled:opacity-50"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -1529,7 +1561,7 @@ export function BackgroundModal({ isOpen, onClose }: BackgroundModalProps) {
               setUrlInput('');
               revokePendingUploadUrl();
               setPendingUpload(null);
-              setPendingRemoveUpload(Boolean(uploadedObjectUrl));
+              setPendingRemoveUpload(true);
               setDraftConfig({ ...DEFAULT_BACKGROUND_CONFIG });
               setDraftMotionPaused(false);
             }}

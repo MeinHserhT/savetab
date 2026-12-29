@@ -1,8 +1,8 @@
 'use client';
 
 import { create } from 'zustand';
-import type { UserPreferences, WorkspaceViewMode } from '@/lib/types';
-import { loadFirebase } from '@/lib/firebase-loader';
+import type { UserPreferences, WorkspaceViewMode } from '../lib/types';
+import { loadFirebase } from '../lib/firebase-loader';
 
 export const VIEW_MODE_STORAGE_KEY = 'tabflow_view_mode_v1';
 
@@ -29,6 +29,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     set({ viewMode: readStoredViewMode() });
   },
   setViewMode: (viewMode) => {
+    if (get().viewMode === viewMode) return;
     set({ viewMode });
     if (typeof window !== 'undefined') {
       try {
@@ -50,11 +51,13 @@ let activePrefsUid: string | null = null;
 let pendingPrefsPatch: UserPreferences = {};
 let prefsSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressNextSync = false;
+const dirtyPrefsKeys = new Set<keyof UserPreferences>();
 
 export function setActivePreferencesSyncUid(uid: string | null): void {
   if (activePrefsUid !== uid) {
     activePrefsUid = uid;
     pendingPrefsPatch = {};
+    dirtyPrefsKeys.clear();
     if (prefsSyncTimer !== null) {
       clearTimeout(prefsSyncTimer);
       prefsSyncTimer = null;
@@ -65,6 +68,11 @@ export function setActivePreferencesSyncUid(uid: string | null): void {
 export function scheduleCloudPreferencesSync(patch: UserPreferences): void {
   if (suppressNextSync || !activePrefsUid) return;
   const uid = activePrefsUid;
+  for (const key of Object.keys(patch) as Array<keyof UserPreferences>) {
+    if (patch[key] !== undefined) {
+      dirtyPrefsKeys.add(key);
+    }
+  }
   pendingPrefsPatch = { ...pendingPrefsPatch, ...patch };
   if (prefsSyncTimer !== null) {
     clearTimeout(prefsSyncTimer);
@@ -74,9 +82,15 @@ export function scheduleCloudPreferencesSync(patch: UserPreferences): void {
     if (activePrefsUid !== uid) return;
     const toWrite = { ...pendingPrefsPatch };
     pendingPrefsPatch = {};
-    void loadFirebase()
-      .then((fb) => fb.saveUserPreferencesInFirestore(uid, toWrite))
-      .catch(() => {});
+    void (async () => {
+      try {
+        const fb = await loadFirebase();
+        if (activePrefsUid !== uid) return;
+        await fb.saveUserPreferencesInFirestore(uid, toWrite);
+      } catch {
+        // Ignore transient preference cloud sync failures
+      }
+    })();
   }, 600);
 }
 
@@ -93,8 +107,13 @@ export function applyCloudPreferencesSilently(
 ): void {
   suppressNextSync = true;
   try {
-    if (prefs.viewMode === 'kanban' || prefs.viewMode === 'list') {
-      usePreferencesStore.setState({ viewMode: prefs.viewMode });
+    if (
+      !dirtyPrefsKeys.has('viewMode') &&
+      (prefs.viewMode === 'kanban' || prefs.viewMode === 'list')
+    ) {
+      if (usePreferencesStore.getState().viewMode !== prefs.viewMode) {
+        usePreferencesStore.setState({ viewMode: prefs.viewMode });
+      }
       if (typeof window !== 'undefined') {
         try {
           window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, prefs.viewMode);
@@ -103,13 +122,22 @@ export function applyCloudPreferencesSilently(
         }
       }
     }
-    if (prefs.theme === 'dark' || prefs.theme === 'light') {
+    if (
+      !dirtyPrefsKeys.has('theme') &&
+      (prefs.theme === 'dark' || prefs.theme === 'light')
+    ) {
       callbacks.setTheme?.(prefs.theme);
     }
-    if (prefs.cardDensity === 'rich' || prefs.cardDensity === 'compact') {
+    if (
+      !dirtyPrefsKeys.has('cardDensity') &&
+      (prefs.cardDensity === 'rich' || prefs.cardDensity === 'compact')
+    ) {
       callbacks.setCardDensity?.(prefs.cardDensity);
     }
-    if (typeof prefs.autoTranslateCjk === 'boolean') {
+    if (
+      !dirtyPrefsKeys.has('autoTranslateCjk') &&
+      typeof prefs.autoTranslateCjk === 'boolean'
+    ) {
       callbacks.setAutoTranslateCjk?.(prefs.autoTranslateCjk);
     }
   } finally {

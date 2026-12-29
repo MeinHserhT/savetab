@@ -8,6 +8,8 @@ import {
   planAuthTransition,
   setAuthSessionHint,
 } from '../lib/auth-session';
+import { authErrorCode, mapAuthError } from '../lib/auth-helpers';
+import { VI_TRANSLATIONS } from '../lib/i18n';
 import {
   GUEST_WORKSPACE_KEY,
   KeyValueStorage,
@@ -330,3 +332,34 @@ describe('hasIndexedDbAuthSession', () => {
     assert.equal(await hasIndexedDbAuthSession(timedOut.idb, 20), false);
   });
 });
+
+describe('authErrorCode & mapAuthError', () => {
+  it('returns empty string for missing or non-string error codes instead of String(undefined)', () => {
+    assert.equal(authErrorCode(null), '');
+    assert.equal(authErrorCode(undefined), '');
+    assert.equal(authErrorCode({}), '');
+    assert.equal(authErrorCode({ code: undefined }), '');
+    assert.equal(authErrorCode({ code: 403 }), '');
+    assert.equal(authErrorCode({ code: 'auth/invalid-email' }), 'auth/invalid-email');
+  });
+
+  it('maps auth/credential-already-in-use to errEmailInUse for anonymous-link upgrades', () => {
+    assert.equal(
+      mapAuthError(
+        { code: 'auth/credential-already-in-use' },
+        VI_TRANSLATIONS.auth,
+        'fallback'
+      ),
+      VI_TRANSLATIONS.auth.errEmailInUse
+    );
+    assert.equal(
+      mapAuthError(
+        { code: 'auth/email-already-in-use' },
+        VI_TRANSLATIONS.auth,
+        'fallback'
+      ),
+      VI_TRANSLATIONS.auth.errEmailInUse
+    );
+  });
+});
+

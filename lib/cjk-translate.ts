@@ -257,6 +257,11 @@ function dispatchTranslationBatch(
 
   const maybeAbortBatch = () => {
     if (items.every(({ item }) => item.waiters.size === 0)) {
+      for (const { key, item } of items) {
+        if (inFlightByKey.get(key) === item) {
+          inFlightByKey.delete(key);
+        }
+      }
       batchController.abort();
     }
   };

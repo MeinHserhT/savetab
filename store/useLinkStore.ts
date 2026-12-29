@@ -14,7 +14,7 @@ import {
   ORDER_INDEX_STEP,
   ScrapedMetadata,
   TabGroupColor,
-} from '@/lib/types';
+} from '../lib/types';
 import {
   MAX_FOLDER_NAME_BYTES,
   UrlTooLongError,
@@ -55,13 +55,10 @@ import {
   truncateUtf8,
   validateLinkPatch,
   validateUserUrlInput,
-} from '@/lib/kanban-rules';
-import type { ParsedTabFlowBackup } from '@/lib/tab-group-drop';
-import { cleanTrackingUrl } from '@/lib/url-cleaner';
-import {
-  isGoogleFaviconProxyUrl,
-  resolveOriginFaviconUrl,
-} from '@/lib/tab-ui-helpers';
+} from '../lib/kanban-rules';
+import type { ParsedTabFlowBackup } from '../lib/tab-group-drop';
+import { cleanTrackingUrl } from '../lib/url-cleaner';
+import { isGoogleFaviconProxyUrl } from '../lib/tab-ui-helpers';
 import {
   GUEST_WORKSPACE_KEY,
   SEEDED_GUEST_IDS_KEY_PREFIX,
@@ -70,34 +67,36 @@ import {
   loadSeededGuestIds,
   loadSeededGuestIdsFromIndexedDB,
   loadWorkspaceWithMigration,
-} from '@/lib/workspace-storage';
+} from '../lib/workspace-storage';
 import { useBackgroundStore } from './useBackgroundStore';
 import {
   scheduleCloudPreferencesSync,
   setActivePreferencesSyncUid,
+  usePreferencesStore,
 } from './usePreferencesStore';
 import { useLanguageStore } from './useLanguageStore';
 import { useUndoStore } from './link-store-undo';
-import { loadFirebase } from '@/lib/firebase-loader';
+import { loadFirebase } from '../lib/firebase-loader';
 import {
   canCreateUnconfirmedLink,
   clampReadingMinutes,
   defaultSeedFolderId,
-} from '@/lib/cloud-sync';
+} from '../lib/cloud-sync';
 import {
   detectSavedAuthSession,
   hasSyncAuthSessionHint,
   planAuthTransition,
-} from '@/lib/auth-session';
+} from '../lib/auth-session';
 import {
   AUTO_TRANSLATE_CJK_STORAGE_KEY,
   CARD_DENSITY_STORAGE_KEY,
-  MAX_UNDO_STACK_SIZE,
   buildFolder,
   buildImmediateLinkItem,
   clearVideoMetaCache,
   debouncedPersistWorkspace,
+  defaultLinkFavicon,
   defaultSavedGroupName,
+  extractPartialBatchIds,
   fetchScrapedMetadata,
   getBrowserStorage,
   isAbortError,
@@ -107,6 +106,7 @@ import {
   removeSignedInCache,
   storeErr,
   writeVideoMetaCache,
+  writeVideoMetaCacheBatch,
 } from './link-store-helpers';
 import type {
   CloudSessionState,
@@ -157,13 +157,6 @@ export interface AddLinksBatchResult {
 }
 
 export type WorkspaceNotice =
-  | {
-      id: string;
-      kind: 'link-deleted';
-      linkTitle: string;
-      deletedLink: LinkItem;
-      folderId?: string | null;
-    }
   | {
       id: string;
       kind: 'link-restored-fallback';
@@ -224,14 +217,9 @@ export interface LinkStoreState {
   activeFolderId: string | null;
   cardDensity: 'rich' | 'compact';
   autoTranslateCjk: boolean;
-  deletedBatchStack: LinkItem[][];
-  lastDeletedBatch: LinkItem[] | null;
-  canUndoDelete: boolean;
-  lastDeletedCount: number;
   newlyCreatedGroupId: string | null;
   isImportingGroup: boolean;
   isLoading: boolean;
-  isScraping: boolean;
   errorMessage: string | null;
   workspaceNotice: WorkspaceNotice | null;
   highlightedLinkId: string | null;
@@ -252,7 +240,6 @@ export interface LinkStoreState {
   setErrorMessage: (message: string | null) => void;
   clearError: () => void;
   clearNotice: () => void;
-  cancelActiveScrape: () => void;
   cancelActiveImport: () => void;
   notifyPopupsBlocked: (blockedCount: number) => void;
   clearHighlightedLinkId: () => void;
@@ -299,8 +286,7 @@ export interface LinkStoreState {
     position?: 'before' | 'after'
   ) => Promise<void>;
   deleteLink: (id: string) => Promise<void>;
-  restoreDeletedLink: (link: LinkItem) => Promise<void>;
-  undoLastDelete: () => Promise<boolean>;
+  restoreDeletedLink: (link: LinkItem) => Promise<LinkItem | null>;
   bulkMoveLinks: (
     linkIds: string[],
     targetFolderId: string
@@ -309,7 +295,7 @@ export interface LinkStoreState {
   bulkUpdateLinksStatus: (linkIds: string[], status: LinkStatus) => Promise<void>;
   bulkAddTagToLinks: (linkIds: string[], tag: string) => Promise<void>;
   bulkRemoveTagFromLinks: (linkIds: string[], tag: string) => Promise<void>;
-  restoreDeletedLinks: (links: LinkItem[]) => Promise<void>;
+  restoreDeletedLinks: (links: LinkItem[]) => Promise<LinkItem[]>;
   restoreDeletedFolderSubtree: (
     folders: Folder[],
     links: LinkItem[]
@@ -436,56 +422,41 @@ const sessionState: CloudSessionState = {
 };
 
 const inFlightAddByUrlKey = new Map<string, Promise<LinkItem | null>>();
-let activeScrapeCount = 0;
 const activeScrapeControllers = new Set<AbortController>();
 let activeImportToken = 0;
+let reorderOverrideSweepTimer: ReturnType<typeof setTimeout> | null = null;
 
-function deriveUndoStackState(stack: LinkItem[][]): Pick<
-  LinkStoreState,
-  'deletedBatchStack' | 'lastDeletedBatch' | 'canUndoDelete' | 'lastDeletedCount'
-> {
-  const top = stack.length > 0 ? stack[stack.length - 1] : null;
-  return {
-    deletedBatchStack: stack,
-    lastDeletedBatch: top,
-    canUndoDelete: stack.length > 0,
-    lastDeletedCount: top ? top.length : 0,
-  };
+function clearReorderOverrideSweepTimer(): void {
+  if (reorderOverrideSweepTimer !== null) {
+    clearTimeout(reorderOverrideSweepTimer);
+    reorderOverrideSweepTimer = null;
+  }
 }
 
-function appendDeletedBatch(
-  prevStack: LinkItem[][],
-  batch: LinkItem[]
-): Pick<
-  LinkStoreState,
-  'deletedBatchStack' | 'lastDeletedBatch' | 'canUndoDelete' | 'lastDeletedCount'
-> {
-  if (batch.length === 0) return deriveUndoStackState(prevStack);
-  const next = [...prevStack, batch];
-  if (next.length > MAX_UNDO_STACK_SIZE) {
-    next.splice(0, next.length - MAX_UNDO_STACK_SIZE);
-  }
-  return deriveUndoStackState(next);
-}
-
-function pruneDeletedIdsFromStack(
-  prevStack: LinkItem[][],
-  idsToRemove: ReadonlySet<string>
-): Pick<
-  LinkStoreState,
-  'deletedBatchStack' | 'lastDeletedBatch' | 'canUndoDelete' | 'lastDeletedCount'
-> {
-  if (prevStack.length === 0 || idsToRemove.size === 0) {
-    return deriveUndoStackState(prevStack);
-  }
-  const next: LinkItem[][] = [];
-  for (const batch of prevStack) {
-    const remaining = batch.filter((item) => !idsToRemove.has(item.id));
-    if (remaining.length > 0) {
-      next.push(remaining);
+function scheduleReorderOverrideSweep(): void {
+  clearReorderOverrideSweepTimer();
+  if (sessionState.pendingReorderOverrides.size === 0) return;
+  const now = Date.now();
+  let earliestExpiry = Number.POSITIVE_INFINITY;
+  for (const entry of sessionState.pendingReorderOverrides.values()) {
+    if (entry.expiresAt < earliestExpiry) {
+      earliestExpiry = entry.expiresAt;
     }
   }
-  return deriveUndoStackState(next);
+  if (!Number.isFinite(earliestExpiry)) return;
+  const delayMs = Math.max(100, earliestExpiry - now + 100);
+  reorderOverrideSweepTimer = setTimeout(() => {
+    reorderOverrideSweepTimer = null;
+    const currentNow = Date.now();
+    for (const [id, entry] of sessionState.pendingReorderOverrides.entries()) {
+      if (currentNow >= entry.expiresAt) {
+        sessionState.pendingReorderOverrides.delete(id);
+      }
+    }
+    if (sessionState.pendingReorderOverrides.size > 0) {
+      scheduleReorderOverrideSweep();
+    }
+  }, delayMs);
 }
 
 // Pinned ids keep their lane during consolidation: manual moves and in-flight reorders.
@@ -506,6 +477,7 @@ function abortActiveScrapeControllers(): void {
 
 // Per-workspace bookkeeping must not leak into the next uid's session.
 function resetSessionState(): void {
+  clearReorderOverrideSweepTimer();
   sessionState.manuallyMovedLinkIds.clear();
   sessionState.explicitlyDeletedLinkIds.clear();
   sessionState.explicitlyDeletedFolderIds.clear();
@@ -519,7 +491,6 @@ function resetSessionState(): void {
   sessionState.pendingFolderReorderUntil = 0;
   sessionState.activeCloudLinks = [];
   sessionState.archivedCloudLinks = [];
-  activeScrapeCount = 0;
   abortActiveScrapeControllers();
   activeImportToken += 1;
 }
@@ -532,6 +503,9 @@ function holdReorderOverrides(
   changedLinks: LinkItem[],
   movedLinkIds: string | ReadonlySet<string> | null
 ): void {
+  if (!useLinkStore.getState().authUser || changedLinks.length === 0) {
+    return;
+  }
   const now = Date.now();
   const minHoldUntil = now + 4000;
   const expiresAt = now + 15000;
@@ -558,19 +532,7 @@ function holdReorderOverrides(
       });
     }
   }
-  setTimeout(() => {
-    const currentNow = Date.now();
-    for (const item of changedLinks) {
-      const current = sessionState.pendingReorderOverrides.get(item.id);
-      if (
-        current &&
-        current.order_index === item.order_index &&
-        currentNow >= current.expiresAt
-      ) {
-        sessionState.pendingReorderOverrides.delete(item.id);
-      }
-    }
-  }, 15100);
+  scheduleReorderOverrideSweep();
 }
 
 const cloudCtx: CloudStoreContext = {
@@ -611,24 +573,6 @@ const workspacePersister = debouncedPersistWorkspace(
 );
 
 export const useLinkStore = create<LinkStoreState>((set, get) => {
-  const beginScrape = () => {
-    activeScrapeCount += 1;
-    if (!get().isScraping) {
-      set({ isScraping: true });
-    }
-  };
-
-  const endScrape = (uid: string | undefined, token: number) => {
-    activeScrapeCount = Math.max(0, activeScrapeCount - 1);
-    if (
-      isActiveWorkspace(uid, token) &&
-      activeScrapeCount === 0 &&
-      get().isScraping
-    ) {
-      set({ isScraping: false });
-    }
-  };
-
   return {
     authUser: null,
     isAuthReady: false,
@@ -643,14 +587,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
     activeFolderId: null,
     cardDensity: 'rich',
     autoTranslateCjk: true,
-    deletedBatchStack: [],
-    lastDeletedBatch: null,
-    canUndoDelete: false,
-    lastDeletedCount: 0,
     newlyCreatedGroupId: null,
     isImportingGroup: false,
     isLoading: true,
-    isScraping: false,
     errorMessage: null,
     workspaceNotice: null,
     highlightedLinkId: null,
@@ -787,11 +726,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           hasPendingCloudWrites: false,
           archivedLoaded: true,
           archivedCloudCount: null,
-          isScraping: false,
           activeFolderId: null,
+          isImportingGroup: false,
           workspaceNotice: null,
           highlightedLinkId: null,
-          ...deriveUndoStackState([]),
           folders: guest.folders,
           links: guest.links,
           isLoading: false,
@@ -850,11 +788,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         hasPendingCloudWrites: false,
         archivedLoaded: false,
         archivedCloudCount: null,
-        isScraping: false,
         activeFolderId: null,
+        isImportingGroup: false,
         workspaceNotice: null,
         highlightedLinkId: null,
-        ...deriveUndoStackState([]),
         folders: hasCachedUserSnapshot ? cachedUserSnapshot!.folders : [],
         links: hasCachedUserSnapshot ? cachedUserSnapshot!.links : [],
         isLoading: !hasCachedUserSnapshot,
@@ -973,8 +910,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       workspacePersister.cancel();
       workspacePersister.clearHiddenGuestDuplicates();
       workspacePersister.invalidateGuestRead();
+      workspacePersister.resetGuestState();
       clearVideoMetaCache();
       resetSessionState();
+      useUndoStore.getState().clearHistory();
+      try {
+        const { useEnrichmentStore } = await import('./link-store-enrichment');
+        useEnrichmentStore.getState().resetEnrichmentTracking();
+      } catch {
+        // Ignore if enrichment module unavailable
+      }
 
       const storage = getBrowserStorage();
       clearLocalTabFlowStorageKeys(storage);
@@ -982,17 +927,18 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       await useBackgroundStore.getState().resetLocalBackground();
 
       if (get().authUser) return;
+      usePreferencesStore.setState({ viewMode: 'kanban' });
       set({
         folders: [],
         links: [],
         activeFolderId: null,
         cardDensity: 'rich',
         autoTranslateCjk: true,
+        isImportingGroup: false,
         workspaceNotice: null,
         highlightedLinkId: null,
         newlyCreatedGroupId: null,
         errorMessage: null,
-        ...deriveUndoStackState([]),
       });
       // Cancel the debounced persist triggered by resetting folders/links so storage stays empty.
       workspacePersister.cancel();
@@ -1009,9 +955,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       } catch {
         // Ignore unreadable storage (privacy mode)
       }
-      get().initAutoTranslateCjk();
     },
     setCardDensity: (density) => {
+      if (get().cardDensity === density) return;
       if (typeof window !== 'undefined') {
         try {
           window.localStorage.setItem(CARD_DENSITY_STORAGE_KEY, density);
@@ -1037,6 +983,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
     },
     setAutoTranslateCjk: (enabled) => {
       const next = Boolean(enabled);
+      if (get().autoTranslateCjk === next) return;
       if (typeof window !== 'undefined') {
         try {
           window.localStorage.setItem(
@@ -1063,13 +1010,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
     },
     // Preserve `highlightedLinkId` so a timed-out toast never cancels a Ctrl+K card highlight.
     clearNotice: () => set({ workspaceNotice: null }),
-    cancelActiveScrape: () => {
-      abortActiveScrapeControllers();
-      if (activeScrapeCount > 0 || get().isScraping) {
-        activeScrapeCount = 0;
-        set({ isScraping: false });
-      }
-    },
     cancelActiveImport: () => {
       activeImportToken += 1;
       if (get().isImportingGroup) {
@@ -1159,7 +1099,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           });
         }
         activeScrapeControllers.add(userAbortController);
-        beginScrape();
         set({
           errorMessage: null,
           workspaceNotice: null,
@@ -1304,10 +1243,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           const resolvedReadingMinutes = clampReadingMinutes(
             metadata?.reading_minutes
           );
-          const defaultFavicon = ytId
-            ? 'https://www.youtube.com/favicon.ico'
-            : resolveOriginFaviconUrl(linkUrl, fallbackDomain) ||
-              `https://www.google.com/s2/favicons?domain=${encodeURIComponent(fallbackDomain)}&sz=24`;
+          const defaultFavicon = defaultLinkFavicon(linkUrl, fallbackDomain, ytId);
 
           const createdLink: LinkItem = {
             id: makeUniqueId('lnk'),
@@ -1542,6 +1478,19 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               item.folder_id === placedLink.folder_id
           );
 
+          const prevSiblingOrders = new Map<string, number>();
+          if (renumberedSiblings.length > 0) {
+            const prevOrderById = new Map(
+              currentLinks.map((item) => [item.id, item.order_index])
+            );
+            for (const sibling of renumberedSiblings) {
+              const prevOrder = prevOrderById.get(sibling.id);
+              if (prevOrder !== undefined) {
+                prevSiblingOrders.set(sibling.id, prevOrder);
+              }
+            }
+          }
+
           const syncToCloud = Boolean(authUser);
           if (syncToCloud) {
             // Mark as an unconfirmed local create so snapshots may restore it until confirmed.
@@ -1551,14 +1500,19 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             }
           }
 
-          set({
+          set((curr) => ({
             folders: nextFolders,
             links: consolidated.links,
+            ...(placedLink.status === LinkStatus.ARCHIVED &&
+            !curr.archivedLoaded &&
+            curr.archivedCloudCount !== null
+              ? { archivedCloudCount: curr.archivedCloudCount + 1 }
+              : {}),
             errorMessage: null,
             workspaceNotice: null,
             highlightedLinkId: placedLink.id,
             activeFolderId: placedLink.folder_id ?? fallbackFolderId,
-          });
+          }));
 
           if (authUser && syncToCloud) {
             void (async () => {
@@ -1578,23 +1532,44 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                 sessionState.pendingLocalCreateIds.delete(placedLink.id);
                 sessionState.manuallyMovedLinkIds.delete(placedLink.id);
                 sessionState.pendingReorderOverrides.delete(placedLink.id);
+                for (const sibling of renumberedSiblings) {
+                  sessionState.pendingReorderOverrides.delete(sibling.id);
+                }
+                pruneVideoMetaCache([placedLink]);
                 if (isActiveWorkspace(authUser.uid, sessionToken)) {
-                  const latestLinks = get().links.filter(
-                    (item) => item.id !== placedLink.id
-                  );
-                  const latestFolders =
-                    createdDefaultFolder &&
-                    !latestLinks.some((l) => l.folder_id === fallbackFolderId)
-                      ? get().folders.filter((f) => f.id !== fallbackFolderId)
-                      : get().folders;
-                  set({
-                    folders: latestFolders,
-                    links: latestLinks,
-                    highlightedLinkId:
-                      get().highlightedLinkId === placedLink.id
-                        ? null
-                        : get().highlightedLinkId,
-                    errorMessage: storeErr().cloudSaveFailed,
+                  set((curr) => {
+                    const latestLinks = curr.links
+                      .filter((item) => item.id !== placedLink.id)
+                      .map((item) => {
+                        const prevOrder = prevSiblingOrders.get(item.id);
+                        return prevOrder !== undefined
+                          ? { ...item, order_index: prevOrder }
+                          : item;
+                      });
+                    const latestFolders =
+                      createdDefaultFolder &&
+                      !latestLinks.some((l) => l.folder_id === fallbackFolderId)
+                        ? curr.folders.filter((f) => f.id !== fallbackFolderId)
+                        : curr.folders;
+                    return {
+                      folders: latestFolders,
+                      links: latestLinks,
+                      ...(placedLink.status === LinkStatus.ARCHIVED &&
+                      !curr.archivedLoaded &&
+                      curr.archivedCloudCount !== null
+                        ? {
+                            archivedCloudCount: Math.max(
+                              0,
+                              curr.archivedCloudCount - 1
+                            ),
+                          }
+                        : {}),
+                      highlightedLinkId:
+                        curr.highlightedLinkId === placedLink.id
+                          ? null
+                          : curr.highlightedLinkId,
+                      errorMessage: storeErr().cloudSaveFailed,
+                    };
                   });
                 }
                 return;
@@ -1638,7 +1613,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         } finally {
           activeScrapeControllers.delete(userAbortController);
           externalSignal?.removeEventListener('abort', onExternalAbort);
-          endScrape(sessionUid, sessionToken);
         }
       };
 
@@ -1803,13 +1777,18 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         );
       }
 
-      for (const item of placedNewLinks) {
-        if (item.video_duration || item.channel_name) {
-          writeVideoMetaCache(item.id, item.url, {
-            video_duration: item.video_duration ?? undefined,
-            reading_minutes: item.reading_minutes,
-            channel_name: item.channel_name ?? undefined,
-          });
+      writeVideoMetaCacheBatch(placedNewLinks);
+
+      const prevSiblingOrders = new Map<string, number>();
+      if (rebalancedSiblings.length > 0) {
+        const prevOrderById = new Map(
+          currentLinks.map((item) => [item.id, item.order_index])
+        );
+        for (const sibling of rebalancedSiblings) {
+          const prevOrder = prevOrderById.get(sibling.id);
+          if (prevOrder !== undefined) {
+            prevSiblingOrders.set(sibling.id, prevOrder);
+          }
         }
       }
 
@@ -1848,6 +1827,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             for (const id of createdLinkIds) {
               sessionState.pendingLocalCreateIds.delete(id);
             }
+            for (const sibling of rebalancedSiblings) {
+              sessionState.pendingReorderOverrides.delete(sibling.id);
+            }
             return { added: [], skippedDuplicates };
           }
           await fb.batchCreateWorkspaceItemsInFirestore(
@@ -1875,27 +1857,32 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           }
         } catch (cloudErr) {
           console.warn('Cloud batch add links failed:', cloudErr);
-          const partial =
-            typeof cloudErr === 'object' &&
-            cloudErr !== null &&
-            'failedLinkIds' in cloudErr
-              ? (cloudErr as {
-                  committedLinkIds?: string[];
-                  failedLinkIds: string[];
-                })
-              : null;
-          const hasCommitted = Boolean(
-            partial && (partial.committedLinkIds?.length ?? 0) > 0
-          );
+          const partial = extractPartialBatchIds(cloudErr);
+          const hasCommitted = Boolean(partial?.hasCommitted);
           const idsToDrop = hasCommitted
             ? new Set(partial!.failedLinkIds)
             : createdLinkIds;
           for (const id of idsToDrop) {
             sessionState.pendingLocalCreateIds.delete(id);
           }
+          for (const sibling of rebalancedSiblings) {
+            sessionState.pendingReorderOverrides.delete(sibling.id);
+          }
+          const droppedLinks = placedNewLinks.filter((l) => idsToDrop.has(l.id));
+          if (droppedLinks.length > 0) {
+            pruneVideoMetaCache(droppedLinks);
+          }
           if (isActiveWorkspace(authUser.uid, sessionToken)) {
             set((curr) => ({
-              links: curr.links.filter((l) => !idsToDrop.has(l.id)),
+              links: curr.links
+                .filter((l) => !idsToDrop.has(l.id))
+                .map((item) => {
+                  if (hasCommitted) return item;
+                  const prevOrder = prevSiblingOrders.get(item.id);
+                  return prevOrder !== undefined
+                    ? { ...item, order_index: prevOrder }
+                    : item;
+                }),
               workspaceNotice:
                 nextNotice && curr.workspaceNotice?.id === nextNotice.id
                   ? null
@@ -2138,6 +2125,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               ? get().folders.find((f) => f.id === effectivePatch.folder_id)
               : undefined;
           await fb.updateLinkInFirestore(
+            authUser.uid,
             id,
             effectivePatch,
             targetFolder,
@@ -2503,9 +2491,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       sessionState.pendingReorderOverrides.delete(id);
       const previousLinks = get().links;
       const deletedLink = previousLinks.find((item) => item.id === id) ?? null;
-      const noticeId = deletedLink
-        ? `del-${Date.now()}-${createRandomSuffix()}`
-        : null;
+      const deletedWasArchived = deletedLink?.status === LinkStatus.ARCHIVED;
 
       if (deletedLink) {
         pruneVideoMetaCache([deletedLink]);
@@ -2513,20 +2499,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
 
       set((curr) => ({
         links: previousLinks.filter((item) => item.id !== id),
-        ...(deletedLink
-          ? appendDeletedBatch(curr.deletedBatchStack, [deletedLink])
-          : {}),
-        ...(deletedLink && noticeId
-          ? {
-              workspaceNotice: {
-                id: noticeId,
-                kind: 'link-deleted' as const,
-                linkTitle:
-                  deletedLink.title || deletedLink.domain || deletedLink.url,
-                deletedLink,
-                folderId: deletedLink.folder_id,
-              },
-            }
+        ...(deletedWasArchived &&
+        !curr.archivedLoaded &&
+        curr.archivedCloudCount !== null
+          ? { archivedCloudCount: Math.max(0, curr.archivedCloudCount - 1) }
           : {}),
       }));
 
@@ -2536,9 +2512,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         if (authUser) {
           const fb = await loadFirebase();
           if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-          await fb.deleteLinkInFirestore(id);
+          await fb.deleteLinkInFirestore(authUser.uid, id);
         }
         if (deletedLink) {
+          let activeLink = deletedLink;
           const label = useLanguageStore
             .getState()
             .t.board.linkDeletedNotice(
@@ -2547,11 +2524,21 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           useUndoStore.getState().pushCommand({
             label,
             undo: async () => {
-              await get().restoreDeletedLink(deletedLink);
+              const restored = await get().restoreDeletedLink(activeLink);
+              if (!restored) return false;
+              activeLink = restored;
               return true;
             },
             redo: async () => {
-              await get().deleteLink(deletedLink.id);
+              const current = get().links.find(
+                (item) => item.id === activeLink.id
+              );
+              if (!current) return false;
+              await get().deleteLink(activeLink.id);
+              if (get().links.some((item) => item.id === activeLink.id)) {
+                return false;
+              }
+              activeLink = current;
               return true;
             },
           });
@@ -2590,16 +2577,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             : currentLinks;
         set((curr) => ({
           links: restoredLinks,
-          ...(deletedLink
-            ? pruneDeletedIdsFromStack(
-                curr.deletedBatchStack,
-                new Set([deletedLink.id])
-              )
+          ...(deletedWasArchived &&
+          !curr.archivedLoaded &&
+          curr.archivedCloudCount !== null
+            ? { archivedCloudCount: curr.archivedCloudCount + 1 }
             : {}),
-          workspaceNotice:
-            noticeId && curr.workspaceNotice?.id === noticeId
-              ? null
-              : curr.workspaceNotice,
           errorMessage: storeErr().deleteFailed,
         }));
       }
@@ -2609,11 +2591,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const state = get();
       const authUser = state.authUser;
       const sessionToken = authSessionToken;
-
-      const prunedUndo = pruneDeletedIdsFromStack(
-        state.deletedBatchStack,
-        new Set([deletedLink.id])
-      );
 
       const originalFolderExists = Boolean(
         deletedLink.folder_id &&
@@ -2658,13 +2635,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       );
       if (existingDuplicate) {
         set((curr) => ({
-          ...prunedUndo,
           workspaceNotice: null,
           highlightedLinkId: existingDuplicate.id,
           highlightNonce: curr.highlightNonce + 1,
           activeFolderId: existingDuplicate.folder_id ?? curr.activeFolderId,
         }));
-        return;
+        return null;
       }
 
       // Re-create with a fresh id so Undo never collides with Firestore delete snapshots.
@@ -2689,6 +2665,19 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const siblingUpdates = changedOrderLinks(state.links, reordered).filter(
         (item) => item.id !== restoredId
       );
+
+      const prevSiblingOrders = new Map<string, number>();
+      if (siblingUpdates.length > 0) {
+        const prevOrderById = new Map(
+          state.links.map((item) => [item.id, item.order_index])
+        );
+        for (const sibling of siblingUpdates) {
+          const prevOrder = prevOrderById.get(sibling.id);
+          if (prevOrder !== undefined) {
+            prevSiblingOrders.set(sibling.id, prevOrder);
+          }
+        }
+      }
 
       if (placedLink.video_duration || placedLink.channel_name) {
         writeVideoMetaCache(placedLink.id, placedLink.url, {
@@ -2718,9 +2707,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           : null;
 
       set((curr) => ({
-        ...prunedUndo,
         folders: nextFolders,
         links: reordered,
+        ...(placedLink.status === LinkStatus.ARCHIVED &&
+        !curr.archivedLoaded &&
+        curr.archivedCloudCount !== null
+          ? { archivedCloudCount: curr.archivedCloudCount + 1 }
+          : {}),
         workspaceNotice: nextNotice,
         highlightedLinkId: restoredId,
         highlightNonce: curr.highlightNonce + 1,
@@ -2733,7 +2726,13 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         let fb: Awaited<ReturnType<typeof loadFirebase>>;
         try {
           fb = await loadFirebase();
-          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) {
+            sessionState.pendingLocalCreateIds.delete(restoredId);
+            for (const sibling of siblingUpdates) {
+              sessionState.pendingReorderOverrides.delete(sibling.id);
+            }
+            return null;
+          }
           await fb.createLinkInFirestore(
             authUser.uid,
             placedLink,
@@ -2745,22 +2744,46 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         } catch (error) {
           console.warn('Cloud link restore failed:', error);
           sessionState.pendingLocalCreateIds.delete(restoredId);
-          if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-          const remainingLinks = get().links.filter(
-            (item) => item.id !== restoredId
-          );
-          const remainingFolders =
-            createdDefaultFolder &&
-            !remainingLinks.some((l) => l.folder_id === targetFolderId)
-              ? get().folders.filter((f) => f.id !== targetFolderId)
-              : get().folders;
-          set({
-            folders: remainingFolders,
-            links: remainingLinks,
-            workspaceNotice: null,
-            errorMessage: storeErr().restoreFailed,
+          for (const sibling of siblingUpdates) {
+            sessionState.pendingReorderOverrides.delete(sibling.id);
+          }
+          pruneVideoMetaCache([placedLink]);
+          if (!isActiveWorkspace(authUser.uid, sessionToken)) return null;
+          set((curr) => {
+            const remainingLinks = curr.links
+              .filter((item) => item.id !== restoredId)
+              .map((item) => {
+                const prevOrder = prevSiblingOrders.get(item.id);
+                return prevOrder !== undefined
+                  ? { ...item, order_index: prevOrder }
+                  : item;
+              });
+            const remainingFolders =
+              createdDefaultFolder &&
+              !remainingLinks.some((l) => l.folder_id === targetFolderId)
+                ? curr.folders.filter((f) => f.id !== targetFolderId)
+                : curr.folders;
+            return {
+              folders: remainingFolders,
+              links: remainingLinks,
+              ...(placedLink.status === LinkStatus.ARCHIVED &&
+              !curr.archivedLoaded &&
+              curr.archivedCloudCount !== null
+                ? {
+                    archivedCloudCount: Math.max(
+                      0,
+                      curr.archivedCloudCount - 1
+                    ),
+                  }
+                : {}),
+              workspaceNotice:
+                nextNotice && curr.workspaceNotice?.id === nextNotice.id
+                  ? null
+                  : curr.workspaceNotice,
+              errorMessage: storeErr().restoreFailed,
+            };
           });
-          return;
+          return null;
         }
 
         if (
@@ -2788,26 +2811,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           }
         }
       }
-    },
 
-    undoLastDelete: async () => {
-      const state = get();
-      const stack = state.deletedBatchStack;
-      const topBatch = stack.length > 0 ? stack[stack.length - 1] : null;
-      if (topBatch && topBatch.length > 0) {
-        if (topBatch.length === 1) {
-          await get().restoreDeletedLink(topBatch[0]);
-        } else {
-          await get().restoreDeletedLinks(topBatch);
-        }
-        return true;
-      }
-      const notice = state.workspaceNotice;
-      if (notice?.kind === 'link-deleted') {
-        await get().restoreDeletedLink(notice.deletedLink);
-        return true;
-      }
-      return false;
+      return placedLink;
     },
 
     bulkMoveLinks: async (linkIds, targetFolderId) => {
@@ -3017,7 +3022,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const nextLinks = previousLinks.filter(
         (item) => !deleteIdSet.has(item.id)
       );
-      const deletedIdSet = new Set(deletedLinks.map((item) => item.id));
+      const deletedArchivedCount = deletedLinks.reduce(
+        (count, item) => count + (item.status === LinkStatus.ARCHIVED ? 1 : 0),
+        0
+      );
 
       for (const item of deletedLinks) {
         sessionState.explicitlyDeletedLinkIds.add(item.id);
@@ -3032,7 +3040,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
 
       set((curr) => ({
         links: nextLinks,
-        ...appendDeletedBatch(curr.deletedBatchStack, deletedLinks),
+        ...(deletedArchivedCount > 0 &&
+        !curr.archivedLoaded &&
+        curr.archivedCloudCount !== null
+          ? {
+              archivedCloudCount: Math.max(
+                0,
+                curr.archivedCloudCount - deletedArchivedCount
+              ),
+            }
+          : {}),
         highlightedLinkId:
           curr.highlightedLinkId && deleteIdSet.has(curr.highlightedLinkId)
             ? null
@@ -3052,25 +3069,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             ctx: cloudCtx,
           });
           if (!synced) {
-            if (isActiveWorkspace(authUser.uid, sessionToken)) {
-              set((curr) =>
-                pruneDeletedIdsFromStack(curr.deletedBatchStack, deletedIdSet)
-              );
-            }
             return [];
           }
         } catch (error) {
           console.warn('Cloud bulk delete module load failed:', error);
           for (const item of deletedLinks) {
             sessionState.explicitlyDeletedLinkIds.delete(item.id);
-            if (item.video_duration || item.channel_name) {
-              writeVideoMetaCache(item.id, item.url, {
-                video_duration: item.video_duration ?? undefined,
-                reading_minutes: item.reading_minutes,
-                channel_name: item.channel_name ?? undefined,
-              });
-            }
           }
+          writeVideoMetaCacheBatch(deletedLinks);
           if (isActiveWorkspace(authUser.uid, sessionToken)) {
             set((curr) => {
               const existingIds = new Set(curr.links.map((l) => l.id));
@@ -3079,7 +3085,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                   ...curr.links,
                   ...deletedLinks.filter((item) => !existingIds.has(item.id)),
                 ],
-                ...pruneDeletedIdsFromStack(curr.deletedBatchStack, deletedIdSet),
+                ...(deletedArchivedCount > 0 &&
+                !curr.archivedLoaded &&
+                curr.archivedCloudCount !== null
+                  ? {
+                      archivedCloudCount:
+                        curr.archivedCloudCount + deletedArchivedCount,
+                    }
+                  : {}),
                 errorMessage: storeErr().deleteFailed,
               };
             });
@@ -3088,17 +3101,23 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         }
       }
 
-      const deletedSnapshot = deletedLinks.slice();
+      let activeLinks = deletedLinks.slice();
       useUndoStore.getState().pushCommand({
         label: useLanguageStore
           .getState()
-          .t.bulk.deletedNotice(deletedSnapshot.length),
+          .t.bulk.deletedNotice(activeLinks.length),
         undo: async () => {
-          await get().restoreDeletedLinks(deletedSnapshot);
+          const restored = await get().restoreDeletedLinks(activeLinks);
+          if (restored.length === 0) return false;
+          activeLinks = restored;
           return true;
         },
         redo: async () => {
-          await get().bulkDeleteLinks(deletedSnapshot.map((l) => l.id));
+          const deleted = await get().bulkDeleteLinks(
+            activeLinks.map((l) => l.id)
+          );
+          if (deleted.length === 0) return false;
+          activeLinks = deleted;
           return true;
         },
       });
@@ -3128,16 +3147,40 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           { status: item.status, updated_at: item.updated_at },
         ])
       );
+      let archivedCountDelta = 0;
+      for (const item of targets) {
+        if (
+          status === LinkStatus.ARCHIVED &&
+          item.status !== LinkStatus.ARCHIVED
+        ) {
+          archivedCountDelta += 1;
+        } else if (
+          status !== LinkStatus.ARCHIVED &&
+          item.status === LinkStatus.ARCHIVED
+        ) {
+          archivedCountDelta -= 1;
+        }
+      }
       const nowIso = new Date().toISOString();
 
-      set({
+      set((curr) => ({
         links: previousLinks.map((item) =>
           prevById.has(item.id)
             ? { ...item, status, updated_at: nowIso }
             : item
         ),
+        ...(archivedCountDelta !== 0 &&
+        !curr.archivedLoaded &&
+        curr.archivedCloudCount !== null
+          ? {
+              archivedCloudCount: Math.max(
+                0,
+                curr.archivedCloudCount + archivedCountDelta
+              ),
+            }
+          : {}),
         errorMessage: null,
-      });
+      }));
 
       const authUser = get().authUser;
       const sessionToken = authSessionToken;
@@ -3155,15 +3198,25 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         } catch (error) {
           console.warn('Cloud bulk status update failed:', error);
           if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-          set({
-            links: get().links.map((item) => {
+          set((curr) => ({
+            links: curr.links.map((item) => {
               const prev = prevById.get(item.id);
               return prev
                 ? { ...item, status: prev.status, updated_at: prev.updated_at }
                 : item;
             }),
+            ...(archivedCountDelta !== 0 &&
+            !curr.archivedLoaded &&
+            curr.archivedCloudCount !== null
+              ? {
+                  archivedCloudCount: Math.max(
+                    0,
+                    curr.archivedCloudCount - archivedCountDelta
+                  ),
+                }
+              : {}),
             errorMessage: storeErr().cloudSaveFailed,
-          });
+          }));
           return;
         }
       }
@@ -3334,19 +3387,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
 
     restoreDeletedLinks: async (linksToRestore) => {
       if (!Array.isArray(linksToRestore) || linksToRestore.length === 0) {
-        return;
+        return [];
       }
 
       const state = get();
       const authUser = state.authUser;
       const sessionToken = authSessionToken;
-      const requestedRestoreIds = new Set(
-        linksToRestore.map((item) => item?.id).filter((id): id is string => Boolean(id))
-      );
-      const prunedUndo = pruneDeletedIdsFromStack(
-        state.deletedBatchStack,
-        requestedRestoreIds
-      );
 
       const existingFolderIds = new Set(state.folders.map((f) => f.id));
       let nextFolders = state.folders;
@@ -3394,7 +3440,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const nowIso = new Date().toISOString();
       const restoredIdSet = new Set<string>();
       const seenLaneUrlKeys = new Set<string>();
-      let workingLinks = state.links;
+      const restoredByLane = new Map<
+        string,
+        Array<{
+          item: LinkItem;
+          preferredOrder: number;
+          inOriginalFolder: boolean;
+        }>
+      >();
 
       for (let i = 0; i < sortedInput.length; i++) {
         const candidate = sortedInput[i].item;
@@ -3424,35 +3477,145 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           folder_id: targetFolderId,
           updated_at: nowIso,
         };
-        workingLinks = placeRestoredLinkInLane(
-          workingLinks,
-          restoredItem,
-          candidate.order_index,
-          inOriginalFolder
-        );
+        const bucket = restoredByLane.get(targetFolderId) ?? [];
+        bucket.push({
+          item: restoredItem,
+          preferredOrder: candidate.order_index,
+          inOriginalFolder,
+        });
+        restoredByLane.set(targetFolderId, bucket);
       }
 
       if (restoredIdSet.size === 0) {
-        set(prunedUndo);
-        return;
+        return [];
       }
 
-      const placedRestoredLinks = workingLinks.filter((item) =>
-        restoredIdSet.has(item.id)
-      );
-      const siblingUpdates = changedOrderLinks(state.links, workingLinks).filter(
-        (item) => !restoredIdSet.has(item.id)
-      );
+      // Group existing links only for touched lanes so each lane is sorted & rebalanced at most once.
+      const existingByTouchedLane = new Map<string, LinkItem[]>();
+      for (const existing of state.links) {
+        const laneId = existing.folder_id ?? '__ungrouped__';
+        if (!restoredByLane.has(laneId)) continue;
+        const list = existingByTouchedLane.get(laneId);
+        if (list) list.push(existing);
+        else existingByTouchedLane.set(laneId, [existing]);
+      }
 
-      for (const item of placedRestoredLinks) {
-        if (item.video_duration || item.channel_name) {
-          writeVideoMetaCache(item.id, item.url, {
-            video_duration: item.video_duration ?? undefined,
-            reading_minutes: item.reading_minutes,
-            channel_name: item.channel_name ?? undefined,
+      const updatedExistingOrderById = new Map<string, number>();
+      const prevSiblingOrders = new Map<string, number>();
+      const placedRestoredLinks: LinkItem[] = [];
+
+      for (const [laneId, entries] of restoredByLane.entries()) {
+        const existingLane = sortGroupLinks(
+          existingByTouchedLane.get(laneId) ?? []
+        );
+        const inPlaceEntries = entries.filter(
+          (e) => e.inOriginalFolder && Number.isFinite(e.preferredOrder)
+        );
+        const appendEntries = entries.filter(
+          (e) => !e.inOriginalFolder || !Number.isFinite(e.preferredOrder)
+        );
+
+        const mergedLane: LinkItem[] = [];
+        let existingIdx = 0;
+        let laneNeedsRebalance = false;
+
+        for (const entry of inPlaceEntries) {
+          while (
+            existingIdx < existingLane.length &&
+            existingLane[existingIdx].order_index <= entry.preferredOrder
+          ) {
+            mergedLane.push(existingLane[existingIdx]);
+            existingIdx += 1;
+          }
+          const prevOrder =
+            mergedLane.length > 0
+              ? mergedLane[mergedLane.length - 1].order_index
+              : null;
+          const nextOrder =
+            existingIdx < existingLane.length
+              ? existingLane[existingIdx].order_index
+              : null;
+          const canReusePreferred =
+            entry.preferredOrder >= 0 &&
+            entry.preferredOrder <= MAX_ORDER_INDEX &&
+            (prevOrder === null || entry.preferredOrder > prevOrder) &&
+            (nextOrder === null || entry.preferredOrder < nextOrder);
+
+          let assignedOrder: number;
+          if (canReusePreferred) {
+            assignedOrder = entry.preferredOrder;
+          } else {
+            const sparse = computeSparseOrderIndex(prevOrder, nextOrder);
+            assignedOrder = sparse.orderIndex;
+            if (sparse.needsRebalance) {
+              laneNeedsRebalance = true;
+            }
+          }
+          mergedLane.push({ ...entry.item, order_index: assignedOrder });
+        }
+
+        while (existingIdx < existingLane.length) {
+          mergedLane.push(existingLane[existingIdx]);
+          existingIdx += 1;
+        }
+
+        for (const entry of appendEntries) {
+          const prevOrder =
+            mergedLane.length > 0
+              ? mergedLane[mergedLane.length - 1].order_index
+              : null;
+          const sparse = computeSparseOrderIndex(prevOrder, null);
+          if (sparse.needsRebalance) {
+            laneNeedsRebalance = true;
+          }
+          mergedLane.push({ ...entry.item, order_index: sparse.orderIndex });
+        }
+
+        let finalLane = mergedLane;
+        if (laneNeedsRebalance) {
+          const rebalanced = rebalanceSparseOrders(mergedLane);
+          const rebalancedOrderById = new Map(
+            rebalanced.map((r) => [r.id, r.order_index])
+          );
+          finalLane = mergedLane.map((item) => {
+            const nextOrder = rebalancedOrderById.get(item.id);
+            if (nextOrder === undefined || nextOrder === item.order_index) {
+              return item;
+            }
+            return { ...item, order_index: nextOrder };
           });
         }
+
+        for (const item of finalLane) {
+          if (restoredIdSet.has(item.id)) {
+            placedRestoredLinks.push(item);
+          } else {
+            updatedExistingOrderById.set(item.id, item.order_index);
+          }
+        }
       }
+
+      const siblingUpdates: LinkItem[] = [];
+      const workingLinks = [
+        ...state.links.map((item) => {
+          const nextOrder = updatedExistingOrderById.get(item.id);
+          if (nextOrder === undefined || nextOrder === item.order_index) {
+            return item;
+          }
+          prevSiblingOrders.set(item.id, item.order_index);
+          const updated = { ...item, order_index: nextOrder };
+          siblingUpdates.push(updated);
+          return updated;
+        }),
+        ...placedRestoredLinks,
+      ];
+
+      writeVideoMetaCacheBatch(placedRestoredLinks);
+
+      const restoredArchivedCount = placedRestoredLinks.reduce(
+        (count, item) => count + (item.status === LinkStatus.ARCHIVED ? 1 : 0),
+        0
+      );
 
       if (authUser) {
         for (const item of placedRestoredLinks) {
@@ -3463,22 +3626,30 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         }
       }
 
-      set({
-        ...prunedUndo,
+      set((curr) => ({
         folders: nextFolders,
         links: workingLinks,
+        ...(restoredArchivedCount > 0 &&
+        !curr.archivedLoaded &&
+        curr.archivedCloudCount !== null
+          ? {
+              archivedCloudCount:
+                curr.archivedCloudCount + restoredArchivedCount,
+            }
+          : {}),
         errorMessage: null,
-      });
+      }));
 
       if (authUser) {
         try {
           const cloud = await loadLinkStoreCloud();
-          await cloud.runRestoreDeletedLinksInCloud({
+          return await cloud.runRestoreDeletedLinksInCloud({
             uid: authUser.uid,
             sessionToken,
             createdFolders,
             restoredLinks: placedRestoredLinks,
             siblingUpdates,
+            prevSiblingOrders,
             ctx: cloudCtx,
           });
         } catch (error) {
@@ -3489,27 +3660,48 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           for (const sibling of siblingUpdates) {
             sessionState.pendingReorderOverrides.delete(sibling.id);
           }
+          pruneVideoMetaCache(placedRestoredLinks);
           if (isActiveWorkspace(authUser.uid, sessionToken)) {
             const createdFolderIds = new Set(createdFolders.map((f) => f.id));
-            const remainingLinks = get().links.filter(
-              (l) => !restoredIdSet.has(l.id)
-            );
-            const remainingFolders =
-              createdFolderIds.size > 0
-                ? get().folders.filter(
-                    (f) =>
-                      !createdFolderIds.has(f.id) ||
-                      remainingLinks.some((l) => l.folder_id === f.id)
-                  )
-                : get().folders;
-            set({
-              folders: remainingFolders,
-              links: remainingLinks,
-              errorMessage: storeErr().restoreFailed,
+            set((curr) => {
+              const remainingLinks = curr.links
+                .filter((l) => !restoredIdSet.has(l.id))
+                .map((item) => {
+                  const prevOrder = prevSiblingOrders.get(item.id);
+                  return prevOrder !== undefined
+                    ? { ...item, order_index: prevOrder }
+                    : item;
+                });
+              const remainingFolders =
+                createdFolderIds.size > 0
+                  ? curr.folders.filter(
+                      (f) =>
+                        !createdFolderIds.has(f.id) ||
+                        remainingLinks.some((l) => l.folder_id === f.id)
+                    )
+                  : curr.folders;
+              return {
+                folders: remainingFolders,
+                links: remainingLinks,
+                ...(restoredArchivedCount > 0 &&
+                !curr.archivedLoaded &&
+                curr.archivedCloudCount !== null
+                  ? {
+                      archivedCloudCount: Math.max(
+                        0,
+                        curr.archivedCloudCount - restoredArchivedCount
+                      ),
+                    }
+                  : {}),
+                errorMessage: storeErr().restoreFailed,
+              };
             });
           }
+          return [];
         }
       }
+
+      return placedRestoredLinks;
     },
 
     refreshLinkMetadata: async (linkId, options) => {
@@ -3520,7 +3712,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const sessionToken = authSessionToken;
       const controller = new AbortController();
       activeScrapeControllers.add(controller);
-      beginScrape();
 
       try {
         const metadata = await fetchScrapedMetadata(
@@ -3591,7 +3782,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         return null;
       } finally {
         activeScrapeControllers.delete(controller);
-        endScrape(sessionUid, sessionToken);
       }
     },
 
@@ -3774,7 +3964,6 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
               ) ?? null
             : null;
           set((curr) => ({
-            isImportingGroup: false,
             newlyCreatedGroupId: null,
             activeFolderId: matchedFolder?.id ?? curr.activeFolderId,
             highlightedLinkId:
@@ -3794,8 +3983,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           return matchedFolder;
         }
 
+        const enrichedNewLinks = mergeCachedVideoDuration(
+          newLinks,
+          currentLinks
+        );
+        writeVideoMetaCacheBatch(enrichedNewLinks);
+
         if (authUser) {
-          for (const item of newLinks) {
+          for (const item of enrichedNewLinks) {
             sessionState.pendingLocalCreateIds.add(item.id);
           }
         }
@@ -3805,7 +4000,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             ? {
                 id: `import-${Date.now()}-${createRandomSuffix()}`,
                 kind: 'bulk-import-summary',
-                addedCount: newLinks.length,
+                addedCount: enrichedNewLinks.length,
                 skippedCount: skippedDuplicateCount,
                 folderName: folderWithOrder.name,
                 folderId: folderWithOrder.id,
@@ -3816,15 +4011,14 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         // and set newlyCreatedGroupId so the new column scrolls into view and auto-focuses inline rename.
         set({
           folders: [...currentFolders, folderWithOrder],
-          links: [...currentLinks, ...newLinks],
+          links: [...currentLinks, ...enrichedNewLinks],
           activeFolderId: null,
           newlyCreatedGroupId: focusInlineRename ? folderWithOrder.id : null,
           workspaceNotice: nextNotice,
-          isImportingGroup: false,
           errorMessage: null,
         });
 
-        const createdLinkIds = new Set(newLinks.map((l) => l.id));
+        const createdLinkIds = new Set(enrichedNewLinks.map((l) => l.id));
         const rollbackOptimisticImport = (
           showError: boolean,
           dropFolder = true,
@@ -3870,27 +4064,12 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             await fb.batchCreateWorkspaceItemsInFirestore(
               authUser.uid,
               [folderWithOrder],
-              newLinks
+              enrichedNewLinks
             );
           } catch (cloudErr) {
             console.warn('Cloud bulk import failed:', cloudErr);
-            const partial =
-              typeof cloudErr === 'object' &&
-              cloudErr !== null &&
-              'failedFolderIds' in cloudErr &&
-              'failedLinkIds' in cloudErr
-                ? (cloudErr as {
-                    committedFolderIds?: string[];
-                    committedLinkIds?: string[];
-                    failedFolderIds: string[];
-                    failedLinkIds: string[];
-                  })
-                : null;
-            if (
-              partial &&
-              ((partial.committedFolderIds?.length ?? 0) > 0 ||
-                (partial.committedLinkIds?.length ?? 0) > 0)
-            ) {
+            const partial = extractPartialBatchIds(cloudErr);
+            if (partial?.hasCommitted) {
               const failedFolderSet = new Set(partial.failedFolderIds);
               rollbackOptimisticImport(
                 importToken === activeImportToken,
@@ -3907,19 +4086,20 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         return importToken === activeImportToken ? folderWithOrder : null;
       } catch (error) {
         if (importToken !== activeImportToken) {
-          set({ isImportingGroup: false });
           return null;
         }
         console.error('Create folder with links failed:', error);
         if (!isActiveWorkspace(sessionUid, sessionToken)) {
-          set({ isImportingGroup: false });
           return null;
         }
         set({
-          isImportingGroup: false,
           errorMessage: storeErr().importGroupFailed,
         });
         return null;
+      } finally {
+        if (importToken === activeImportToken) {
+          set({ isImportingGroup: false });
+        }
       }
     },
 
@@ -3992,7 +4172,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         if (authUser) {
           const fb = await loadFirebase();
           if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-          await fb.updateFolderInFirestore(id, sanitizedPatch);
+          await fb.updateFolderInFirestore(authUser.uid, id, sanitizedPatch);
         }
       } catch (error) {
         console.warn('Cloud folder update failed:', error);
@@ -4053,8 +4233,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         try {
           const fb = await loadFirebase();
           if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
-          await Promise.all(
-            changed.map((f) => fb.updateFolderInFirestore(f.id, { collapsed }))
+          await fb.batchUpdateFoldersCollapsedInFirestore(
+            authUser.uid,
+            changed.map((f) => ({ id: f.id, collapsed }))
           );
         } catch (error) {
           console.warn('Cloud collapse all folders failed:', error);
@@ -4184,7 +4365,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           const fb = await loadFirebase();
           if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
           if (changedFolders.length === 1 && changedFolders[0].id === folderId) {
-            await fb.updateFolderInFirestore(folderId, {
+            await fb.updateFolderInFirestore(authUser.uid, folderId, {
               parent_id: nextParentId,
               order_index: changedFolders[0].order_index,
             });
@@ -4476,6 +4657,10 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const isInDeletedFolder = (l: LinkItem) =>
         Boolean(l.folder_id && deletedFolderIds.has(l.folder_id));
       const removedLinks = prevLinks.filter(isInDeletedFolder);
+      const removedArchivedCount = removedLinks.reduce(
+        (count, l) => count + (l.status === LinkStatus.ARCHIVED ? 1 : 0),
+        0
+      );
       const removedHiddenDuplicates =
         workspacePersister.extractHiddenGuestDuplicates(isInDeletedFolder);
 
@@ -4485,22 +4670,32 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       for (const l of removedLinks) {
         sessionState.explicitlyDeletedLinkIds.add(l.id);
         sessionState.pendingLocalCreateIds.delete(l.id);
+        sessionState.manuallyMovedLinkIds.delete(l.id);
         sessionState.pendingReorderOverrides.delete(l.id);
       }
       if (removedLinks.length > 0) {
         pruneVideoMetaCache(removedLinks);
       }
 
-      const activeFolderId = get().activeFolderId;
-      set({
+      set((curr) => ({
         folders: prevFolders.filter((f) => !deletedFolderIds.has(f.id)),
         links: prevLinks.filter((l) => !isInDeletedFolder(l)),
         activeFolderId:
-          activeFolderId && deletedFolderIds.has(activeFolderId)
+          curr.activeFolderId && deletedFolderIds.has(curr.activeFolderId)
             ? null
-            : activeFolderId,
+            : curr.activeFolderId,
+        ...(removedArchivedCount > 0 &&
+        !curr.archivedLoaded &&
+        curr.archivedCloudCount !== null
+          ? {
+              archivedCloudCount: Math.max(
+                0,
+                curr.archivedCloudCount - removedArchivedCount
+              ),
+            }
+          : {}),
         errorMessage: null,
-      });
+      }));
 
       const authUser = get().authUser;
       const sessionToken = authSessionToken;
@@ -4509,7 +4704,11 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           const fb = await loadFirebase();
           if (!isActiveWorkspace(authUser.uid, sessionToken)) return;
           // One batched cascade for the whole subtree, incl. cloud twins hidden by consolidation.
-          await fb.deleteFoldersInFirestore([...deletedFolderIds], prevLinks);
+          await fb.deleteFoldersInFirestore(
+            authUser.uid,
+            [...deletedFolderIds],
+            prevLinks
+          );
         }
 
         const foldersSnapshot = removedFolders.slice();
@@ -4521,8 +4720,9 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           undo: () =>
             get().restoreDeletedFolderSubtree(foldersSnapshot, linksSnapshot),
           redo: async () => {
+            if (!get().folders.some((f) => f.id === id)) return false;
             await get().deleteFolder(id);
-            return true;
+            return !get().folders.some((f) => f.id === id);
           },
         });
       } catch (error) {
@@ -4533,26 +4733,35 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         for (const l of removedLinks) {
           sessionState.explicitlyDeletedLinkIds.delete(l.id);
         }
+        writeVideoMetaCacheBatch(removedLinks);
         workspacePersister.mergeHiddenGuestDuplicates(removedHiddenDuplicates);
         if (!isActiveWorkspace(authUser?.uid, sessionToken)) return;
 
         // Targeted rollback: restore only the deleted subtree & its links without clobbering concurrent edits.
-        const currentFolders = get().folders;
-        const currentLinks = get().links;
-        const currentFolderIds = new Set(currentFolders.map((f) => f.id));
-        const currentLinkIds = new Set(currentLinks.map((l) => l.id));
-        const restoredFolders = [
-          ...currentFolders,
-          ...removedFolders.filter((f) => !currentFolderIds.has(f.id)),
-        ].sort((a, b) => a.order_index - b.order_index);
-        const restoredLinks = [
-          ...currentLinks,
-          ...removedLinks.filter((l) => !currentLinkIds.has(l.id)),
-        ];
-        set({
-          folders: restoredFolders,
-          links: restoredLinks,
-          errorMessage: storeErr().deleteGroupFailed,
+        set((curr) => {
+          const currentFolderIds = new Set(curr.folders.map((f) => f.id));
+          const currentLinkIds = new Set(curr.links.map((l) => l.id));
+          const restoredFolders = [
+            ...curr.folders,
+            ...removedFolders.filter((f) => !currentFolderIds.has(f.id)),
+          ].sort((a, b) => a.order_index - b.order_index);
+          const restoredLinks = [
+            ...curr.links,
+            ...removedLinks.filter((l) => !currentLinkIds.has(l.id)),
+          ];
+          return {
+            folders: restoredFolders,
+            links: restoredLinks,
+            ...(removedArchivedCount > 0 &&
+            !curr.archivedLoaded &&
+            curr.archivedCloudCount !== null
+              ? {
+                  archivedCloudCount:
+                    curr.archivedCloudCount + removedArchivedCount,
+                }
+              : {}),
+            errorMessage: storeErr().deleteGroupFailed,
+          };
         });
       }
     },
@@ -4561,6 +4770,8 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       if (foldersToRestore.length === 0) return false;
       const currentFolders = get().folders;
       const currentLinks = get().links;
+      const authUser = get().authUser;
+      const sessionToken = authSessionToken;
       const existingFolderIds = new Set(currentFolders.map((f) => f.id));
       const existingLinkIds = new Set(currentLinks.map((l) => l.id));
 
@@ -4586,17 +4797,19 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       }
       for (const l of missingLinks) {
         sessionState.explicitlyDeletedLinkIds.delete(l.id);
-        if (get().authUser) {
+        if (authUser) {
+          // Clear prior cloud-seen marker so in-flight snapshots treat restored IDs as unconfirmed creates.
+          sessionState.everSeenCloudIds.delete(l.id);
+          sessionState.restoredMissingCloudLinkIds.delete(l.id);
           sessionState.pendingLocalCreateIds.add(l.id);
         }
-        if (l.video_duration || l.channel_name) {
-          writeVideoMetaCache(l.id, l.url, {
-            video_duration: l.video_duration ?? undefined,
-            reading_minutes: l.reading_minutes,
-            channel_name: l.channel_name ?? undefined,
-          });
-        }
       }
+      writeVideoMetaCacheBatch(missingLinks);
+
+      const restoredArchivedCount = missingLinks.reduce(
+        (count, l) => count + (l.status === LinkStatus.ARCHIVED ? 1 : 0),
+        0
+      );
 
       const nextFolders = sanitizeFolderHierarchy([
         ...currentFolders,
@@ -4604,14 +4817,20 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       ]);
       const nextLinks = [...currentLinks, ...missingLinks];
 
-      set({
+      set((curr) => ({
         folders: nextFolders,
         links: nextLinks,
+        ...(restoredArchivedCount > 0 &&
+        !curr.archivedLoaded &&
+        curr.archivedCloudCount !== null
+          ? {
+              archivedCloudCount:
+                curr.archivedCloudCount + restoredArchivedCount,
+            }
+          : {}),
         errorMessage: null,
-      });
+      }));
 
-      const authUser = get().authUser;
-      const sessionToken = authSessionToken;
       if (authUser) {
         try {
           const fb = await loadFirebase();
@@ -4624,21 +4843,54 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
           );
         } catch (error) {
           console.warn('Cloud folder subtree restore failed:', error);
-          const restoredFolderIdSet = new Set(
-            sanitizedFoldersToRestore.map((f) => f.id)
-          );
-          const restoredLinkIdSet = new Set(missingLinks.map((l) => l.id));
-          for (const lid of restoredLinkIdSet) {
+          const partial = extractPartialBatchIds(error);
+          const folderIdsToDrop = partial?.hasCommitted
+            ? new Set(partial.failedFolderIds)
+            : new Set(sanitizedFoldersToRestore.map((f) => f.id));
+          const linkIdsToDrop = partial?.hasCommitted
+            ? new Set(partial.failedLinkIds)
+            : new Set(missingLinks.map((l) => l.id));
+
+          for (const lid of linkIdsToDrop) {
             sessionState.pendingLocalCreateIds.delete(lid);
           }
+          const droppedLinks = missingLinks.filter((l) =>
+            linkIdsToDrop.has(l.id)
+          );
+          if (droppedLinks.length > 0) {
+            pruneVideoMetaCache(droppedLinks);
+          }
+          const droppedArchivedCount = droppedLinks.reduce(
+            (count, l) => count + (l.status === LinkStatus.ARCHIVED ? 1 : 0),
+            0
+          );
+
           if (isActiveWorkspace(authUser.uid, sessionToken)) {
-            set((curr) => ({
-              folders: curr.folders.filter(
-                (f) => !restoredFolderIdSet.has(f.id)
-              ),
-              links: curr.links.filter((l) => !restoredLinkIdSet.has(l.id)),
-              errorMessage: storeErr().restoreFailed,
-            }));
+            set((curr) => {
+              const remainingLinks = curr.links.filter(
+                (l) => !linkIdsToDrop.has(l.id)
+              );
+              const remainingFolders = curr.folders.filter(
+                (f) =>
+                  !folderIdsToDrop.has(f.id) ||
+                  remainingLinks.some((l) => l.folder_id === f.id)
+              );
+              return {
+                folders: remainingFolders,
+                links: remainingLinks,
+                ...(droppedArchivedCount > 0 &&
+                !curr.archivedLoaded &&
+                curr.archivedCloudCount !== null
+                  ? {
+                      archivedCloudCount: Math.max(
+                        0,
+                        curr.archivedCloudCount - droppedArchivedCount
+                      ),
+                    }
+                  : {}),
+                errorMessage: storeErr().restoreFailed,
+              };
+            });
           }
           return false;
         }
@@ -4650,42 +4902,92 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       if (entries.length === 0) return false;
       const currentLinks = get().links;
       const currentFolders = get().folders;
+      const authUser = get().authUser;
       const folderIdSet = new Set(currentFolders.map((f) => f.id));
+      const linkById = new Map(currentLinks.map((l) => [l.id, l]));
       const patchById = new Map<
         string,
         Partial<
           Pick<LinkItem, 'status' | 'folder_id' | 'order_index' | 'pinned'>
         >
       >();
+      const movedIds = new Set<string>();
+      const batchTargetLaneUrlKeys = new Set<string>();
 
       for (const entry of entries) {
-        const existing = currentLinks.find((l) => l.id === entry.id);
+        const existing = linkById.get(entry.id);
         if (!existing) continue;
         const nextPatch = { ...entry.patch };
-        if (
-          nextPatch.folder_id &&
-          !folderIdSet.has(nextPatch.folder_id)
-        ) {
-          delete nextPatch.folder_id;
+        if (nextPatch.folder_id !== undefined) {
+          if (authUser && nextPatch.folder_id === null) {
+            continue;
+          }
+          if (
+            nextPatch.folder_id !== null &&
+            !folderIdSet.has(nextPatch.folder_id)
+          ) {
+            // Target folder no longer exists: skip the entry instead of applying stale order_index or empty patch.
+            continue;
+          }
+          if (nextPatch.folder_id !== existing.folder_id) {
+            const duplicate = findDuplicateLinkInFolder(
+              existing.url,
+              nextPatch.folder_id,
+              currentLinks,
+              currentFolders,
+              existing.id
+            );
+            const urlKey =
+              normalizeLinkUrlKey(existing.url) || existing.url.trim();
+            const laneKey = `${nextPatch.folder_id ?? '__ungrouped__'}::${urlKey}`;
+            if (duplicate || (urlKey && batchTargetLaneUrlKeys.has(laneKey))) {
+              continue;
+            }
+            if (urlKey) {
+              batchTargetLaneUrlKeys.add(laneKey);
+            }
+          }
+          movedIds.add(entry.id);
         }
+        if (Object.keys(nextPatch).length === 0) continue;
         patchById.set(entry.id, nextPatch);
       }
       if (patchById.size === 0) return false;
 
       const prevById = new Map<string, LinkItem>();
       const nowIso = new Date().toISOString();
+      let archivedCountDelta = 0;
       const nextLinks = currentLinks.map((item) => {
         const patch = patchById.get(item.id);
         if (!patch) return item;
         prevById.set(item.id, item);
+        if (patch.status !== undefined && patch.status !== item.status) {
+          if (patch.status === LinkStatus.ARCHIVED) {
+            archivedCountDelta += 1;
+          } else if (item.status === LinkStatus.ARCHIVED) {
+            archivedCountDelta -= 1;
+          }
+        }
         return { ...item, ...patch, updated_at: nowIso };
       });
 
       const changed = nextLinks.filter((item) => prevById.has(item.id));
-      holdReorderOverrides(changed, null);
-      set({ links: nextLinks, errorMessage: null });
+      holdReorderOverrides(changed, movedIds.size > 0 ? movedIds : null);
+      set((curr) => ({
+        links: nextLinks,
+        ...(archivedCountDelta !== 0 &&
+        !curr.archivedLoaded &&
+        curr.archivedCloudCount !== null
+          ? {
+              archivedCloudCount: Math.max(
+                0,
+                curr.archivedCloudCount + archivedCountDelta
+              ),
+            }
+          : {}),
+        errorMessage: null,
+      }));
 
-      const authUser = get().authUser;
       const sessionToken = authSessionToken;
       if (authUser) {
         try {
@@ -4704,10 +5006,36 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             sessionState.pendingReorderOverrides.delete(item.id);
           }
           if (isActiveWorkspace(authUser.uid, sessionToken)) {
-            set({
-              links: get().links.map((item) => prevById.get(item.id) ?? item),
+            set((curr) => ({
+              links: curr.links.map((item) => {
+                const prev = prevById.get(item.id);
+                const patch = patchById.get(item.id);
+                if (!prev || !patch) return item;
+                return {
+                  ...item,
+                  ...(patch.status !== undefined ? { status: prev.status } : {}),
+                  ...(patch.folder_id !== undefined
+                    ? { folder_id: prev.folder_id }
+                    : {}),
+                  ...(patch.order_index !== undefined
+                    ? { order_index: prev.order_index }
+                    : {}),
+                  ...(patch.pinned !== undefined ? { pinned: prev.pinned } : {}),
+                  updated_at: prev.updated_at,
+                };
+              }),
+              ...(archivedCountDelta !== 0 &&
+              !curr.archivedLoaded &&
+              curr.archivedCloudCount !== null
+                ? {
+                    archivedCloudCount: Math.max(
+                      0,
+                      curr.archivedCloudCount - archivedCountDelta
+                    ),
+                  }
+                : {}),
               errorMessage: storeErr().cloudSaveFailed,
-            });
+            }));
           }
           return false;
         }

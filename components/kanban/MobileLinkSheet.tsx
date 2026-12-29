@@ -1,6 +1,14 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ArchiveRestore,
@@ -9,7 +17,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  Globe,
   Loader2,
   Pin,
   RefreshCw,
@@ -22,12 +29,12 @@ import {
   extractYouTubeVideoIdFromUrl,
   toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
-import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
 import { LinkItem, LinkStatus } from '@/lib/types';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
+import { LinkFavicon } from '@/components/kanban/LinkFavicon';
 import type { TabCardMetaPatch } from '@/components/kanban/TabCard';
 
 export interface MobileLinkSheetProps {
@@ -61,20 +68,107 @@ export function MobileLinkSheet({
   const [renderedLink, setRenderedLink] = useState<LinkItem | null>(link);
   const [copied, setCopied] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [coverFailed, setCoverFailed] = useState(false);
+
   const dialogRef = useRef<HTMLDivElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const skipFocusRestoreRef = useRef(false);
+  const restoreFocusRafRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const sessionTokenRef = useRef(0);
+
+  const linkId = link?.id ?? null;
+
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelRestoreFocusRaf = useCallback(() => {
+    if (restoreFocusRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(restoreFocusRafRef.current);
+      restoreFocusRafRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (isOpen && link) {
       setRenderedLink(link);
-      setCopied(false);
-      setIsRefreshing(false);
     }
   }, [isOpen, link]);
+
+  useEffect(() => {
+    sessionTokenRef.current += 1;
+    clearCopyTimer();
+    if (isOpen && linkId) {
+      setCopied(false);
+      setIsRefreshing(false);
+      setCoverFailed(false);
+    }
+  }, [isOpen, linkId, clearCopyTimer]);
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [linkId, link?.image_url, link?.url]);
+
+  useEffect(() => {
+    return () => {
+      sessionTokenRef.current += 1;
+      clearCopyTimer();
+      cancelRestoreFocusRaf();
+    };
+  }, [clearCopyTimer, cancelRestoreFocusRaf]);
+
+  useLayoutEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      cancelRestoreFocusRaf();
+      skipFocusRestoreRef.current = false;
+      returnFocusRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    } else if (!isOpen && wasOpenRef.current) {
+      const target = skipFocusRestoreRef.current
+        ? null
+        : returnFocusRef.current;
+      returnFocusRef.current = null;
+      skipFocusRestoreRef.current = false;
+      if (target && typeof window !== 'undefined') {
+        cancelRestoreFocusRaf();
+        // Wait two frames so app/page.tsx processes delta:-1 and clears inert on <main>.
+        restoreFocusRafRef.current = window.requestAnimationFrame(() => {
+          restoreFocusRafRef.current = window.requestAnimationFrame(() => {
+            restoreFocusRafRef.current = null;
+            if (
+              target.isConnected &&
+              !document.querySelector('[role="dialog"]')
+            ) {
+              target.focus();
+            }
+          });
+        });
+      }
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, cancelRestoreFocusRaf]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const frame = requestAnimationFrame(() => {
+      closeBtnRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen]);
 
   useModalFocusTrap({
     isOpen,
     dialogRef,
     onClose,
+    emitExternalModal: true,
   });
 
   const { shouldRender, isClosing, dataState, handleAnimationEnd } =
@@ -86,28 +180,26 @@ export function MobileLinkSheet({
     [activeLink]
   );
 
-  if (!shouldRender || !activeLink) return null;
+  if (!shouldRender || !activeLink || typeof document === 'undefined') {
+    return null;
+  }
 
   const displayTitle = autoTranslateCjk
     ? activeLink.title
     : activeLink.original_title || activeLink.title;
   const isReading = activeLink.status === LinkStatus.READING;
   const isArchived = activeLink.status === LinkStatus.ARCHIVED;
-  const favicon = getFaviconCandidates(
-    activeLink.favicon,
-    activeLink.domain,
-    activeLink.url
-  )[0];
   const ytVideoId = extractYouTubeVideoIdFromUrl(activeLink.url);
   const coverUrl =
     activeLink.image_url ||
     (ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/mqdefault.jpg` : null);
+  const showCover = Boolean(coverUrl && !coverFailed);
   const summary = (activeLink.description || '').trim();
 
   const rowClass =
     'w-full min-h-[48px] px-3.5 py-2.5 rounded-[var(--tf-radius-md)] flex items-center gap-3 text-left tf-text-body font-medium text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] active:bg-[var(--tf-card-hover)] transition-colors';
 
-  return (
+  return createPortal(
     <div
       role={isClosing ? undefined : 'dialog'}
       aria-modal={isClosing ? undefined : true}
@@ -140,7 +232,7 @@ export function MobileLinkSheet({
 
         {/* Read-only scraped preview header */}
         <div className="shrink-0 px-4 pt-1 pb-3 border-b border-[var(--tf-border)] flex items-start gap-3">
-          {coverUrl ? (
+          {showCover && coverUrl ? (
             <img
               src={coverUrl}
               alt=""
@@ -149,25 +241,19 @@ export function MobileLinkSheet({
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
+              onError={() => setCoverFailed(true)}
               className="w-16 h-11 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border)] object-cover shrink-0 bg-[var(--tf-surface)]"
             />
           ) : (
             <span className="w-10 h-10 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border)] bg-[var(--tf-surface)] flex items-center justify-center shrink-0">
-              {favicon ? (
-                <img
-                  src={favicon}
-                  alt=""
-                  width={18}
-                  height={18}
-                  referrerPolicy="no-referrer"
-                  className="w-4.5 h-4.5 object-contain"
-                />
-              ) : (
-                <Globe
-                  className="w-4 h-4 text-[var(--tf-text-muted)]"
-                  aria-hidden="true"
-                />
-              )}
+              <LinkFavicon
+                favicon={activeLink.favicon}
+                domain={activeLink.domain}
+                url={activeLink.url}
+                size={18}
+                className="w-4.5 h-4.5 object-contain"
+                globeClassName="w-4 h-4 text-[var(--tf-text-muted)]"
+              />
             </span>
           )}
           <div className="min-w-0 flex-1 space-y-0.5">
@@ -189,6 +275,7 @@ export function MobileLinkSheet({
             </p>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label={t.editModal.closeAria}
@@ -220,6 +307,7 @@ export function MobileLinkSheet({
                   key={peer.linkId}
                   type="button"
                   onClick={() => {
+                    skipFocusRestoreRef.current = true;
                     onClose();
                     onJumpToDuplicate(peer.linkId, peer.folderId);
                   }}
@@ -339,9 +427,16 @@ export function MobileLinkSheet({
             type="button"
             data-testid="mobile-sheet-copy-btn"
             onClick={() => {
+              const token = sessionTokenRef.current;
               onCopyUrl(activeLink.url);
               setCopied(true);
-              window.setTimeout(onClose, 500);
+              clearCopyTimer();
+              copyTimerRef.current = window.setTimeout(() => {
+                copyTimerRef.current = null;
+                if (sessionTokenRef.current === token) {
+                  onClose();
+                }
+              }, 500);
             }}
             className={rowClass}
           >
@@ -364,6 +459,7 @@ export function MobileLinkSheet({
               type="button"
               data-testid="mobile-sheet-organize-btn"
               onClick={() => {
+                skipFocusRestoreRef.current = true;
                 onClose();
                 onEditLink(activeLink);
               }}
@@ -382,10 +478,12 @@ export function MobileLinkSheet({
             data-testid="mobile-sheet-refresh-btn"
             disabled={isRefreshing}
             onClick={() => {
+              const token = sessionTokenRef.current;
               setIsRefreshing(true);
               void refreshLinkMetadata(activeLink.id, {
                 bypassCache: true,
               }).finally(() => {
+                if (sessionTokenRef.current !== token) return;
                 setIsRefreshing(false);
                 onClose();
               });
@@ -416,6 +514,7 @@ export function MobileLinkSheet({
             type="button"
             data-testid="mobile-sheet-delete-btn"
             onClick={() => {
+              skipFocusRestoreRef.current = true;
               onClose();
               onDeleteLink(activeLink.id);
             }}
@@ -426,6 +525,7 @@ export function MobileLinkSheet({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

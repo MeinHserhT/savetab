@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React from 'react';
 import { flushSync } from 'react-dom';
 import { switchThemeInstant } from '@/lib/theme-dom';
 import { ThemeMode } from '@/lib/types';
@@ -10,6 +10,8 @@ import { useLanguageStore } from '@/store/useLanguageStore';
 const FALLBACK_REVEAL_MS = 240;
 const FALLBACK_REVEAL_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const ICON_PARTS = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+let activeTransition: ViewTransition | null = null;
 
 function parseCssDurationMs(raw: string, fallback: number): number {
   const value = raw.trim();
@@ -49,7 +51,6 @@ function readRevealTiming(root: HTMLElement): {
 export function ThemeSwitcher() {
   const { mode, setMode } = useThemeStore();
   const { t } = useLanguageStore();
-  const activeTransition = useRef<ViewTransition | null>(null);
 
   // Grow the new theme from the clicked toggle; fall back to a single-frame swap when unsupported or reduced motion is preferred.
   const handleToggle = (triggerEl: HTMLElement) => {
@@ -58,13 +59,17 @@ export function ThemeSwitcher() {
     const reduceMotion = window.matchMedia(
       '(prefers-reduced-motion: reduce)'
     ).matches;
-    if (reduceMotion || typeof document.startViewTransition !== 'function') {
-      activeTransition.current = null;
+    const runInstantSwap = () => {
+      activeTransition = null;
       switchThemeInstant(() => {
         flushSync(() => {
           setMode(nextMode);
         });
       });
+    };
+
+    if (reduceMotion || typeof document.startViewTransition !== 'function') {
+      runInstantSwap();
       return;
     }
 
@@ -78,17 +83,26 @@ export function ThemeSwitcher() {
     const { duration, easing } = readRevealTiming(root);
 
     root.dataset.themeSwitching = 'reveal';
-    const transition = document.startViewTransition(() => {
-      flushSync(() => setMode(nextMode));
-    });
-    activeTransition.current = transition;
+    let transition: ViewTransition;
+    try {
+      transition = document.startViewTransition(() => {
+        flushSync(() => setMode(nextMode));
+      });
+    } catch {
+      delete root.dataset.themeSwitching;
+      runInstantSwap();
+      return;
+    }
+    activeTransition = transition;
 
-    transition.finished.finally(() => {
-      if (activeTransition.current === transition) {
-        delete root.dataset.themeSwitching;
-        activeTransition.current = null;
-      }
-    });
+    transition.finished
+      .finally(() => {
+        if (activeTransition === transition) {
+          delete root.dataset.themeSwitching;
+          activeTransition = null;
+        }
+      })
+      .catch(() => {});
 
     transition.ready
       .then(() => {

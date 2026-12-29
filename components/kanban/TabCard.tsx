@@ -5,7 +5,6 @@ import {
   AlertCircle,
   Check,
   Clock,
-  Globe,
   GripVertical,
   Loader2,
   MoreHorizontal,
@@ -28,7 +27,6 @@ import {
 } from '@/lib/kanban-rules';
 import { LinkItem, LinkStatus } from '@/lib/types';
 import {
-  getFaviconCandidates,
   getVisibleLinkTags,
   normalizeTagFilterKey,
 } from '@/lib/tab-ui-helpers';
@@ -42,6 +40,7 @@ import {
   DesktopPreviewPopover,
   DesktopPreviewRect,
 } from '@/components/kanban/DesktopPreviewPopover';
+import { LinkFavicon } from '@/components/kanban/LinkFavicon';
 import { TabActionsMenu } from '@/components/kanban/TabActionsMenu';
 
 export type TabCardMetaPatch = Partial<
@@ -116,6 +115,7 @@ function markAttemptedKey(cache: Set<string>, key: string): void {
   cache.add(key);
 }
 
+const PREVIEW_OPEN_EVENT = 'tabflow:preview-open';
 const PREVIEW_OPEN_DELAY_MS = 200;
 const PREVIEW_CLOSE_GRACE_MS = 150;
 // Shared across cards: a preview closed less than this long ago makes the next
@@ -145,7 +145,6 @@ export const TabCard = React.memo(function TabCard({
   onDragOverLink,
   onDropOnLink,
 }: TabCardProps) {
-  const [faviconStage, setFaviconStage] = useState(0);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   const [isRetryingMeta, setIsRetryingMeta] = useState(false);
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
@@ -163,6 +162,7 @@ export const TabCard = React.memo(function TabCard({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     isDragging: effectiveIsDragging,
   } = useSortable({
     id: link.id,
@@ -251,12 +251,6 @@ export const TabCard = React.memo(function TabCard({
     touchAction: 'manipulation',
   };
 
-  const faviconCandidates = useMemo(
-    () => getFaviconCandidates(link.favicon, link.domain, link.url),
-    [link.favicon, link.domain, link.url]
-  );
-  const activeFaviconUrl = faviconCandidates[faviconStage] ?? '';
-
   const effectiveVideoDuration = link.video_duration || null;
   const effectiveChannelName = useMemo(
     () => resolveYouTubeChannelFromLink(link),
@@ -276,10 +270,6 @@ export const TabCard = React.memo(function TabCard({
   const previewPresence = useAnimatedPresence(isPreviewOpen, 140);
   const wantsTranslate =
     autoTranslateCjk && !needsTitle && shouldTranslateCJKTitle(link.title);
-
-  useEffect(() => {
-    setFaviconStage(0);
-  }, [link.favicon, link.url, link.domain]);
 
   useEffect(() => {
     setCoverImageFailed(false);
@@ -434,6 +424,10 @@ export const TabCard = React.memo(function TabCard({
       const spaceAbove = Math.max(0, rect.top - gap - margin);
       const placeAbove = spaceBelow < 300 && spaceAbove > spaceBelow;
 
+      window.dispatchEvent(
+        new CustomEvent(PREVIEW_OPEN_EVENT, { detail: { linkId: link.id } })
+      );
+
       if (placeAbove) {
         const clampedBottom = Math.min(
           Math.max(margin, viewportH - rect.top + gap),
@@ -476,7 +470,7 @@ export const TabCard = React.memo(function TabCard({
         });
       }
     },
-    [effectiveIsDragging, isActionsMenuOpen]
+    [effectiveIsDragging, isActionsMenuOpen, link.id]
   );
 
   const scheduleHoverOpen = useCallback(() => {
@@ -538,6 +532,12 @@ export const TabCard = React.memo(function TabCard({
         dismissHoverPreview();
       }
     };
+    const handleOtherPreviewOpen = (e: Event) => {
+      const openedId = (e as CustomEvent<{ linkId?: string }>).detail?.linkId;
+      if (openedId && openedId !== link.id) {
+        dismissHoverPreview();
+      }
+    };
     const handleOutsidePointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (
@@ -554,6 +554,7 @@ export const TabCard = React.memo(function TabCard({
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('pointerdown', handleOutsidePointerDown, true);
     window.addEventListener('tabflow:external-modal', handleExternalModal);
+    window.addEventListener(PREVIEW_OPEN_EVENT, handleOtherPreviewOpen);
     return () => {
       window.removeEventListener('scroll', dismissHoverPreview, true);
       window.removeEventListener('resize', dismissHoverPreview);
@@ -561,8 +562,9 @@ export const TabCard = React.memo(function TabCard({
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
       window.removeEventListener('tabflow:external-modal', handleExternalModal);
+      window.removeEventListener(PREVIEW_OPEN_EVENT, handleOtherPreviewOpen);
     };
-  }, [isPreviewOpen, dismissHoverPreview]);
+  }, [isPreviewOpen, link.id, dismissHoverPreview]);
 
   const cleanDomain = (link.domain || '').replace(/^www\./i, '');
   const domainLabel =
@@ -799,9 +801,10 @@ export const TabCard = React.memo(function TabCard({
                 : 'flex items-start justify-between gap-1'
             }
           >
-            {/* Mobile / Touch dedicated drag handle (eliminates TouchSensor vs tap/long-press collision) */}
+            {/* Mobile / Touch dedicated drag handle (also keyboard-reachable on desktop via focus-visible) */}
             {!isSelectionMode && (
               <button
+                ref={setActivatorNodeRef}
                 type="button"
                 data-testid={`touch-drag-handle-${link.id}`}
                 {...attributes}
@@ -820,7 +823,7 @@ export const TabCard = React.memo(function TabCard({
                 }}
                 style={{ touchAction: 'none' }}
                 aria-label={t.board.dragHandleAria(displayTitle)}
-                className="flex md:hidden touch:flex min-w-[44px] min-h-[44px] -ml-2 -my-1.5 items-center justify-center text-[var(--tf-text-muted)] active:text-[var(--tf-accent)] rounded-[var(--tf-radius-sm)] shrink-0 cursor-grab active:cursor-grabbing"
+                className="flex md:sr-only md:focus-visible:not-sr-only md:focus-visible:inline-flex md:focus-visible:w-6 md:focus-visible:h-6 md:focus-visible:min-w-0 md:focus-visible:min-h-0 md:focus-visible:m-0 touch:not-sr-only touch:flex min-w-[44px] min-h-[44px] -ml-2 -my-1.5 items-center justify-center text-[var(--tf-text-muted)] active:text-[var(--tf-accent)] rounded-[var(--tf-radius-sm)] shrink-0 cursor-grab active:cursor-grabbing"
               >
                 <GripVertical className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -875,29 +878,14 @@ export const TabCard = React.memo(function TabCard({
                 data-testid="link-favicon-slot"
                 className="w-4 h-4 flex items-center justify-center shrink-0"
               >
-                {activeFaviconUrl ? (
-                  <img
-                    src={activeFaviconUrl}
-                    alt=""
-                    width={14}
-                    height={14}
-                    loading="lazy"
-                    decoding="async"
-                    draggable={false}
-                    referrerPolicy="no-referrer"
-                    onError={() => {
-                      setFaviconStage((prev) =>
-                        prev < faviconCandidates.length ? prev + 1 : prev
-                      );
-                    }}
-                    className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain"
-                  />
-                ) : (
-                  <Globe
-                    className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
-                    aria-hidden="true"
-                  />
-                )}
+                <LinkFavicon
+                  favicon={link.favicon}
+                  domain={link.domain}
+                  url={link.url}
+                  size={14}
+                  className="w-3.5 h-3.5 rounded-[var(--tf-radius-xs)] object-contain"
+                  globeClassName="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+                />
               </span>
             </div>
 
@@ -935,13 +923,13 @@ export const TabCard = React.memo(function TabCard({
                   {displayTitle}
                 </h3>
               </div>
-              {density === 'compact' && (statusBadge || brokenBadge) && (
-                <span className="inline-flex items-center gap-1 shrink-0">
-                  {statusBadge}
-                  {brokenBadge}
-                </span>
-              )}
             </a>
+            {density === 'compact' && (statusBadge || brokenBadge) && (
+              <span className="inline-flex items-center gap-1 shrink-0">
+                {statusBadge}
+                {brokenBadge}
+              </span>
+            )}
 
             {/* Desktop single ⋯ dropdown menu consolidating all tab actions */}
             <div className="hidden md:flex touch:hidden items-center shrink-0">
@@ -1083,9 +1071,12 @@ export const TabCard = React.memo(function TabCard({
                       type="button"
                       data-testid={`card-tag-pill-${link.id}-${tag}`}
                       aria-pressed={isTagActive}
+                      aria-label={t.filters.filterByTag(tag)}
+                      title={t.filters.filterByTag(tag)}
                       onPointerDown={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
                       onTouchStart={(e) => e.stopPropagation()}
+                      onMouseEnter={handleActionButtonMouseEnter}
                       onClick={(e) => {
                         e.stopPropagation();
                         dismissHoverPreview();

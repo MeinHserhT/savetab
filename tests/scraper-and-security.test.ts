@@ -1543,3 +1543,210 @@ describe('Smart Scraper adapters, comment stripping, original_title, and http_st
     assert.equal(cjkMeta.original_title, '東京の最新技術ガイド');
   });
 });
+
+describe('Wave A security, safeFetch deflate/abort, single-pass decode & CJK races', () => {
+  it('handles deflate timeout/abort right after headers without crashing and rejects mixed public+private DNS, redirect caps, and byte caps', async () => {
+    let canceled = false;
+    const deflateBody = zlib.deflateSync(Buffer.from('<html><title>Hi</title></html>', 'utf8'));
+
+    const depsDeflateAbort: SafeFetchDeps = {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async () => ({
+        status: 200,
+        headers: {
+          get(name: string) {
+            if (name.toLowerCase() === 'content-type') return 'text/html; charset=utf-8';
+            if (name.toLowerCase() === 'content-encoding') return 'deflate';
+            return null;
+          },
+        },
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield deflateBody.subarray(0, 4);
+            await new Promise((r) => setTimeout(r, 120));
+            yield deflateBody.subarray(4);
+          },
+        },
+        cancel() {
+          canceled = true;
+        },
+      }),
+    };
+
+    await assert.rejects(
+      () =>
+        safeFetch(
+          'https://example.com/deflate-abort',
+          { timeoutMs: 25, allowedContentTypes: ['text/html'] },
+          depsDeflateAbort
+        ),
+      (err: unknown) => err instanceof SafeFetchError && err.code === 'timeout'
+    );
+    assert.equal(canceled, true);
+
+    // Mixed public + private DNS response MUST be rejected as blocked_address
+    const depsMixedDns: SafeFetchDeps = {
+      lookup: async () => [
+        { address: '93.184.216.34', family: 4 },
+        { address: '10.0.0.5', family: 4 },
+      ],
+      transport: async () => makeTransportResponse(200, { 'content-type': 'text/html' }, 'ok'),
+    };
+    await assert.rejects(
+      () =>
+        safeFetch(
+          'https://mixed.example.com/',
+          { timeoutMs: 1000, allowedContentTypes: ['text/html'] },
+          depsMixedDns
+        ),
+      (err: unknown) => err instanceof SafeFetchError && err.code === 'blocked_address'
+    );
+
+    // Exceeding maxRedirects throws too_many_redirects
+    const depsLoop: SafeFetchDeps = {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async () =>
+        makeTransportResponse(302, { location: 'https://loop.example.com/next' }, ''),
+    };
+    await assert.rejects(
+      () =>
+        safeFetch(
+          'https://loop.example.com/start',
+          { maxRedirects: 2, timeoutMs: 1000, allowedContentTypes: ['text/html'] },
+          depsLoop
+        ),
+      (err: unknown) => err instanceof SafeFetchError && err.code === 'too_many_redirects'
+    );
+
+    // Body byte cap truncates safely without hanging or exceeding maxBytes
+    const bigPayload = 'A'.repeat(2048);
+    const depsBig: SafeFetchDeps = {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async () => makeTransportResponse(200, { 'content-type': 'text/html' }, bigPayload),
+    };
+    const capped = await safeFetch(
+      'https://big.example.com/',
+      { maxBytes: 128, timeoutMs: 1000, allowedContentTypes: ['text/html'] },
+      depsBig
+    );
+    assert.equal(capped.ok, true);
+    assert.equal(capped.truncated, true);
+    assert.ok(Buffer.byteLength(capped.body, 'utf8') <= 128);
+  });
+
+  it('decodes HTML entities in scraped titles in a single pass and refreshes cache on bypassCache: true', async () => {
+    const meta = parseHtmlMetadata(
+      '<html><head><title>&amp;lt;script&amp;gt; &amp; &quot;Quotes&quot;</title></head><body></body></html>',
+      'https://example.com/entities'
+    );
+    assert.equal(meta.title, '&lt;script&gt; & "Quotes"');
+
+    resetScrapeCache();
+    let version = 1;
+    const deps: SafeFetchDeps = {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async () =>
+        makeTransportResponse(
+          200,
+          { 'content-type': 'text/html' },
+          `<html><head><title>Article v${version}</title></head></html>`
+        ),
+    };
+
+    const first = await scrapeUrlMetadata('https://example.com/cached-article', { fetchDeps: deps });
+    assert.equal(first.title, 'Article v1');
+
+    version = 2;
+    // Cached read still serves v1
+    const cached = await scrapeUrlMetadata('https://example.com/cached-article', { fetchDeps: deps });
+    assert.equal(cached.title, 'Article v1');
+
+    // Manual refresh (bypassCache: true) fetches v2 AND updates the cache entry
+    const refreshed = await scrapeUrlMetadata('https://example.com/cached-article', {
+      fetchDeps: deps,
+      bypassCache: true,
+    });
+    assert.equal(refreshed.title, 'Article v2');
+
+    // Subsequent cached read now serves updated v2
+    version = 3;
+    const afterRefresh = await scrapeUrlMetadata('https://example.com/cached-article', { fetchDeps: deps });
+    assert.equal(afterRefresh.title, 'Article v2');
+  });
+
+  it('does not poison the 30s negative cache on tight-budget CJK translation timeouts', async () => {
+    let calls = 0;
+    const translator = createCJKTranslator({
+      fetch: (async (_url, opts) => {
+        calls += 1;
+        if ((opts?.timeoutMs ?? 2500) < 2500) {
+          throw new SafeFetchError('timeout');
+        }
+        return {
+          ok: true,
+          status: 200,
+          url: new URL('https://translate.googleapis.com/translate_a/single'),
+          contentType: 'application/json',
+          body: JSON.stringify([[['Tokyo Guide', '東京ガイド']]]),
+          truncated: false,
+        };
+      }) as typeof safeFetch,
+    });
+
+    // Tight-budget call from /api/scrape (e.g. 400ms remaining) times out -> returns original title
+    const tightResult = await translator.translateCJKTitleIfNeeded('東京ガイド', 'en', 400);
+    assert.equal(tightResult, '東京ガイド');
+    assert.equal(calls, 1);
+
+    // Immediate full-budget fallback from /api/translate MUST NOT hit negative cache and succeeds!
+    const fullResult = await translator.translateCJKTitleIfNeeded('東京ガイド', 'en', 2500);
+    assert.equal(fullResult, 'Tokyo Guide');
+    assert.equal(calls, 2);
+  });
+
+  it('handles same-tick abort + resubscribe in queueBatchCJKTranslation without dropping the new subscriber', async () => {
+    resetBatchCJKTranslationClientState();
+    const originalFetch = globalThis.fetch;
+    let fetchCount = 0;
+    let releaseFirstFetch: (() => void) | null = null;
+
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCount += 1;
+      const callNum = fetchCount;
+      if (callNum === 1) {
+        await new Promise<void>((resolve, reject) => {
+          releaseFirstFetch = resolve;
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      }
+      return new Response(
+        JSON.stringify({ translatedTitles: ['Translated Osaka Guide'] }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const ctrl1 = new AbortController();
+      const p1 = queueBatchCJKTranslation('大阪ガイド', { targetLang: 'en', signal: ctrl1.signal });
+      // Wait for the 60ms client batch window to flush the first batch into inFlightByKey
+      await new Promise((r) => setTimeout(r, 90));
+      assert.equal(fetchCount, 1);
+
+      // Abort the first waiter and immediately re-subscribe for the same title on the same tick
+      ctrl1.abort();
+      const p2 = queueBatchCJKTranslation('大阪ガイド', { targetLang: 'en' });
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      assert.equal(r1, null);
+      assert.equal(r2, 'Translated Osaka Guide');
+      assert.equal(fetchCount, 2);
+      void releaseFirstFetch;
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetBatchCJKTranslationClientState();
+    }
+  });
+});
+

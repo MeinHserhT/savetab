@@ -447,6 +447,165 @@ export function canSetFolderParent(
   return parentDepth + subtreeHeight <= maxDepth;
 }
 
+export interface FolderTreeRow {
+  folder: Folder;
+  depth: number;
+  parentPath: string;
+  subtreeHeight: number;
+}
+
+export interface FolderTreeIndex {
+  rows: FolderTreeRow[];
+  byId: Map<string, FolderTreeRow>;
+  childrenByParent: Map<string | null, Folder[]>;
+  parentPathById: Map<string, string>;
+}
+
+function compareFolderOrderIndex(a: Folder, b: Folder): number {
+  const orderA = Number.isFinite(a.order_index) ? a.order_index : 0;
+  const orderB = Number.isFinite(b.order_index) ? b.order_index : 0;
+  return orderA - orderB;
+}
+
+/**
+ * Builds an O(F) indexed folder forest sorted by `order_index`, breaking cycles safely,
+ * attaching unvisited cycle nodes at depth 0, and computing bottom-up `subtreeHeight`
+ * so reparent eligibility checks run in O(1) per candidate.
+ */
+export function buildFolderTreeIndex(
+  folders: readonly Folder[]
+): FolderTreeIndex {
+  const folderIds = new Set<string>();
+  for (const folder of folders) {
+    folderIds.add(folder.id);
+  }
+
+  const rawRoots: Folder[] = [];
+  const rawChildMap = new Map<string, Folder[]>();
+  for (const folder of folders) {
+    if (
+      folder.parent_id &&
+      folder.parent_id !== folder.id &&
+      folderIds.has(folder.parent_id)
+    ) {
+      const list = rawChildMap.get(folder.parent_id);
+      if (list) list.push(folder);
+      else rawChildMap.set(folder.parent_id, [folder]);
+    } else {
+      rawRoots.push(folder);
+    }
+  }
+
+  rawRoots.sort(compareFolderOrderIndex);
+  for (const list of rawChildMap.values()) {
+    list.sort(compareFolderOrderIndex);
+  }
+
+  const rows: FolderTreeRow[] = [];
+  const byId = new Map<string, FolderTreeRow>();
+  const safeRoots: Folder[] = [];
+  const childrenByParent = new Map<string | null, Folder[]>();
+  const parentPathById = new Map<string, string>();
+  const visited = new Set<string>();
+
+  const visit = (node: Folder, parentPath: string, depth: number): number => {
+    visited.add(node.id);
+    if (parentPath) {
+      parentPathById.set(node.id, parentPath);
+    }
+    const row: FolderTreeRow = {
+      folder: node,
+      depth,
+      parentPath,
+      subtreeHeight: 1,
+    };
+    rows.push(row);
+    byId.set(node.id, row);
+
+    const fullPath = parentPath ? `${parentPath} / ${node.name}` : node.name;
+    const rawChildren = rawChildMap.get(node.id) ?? [];
+    const safeChildren: Folder[] = [];
+    let maxChildHeight = 0;
+    for (const child of rawChildren) {
+      if (visited.has(child.id)) continue;
+      safeChildren.push(child);
+      const childHeight = visit(child, fullPath, depth + 1);
+      if (childHeight > maxChildHeight) {
+        maxChildHeight = childHeight;
+      }
+    }
+    if (safeChildren.length > 0) {
+      childrenByParent.set(node.id, safeChildren);
+    }
+    row.subtreeHeight = 1 + maxChildHeight;
+    return row.subtreeHeight;
+  };
+
+  for (const root of rawRoots) {
+    if (visited.has(root.id)) continue;
+    safeRoots.push(root);
+    visit(root, '', 0);
+  }
+
+  // Include any folders disconnected by a parent_id cycle at depth 0 so none disappear.
+  const unvisited = folders.filter((folder) => !visited.has(folder.id));
+  if (unvisited.length > 0) {
+    unvisited.sort(compareFolderOrderIndex);
+    for (const folder of unvisited) {
+      if (visited.has(folder.id)) continue;
+      safeRoots.push(folder);
+      visit(folder, '', 0);
+    }
+  }
+
+  childrenByParent.set(null, safeRoots);
+
+  return { rows, byId, childrenByParent, parentPathById };
+}
+
+/**
+ * Computes valid reparent targets for `targetFolder` in O(F) time using a prebuilt
+ * `FolderTreeIndex`, matching `canSetFolderParent` depth and cycle semantics.
+ */
+export function computeReparentTargets(
+  tree: FolderTreeIndex,
+  targetFolder: Folder,
+  maxDepth = MAX_FOLDER_DEPTH
+): Array<{ folder: Folder; label: string }> {
+  const targetRow = tree.byId.get(targetFolder.id);
+  const targetSubtreeHeight = targetRow?.subtreeHeight ?? 1;
+  const currentParentId = targetFolder.parent_id ?? null;
+
+  const excludedIds = new Set<string>([targetFolder.id]);
+  const stack: string[] = [targetFolder.id];
+  while (stack.length > 0) {
+    const currentId = stack.pop()!;
+    const children = tree.childrenByParent.get(currentId);
+    if (!children) continue;
+    for (const child of children) {
+      if (!excludedIds.has(child.id)) {
+        excludedIds.add(child.id);
+        stack.push(child.id);
+      }
+    }
+  }
+
+  const targets: Array<{ folder: Folder; label: string }> = [];
+  for (const row of tree.rows) {
+    const candidate = row.folder;
+    if (candidate.id === currentParentId || excludedIds.has(candidate.id)) {
+      continue;
+    }
+    if (row.depth + 1 + targetSubtreeHeight <= maxDepth) {
+      const label = row.parentPath
+        ? `${row.parentPath} / ${candidate.name}`
+        : candidate.name;
+      targets.push({ folder: candidate, label });
+    }
+  }
+  return targets;
+}
+
 /**
  * Normalizes `parent_id` across a folder list: clears orphans/self-refs, breaks cycles
  * deterministically, and clamps nesting to `maxDepth` without dropping any folder.
@@ -882,9 +1041,12 @@ export function sanitizeImageUrl(
   return parsed.href.length <= maxLength ? parsed.href : null;
 }
 
+// Matches firestore.rules favicon root-relative path rule: rejects protocol-relative `//` and `/\`.
+const SAFE_ROOT_RELATIVE_PATH_REGEX = /^\/(?:[^/\\\s]\S*)?$/;
+
 /**
- * Keeps safe root-relative paths (`/...`, non-protocol-relative) or HTTPS URLs within `maxLength`,
- * falling back to `fallback` (default `''`) for `http:`, overlong, or invalid values.
+ * Keeps safe root-relative paths (`/...`, non-protocol-relative) or HTTPS URLs within `maxLength`
+ * UTF-8 bytes, falling back to `fallback` (default `''`) for `http:`, overlong, or invalid values.
  */
 export function sanitizeFaviconUrl(
   value: unknown,
@@ -894,12 +1056,14 @@ export function sanitizeFaviconUrl(
   if (typeof value !== 'string') return fallback;
   const raw = value.trim();
   if (!raw) return fallback;
-  if (/^\/(?!\/)\S*$/.test(raw)) {
-    return raw.length <= maxLength ? raw : fallback;
+  if (SAFE_ROOT_RELATIVE_PATH_REGEX.test(raw)) {
+    return truncateUtf8(raw, maxLength) === raw ? raw : fallback;
   }
   const parsed = parseAbsoluteHttpUrl(raw);
   if (!parsed || parsed.protocol !== 'https:') return fallback;
-  return parsed.href.length <= maxLength ? parsed.href : fallback;
+  return truncateUtf8(parsed.href, maxLength) === parsed.href
+    ? parsed.href
+    : fallback;
 }
 
 export function isLinkStatus(value: unknown): value is LinkStatus {
@@ -963,7 +1127,7 @@ export function validateLinkPatch(
     if (typeof patch.favicon !== 'string') return 'invalid-favicon';
     const trimmedFavicon = patch.favicon.trim();
     if (trimmedFavicon !== '') {
-      const isRelativePath = /^\/(?!\/)\S*$/.test(trimmedFavicon);
+      const isRelativePath = SAFE_ROOT_RELATIVE_PATH_REGEX.test(trimmedFavicon);
       if (!isRelativePath && !parseAbsoluteHttpUrl(trimmedFavicon)) {
         return 'invalid-favicon';
       }
@@ -1025,7 +1189,7 @@ export function sanitizeLinkPatch(patch: LinkPatchInput): LinkPatchInput {
   }
 
   if (patch.title !== undefined) {
-    next.title = truncateUtf8(patch.title.trim(), MAX_LINK_TITLE_LENGTH).trim();
+    next.title = sanitizeLinkTitle(patch.title, '', MAX_LINK_TITLE_LENGTH);
   }
   if (patch.original_title !== undefined) {
     next.original_title = sanitizeOriginalTitle(patch.original_title);
@@ -1315,34 +1479,6 @@ function mergeDuplicateLinkMetadata(kept: LinkItem, duplicate: LinkItem): {
   }
 
   return { merged: next, changed };
-}
-
-/**
- * Finds the earliest existing tab with the exact same normalized URL key across the workspace.
- */
-export function findDuplicateLinkByUrl(
-  rawUrl: string,
-  existingLinks: LinkItem[],
-  folders: Folder[] = [],
-  excludeLinkId?: string
-): LinkItem | null {
-  const targetKey = normalizeLinkUrlKey(rawUrl);
-  if (!targetKey) return null;
-
-  const folderOrderMap = new Map<string, number>();
-  folders.forEach((folder, idx) => {
-    folderOrderMap.set(folder.id, folder.order_index ?? idx);
-  });
-
-  const matches = existingLinks.filter((item) => {
-    if (excludeLinkId && item.id === excludeLinkId) return false;
-    return normalizeLinkUrlKey(item.url) === targetKey;
-  });
-
-  if (matches.length === 0) return null;
-
-  matches.sort((a, b) => compareLinksByFirstAppearance(a, b, folderOrderMap));
-  return matches[0] ?? null;
 }
 
 /**
@@ -1969,9 +2105,12 @@ function describeLinkSourceBucket(link: LinkItem): {
  * Preserves `order_index` order so dragging a single tab never pulls non-adjacent siblings.
  */
 export function clusterGroupLinksBySource(
-  groupLinks: LinkItem[]
+  groupLinks: LinkItem[],
+  options?: { preserveOrder?: boolean }
 ): ClusteredGroupResult {
-  const sortedLinks = sortGroupLinks(groupLinks);
+  const sortedLinks = options?.preserveOrder
+    ? groupLinks
+    : sortGroupLinks(groupLinks);
   const runs: Array<{
     bucketKey: string;
     label: string;

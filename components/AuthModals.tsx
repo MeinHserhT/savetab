@@ -218,12 +218,11 @@ export function AuthDialogModal({
           await fb.signInWithCredential(fb.auth, credential);
         }
       } else {
-        const result = await fb.signInWithPopup(
+        await fb.signInWithPopup(
           fb.auth,
           fb.googleProvider,
           fb.browserPopupRedirectResolver
         );
-        await syncAuthUser(toAuthUserSummary(result.user));
       }
       if (canUpdateModal()) {
         requestClose(false);
@@ -328,22 +327,13 @@ export function AuthDialogModal({
         if (trimmedName) {
           await fb.updateProfile(cred.user, { displayName: trimmedName });
         }
-        const registeredSummary: AuthUserSummary = {
-          ...toAuthUserSummary(cred.user),
-          displayName: trimmedName || cred.user.displayName,
-        };
         // When linking in-place the UID stays unchanged so onAuthStateChanged does not fire;
-        // refresh the store directly. For brand-new registrations, syncAuthUser upserts the profile.
+        // refresh the store directly (syncAuthUser handles the profile upsert).
         if (linkedInPlace) {
-          await syncAuthUser(registeredSummary);
-          await loadFirebase()
-            .then((cloudFb) =>
-              cloudFb.upsertUserProfileInFirestore(registeredSummary)
-            )
-            .catch((profileErr) => {
-              console.warn('Linked profile save skipped:', profileErr);
-            });
-        } else {
+          const registeredSummary: AuthUserSummary = {
+            ...toAuthUserSummary(cred.user),
+            displayName: trimmedName || cred.user.displayName,
+          };
           await syncAuthUser(registeredSummary);
         }
         void fb.sendEmailVerification(cred.user).catch(() => {
@@ -1069,13 +1059,18 @@ export function AuthAccountMenu({
         onCloseMenu(false);
       }
     };
+    const handleClosePopovers = () => {
+      onCloseMenu(false);
+    };
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('tabflow:external-modal', handleExternalModal);
+    window.addEventListener('tabflow:close-popovers', handleClosePopovers);
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('tabflow:external-modal', handleExternalModal);
+      window.removeEventListener('tabflow:close-popovers', handleClosePopovers);
     };
   }, [isOpen, menuRef, isSetPasswordOpen, onCloseMenu]);
 
@@ -1441,6 +1436,22 @@ export interface DeleteAccountConfirmModalProps {
   onClose: (restoreFocus?: boolean) => void;
 }
 
+function readProviderFlagsForUid(
+  fb: FirebaseAuthModule | null,
+  uid: string
+): { hasPassword: boolean; hasGoogle: boolean; loaded: boolean } {
+  const currentUser = fb?.auth.currentUser;
+  if (!currentUser || currentUser.uid !== uid) {
+    return { hasPassword: false, hasGoogle: false, loaded: false };
+  }
+  const providers = currentUser.providerData ?? [];
+  return {
+    hasPassword: providers.some((p) => p.providerId === 'password'),
+    hasGoogle: providers.some((p) => p.providerId === 'google.com'),
+    loaded: true,
+  };
+}
+
 export function DeleteAccountConfirmModal({
   isOpen,
   authUser,
@@ -1457,6 +1468,7 @@ export function DeleteAccountConfirmModal({
   const { shouldRender, isClosing, dataState, handleAnimationEnd } =
     useAnimatedPresence(isOpen, 140);
 
+  const isAnonymous = Boolean(authUser.isAnonymous);
   const [password, setPassword] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletingMethod, setDeletingMethod] = useState<
@@ -1465,10 +1477,24 @@ export function DeleteAccountConfirmModal({
   const [providerFlags, setProviderFlags] = useState<{
     hasPassword: boolean;
     hasGoogle: boolean;
-  }>({ hasPassword: false, hasGoogle: false });
+  }>(() => {
+    const initial = readProviderFlagsForUid(
+      getLoadedFirebaseAuth(),
+      authUser.uid
+    );
+    return {
+      hasPassword: initial.hasPassword,
+      hasGoogle: initial.hasGoogle,
+    };
+  });
+  const [providersLoaded, setProvidersLoaded] = useState<boolean>(
+    () =>
+      isAnonymous ||
+      readProviderFlagsForUid(getLoadedFirebaseAuth(), authUser.uid).loaded
+  );
 
   const isDeleting = deletingMethod !== null;
-  const isAnonymous = Boolean(authUser.isAnonymous);
+  const isWaitingForProviders = !isAnonymous && !providersLoaded;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1484,25 +1510,33 @@ export function DeleteAccountConfirmModal({
     setDeletingMethod(null);
 
     let cancelled = false;
-    const syncProviders = (fb: FirebaseAuthModule) => {
-      const providers = fb.auth.currentUser?.providerData ?? [];
-      setProviderFlags({
-        hasPassword: providers.some((p) => p.providerId === 'password'),
-        hasGoogle: providers.some((p) => p.providerId === 'google.com'),
-      });
-    };
-
     const cached = getLoadedFirebaseAuth();
-    if (cached) {
-      syncProviders(cached);
+    const cachedFlags = readProviderFlagsForUid(cached, authUser.uid);
+    if (isAnonymous || cachedFlags.loaded) {
+      setProviderFlags({
+        hasPassword: cachedFlags.hasPassword,
+        hasGoogle: cachedFlags.hasGoogle,
+      });
+      setProvidersLoaded(true);
     } else {
+      setProviderFlags({ hasPassword: false, hasGoogle: false });
+      setProvidersLoaded(false);
       void ensureAuthSubscribed()
         .then((fb) => {
           if (!cancelled && mountedRef.current) {
-            syncProviders(fb);
+            const next = readProviderFlagsForUid(fb, authUser.uid);
+            setProviderFlags({
+              hasPassword: next.hasPassword,
+              hasGoogle: next.hasGoogle,
+            });
+            setProvidersLoaded(next.loaded);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled && mountedRef.current) {
+            setProvidersLoaded(false);
+          }
+        });
     }
 
     const frame = requestAnimationFrame(() => {
@@ -1512,7 +1546,7 @@ export function DeleteAccountConfirmModal({
       cancelled = true;
       cancelAnimationFrame(frame);
     };
-  }, [isOpen, ensureAuthSubscribed]);
+  }, [isOpen, authUser.uid, isAnonymous, ensureAuthSubscribed]);
 
   useModalFocusTrap({
     isOpen,
@@ -1528,7 +1562,7 @@ export function DeleteAccountConfirmModal({
   const runAccountDeletion = async (
     method: 'password' | 'google' | 'direct'
   ) => {
-    if (isDeleting) return;
+    if (isDeleting || isWaitingForProviders) return;
     setDeleteError(null);
 
     if (method === 'password' && !password) {
@@ -1565,6 +1599,18 @@ export function DeleteAccountConfirmModal({
             fb.googleProvider,
             fb.browserPopupRedirectResolver
           );
+        } else {
+          const freshFlags = readProviderFlagsForUid(fb, authUser.uid);
+          if (mountedRef.current) {
+            setProviderFlags({
+              hasPassword: freshFlags.hasPassword,
+              hasGoogle: freshFlags.hasGoogle,
+            });
+            setProvidersLoaded(freshFlags.loaded);
+          }
+          throw Object.assign(new Error('auth/requires-recent-login'), {
+            code: 'auth/requires-recent-login',
+          });
         }
       }
 
@@ -1788,8 +1834,8 @@ export function DeleteAccountConfirmModal({
             <button
               type="submit"
               data-testid="confirm-delete-account-btn"
-              disabled={isDeleting}
-              aria-busy={isDeleting}
+              disabled={isDeleting || isWaitingForProviders}
+              aria-busy={isDeleting || isWaitingForProviders}
               className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 md:py-1.5 touch:py-2 tf-text-sm font-semibold rounded-[var(--tf-radius-md)] bg-[var(--tf-danger)] hover:opacity-90 text-[var(--tf-danger-fg)] transition-opacity tf-press disabled:opacity-50"
             >
               <IconSwap

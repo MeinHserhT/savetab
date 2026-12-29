@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Keyboard, X } from 'lucide-react';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useAnimatedPresence } from '@/lib/usePresence';
@@ -21,12 +21,21 @@ export function KeyboardShortcutsModal({
   isOpen,
   onClose,
 }: KeyboardShortcutsModalProps) {
-  const { t } = useLanguageStore();
+  const t = useLanguageStore((s) => s.t);
   const isMac = useIsMacPlatform();
   const mod = getModKey(isMac);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
 
-  const handleClose = () => onClose(true);
+  const handleClose = useCallback(() => onClose(true), [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const frame = requestAnimationFrame(() => {
+      closeBtnRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen]);
 
   useModalFocusTrap({
     isOpen,
@@ -81,24 +90,25 @@ export function KeyboardShortcutsModal({
 
   return (
     <div
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) handleClose();
-      }}
+      role={isClosing ? undefined : 'dialog'}
+      aria-modal={isClosing ? undefined : true}
+      aria-labelledby={isClosing ? undefined : 'keyboard-shortcuts-modal-title'}
+      aria-hidden={isClosing || undefined}
+      inert={isClosing}
       data-state={dataState}
-      onAnimationEnd={handleAnimationEnd}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/55 backdrop-blur-[2px] ${
-        isClosing ? 'tf-backdrop-out' : 'tf-backdrop-in'
+      onClick={(e) => {
+        if (!isClosing && e.target === e.currentTarget) handleClose();
+      }}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[var(--tf-scrim)] backdrop-blur-[2px] ${
+        isClosing ? 'tf-fade-out pointer-events-none' : 'tf-fade-in'
       }`}
     >
       <div
         ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="keyboard-shortcuts-modal-title"
         data-testid="keyboard-shortcuts-modal"
         data-state={dataState}
-        className={`w-full max-w-xl max-h-[86dvh] flex flex-col rounded-[var(--tf-radius-xl)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover overflow-hidden ${
+        onAnimationEnd={handleAnimationEnd}
+        className={`w-full max-w-xl max-h-[86dvh] flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
           isClosing ? 'tf-pop-out' : 'tf-pop-in'
         }`}
       >
@@ -109,12 +119,13 @@ export function KeyboardShortcutsModal({
             </span>
             <h2
               id="keyboard-shortcuts-modal-title"
-              className="tf-text-title font-semibold text-[var(--tf-text)] truncate"
+              className="tf-heading text-[var(--tf-text)] truncate"
             >
               {t.shortcuts.modalTitle}
             </h2>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={handleClose}
             aria-label={t.shortcuts.closeAria}

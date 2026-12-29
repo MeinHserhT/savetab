@@ -1,4 +1,4 @@
-import { LinkStatus, type LinkItem, type TabGroupColor } from './types';
+import { LinkStatus, type Folder, type LinkItem, type TabGroupColor } from './types';
 
 export function isGoogleFaviconProxyUrl(value: unknown): boolean {
   return (
@@ -243,11 +243,6 @@ export interface BoardStatusCounts {
   archived: number;
 }
 
-export interface TagCountEntry {
-  tag: string;
-  count: number;
-}
-
 const INTERNAL_TAG_KEYS = new Set(['saved-tab']);
 
 export interface BoardUrlFilterState {
@@ -405,27 +400,109 @@ export function filterLinksByBoardFilters<
   );
 }
 
-/** Collects unique visible tags across links with per-link counts, sorted by count desc then A–Z. */
-export function collectAvailableTags(
-  links: readonly Pick<LinkItem, 'tags'>[]
-): TagCountEntry[] {
-  const map = new Map<string, { tag: string; count: number }>();
-  for (const link of links) {
-    const visibleTags = getVisibleLinkTags(link.tags);
-    for (const tag of visibleTags) {
-      const key = tag.toLowerCase();
-      const existing = map.get(key);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        map.set(key, { tag, count: 1 });
-      }
+export interface HierarchicalFolderOption {
+  id: string;
+  label: string;
+}
+
+/**
+ * Flattens folders into depth-ordered dropdown options (`indent` uses `↳ ` indentation,
+ * `path` uses `Parent / Child` breadcrumbs), sorted by `order_index` and cycle-safe.
+ */
+export function buildHierarchicalFolderOptions(
+  folders: readonly Folder[],
+  style: 'indent' | 'path' = 'indent'
+): HierarchicalFolderOption[] {
+  if (folders.length === 0) return [];
+  const folderIds = new Set(folders.map((f) => f.id));
+  const roots: Folder[] = [];
+  const childrenByParent = new Map<string, Folder[]>();
+
+  for (const folder of folders) {
+    if (
+      folder.parent_id &&
+      folder.parent_id !== folder.id &&
+      folderIds.has(folder.parent_id)
+    ) {
+      const list = childrenByParent.get(folder.parent_id) ?? [];
+      list.push(folder);
+      childrenByParent.set(folder.parent_id, list);
+    } else {
+      roots.push(folder);
     }
   }
-  return Array.from(map.values()).sort((a, b) => {
-    if (b.count !== a.count) return b.count - a.count;
-    return a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' });
-  });
+
+  const byOrder = (a: Folder, b: Folder) => {
+    const orderA = Number.isFinite(a.order_index) ? a.order_index : 0;
+    const orderB = Number.isFinite(b.order_index) ? b.order_index : 0;
+    return orderA - orderB;
+  };
+  roots.sort(byOrder);
+  for (const list of childrenByParent.values()) {
+    list.sort(byOrder);
+  }
+
+  const options: HierarchicalFolderOption[] = [];
+  const visited = new Set<string>();
+  const visit = (node: Folder, depth: number, ancestorPath: string) => {
+    if (visited.has(node.id)) return;
+    visited.add(node.id);
+    const fullPath = ancestorPath ? `${ancestorPath} / ${node.name}` : node.name;
+    const label =
+      style === 'path'
+        ? fullPath
+        : `${depth > 0 ? `${'\u00A0\u00A0'.repeat(depth)}↳ ` : ''}${node.name}`;
+    options.push({ id: node.id, label });
+    for (const child of childrenByParent.get(node.id) ?? []) {
+      visit(child, depth + 1, fullPath);
+    }
+  };
+
+  for (const root of roots) visit(root, 0, '');
+  const unvisited = folders.filter((folder) => !visited.has(folder.id));
+  if (unvisited.length > 0) {
+    unvisited.sort(byOrder);
+    for (const folder of unvisited) {
+      if (!visited.has(folder.id)) visit(folder, 0, '');
+    }
+  }
+  return options;
+}
+
+/** Copies text via Clipboard API with a safe offscreen textarea `execCommand('copy')` fallback. */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function'
+    ) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback below.
+  }
+  if (typeof document === 'undefined' || !document.body) return false;
+  let textarea: HTMLTextAreaElement | null = null;
+  try {
+    textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    if (textarea && textarea.parentNode) {
+      textarea.parentNode.removeChild(textarea);
+    }
+  }
 }
 
 export function formatLinksAsPlainUrls(

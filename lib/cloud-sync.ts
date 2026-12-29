@@ -42,16 +42,34 @@ export const CLOUD_ID_PATTERN = '^[a-zA-Z0-9_\\-]+$';
 export const CLOUD_ID_REGEX = new RegExp(CLOUD_ID_PATTERN);
 export const MAX_CLOUD_ID_LENGTH = 128;
 
+const RESERVED_CLOUD_ID_REGEX = /^__.*__$/;
+let fallbackIdSeq = 0;
+
 /**
- * Normalizes a document ID so it conforms to `firestore.rules` `isValidId(id)`.
+ * Normalizes a document ID so it conforms to `firestore.rules` `isValidId(id)`
+ * and avoids Firestore-reserved `__.*__` document IDs.
  * Shared by `planWorkspaceSeed` and `lib/firebase.ts` so seed deduplication matches cloud doc IDs.
  */
 export function sanitizeCloudId(rawId: string, prefix = 'id'): string {
   const cleaned = (rawId || '')
+    .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '-')
     .slice(0, MAX_CLOUD_ID_LENGTH);
   if (!cleaned || !CLOUD_ID_REGEX.test(cleaned)) {
-    return `${prefix}-${Date.now()}`;
+    return `${prefix}-${Date.now()}-${++fallbackIdSeq}`.slice(
+      0,
+      MAX_CLOUD_ID_LENGTH
+    );
+  }
+  if (RESERVED_CLOUD_ID_REGEX.test(cleaned)) {
+    const stripped = cleaned.replace(/^_+|_+$/g, '');
+    if (!stripped) {
+      return `${prefix}-${Date.now()}-${++fallbackIdSeq}`.slice(
+        0,
+        MAX_CLOUD_ID_LENGTH
+      );
+    }
+    return `${prefix}-${stripped}`.slice(0, MAX_CLOUD_ID_LENGTH);
   }
   return cleaned;
 }
@@ -218,7 +236,7 @@ export type CloudFolderFieldKey =
   | 'pinned'
   | 'order_index';
 
-const ALLOWED_FOLDER_COLORS = new Set<string>(TAB_GROUP_COLORS);
+export const ALLOWED_FOLDER_COLORS = new Set<string>(TAB_GROUP_COLORS);
 
 /** Builds a Firestore folder payload (without timestamps) conforming to `firestore.rules`. */
 export function buildCloudFolderFields(
@@ -236,7 +254,8 @@ export function buildCloudFolderFields(
     trimmedParent &&
     trimmedParent !== ids.id &&
     trimmedParent.length <= MAX_CLOUD_ID_LENGTH &&
-    CLOUD_ID_REGEX.test(trimmedParent)
+    CLOUD_ID_REGEX.test(trimmedParent) &&
+    !RESERVED_CLOUD_ID_REGEX.test(trimmedParent)
       ? trimmedParent
       : null;
   const color: TabGroupColor =
@@ -420,7 +439,11 @@ export function buildCloudLinkUpdateFields(
   }
   if (resolvedFolderId !== undefined) {
     payload.folder_id = resolvedFolderId;
-  } else if (patch.folder_id !== undefined && patch.folder_id !== null) {
+  } else if (
+    typeof patch.folder_id === 'string' &&
+    patch.folder_id.trim() &&
+    patch.folder_id !== '__ungrouped__'
+  ) {
     payload.folder_id = sanitizeCloudId(patch.folder_id, 'fld');
   }
   if (patch.status !== undefined && isLinkStatus(patch.status)) {
@@ -639,10 +662,13 @@ export function planWorkspaceSeed(
   const usedByGuestLinks = new Set<string>();
 
   for (const rawLink of realLinks) {
-    const safeFolderId = rawLink.folder_id
-      ? (guestFolderSafeIdByRaw.get(rawLink.folder_id) ??
-        sanitizeCloudId(rawLink.folder_id, 'fld'))
-      : null;
+    const safeFolderId =
+      rawLink.folder_id &&
+      rawLink.folder_id.trim() &&
+      rawLink.folder_id !== '__ungrouped__'
+        ? (guestFolderSafeIdByRaw.get(rawLink.folder_id) ??
+          sanitizeCloudId(rawLink.folder_id, 'fld'))
+        : null;
     if (safeFolderId) {
       usedByGuestLinks.add(safeFolderId);
     }
@@ -790,11 +816,13 @@ export function planWorkspaceSeed(
     ? sanitizeCloudId(cloud.folders[0].id, 'fld')
     : undefined;
   let fallbackFolderId = folders[0]?.id ?? firstCloudFolderId;
+  let createdSyntheticFallback = false;
   if (!fallbackFolderId) {
     const fallback = defaultSeedFolder(uid, defaultFolderName);
     folders.push(fallback);
     plannedFolderIds.add(fallback.id);
     fallbackFolderId = fallback.id;
+    createdSyntheticFallback = true;
   }
 
   // Track next available sparse order_index for existing cloud folders so merged links append cleanly.
@@ -809,18 +837,41 @@ export function planWorkspaceSeed(
     );
   }
 
-  // Group candidate links by resolved target folder so per-folder ordering stays deterministic.
+  // Group candidate links by resolved target folder so per-folder ordering stays deterministic,
+  // re-checking lane URL deduplication after fallback resolution so ungrouped/orphan links
+  // routed into an existing or shared fallback folder never duplicate cloud links or each other.
   const linksByTargetFolder = new Map<string, Array<{ link: LinkItem; idx: number }>>();
+  const seenResolvedLaneUrlKeys = new Set<string>();
+  const resolvedCandidateLinks: LinkItem[] = [];
   candidateLinks.forEach((l, idx) => {
     const resolvedFolderId =
       l.folder_id &&
       (plannedFolderIds.has(l.folder_id) || cloudFolderIds.has(l.folder_id))
         ? l.folder_id
         : fallbackFolderId;
+    const resolvedLaneKey = laneUrlDedupKey(resolvedFolderId, l.url);
+    if (
+      resolvedLaneKey &&
+      (cloudLaneUrlKeys.has(resolvedLaneKey) ||
+        seenResolvedLaneUrlKeys.has(resolvedLaneKey))
+    ) {
+      return;
+    }
+    if (resolvedLaneKey) {
+      seenResolvedLaneUrlKeys.add(resolvedLaneKey);
+    }
+    resolvedCandidateLinks.push(l);
     const bucket = linksByTargetFolder.get(resolvedFolderId) ?? [];
     bucket.push({ link: l, idx });
     linksByTargetFolder.set(resolvedFolderId, bucket);
   });
+
+  if (resolvedCandidateLinks.length === 0) {
+    if (createdSyntheticFallback) {
+      folders.pop();
+    }
+    return { folders, links: [] };
+  }
 
   const resolvedOrderByLinkId = new Map<string, { folderId: string; orderIndex: number }>();
   for (const [targetFolderId, entries] of linksByTargetFolder.entries()) {
@@ -858,7 +909,7 @@ export function planWorkspaceSeed(
     }
   }
 
-  const links = candidateLinks.map((l, i) => {
+  const links = resolvedCandidateLinks.map((l, i) => {
     const resolved = resolvedOrderByLinkId.get(l.id);
     return {
       ...l,
@@ -884,7 +935,7 @@ export function chunkWrites<T>(ops: T[], size = 500): T[][] {
 }
 
 export interface CloudSyncSetupSteps {
-  upsertProfile: () => Promise<void>;
+  upsertProfile: () => Promise<unknown>;
   seed: () => Promise<void>;
   subscribe: () => () => void;
   isStale: () => boolean;

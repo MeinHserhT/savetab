@@ -46,44 +46,56 @@ export async function POST(request: NextRequest) {
     if (parsed.error) return parsed.error;
     const body = parsed.body;
 
-    if (!Array.isArray(body.urls) || body.urls.length === 0) {
+    if (
+      !Array.isArray(body.urls) ||
+      body.urls.length === 0 ||
+      body.urls.length > MAX_BATCH_URLS
+    ) {
       return apiError(
         400,
-        'A non-empty urls array is required.',
+        `Provide "urls" as an array of 1 to ${MAX_BATCH_URLS} strings.`,
         undefined,
         logCtx
       );
     }
 
-    const rawUrls = body.urls
-      .filter((entry): entry is string => typeof entry === 'string')
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0 && entry.length <= MAX_LINK_URL_LENGTH)
-      .slice(0, MAX_BATCH_URLS);
-
-    if (rawUrls.length === 0) {
-      return apiError(400, 'No valid URLs provided.', undefined, logCtx);
+    if (!body.urls.every((u): u is string => typeof u === 'string')) {
+      return apiError(
+        400,
+        'Every item in "urls" must be a string.',
+        undefined,
+        logCtx
+      );
     }
+
+    const rawUrls: string[] = body.urls;
 
     const targetLang = normalizeTranslateTargetLang(body.targetLang);
     const translateCjk =
       typeof body.translateCjk === 'boolean' ? body.translateCjk : true;
-    const bypassCache = body.bypassCache === true;
 
     const settled = await Promise.all(
-      rawUrls.map(async (rawUrl): Promise<{ url: string; metadata: ScrapedMetadata | null }> => {
-        try {
-          const normalized = validateAndNormalizeUrl(rawUrl);
-          const metadata = await scrapeUrlMetadata(normalized, {
-            targetLang,
-            translateCjk,
-            bypassCache,
-          });
-          return { url: rawUrl, metadata };
-        } catch {
-          return { url: rawUrl, metadata: null };
+      rawUrls.map(
+        async (
+          entry
+        ): Promise<{ url: string; metadata: ScrapedMetadata | null }> => {
+          const trimmed = entry.trim();
+          if (!trimmed || trimmed.length > MAX_LINK_URL_LENGTH) {
+            return { url: trimmed, metadata: null };
+          }
+          try {
+            const normalized = validateAndNormalizeUrl(trimmed);
+            const metadata = await scrapeUrlMetadata(normalized, {
+              targetLang,
+              translateCjk,
+              bypassCache: false,
+            });
+            return { url: trimmed, metadata };
+          } catch {
+            return { url: trimmed, metadata: null };
+          }
         }
-      })
+      )
     );
 
     return NextResponse.json(

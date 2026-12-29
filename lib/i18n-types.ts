@@ -101,7 +101,6 @@ export interface Translations {
     dropToAdd: (name: string) => string;
     deleteLinkAria: (title: string) => string;
     deleteTab: string;
-    dragLinkAria: (title: string) => string;
     bottomNavAria: string;
     scrollLeftAria: string;
     scrollLeftTitle: string;
@@ -158,6 +157,7 @@ export interface Translations {
     exitFocusAria: string;
     hiddenEmptyLanesNotice: (count: number) => string;
     showAllLanesBtn: string;
+    hideEmptyLanesBtn: string;
     openAndArchive: string;
     copyUrl: string;
     copiedUrl: string;
@@ -192,7 +192,6 @@ export interface Translations {
     unread: string;
     reading: string;
     archived: string;
-    active: string;
     filterAll: string;
     filterUnread: string;
     filterReading: string;
@@ -223,7 +222,6 @@ export interface Translations {
     unarchiveTab: string;
     archivedBadge: string;
     readingBadge: string;
-    statusCycleAria: (title: string, statusLabel: string) => string;
   };
   lane: {
     collapseLane: string;
@@ -342,10 +340,6 @@ export interface Translations {
   editModal: {
     dialogTitle: string;
     closeAria: string;
-    titleLabel: string;
-    titlePlaceholder: string;
-    descriptionLabel: string;
-    descriptionPlaceholder: string;
     tagsLabel: string;
     tagsPlaceholder: string;
     addTagBtn: string;
@@ -366,7 +360,6 @@ export interface Translations {
     cancel: string;
     save: string;
     saving: string;
-    errEmptyTitle: string;
     editLinkAria: (title: string) => string;
     editLinkTitle: string;
   };
@@ -381,7 +374,6 @@ export interface Translations {
     selectCardAria: (title: string) => string;
     movedNotice: (count: number, groupName: string) => string;
     deletedNotice: (count: number) => string;
-    undoDelete: string;
     openSelected: (count: number) => string;
     openSelectedAria: (count: number) => string;
     copyUrls: string;
@@ -566,7 +558,6 @@ export interface Translations {
     applyFilterToBoardDesc: (summary: string) => string;
     showMoreResults: (remaining: number) => string;
     hintOpenArchive: string;
-    hintCopyUrl: string;
     operatorsTip: string;
     actionShortcuts: string;
     actionShortcutsDesc: string;

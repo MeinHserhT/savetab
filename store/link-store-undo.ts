@@ -36,6 +36,7 @@ export interface UndoStoreState {
 }
 
 let seq = 0;
+let historyEpoch = 0;
 
 function makeId(prefix: string): string {
   seq += 1;
@@ -77,6 +78,7 @@ export const useUndoStore = create<UndoStoreState>((set, get) => ({
     if (state.isExecuting || state.undoStack.length === 0) return false;
     const cmd = state.undoStack[state.undoStack.length - 1];
     const remainingUndo = state.undoStack.slice(0, -1);
+    const epoch = historyEpoch;
 
     set({
       isExecuting: true,
@@ -86,6 +88,7 @@ export const useUndoStore = create<UndoStoreState>((set, get) => ({
 
     try {
       const ok = await cmd.undo();
+      if (epoch !== historyEpoch) return false;
       if (ok) {
         set((curr) => {
           const nextRedo = [...curr.redoStack, cmd].slice(-MAX_UNDO_HISTORY);
@@ -111,7 +114,9 @@ export const useUndoStore = create<UndoStoreState>((set, get) => ({
       });
       return false;
     } finally {
-      set({ isExecuting: false });
+      if (epoch === historyEpoch) {
+        set({ isExecuting: false });
+      }
     }
   },
 
@@ -120,6 +125,7 @@ export const useUndoStore = create<UndoStoreState>((set, get) => ({
     if (state.isExecuting || state.redoStack.length === 0) return false;
     const cmd = state.redoStack[state.redoStack.length - 1];
     const remainingRedo = state.redoStack.slice(0, -1);
+    const epoch = historyEpoch;
 
     set({
       isExecuting: true,
@@ -129,6 +135,7 @@ export const useUndoStore = create<UndoStoreState>((set, get) => ({
 
     try {
       const ok = await cmd.redo();
+      if (epoch !== historyEpoch) return false;
       if (ok) {
         set((curr) => {
           const nextUndo = [...curr.undoStack, cmd].slice(-MAX_UNDO_HISTORY);
@@ -153,13 +160,16 @@ export const useUndoStore = create<UndoStoreState>((set, get) => ({
       });
       return false;
     } finally {
-      set({ isExecuting: false });
+      if (epoch === historyEpoch) {
+        set({ isExecuting: false });
+      }
     }
   },
 
   dismissToast: () => set({ activeToast: null }),
 
-  clearHistory: () =>
+  clearHistory: () => {
+    historyEpoch += 1;
     set({
       undoStack: [],
       redoStack: [],
@@ -167,5 +177,6 @@ export const useUndoStore = create<UndoStoreState>((set, get) => ({
       isExecuting: false,
       canUndo: false,
       canRedo: false,
-    }),
+    });
+  },
 }));

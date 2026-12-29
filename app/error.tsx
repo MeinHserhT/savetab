@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ArrowLeft, RefreshCw } from 'lucide-react';
-import { getTranslations, loadTranslations, type Translations } from '@/lib/i18n';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useThemeStore } from '@/store/useThemeStore';
 
@@ -13,11 +12,9 @@ interface ErrorPageProps {
 }
 
 export default function ErrorPage({ error, reset }: ErrorPageProps) {
-  const lang = useLanguageStore((s) => s.lang);
-  const storeT = useLanguageStore((s) => s.t);
+  const t = useLanguageStore((s) => s.t);
   const initLanguage = useLanguageStore((s) => s.initLanguage);
   const initTheme = useThemeStore((s) => s.initTheme);
-  const [loadedEn, setLoadedEn] = useState<Translations | null>(null);
 
   useEffect(() => {
     initTheme();
@@ -25,23 +22,8 @@ export default function ErrorPage({ error, reset }: ErrorPageProps) {
   }, [initTheme, initLanguage]);
 
   useEffect(() => {
-    if (lang !== 'en') return;
-    let cancelled = false;
-    void loadTranslations('en').then((translations) => {
-      if (!cancelled) {
-        setLoadedEn(translations);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [lang]);
-
-  useEffect(() => {
     console.error('TabFlow route error boundary:', error);
   }, [error]);
-
-  const t = lang === 'en' ? (loadedEn ?? getTranslations('en')) : storeT;
 
   return (
     <main className="min-h-dvh w-full bg-[var(--tf-canvas)] text-[var(--tf-text)] flex items-center justify-center p-4 sm:p-6">

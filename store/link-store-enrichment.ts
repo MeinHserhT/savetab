@@ -6,7 +6,7 @@ import {
   MAX_LINK_DESCRIPTION_LENGTH,
   MAX_LINK_TITLE_LENGTH,
   ScrapedMetadata,
-} from '@/lib/types';
+} from '../lib/types';
 import {
   clampHttpStatus,
   extractYouTubeVideoIdFromUrl,
@@ -19,13 +19,16 @@ import {
   sanitizeLinkTitle,
   sanitizeOriginalTitle,
   sanitizeVideoDuration,
-} from '@/lib/kanban-rules';
-import { isGoogleFaviconProxyUrl } from '@/lib/tab-ui-helpers';
-import { clampReadingMinutes } from '@/lib/cloud-sync';
-import { loadFirebase } from '@/lib/firebase-loader';
+} from '../lib/kanban-rules';
+import { isGoogleFaviconProxyUrl } from '../lib/tab-ui-helpers';
+import { clampReadingMinutes } from '../lib/cloud-sync';
+import { loadFirebase } from '../lib/firebase-loader';
 import { useLanguageStore } from './useLanguageStore';
 import { useLinkStore } from './useLinkStore';
-import { writeVideoMetaCache } from './link-store-helpers';
+import {
+  fetchScrapedMetadata,
+  writeVideoMetaCacheBatch,
+} from './link-store-helpers';
 
 const BATCH_SIZE = 5;
 const MAX_CONCURRENT_BATCHES = 2;
@@ -51,11 +54,20 @@ interface QueuedEntry {
   attemptKey: string;
 }
 
+type BatchFetchResult =
+  | {
+      ok: true;
+      results: Array<{ url: string; metadata: ScrapedMetadata | null }>;
+    }
+  | { ok: false };
+
 const attemptedTitleKeys = new Set<string>();
 const attemptedCoverKeys = new Set<string>();
 const queuedByLinkId = new Map<string, QueuedEntry>();
 const pendingQueue: QueuedEntry[] = [];
 const activeControllers = new Set<AbortController>();
+const activeBatchKeysByController = new Map<AbortController, string[]>();
+const activeCoverKeysByController = new Map<AbortController, string>();
 let activeBatchWorkers = 0;
 let batchSessionToken = 0;
 let totalScheduledInRun = 0;
@@ -113,7 +125,8 @@ function buildMetadataPatch(
   if (
     (!currentLink.description ||
       currentLink.description.startsWith('Saved link from ') ||
-      currentLink.description.startsWith('Saved web reference from ')) &&
+      currentLink.description.startsWith('Saved web reference from ') ||
+      currentLink.description.startsWith('YouTube video clip (')) &&
     typeof metadata.description === 'string' &&
     metadata.description.trim()
   ) {
@@ -171,12 +184,12 @@ function buildMetadataPatch(
 async function fetchBatchWithRetry(
   urls: string[],
   signal: AbortSignal
-): Promise<Array<{ url: string; metadata: ScrapedMetadata | null }>> {
+): Promise<BatchFetchResult> {
   const targetLang = useLanguageStore.getState().lang;
   const translateCjk = useLinkStore.getState().autoTranslateCjk;
 
   for (let attempt = 0; attempt <= MAX_429_RETRIES; attempt++) {
-    if (signal.aborted) return [];
+    if (signal.aborted) return { ok: false };
     const res = await fetch('/api/scrape/batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -201,28 +214,34 @@ async function fetchBatchWithRetry(
     }
 
     if (!res.ok) {
-      return [];
+      return { ok: false };
     }
 
     const payload = (await res.json()) as {
       results?: Array<{ url: string; metadata: ScrapedMetadata | null }>;
     };
-    return Array.isArray(payload.results) ? payload.results : [];
+    return {
+      ok: true,
+      results: Array.isArray(payload.results) ? payload.results : [],
+    };
   }
 
-  return [];
+  return { ok: false };
 }
 
 async function applyEnrichedBatchToStore(
   entries: ReadonlyArray<{ linkId: string; metadata: ScrapedMetadata }>,
-  expectedUid: string | undefined
+  expectedUid: string | undefined,
+  expectedToken: number
 ): Promise<void> {
   if (entries.length === 0) return;
+  if (expectedToken !== batchSessionToken) return;
   const storeState = useLinkStore.getState();
   if (storeState.authUser?.uid !== expectedUid) return;
 
   const linkById = new Map(storeState.links.map((l) => [l.id, l]));
   const patchesById = new Map<string, Partial<LinkItem>>();
+  const videoMetaLinks: LinkItem[] = [];
   const nowIso = new Date().toISOString();
 
   for (const { linkId, metadata } of entries) {
@@ -230,21 +249,24 @@ async function applyEnrichedBatchToStore(
     if (!current) continue;
     const patch = buildMetadataPatch(current, metadata);
     if (!patch) continue;
-    patchesById.set(linkId, { ...patch, updated_at: nowIso });
+    const fullPatch: Partial<LinkItem> = { ...patch, updated_at: nowIso };
+    patchesById.set(linkId, fullPatch);
     if (patch.video_duration || patch.channel_name) {
-      writeVideoMetaCache(linkId, current.url, {
-        video_duration:
-          patch.video_duration ?? current.video_duration ?? undefined,
-        reading_minutes: patch.reading_minutes ?? current.reading_minutes,
-        channel_name: patch.channel_name ?? current.channel_name ?? undefined,
-      });
+      videoMetaLinks.push({ ...current, ...fullPatch });
     }
   }
 
   if (patchesById.size === 0) return;
 
+  let applied = false;
   useLinkStore.setState((curr) => {
-    if (curr.authUser?.uid !== expectedUid) return curr;
+    if (
+      expectedToken !== batchSessionToken ||
+      curr.authUser?.uid !== expectedUid
+    ) {
+      return curr;
+    }
+    applied = true;
     return {
       links: curr.links.map((item) => {
         const patch = patchesById.get(item.id);
@@ -253,10 +275,21 @@ async function applyEnrichedBatchToStore(
     };
   });
 
+  if (!applied) return;
+
+  if (videoMetaLinks.length > 0) {
+    writeVideoMetaCacheBatch(videoMetaLinks);
+  }
+
   if (expectedUid) {
     try {
       const fb = await loadFirebase();
-      if (useLinkStore.getState().authUser?.uid !== expectedUid) return;
+      if (
+        expectedToken !== batchSessionToken ||
+        useLinkStore.getState().authUser?.uid !== expectedUid
+      ) {
+        return;
+      }
       await fb.batchUpdateLinksInFirestore(
         expectedUid,
         Array.from(patchesById.entries()).map(([id, patch]) => ({
@@ -277,6 +310,10 @@ function updateProgressUi() {
     useEnrichmentStore.setState({ progress: null });
     return;
   }
+  if (!useLinkStore.getState().isOnline && activeBatchWorkers === 0) {
+    useEnrichmentStore.setState({ progress: null });
+    return;
+  }
   useEnrichmentStore.setState({
     progress: {
       done: Math.min(completedInRun, totalScheduledInRun),
@@ -294,40 +331,64 @@ function pumpEnrichmentQueue() {
     pendingQueue.length > 0
   ) {
     const batch = pendingQueue.splice(0, BATCH_SIZE);
+    const batchAttemptKeys: string[] = [];
     for (const item of batch) {
       queuedByLinkId.delete(item.linkId);
       attemptedTitleKeys.add(item.attemptKey);
+      batchAttemptKeys.push(item.attemptKey);
     }
 
     const token = batchSessionToken;
     const expectedUid = useLinkStore.getState().authUser?.uid;
     const controller = new AbortController();
     activeControllers.add(controller);
+    activeBatchKeysByController.set(controller, batchAttemptKeys);
     activeBatchWorkers += 1;
     updateProgressUi();
 
+    const releaseAttemptKeys = () => {
+      if (token !== batchSessionToken) return;
+      for (const key of batchAttemptKeys) {
+        attemptedTitleKeys.delete(key);
+      }
+    };
+
     void (async () => {
       try {
-        const results = await fetchBatchWithRetry(
+        const fetched = await fetchBatchWithRetry(
           batch.map((b) => b.url),
           controller.signal
         );
-        if (controller.signal.aborted || token !== batchSessionToken) return;
+        if (controller.signal.aborted || token !== batchSessionToken) {
+          releaseAttemptKeys();
+          return;
+        }
+        if (!fetched.ok) {
+          releaseAttemptKeys();
+          return;
+        }
+        activeBatchKeysByController.delete(controller);
 
+        const byUrl = new Map(
+          fetched.results.map((r) => [r.url.trim(), r.metadata])
+        );
         const updates: Array<{ linkId: string; metadata: ScrapedMetadata }> = [];
-        for (let i = 0; i < batch.length; i++) {
-          const meta = results[i]?.metadata;
+        for (const item of batch) {
+          const meta = byUrl.get(item.url.trim());
           if (meta) {
-            updates.push({ linkId: batch[i].linkId, metadata: meta });
+            updates.push({ linkId: item.linkId, metadata: meta });
           }
         }
-        await applyEnrichedBatchToStore(updates, expectedUid);
+        await applyEnrichedBatchToStore(updates, expectedUid, token);
       } catch {
-        // Ignore network / abort errors during passive background enrichment.
+        // Ignore network / abort errors during passive background enrichment,
+        // releasing attempt keys so transient failures remain retryable.
+        releaseAttemptKeys();
       } finally {
         activeControllers.delete(controller);
-        activeBatchWorkers = Math.max(0, activeBatchWorkers - 1);
+        activeBatchKeysByController.delete(controller);
         if (token === batchSessionToken) {
+          activeBatchWorkers = Math.max(0, activeBatchWorkers - 1);
           completedInRun += batch.length;
           updateProgressUi();
           if (pendingQueue.length > 0) {
@@ -377,24 +438,36 @@ export const useEnrichmentStore = create<EnrichmentStoreState>(() => ({
     if (attemptedCoverKeys.has(coverKey)) return;
     attemptedCoverKeys.add(coverKey);
 
+    const token = batchSessionToken;
     const expectedUid = useLinkStore.getState().authUser?.uid;
+    const controller = new AbortController();
+    activeControllers.add(controller);
+    activeCoverKeysByController.set(controller, coverKey);
     try {
-      const targetLang = useLanguageStore.getState().lang;
       const translateCjk = useLinkStore.getState().autoTranslateCjk;
-      const res = await fetch('/api/scrape', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: link.url, targetLang, translateCjk }),
+      const metadata = await fetchScrapedMetadata(link.url, {
+        signal: controller.signal,
+        translateCjk,
       });
-      if (!res.ok) return;
-      const payload = (await res.json()) as { metadata?: ScrapedMetadata };
-      if (!payload.metadata) return;
+      if (controller.signal.aborted || token !== batchSessionToken || !metadata) {
+        if (token === batchSessionToken) {
+          attemptedCoverKeys.delete(coverKey);
+        }
+        return;
+      }
+      activeCoverKeysByController.delete(controller);
       await applyEnrichedBatchToStore(
-        [{ linkId: link.id, metadata: payload.metadata }],
-        expectedUid
+        [{ linkId: link.id, metadata }],
+        expectedUid,
+        token
       );
     } catch {
-      // Ignore hover preview enrichment errors
+      if (token === batchSessionToken) {
+        attemptedCoverKeys.delete(coverKey);
+      }
+    } finally {
+      activeControllers.delete(controller);
+      activeCoverKeysByController.delete(controller);
     }
   },
 
@@ -402,6 +475,16 @@ export const useEnrichmentStore = create<EnrichmentStoreState>(() => ({
     batchSessionToken += 1;
     pendingQueue.length = 0;
     queuedByLinkId.clear();
+    for (const keys of activeBatchKeysByController.values()) {
+      for (const key of keys) {
+        attemptedTitleKeys.delete(key);
+      }
+    }
+    activeBatchKeysByController.clear();
+    for (const key of activeCoverKeysByController.values()) {
+      attemptedCoverKeys.delete(key);
+    }
+    activeCoverKeysByController.clear();
     for (const ctrl of Array.from(activeControllers)) {
       ctrl.abort();
     }

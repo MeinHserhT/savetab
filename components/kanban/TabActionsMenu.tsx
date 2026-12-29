@@ -25,62 +25,13 @@ import { LinkItem, LinkStatus } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import type { TabCardMetaPatch } from '@/components/kanban/TabCard';
+import {
+  computePopoverPosition,
+  handleMenuListKeyDown,
+  type PopoverPosition,
+} from './popover-utils';
 
 const TAB_MENU_OPEN_EVENT = 'tabflow:tab-menu-open';
-
-interface MenuPosition {
-  left: number;
-  top?: number;
-  bottom?: number;
-  maxHeight: number;
-  placeAbove: boolean;
-}
-
-function computeMenuPosition(
-  triggerEl: HTMLElement,
-  estimatedWidth: number,
-  estimatedHeight: number
-): MenuPosition {
-  const margin = 8;
-  const gap = 6;
-  const viewportW = window.innerWidth;
-  const viewportH = window.innerHeight;
-  const rect = triggerEl.getBoundingClientRect();
-
-  const effectiveWidth = Math.min(estimatedWidth, viewportW - margin * 2);
-  const left = Math.min(
-    Math.max(margin, rect.right - effectiveWidth),
-    Math.max(margin, viewportW - effectiveWidth - margin)
-  );
-
-  const spaceBelow = Math.max(0, viewportH - rect.bottom - gap - margin);
-  const spaceAbove = Math.max(0, rect.top - gap - margin);
-  const placeAbove = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
-
-  if (placeAbove) {
-    const bottom = Math.min(
-      Math.max(margin, viewportH - rect.top + gap),
-      Math.max(margin, viewportH - margin - 100)
-    );
-    return {
-      left,
-      bottom,
-      maxHeight: Math.max(100, Math.floor(viewportH - bottom - margin)),
-      placeAbove: true,
-    };
-  }
-
-  const top = Math.min(
-    Math.max(margin, rect.bottom + gap),
-    Math.max(margin, viewportH - margin - 100)
-  );
-  return {
-    left,
-    top,
-    maxHeight: Math.max(100, Math.floor(viewportH - top - margin)),
-    placeAbove: false,
-  };
-}
 
 export interface TabActionsMenuProps {
   link: LinkItem;
@@ -121,7 +72,7 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
 }: TabActionsMenuProps) {
   const t = useLanguageStore((s) => s.t);
   const [isOpen, setIsOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
+  const [menuPos, setMenuPos] = useState<PopoverPosition | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -164,14 +115,14 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
 
   useLayoutEffect(() => {
     if (!isOpen || !triggerRef.current) return;
-    setMenuPos(computeMenuPosition(triggerRef.current, 216, 296));
+    setMenuPos(computePopoverPosition(triggerRef.current, 216, 296));
 
     const frame = requestAnimationFrame(() => {
       if (triggerRef.current && menuRef.current) {
         const popRect = menuRef.current.getBoundingClientRect();
         if (popRect.width > 0 && popRect.height > 0) {
           setMenuPos(
-            computeMenuPosition(
+            computePopoverPosition(
               triggerRef.current,
               popRect.width,
               popRect.height
@@ -297,37 +248,6 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
     [disabled, isOpen, link.id, setOpenState]
   );
 
-  const handleMenuKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (
-        e.key !== 'ArrowDown' &&
-        e.key !== 'ArrowUp' &&
-        e.key !== 'Home' &&
-        e.key !== 'End'
-      ) {
-        return;
-      }
-      const items = Array.from(
-        e.currentTarget.querySelectorAll<HTMLButtonElement>(
-          '[role="menuitem"]:not([disabled])'
-        )
-      );
-      if (items.length === 0) return;
-      e.preventDefault();
-      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === 'Home') {
-        items[0].focus();
-      } else if (e.key === 'End') {
-        items[items.length - 1].focus();
-      } else if (e.key === 'ArrowDown') {
-        items[(idx + 1) % items.length].focus();
-      } else if (e.key === 'ArrowUp') {
-        items[(idx - 1 + items.length) % items.length].focus();
-      }
-    },
-    []
-  );
-
   const isReading = link.status === LinkStatus.READING;
   const isArchived = link.status === LinkStatus.ARCHIVED;
   const showOpenAndArchive = Boolean(!isArchived && safeHref && onOpenAndArchive);
@@ -384,7 +304,7 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            onKeyDown={handleMenuKeyDown}
+            onKeyDown={handleMenuListKeyDown}
             style={{
               position: 'fixed',
               left: `${menuPos.left}px`,
@@ -405,7 +325,7 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
                 role="menuitem"
                 data-testid={`tab-menu-open-archive-${link.id}`}
                 onClick={() => {
-                  closeMenu(false);
+                  closeMenu(true);
                   onOpenAndArchive(link);
                 }}
                 className={itemClass}
@@ -421,7 +341,7 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
                 role="menuitem"
                 data-testid={`tab-menu-copy-url-${link.id}`}
                 onClick={() => {
-                  closeMenu(false);
+                  closeMenu(true);
                   onCopyUrl(link.url);
                 }}
                 className={itemClass}
@@ -443,7 +363,7 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
               role="menuitem"
               data-testid={`tab-menu-pin-${link.id}`}
               onClick={() => {
-                closeMenu(false);
+                closeMenu(true);
                 onUpdateLinkMeta(link.id, { pinned: !link.pinned });
               }}
               className={itemClass}
@@ -462,7 +382,7 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
               role="menuitem"
               data-testid={`tab-menu-reading-${link.id}`}
               onClick={() => {
-                closeMenu(false);
+                closeMenu(true);
                 onUpdateLinkMeta(link.id, {
                   status: isReading ? LinkStatus.UNREAD : LinkStatus.READING,
                 });
@@ -485,7 +405,7 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
               role="menuitem"
               data-testid={`tab-menu-archive-${link.id}`}
               onClick={() => {
-                closeMenu(false);
+                closeMenu(true);
                 onUpdateLinkMeta(link.id, {
                   status: isArchived ? LinkStatus.UNREAD : LinkStatus.ARCHIVED,
                 });
@@ -539,7 +459,7 @@ export const TabActionsMenu = React.memo(function TabActionsMenu({
                     data-testid={`tab-menu-refresh-${link.id}`}
                     disabled={isRefreshingMetadata}
                     onClick={() => {
-                      closeMenu(false);
+                      closeMenu(true);
                       void onRefreshMetadata(link.id);
                     }}
                     className={itemClass}

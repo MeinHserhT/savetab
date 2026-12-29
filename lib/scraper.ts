@@ -172,10 +172,9 @@ function extractPrimaryContentRegion(html: string): string | null {
   return null;
 }
 
-function collectMetaTags(html: string): Map<string, string> {
+function collectMetaTagsFromCleanedHtml(cleanedHtml: string): Map<string, string> {
   const found = new Map<string, string>();
-  if (!html) return found;
-  const cleanedHtml = stripHtmlCommentsAndScripts(html);
+  if (!cleanedHtml) return found;
   META_TAG_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = META_TAG_REGEX.exec(cleanedHtml)) !== null) {
@@ -208,7 +207,10 @@ function pickMetaContent(
 
 export function extractMetaContent(html: string, keys: string[]): string | null {
   if (!html || keys.length === 0) return null;
-  return pickMetaContent(collectMetaTags(html), keys);
+  return pickMetaContent(
+    collectMetaTagsFromCleanedHtml(stripHtmlCommentsAndScripts(html)),
+    keys
+  );
 }
 
 export function resolveAbsoluteUrl(candidate: string | null | undefined, baseUrl: URL): string | null {
@@ -225,10 +227,9 @@ export function resolveAbsoluteUrl(candidate: string | null | undefined, baseUrl
   }
 }
 
-export function resolveFaviconUrl(html: string, baseUrl: URL): string {
+function resolveFaviconUrlFromCleanedHtml(cleanedHtml: string, baseUrl: URL): string {
   let primaryIcon: string | null = null;
   let touchIcon: string | null = null;
-  const cleanedHtml = stripHtmlCommentsAndScripts(html);
 
   LINK_TAG_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -260,9 +261,15 @@ export function resolveFaviconUrl(html: string, baseUrl: URL): string {
   return primaryIcon ?? touchIcon ?? buildFallbackFavicon(baseUrl);
 }
 
-function countReadableWords(fragment: string): number {
-  const strippedBody = fragment
-    .replace(/<script\b[\s\S]*?(?:<\/script\s*>|$)/gi, ' ')
+export function resolveFaviconUrl(html: string, baseUrl: URL): string {
+  return resolveFaviconUrlFromCleanedHtml(stripHtmlCommentsAndScripts(html), baseUrl);
+}
+
+function countReadableWords(fragment: string, stripScripts = true): number {
+  const withoutScripts = stripScripts
+    ? fragment.replace(/<script\b[\s\S]*?(?:<\/script\s*>|$)/gi, ' ')
+    : fragment;
+  const strippedBody = withoutScripts
     .replace(/<style\b[\s\S]*?(?:<\/style\s*>|$)/gi, ' ')
     .replace(/<[^<>]+>/g, ' ')
     .replace(/\s+/g, ' ')
@@ -270,11 +277,11 @@ function countReadableWords(fragment: string): number {
   return strippedBody ? strippedBody.split(' ').length : 0;
 }
 
-export function estimateReadingMinutes(htmlOrText: string): number {
+function estimateReadingMinutesInternal(htmlOrText: string, stripScripts: boolean): number {
   const primaryRegion = extractPrimaryContentRegion(htmlOrText);
-  const primaryWords = primaryRegion ? countReadableWords(primaryRegion) : 0;
+  const primaryWords = primaryRegion ? countReadableWords(primaryRegion, stripScripts) : 0;
   const words =
-    primaryWords > 80 ? primaryWords : countReadableWords(htmlOrText);
+    primaryWords > 80 ? primaryWords : countReadableWords(htmlOrText, stripScripts);
   if (words > 120) {
     return Math.max(1, Math.min(45, Math.round(words / 220)));
   }
@@ -282,16 +289,23 @@ export function estimateReadingMinutes(htmlOrText: string): number {
   return 0;
 }
 
+export function estimateReadingMinutes(htmlOrText: string): number {
+  return estimateReadingMinutesInternal(htmlOrText, true);
+}
+
 export function cleanScrapedTitle(rawTitle: string | null | undefined): string | null {
   if (!rawTitle) return null;
-  const decoded = clampText(
-    decodeHtmlEntities(rawTitle).replace(/\s+-\s+YouTube$/i, ''),
+  const cleaned = clampText(
+    rawTitle
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\s+-\s+YouTube$/i, ''),
     MAX_LINK_TITLE_LENGTH
   );
-  if (isPlaceholderLikeTitle(decoded)) {
+  if (isPlaceholderLikeTitle(cleaned)) {
     return null;
   }
-  return decoded;
+  return cleaned;
 }
 
 export function extractYouTubeVideoId(url: URL): string | null {
@@ -637,7 +651,7 @@ async function fetchYouTubeWatchHtmlDetails(
     );
     if (response.ok) {
       const html = response.body;
-      const metaTags = collectMetaTags(html);
+      const metaTags = collectMetaTagsFromCleanedHtml(stripHtmlCommentsAndScripts(html));
       const durationSec = extractVideoDurationSeconds(html, metaTags);
       const title =
         cleanScrapedTitle(pickMetaContent(metaTags, ['og:title', 'twitter:title', 'title'])) ||
@@ -755,10 +769,9 @@ function findNextClosingTitle(lower: string, from: number): number {
   return -1;
 }
 
-function extractTitleTag(rawHtml: string): string | null {
-  if (!rawHtml) return null;
-  const html = stripHtmlCommentsAndScripts(rawHtml);
-  const lower = html.toLowerCase();
+function extractTitleTagFromCleanedHtml(cleanedHtml: string): string | null {
+  if (!cleanedHtml) return null;
+  const lower = cleanedHtml.toLowerCase();
   let nextClose = findNextClosingTitle(lower, 0);
   if (nextClose === -1) return null;
 
@@ -780,7 +793,7 @@ function extractTitleTag(rawHtml: string): string | null {
     }
 
     const openEnd = start + 6 + relEnd;
-    if (html[openEnd - 1] === '/') {
+    if (cleanedHtml[openEnd - 1] === '/') {
       pos = openEnd + 1;
       continue;
     }
@@ -800,7 +813,7 @@ function extractTitleTag(rawHtml: string): string | null {
       continue;
     }
 
-    return html.slice(bodyStart, nextClose);
+    return cleanedHtml.slice(bodyStart, nextClose);
   }
   return null;
 }
@@ -808,7 +821,8 @@ function extractTitleTag(rawHtml: string): string | null {
 export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata {
   const parsedUrl = validateAndNormalizeUrl(rawUrl);
   const domain = clampText(parsedUrl.hostname.replace(/^www\./i, ''), MAX_LINK_DOMAIN_LENGTH);
-  const metaTags = collectMetaTags(html);
+  const cleanedHtml = stripHtmlCommentsAndScripts(html);
+  const metaTags = collectMetaTagsFromCleanedHtml(cleanedHtml);
   const ytVideoId = extractYouTubeVideoId(parsedUrl);
 
   const ogTitle = pickMetaContent(metaTags, ['og:title', 'twitter:title', 'title']);
@@ -818,7 +832,7 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
     if (ytPlayerTitle) {
       cleanedTitle = ytPlayerTitle;
     } else {
-      const rawTitleTag = extractTitleTag(html);
+      const rawTitleTag = extractTitleTagFromCleanedHtml(cleanedHtml);
       const fallbackTagTitle = rawTitleTag ? decodeHtmlEntities(rawTitleTag) : null;
       cleanedTitle = cleanScrapedTitle(fallbackTagTitle);
     }
@@ -837,7 +851,7 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
     (ytVideoId ? `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg` : null);
   const favicon = ytVideoId
     ? 'https://www.youtube.com/favicon.ico'
-    : resolveFaviconUrl(html, parsedUrl);
+    : resolveFaviconUrlFromCleanedHtml(cleanedHtml, parsedUrl);
 
   const hasValidTitle = Boolean(cleanedTitle);
   const title = clampText(
@@ -860,7 +874,7 @@ export function parseHtmlMetadata(html: string, rawUrl: string): ScrapedMetadata
   const reading_minutes =
     durationSeconds && durationSeconds > 0
       ? Math.max(1, Math.round(durationSeconds / 60))
-      : estimateReadingMinutes(html);
+      : estimateReadingMinutesInternal(cleanedHtml, false);
   const scrape_status = hasValidTitle ? 'ok' : 'degraded';
 
   return {
@@ -1294,7 +1308,9 @@ async function fetchRedditOEmbedMetadata(
       title?: string;
       author_name?: string;
     };
-    const validTitle = cleanScrapedTitle(payload.title);
+    const validTitle = cleanScrapedTitle(
+      typeof payload.title === 'string' ? decodeHtmlEntities(payload.title) : null
+    );
     if (!validTitle) return null;
     const author = payload.author_name?.trim()
       ? clampText(payload.author_name, MAX_CHANNEL_NAME_LENGTH)
@@ -1559,35 +1575,26 @@ export async function scrapeUrlMetadata(
   const now = opts.now ?? Date.now;
 
   const parsedUrl = rawUrl instanceof URL ? rawUrl : validateAndNormalizeUrl(rawUrl);
-
-  if (opts.bypassCache) {
-    return performLiveScrape(
-      parsedUrl,
-      timeoutMs,
-      targetLang,
-      translateCjk,
-      translateFn,
-      fetchDeps
-    );
-  }
-
   const cacheKey = buildScrapeCacheKey(parsedUrl, targetLang, translateCjk);
-  const currentTime = now();
 
-  const positiveHit = getCachedScrapeEntry(scrapePositiveCache, cacheKey, currentTime);
-  if (positiveHit) {
-    return { ...positiveHit, url: parsedUrl.toString() };
-  }
+  if (!opts.bypassCache) {
+    const currentTime = now();
 
-  const negativeHit = getCachedScrapeEntry(scrapeNegativeCache, cacheKey, currentTime);
-  if (negativeHit) {
-    return { ...negativeHit, url: parsedUrl.toString() };
-  }
+    const positiveHit = getCachedScrapeEntry(scrapePositiveCache, cacheKey, currentTime);
+    if (positiveHit) {
+      return { ...positiveHit, url: parsedUrl.toString() };
+    }
 
-  const pending = scrapeInFlight.get(cacheKey);
-  if (pending) {
-    const result = await pending;
-    return { ...result, url: parsedUrl.toString() };
+    const negativeHit = getCachedScrapeEntry(scrapeNegativeCache, cacheKey, currentTime);
+    if (negativeHit) {
+      return { ...negativeHit, url: parsedUrl.toString() };
+    }
+
+    const pending = scrapeInFlight.get(cacheKey);
+    if (pending) {
+      const result = await pending;
+      return { ...result, url: parsedUrl.toString() };
+    }
   }
 
   const task = (async () => {

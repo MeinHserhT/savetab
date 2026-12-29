@@ -41,7 +41,7 @@ async function isAnimatedWebpBlob(blob: Blob): Promise<boolean> {
   try {
     const buffer = await blob.slice(0, 65536).arrayBuffer();
     const bytes = new Uint8Array(buffer);
-    if (bytes.length < 30) return false;
+    if (bytes.length < 20) return false;
     // Check "RIFF" .... "WEBP"
     if (
       bytes[0] !== 0x52 ||
@@ -55,26 +55,35 @@ async function isAnimatedWebpBlob(blob: Blob): Promise<boolean> {
     ) {
       return false;
     }
-    // Check "VP8X" chunk at offset 12 -> bit 1 (0x02) of flags byte at offset 20 indicates animation.
-    if (
-      bytes[12] === 0x56 &&
-      bytes[13] === 0x50 &&
-      bytes[14] === 0x38 &&
-      bytes[15] === 0x58 &&
-      (bytes[20] & 0x02) !== 0
-    ) {
-      return true;
-    }
-    // Fallback scan for "ANIM" chunk header.
-    for (let i = 12; i + 4 <= bytes.length; i += 1) {
+    const view = new DataView(buffer);
+    let offset = 12;
+    while (offset + 8 <= bytes.length) {
+      const b0 = bytes[offset];
+      const b1 = bytes[offset + 1];
+      const b2 = bytes[offset + 2];
+      const b3 = bytes[offset + 3];
+      const chunkSize = view.getUint32(offset + 4, true);
+
+      // "VP8X" chunk: bit 1 (0x02) of the first payload byte indicates animation.
       if (
-        bytes[i] === 0x41 &&
-        bytes[i + 1] === 0x4e &&
-        bytes[i + 2] === 0x49 &&
-        bytes[i + 3] === 0x4d
+        b0 === 0x56 &&
+        b1 === 0x50 &&
+        b2 === 0x38 &&
+        b3 === 0x58 &&
+        chunkSize >= 1 &&
+        offset + 8 < bytes.length &&
+        (bytes[offset + 8] & 0x02) !== 0
       ) {
         return true;
       }
+      // "ANIM" chunk header indicates an animated WebP container.
+      if (b0 === 0x41 && b1 === 0x4e && b2 === 0x49 && b3 === 0x4d) {
+        return true;
+      }
+
+      const nextOffset = offset + 8 + chunkSize + (chunkSize & 1);
+      if (nextOffset <= offset) break;
+      offset = nextOffset;
     }
     return false;
   } catch {
@@ -226,15 +235,18 @@ function probeExternalImageUrl(
   return new Promise((resolve) => {
     const img = new Image();
     let settled = false;
-    const finish = (ok: boolean) => {
+    const finish = (ok: boolean, cancelLoad = false) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
       img.onload = null;
       img.onerror = null;
+      if (cancelLoad) {
+        img.src = '';
+      }
       resolve(ok);
     };
-    const timer = window.setTimeout(() => finish(false), timeoutMs);
+    const timer = window.setTimeout(() => finish(false, true), timeoutMs);
     img.referrerPolicy = 'no-referrer';
     img.onload = () => finish(img.naturalWidth > 0 && img.naturalHeight > 0);
     img.onerror = () => finish(false);

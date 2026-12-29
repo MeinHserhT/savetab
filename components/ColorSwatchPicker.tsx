@@ -105,7 +105,7 @@ export function ColorSwatchPicker({
         role="group"
         aria-label={groupAriaLabel}
         onKeyDown={handleGridKeyDown}
-        onMouseLeave={() => setPreviewColor(null)}
+        onMouseLeave={headerLabel ? () => setPreviewColor(null) : undefined}
         className={`grid ${columnsClass}`}
       >
         {TAB_GROUP_COLORS.map((cKey) => {
@@ -120,9 +120,15 @@ export function ColorSwatchPicker({
               title={colorName}
               aria-label={setColorAria(colorName)}
               aria-pressed={isSelected}
-              onMouseEnter={() => setPreviewColor(cKey)}
-              onFocus={() => setPreviewColor(cKey)}
-              onBlur={() => setPreviewColor((prev) => (prev === cKey ? null : prev))}
+              onMouseEnter={
+                headerLabel ? () => setPreviewColor(cKey) : undefined
+              }
+              onFocus={headerLabel ? () => setPreviewColor(cKey) : undefined}
+              onBlur={
+                headerLabel
+                  ? () => setPreviewColor((prev) => (prev === cKey ? null : prev))
+                  : undefined
+              }
               onClick={(e) => {
                 e.stopPropagation();
                 onSelect(cKey);

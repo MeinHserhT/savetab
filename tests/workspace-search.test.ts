@@ -282,4 +282,68 @@ describe('workspace search operators & collectAvailableTags', () => {
       ['react:2', 'ui:2', 'guide:1']
     );
   });
+
+  it('matches CJK original_title with index parity, enforces host-only site: with m./mobile., and filters padded #saved-tab', () => {
+    assert.deepEqual(
+      filterVisibleTags(['  #saved-tab', 'saved-tab', '  #React ', 'react']),
+      ['React']
+    );
+
+    const extraFolders = [makeFolder({ id: 'f-extra', name: 'Intl', parent_id: null, order_index: 0 })];
+    const extraLinks: LinkItem[] = [
+      makeLink({
+        id: 'cjk-1',
+        folder_id: 'f-extra',
+        url: 'https://m.wikipedia.org/wiki/Rust',
+        domain: 'm.wikipedia.org',
+        title: 'Rust Language Overview',
+        original_title: '東京の最新技術ガイド',
+        tags: ['  #saved-tab', 'tech'],
+      }),
+      makeLink({
+        id: 'mobile-1',
+        folder_id: 'f-extra',
+        url: 'https://mobile.wikipedia.org/wiki/TypeScript',
+        domain: 'mobile.wikipedia.org',
+        title: 'TypeScript Docs',
+      }),
+      makeLink({
+        id: 'query-spoof',
+        folder_id: 'f-extra',
+        url: 'https://other.example.com/redirect?next=wikipedia.org/wiki/Rust',
+        domain: 'other.example.com',
+        title: 'Redirect Page',
+      }),
+      makeLink({
+        id: 'path-match',
+        folder_id: 'f-extra',
+        url: 'https://github.com/vercel/next.js',
+        domain: 'github.com',
+        title: 'Next.js',
+      }),
+    ];
+
+    const extraIndex = createWorkspaceSearchIndex(extraLinks, extraFolders);
+    const runExtra = (q: string) => {
+      const direct = searchWorkspace(q, extraLinks, extraFolders);
+      const indexed = searchWorkspaceWithIndex(extraIndex, q);
+      assert.deepEqual(indexed, direct, `parity mismatch for "${q}"`);
+      return indexed.links.map((h) => h.link.id);
+    };
+
+    // Original CJK title searchable even after auto-translation
+    assert.deepEqual(runExtra('東京'), ['cjk-1']);
+    assert.deepEqual(runExtra('最新技術'), ['cjk-1']);
+
+    // site: without slash matches host only (ignoring query param) and strips m./mobile.
+    assert.deepEqual(runExtra('site:wikipedia.org').sort(), ['cjk-1', 'mobile-1']);
+    assert.deepEqual(runExtra('site:github.com/vercel'), ['path-match']);
+
+    // Padded internal tag never surfaces in collectAvailableTags
+    assert.deepEqual(
+      collectAvailableTags(extraLinks).map((e) => e.normalized),
+      ['tech']
+    );
+  });
 });
+

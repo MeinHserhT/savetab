@@ -12,32 +12,29 @@ import {
   Link2,
   Loader2,
   Pin,
-  Plus,
   Sparkles,
-  Tag,
   X,
 } from 'lucide-react';
 import { useLinkStore } from '@/store/useLinkStore';
 import { useLanguageStore } from '@/store/useLanguageStore';
-import {
-  Folder,
-  LinkStatus,
-  MAX_LINK_TAGS,
-  MAX_TAG_LENGTH,
-} from '@/lib/types';
+import { LinkItem, LinkStatus, MAX_LINK_TAGS } from '@/lib/types';
 import {
   findCrossFolderDuplicateLinks,
   findDuplicateLinkInFolder,
   findExistingGroupForLinkSource,
   normalizeLinkUrlKey,
 } from '@/lib/kanban-rules';
-import { pickNextTabGroupColor } from '@/lib/tab-ui-helpers';
 import {
-  collectAvailableTags,
-  INTERNAL_DEFAULT_TAGS,
-} from '@/lib/workspace-search';
+  buildHierarchicalFolderOptions,
+  pickNextTabGroupColor,
+} from '@/lib/tab-ui-helpers';
+import { collectAvailableTags } from '@/lib/workspace-search';
 import { useAnimatedPresence } from '@/lib/usePresence';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
+import {
+  appendTagsFromInput,
+  TagEditorField,
+} from '@/components/TagEditorField';
 
 export interface QuickSaveItem {
   url: string;
@@ -56,58 +53,6 @@ export interface QuickSaveSheetProps {
   onSaved?: (summaryLabel: string) => void;
 }
 
-interface HierarchicalFolderOption {
-  id: string;
-  label: string;
-}
-
-function buildHierarchicalFolderOptions(
-  folders: readonly Folder[]
-): HierarchicalFolderOption[] {
-  if (folders.length === 0) return [];
-  const folderIds = new Set(folders.map((f) => f.id));
-  const roots: Folder[] = [];
-  const childrenByParent = new Map<string, Folder[]>();
-
-  for (const folder of folders) {
-    if (
-      folder.parent_id &&
-      folder.parent_id !== folder.id &&
-      folderIds.has(folder.parent_id)
-    ) {
-      const list = childrenByParent.get(folder.parent_id) ?? [];
-      list.push(folder);
-      childrenByParent.set(folder.parent_id, list);
-    } else {
-      roots.push(folder);
-    }
-  }
-
-  const byOrder = (a: Folder, b: Folder) => a.order_index - b.order_index;
-  roots.sort(byOrder);
-  for (const list of childrenByParent.values()) {
-    list.sort(byOrder);
-  }
-
-  const options: HierarchicalFolderOption[] = [];
-  const visited = new Set<string>();
-  const visit = (node: Folder, ancestorPath: string) => {
-    if (visited.has(node.id)) return;
-    visited.add(node.id);
-    const fullPath = ancestorPath ? `${ancestorPath} / ${node.name}` : node.name;
-    options.push({ id: node.id, label: fullPath });
-    for (const child of childrenByParent.get(node.id) ?? []) {
-      visit(child, fullPath);
-    }
-  };
-
-  for (const root of roots) visit(root, '');
-  for (const folder of folders) {
-    if (!visited.has(folder.id)) visit(folder, '');
-  }
-  return options;
-}
-
 function extractDomain(rawUrl: string): string {
   try {
     return new URL(rawUrl).hostname.replace(/^www\./i, '');
@@ -116,23 +61,41 @@ function extractDomain(rawUrl: string): string {
   }
 }
 
-function appendTagsFromInput(current: string[], raw: string): string[] {
-  const parts = raw
-    .split(',')
-    .map((part) => part.trim().replace(/^#+/, '').trim())
-    .filter(Boolean);
-  if (parts.length === 0) return current;
-  const next = [...current];
-  const seen = new Set(next.map((tag) => tag.toLowerCase()));
-  for (const part of parts) {
-    if (next.length >= MAX_LINK_TAGS) break;
-    const clipped = part.slice(0, MAX_TAG_LENGTH).trim();
-    const key = clipped.toLowerCase();
-    if (!key || INTERNAL_DEFAULT_TAGS.has(key) || seen.has(key)) continue;
-    seen.add(key);
-    next.push(clipped);
-  }
-  return next;
+function resolveInitialFolderSelection(payload: QuickSavePayload): {
+  suggestedFolderId: string | null;
+  defaultFolderId: string | null;
+} {
+  const {
+    folders: currentFolders,
+    links: currentLinks,
+    activeFolderId: currentActiveFolderId,
+  } = useLinkStore.getState();
+  const first = payload.items[0] ?? null;
+  const suggestedFolderId = first
+    ? findExistingGroupForLinkSource(
+        {
+          id: '__quick_save_candidate__',
+          url: first.url,
+          domain: extractDomain(first.url),
+          channel_name: null,
+          description: '',
+        },
+        currentLinks,
+        currentFolders
+      )
+    : null;
+  const orderedOptions = buildHierarchicalFolderOptions(currentFolders, 'path');
+  const defaultFolderId =
+    (suggestedFolderId && currentFolders.some((f) => f.id === suggestedFolderId)
+      ? suggestedFolderId
+      : null) ??
+    (currentActiveFolderId &&
+    currentFolders.some((f) => f.id === currentActiveFolderId)
+      ? currentActiveFolderId
+      : null) ??
+    orderedOptions[0]?.id ??
+    null;
+  return { suggestedFolderId, defaultFolderId };
 }
 
 export function QuickSaveSheet({
@@ -141,24 +104,71 @@ export function QuickSaveSheet({
   onClose,
   onSaved,
 }: QuickSaveSheetProps) {
+  const [renderedPayload, setRenderedPayload] =
+    useState<QuickSavePayload | null>(payload);
+
+  useEffect(() => {
+    if (isOpen && payload) {
+      setRenderedPayload(payload);
+    }
+  }, [isOpen, payload]);
+
+  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
+    useAnimatedPresence(isOpen && Boolean(payload), 140);
+
+  const activePayload = payload ?? renderedPayload;
+  if (!shouldRender || !activePayload) return null;
+
+  return (
+    <QuickSaveSheetBody
+      isOpen={isOpen}
+      isClosing={isClosing}
+      dataState={dataState}
+      handleAnimationEnd={handleAnimationEnd}
+      payload={activePayload}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
+  );
+}
+
+interface QuickSaveSheetBodyProps {
+  isOpen: boolean;
+  isClosing: boolean;
+  dataState: 'open' | 'closing';
+  handleAnimationEnd: (e: React.AnimationEvent<HTMLElement>) => void;
+  payload: QuickSavePayload;
+  onClose: (restoreFocus?: boolean) => void;
+  onSaved?: (summaryLabel: string) => void;
+}
+
+function QuickSaveSheetBody({
+  isOpen,
+  isClosing,
+  dataState,
+  handleAnimationEnd,
+  payload,
+  onClose,
+  onSaved,
+}: QuickSaveSheetBodyProps) {
   const links = useLinkStore((s) => s.links);
   const folders = useLinkStore((s) => s.folders);
-  const activeFolderId = useLinkStore((s) => s.activeFolderId);
   const addLink = useLinkStore((s) => s.addLink);
   const addLinksBatchToFolder = useLinkStore((s) => s.addLinksBatchToFolder);
   const createFolderWithLinks = useLinkStore((s) => s.createFolderWithLinks);
   const updateFolder = useLinkStore((s) => s.updateFolder);
   const updateLink = useLinkStore((s) => s.updateLink);
   const highlightLink = useLinkStore((s) => s.highlightLink);
-  const { t } = useLanguageStore();
+  const clearError = useLinkStore((s) => s.clearError);
+  const t = useLanguageStore((s) => s.t);
 
-  const items = useMemo(() => payload?.items ?? [], [payload]);
-  const isPopupMode = Boolean(payload?.isPopupMode);
+  const items = payload.items;
+  const isPopupMode = Boolean(payload.isPopupMode);
   const isMulti = items.length > 1;
   const firstItem = items[0] ?? null;
 
   const folderOptions = useMemo(
-    () => buildHierarchicalFolderOptions(folders),
+    () => buildHierarchicalFolderOptions(folders, 'path'),
     [folders]
   );
 
@@ -168,30 +178,22 @@ export function QuickSaveSheet({
     return map;
   }, [folders]);
 
-  const suggestedFolderId = useMemo(() => {
-    if (!firstItem) return null;
-    const domain = extractDomain(firstItem.url);
-    return findExistingGroupForLinkSource(
-      {
-        id: '__quick_save_candidate__',
-        url: firstItem.url,
-        domain,
-        channel_name: null,
-        description: '',
-      },
-      links,
-      folders
-    );
-  }, [firstItem, links, folders]);
-
-  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [initialSelection] = useState(() =>
+    resolveInitialFolderSelection(payload)
+  );
+  const [suggestedFolderId, setSuggestedFolderId] = useState<string | null>(
+    initialSelection.suggestedFolderId
+  );
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(
+    initialSelection.defaultFolderId
+  );
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
   const [pinned, setPinned] = useState(false);
   const [selectedUrls, setSelectedUrls] = useState<Set<string>>(
-    () => new Set()
+    () => new Set(payload.items.map((item) => item.url))
   );
-  const [autoClosePopup, setAutoClosePopup] = useState(true);
+  const [autoClosePopup, setAutoClosePopup] = useState(payload.isPopupMode);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [closingStatus, setClosingStatus] = useState<string | null>(null);
@@ -199,6 +201,8 @@ export function QuickSaveSheet({
   const dialogRef = useRef<HTMLDivElement>(null);
   const saveBtnRef = useRef<HTMLButtonElement>(null);
   const closeTimersRef = useRef<number[]>([]);
+  const wasOpenRef = useRef(true);
+  const initializedPayloadRef = useRef<QuickSavePayload>(payload);
 
   const clearCloseTimers = useCallback(() => {
     for (const timer of closeTimersRef.current) {
@@ -209,38 +213,34 @@ export function QuickSaveSheet({
 
   useEffect(() => () => clearCloseTimers(), [clearCloseTimers]);
 
+  // Initialize form state once per payload (not on reactive store updates so saving/cloud
+  // snapshots never cancel popup auto-close timers or wipe in-progress edits).
   useEffect(() => {
-    if (!isOpen || !payload) return;
-    clearCloseTimers();
-    const defaultFolder =
-      suggestedFolderId ??
-      (activeFolderId && folders.some((f) => f.id === activeFolderId)
-        ? activeFolderId
-        : null) ??
-      folderOptions[0]?.id ??
-      null;
-    setSelectedFolderId(defaultFolder);
-    setTags([]);
-    setTagInput('');
-    setPinned(false);
-    setSelectedUrls(new Set(payload.items.map((item) => item.url)));
-    setAutoClosePopup(payload.isPopupMode);
-    setIsSaving(false);
-    setError('');
-    setClosingStatus(null);
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current || initializedPayloadRef.current !== payload) {
+      clearCloseTimers();
+      const nextInitial = resolveInitialFolderSelection(payload);
+      setSuggestedFolderId(nextInitial.suggestedFolderId);
+      setSelectedFolderId(nextInitial.defaultFolderId);
+      setTags([]);
+      setTagInput('');
+      setPinned(false);
+      setSelectedUrls(new Set(payload.items.map((item) => item.url)));
+      setAutoClosePopup(payload.isPopupMode);
+      setIsSaving(false);
+      setError('');
+      setClosingStatus(null);
+      wasOpenRef.current = true;
+      initializedPayloadRef.current = payload;
+    }
     const frame = requestAnimationFrame(() => {
       saveBtnRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [
-    isOpen,
-    payload,
-    suggestedFolderId,
-    activeFolderId,
-    folders,
-    folderOptions,
-    clearCloseTimers,
-  ]);
+  }, [isOpen, payload, clearCloseTimers]);
 
   const handleClose = useCallback(() => {
     if (isSaving) return;
@@ -254,9 +254,6 @@ export function QuickSaveSheet({
     onClose: handleClose,
   });
 
-  const { shouldRender, isClosing, dataState, handleAnimationEnd } =
-    useAnimatedPresence(isOpen && Boolean(payload), 140);
-
   const effectiveFolderId = useMemo(() => {
     if (selectedFolderId && folders.some((f) => f.id === selectedFolderId)) {
       return selectedFolderId;
@@ -265,27 +262,33 @@ export function QuickSaveSheet({
   }, [selectedFolderId, folders, folderOptions]);
 
   const workspaceTags = useMemo(() => collectAvailableTags(links), [links]);
-  const tagSuggestions = useMemo(() => {
-    const existingSet = new Set(tags.map((item) => item.toLowerCase()));
-    const query = tagInput.trim().replace(/^#+/, '').toLowerCase();
-    return workspaceTags
-      .filter(
-        (entry) =>
-          !existingSet.has(entry.normalized) &&
-          (!query || entry.normalized.includes(query))
-      )
-      .slice(0, 6);
-  }, [workspaceTags, tags, tagInput]);
 
-  // Live duplicate check for single-URL mode
+  const linksByUrlKey = useMemo(() => {
+    const map = new Map<string, LinkItem[]>();
+    for (const item of links) {
+      const key = normalizeLinkUrlKey(item.url);
+      if (!key) continue;
+      const bucket = map.get(key);
+      if (bucket) bucket.push(item);
+      else map.set(key, [item]);
+    }
+    return map;
+  }, [links]);
+
+  // Live O(1) duplicate check for single-URL mode
   const singleDuplicateState = useMemo(() => {
     if (isMulti || !firstItem) {
-      return { sameFolder: null, crossFolder: [] as typeof links };
+      return { sameFolder: null as LinkItem | null, crossFolder: [] as LinkItem[] };
+    }
+    const urlKey = normalizeLinkUrlKey(firstItem.url);
+    const bucket = urlKey ? linksByUrlKey.get(urlKey) : undefined;
+    if (!bucket || bucket.length === 0) {
+      return { sameFolder: null as LinkItem | null, crossFolder: [] as LinkItem[] };
     }
     const sameFolder = findDuplicateLinkInFolder(
       firstItem.url,
       effectiveFolderId,
-      links,
+      bucket,
       folders
     );
     const crossFolder = sameFolder
@@ -293,37 +296,26 @@ export function QuickSaveSheet({
       : findCrossFolderDuplicateLinks(
           firstItem.url,
           effectiveFolderId,
-          links,
+          bucket,
           folders
         );
     return { sameFolder, crossFolder };
-  }, [isMulti, firstItem, effectiveFolderId, links, folders]);
+  }, [isMulti, firstItem, effectiveFolderId, linksByUrlKey, folders]);
 
-  // Multi-URL mode: track which URLs already exist in the selected target folder
+  // Multi-URL mode: O(M) lookup for URLs already in the selected target folder
   const sameFolderExistingUrlKeys = useMemo(() => {
     if (!isMulti || !effectiveFolderId) return new Set<string>();
     const keys = new Set<string>();
     for (const item of items) {
-      if (findDuplicateLinkInFolder(item.url, effectiveFolderId, links, folders)) {
-        const key = normalizeLinkUrlKey(item.url);
-        if (key) keys.add(key);
+      const key = normalizeLinkUrlKey(item.url);
+      if (!key) continue;
+      const bucket = linksByUrlKey.get(key);
+      if (bucket?.some((link) => link.folder_id === effectiveFolderId)) {
+        keys.add(key);
       }
     }
     return keys;
-  }, [isMulti, effectiveFolderId, items, links, folders]);
-
-  if (!shouldRender || !payload) return null;
-
-  const canAddMoreTags = tags.length < MAX_LINK_TAGS;
-
-  const handleCommitTagInput = () => {
-    if (!tagInput.trim()) {
-      setTagInput('');
-      return;
-    }
-    setTags((prev) => appendTagsFromInput(prev, tagInput));
-    setTagInput('');
-  };
+  }, [isMulti, effectiveFolderId, items, linksByUrlKey]);
 
   const finishSaveFlow = (summaryLabel: string) => {
     if (isPopupMode && autoClosePopup && typeof window !== 'undefined') {
@@ -372,11 +364,17 @@ export function QuickSaveSheet({
         const mergedTags = Array.from(
           new Set([...(existing.tags ?? []), ...finalTags])
         ).slice(0, MAX_LINK_TAGS);
+        clearError();
         await updateLink(existing.id, {
           folder_id: effectiveFolderId,
           tags: mergedTags,
           ...(pinned ? { pinned: true } : {}),
         });
+        const moveError = useLinkStore.getState().errorMessage;
+        if (moveError) {
+          setError(moveError);
+          return;
+        }
         const targetFolder = folders.find((f) => f.id === effectiveFolderId);
         if (targetFolder?.collapsed) {
           void updateFolder(targetFolder.id, { collapsed: false });
@@ -387,6 +385,7 @@ export function QuickSaveSheet({
       }
 
       if (effectiveFolderId) {
+        clearError();
         const saved = await addLink({
           url: firstItem.url,
           folder_id: effectiveFolderId,
@@ -396,7 +395,9 @@ export function QuickSaveSheet({
           pinned,
         });
         if (!saved) {
-          setError(t.storeErrors.addFailed);
+          setError(
+            useLinkStore.getState().errorMessage || t.storeErrors.addFailed
+          );
           return;
         }
         const targetFolder = folders.find((f) => f.id === effectiveFolderId);
@@ -409,6 +410,7 @@ export function QuickSaveSheet({
       }
 
       // Workspace has no folders yet: create a default saved group with this tab.
+      clearError();
       const created = await createFolderWithLinks({
         name: t.board.defaultSavedGroupName,
         color: pickNextTabGroupColor(folders.length),
@@ -422,7 +424,9 @@ export function QuickSaveSheet({
         focusInlineRename: false,
       });
       if (!created) {
-        setError(t.storeErrors.addFailed);
+        setError(
+          useLinkStore.getState().errorMessage || t.storeErrors.addFailed
+        );
         return;
       }
       const latestLinks = useLinkStore.getState().links;
@@ -456,6 +460,7 @@ export function QuickSaveSheet({
     setIsSaving(true);
     try {
       if (effectiveFolderId) {
+        clearError();
         const result = await addLinksBatchToFolder(
           effectiveFolderId,
           chosen.map((item) => ({
@@ -465,6 +470,12 @@ export function QuickSaveSheet({
             status: LinkStatus.UNREAD,
           }))
         );
+        if (result.added.length === 0 && result.skippedDuplicates === 0) {
+          setError(
+            useLinkStore.getState().errorMessage || t.storeErrors.addFailed
+          );
+          return;
+        }
         const targetFolder = folders.find((f) => f.id === effectiveFolderId);
         if (targetFolder?.collapsed) {
           void updateFolder(targetFolder.id, { collapsed: false });
@@ -475,11 +486,12 @@ export function QuickSaveSheet({
         const label =
           result.added.length === 1
             ? result.added[0].title || result.added[0].domain
-            : `${result.added.length} tabs`;
+            : t.sidebar.formatTabCount(result.added.length);
         finishSaveFlow(label);
         return;
       }
 
+      clearError();
       const created = await createFolderWithLinks({
         name: t.board.defaultSavedGroupName,
         color: pickNextTabGroupColor(folders.length),
@@ -491,10 +503,12 @@ export function QuickSaveSheet({
         focusInlineRename: false,
       });
       if (!created) {
-        setError(t.storeErrors.addFailed);
+        setError(
+          useLinkStore.getState().errorMessage || t.storeErrors.addFailed
+        );
         return;
       }
-      finishSaveFlow(`${chosen.length} tabs`);
+      finishSaveFlow(t.sidebar.formatTabCount(chosen.length));
     } finally {
       setIsSaving(false);
     }
@@ -521,24 +535,25 @@ export function QuickSaveSheet({
 
   return (
     <div
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) handleClose();
-      }}
+      role={isClosing ? undefined : 'dialog'}
+      aria-modal={isClosing ? undefined : true}
+      aria-labelledby={isClosing ? undefined : 'quick-save-sheet-title'}
+      aria-hidden={isClosing || undefined}
+      inert={isClosing}
       data-state={dataState}
-      onAnimationEnd={handleAnimationEnd}
-      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-[2px] ${
-        isClosing ? 'tf-backdrop-out' : 'tf-backdrop-in'
+      onClick={(e) => {
+        if (!isClosing && e.target === e.currentTarget) handleClose();
+      }}
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[var(--tf-scrim)] backdrop-blur-[2px] ${
+        isClosing ? 'tf-fade-out pointer-events-none' : 'tf-fade-in'
       }`}
     >
       <div
         ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="quick-save-sheet-title"
         data-testid="quick-save-sheet"
         data-state={dataState}
-        className={`w-full sm:max-w-md max-h-[92dvh] flex flex-col rounded-t-[var(--tf-radius-xl)] sm:rounded-[var(--tf-radius-xl)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover overflow-hidden ${
+        onAnimationEnd={handleAnimationEnd}
+        className={`w-full sm:max-w-md max-h-[92dvh] flex flex-col rounded-t-[var(--tf-radius-lg)] sm:rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-modal-sheet overflow-hidden ${
           isClosing ? 'tf-pop-out' : 'tf-pop-in'
         }`}
       >
@@ -550,16 +565,17 @@ export function QuickSaveSheet({
             </span>
             <h2
               id="quick-save-sheet-title"
-              className="tf-text-title font-semibold text-[var(--tf-text)] truncate"
+              className="tf-heading text-[var(--tf-text)] truncate"
             >
               {isMulti ? t.quickSave.multiTitle(items.length) : t.quickSave.title}
             </h2>
           </div>
           <button
             type="button"
+            disabled={isSaving}
             onClick={handleClose}
             aria-label={t.quickSave.closeAria}
-            className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-md)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press shrink-0"
+            className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-md)] md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-md)] text-[var(--tf-text-muted)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] transition-colors tf-press shrink-0 disabled:opacity-50"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -591,7 +607,7 @@ export function QuickSaveSheet({
           ) : (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="inline-flex items-center gap-2 tf-text-sm font-medium text-[var(--tf-text-secondary)] cursor-pointer min-h-[44px] md:min-h-0">
+                <label className="inline-flex items-center gap-2 tf-text-sm font-medium text-[var(--tf-text-secondary)] cursor-pointer min-h-[44px] md:min-h-0 touch:min-h-[44px]">
                   <input
                     type="checkbox"
                     checked={allSelected}
@@ -761,82 +777,16 @@ export function QuickSaveSheet({
             )}
 
           {/* Tags with autocomplete */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="quick-save-tags-input"
-              className="flex items-center gap-1.5 tf-text-sm font-medium text-[var(--tf-text-secondary)]"
-            >
-              <Tag className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t.addModal.tagsLabel}</span>
-            </label>
-            {tags.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] tf-card-meta font-medium"
-                  >
-                    <span>#{tag}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setTags((prev) => prev.filter((item) => item !== tag))
-                      }
-                      aria-label={t.editModal.removeTagAria(tag)}
-                      className="hover:text-[var(--tf-danger)]"
-                    >
-                      <X className="w-3 h-3" aria-hidden="true" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            {canAddMoreTags && (
-              <div className="flex items-center gap-1.5">
-                <input
-                  id="quick-save-tags-input"
-                  type="text"
-                  value={tagInput}
-                  maxLength={MAX_TAG_LENGTH * 2}
-                  placeholder={t.addModal.tagsPlaceholder}
-                  onChange={(e) => setTagInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Enter' || e.key === ',') {
-                      e.preventDefault();
-                      handleCommitTagInput();
-                    }
-                  }}
-                  className="flex-1 min-w-0 min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] tf-text-sm focus:border-[var(--tf-accent)] outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleCommitTagInput}
-                  disabled={!tagInput.trim()}
-                  className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-[var(--tf-ctl-md)] touch:min-w-[44px] touch:min-h-[44px] px-2.5 inline-flex items-center justify-center rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] enabled:hover:text-[var(--tf-text)] enabled:hover:border-[var(--tf-border-strong)] disabled:opacity-45 transition-colors tf-press shrink-0"
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-            {canAddMoreTags && tagSuggestions.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {tagSuggestions.map((entry) => (
-                  <button
-                    key={entry.normalized}
-                    type="button"
-                    onClick={() => {
-                      setTags((prev) => appendTagsFromInput(prev, entry.tag));
-                      setTagInput('');
-                    }}
-                    className="px-2 py-0.5 rounded-full border border-[var(--tf-border)] bg-[var(--tf-surface)] hover:border-[var(--tf-accent)] hover:text-[var(--tf-accent-text)] tf-card-meta text-[var(--tf-text-secondary)] transition-colors"
-                  >
-                    +#{entry.tag}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <TagEditorField
+            id="quick-save-tags-input"
+            label={t.addModal.tagsLabel}
+            placeholder={t.addModal.tagsPlaceholder}
+            tags={tags}
+            tagInput={tagInput}
+            workspaceTags={workspaceTags}
+            onTagsChange={setTags}
+            onTagInputChange={setTagInput}
+          />
 
           {/* Pin toggle (single URL) & Auto-close popup option */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -857,7 +807,7 @@ export function QuickSaveSheet({
             )}
 
             {isPopupMode && (
-              <label className="inline-flex items-center gap-2 tf-text-sm text-[var(--tf-text-secondary)] cursor-pointer min-h-[44px] md:min-h-0">
+              <label className="inline-flex items-center gap-2 tf-text-sm text-[var(--tf-text-secondary)] cursor-pointer min-h-[44px] md:min-h-0 touch:min-h-[44px]">
                 <input
                   type="checkbox"
                   checked={autoClosePopup}

@@ -1,19 +1,25 @@
 'use client';
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertCircle,
   ArrowUpDown,
   Check,
   Clock,
-  Globe,
+  Loader2,
   Pin,
   RefreshCw,
+  X,
 } from 'lucide-react';
 import type { DuplicateLinkInfo } from '@/lib/duplicate-highlight';
 import { Folder, LinkItem, LinkStatus, TabGroupColor } from '@/lib/types';
 import {
-  getFaviconCandidates,
   getVisibleLinkTags,
   normalizeTagFilterKey,
 } from '@/lib/tab-ui-helpers';
@@ -21,6 +27,7 @@ import { toHttpUrlOrEmpty } from '@/lib/kanban-rules';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useLinkStore } from '@/store/useLinkStore';
 import { DuplicateJumpPopover } from '@/components/kanban/DuplicateJumpPopover';
+import { LinkFavicon } from '@/components/kanban/LinkFavicon';
 import { TabActionsMenu } from '@/components/kanban/TabActionsMenu';
 import type { TabGroupStyleEntry } from '@/components/kanban/tab-group-styles';
 import type { TabCardMetaPatch } from '@/components/kanban/TabCard';
@@ -45,7 +52,11 @@ export interface BoardListViewProps {
   onDeleteLink: (linkId: string) => void;
   onToggleSelectLink: (
     linkId: string,
-    opts: { shiftKey: boolean; groupId: string }
+    opts: {
+      shiftKey: boolean;
+      groupId: string;
+      orderedIds?: readonly string[];
+    }
   ) => void;
   onFilterByTag: (tag: string) => void;
   onEditLink?: (link: LinkItem) => void;
@@ -143,7 +154,26 @@ export const BoardListView = React.memo(function BoardListView({
     return list;
   }, [links, sortMode]);
 
-  const renderedLinks = sortedLinks.slice(0, visibleLimit);
+  const sortedLinkIds = useMemo(
+    () => sortedLinks.map((item) => item.id),
+    [sortedLinks]
+  );
+
+  const highlightedIdx = useMemo(() => {
+    if (!highlightedLinkId) return -1;
+    return sortedLinks.findIndex((item) => item.id === highlightedLinkId);
+  }, [sortedLinks, highlightedLinkId]);
+
+  const effectiveLimit =
+    highlightedIdx >= visibleLimit ? highlightedIdx + 10 : visibleLimit;
+
+  useEffect(() => {
+    if (highlightedIdx >= visibleLimit) {
+      setVisibleLimit(highlightedIdx + 10);
+    }
+  }, [highlightedIdx, visibleLimit]);
+
+  const renderedLinks = sortedLinks.slice(0, effectiveLimit);
   const remaining = Math.max(0, sortedLinks.length - renderedLinks.length);
   const activeTagKey = normalizeTagFilterKey(activeTagFilter);
 
@@ -161,9 +191,10 @@ export const BoardListView = React.memo(function BoardListView({
             <button
               type="button"
               onClick={onClearFilters}
-              className="inline-flex items-center justify-center min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-text)] text-[var(--tf-canvas)] hover:opacity-90 tf-press"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 py-2 rounded-[var(--tf-radius-md)] tf-text-sm font-semibold bg-[var(--tf-danger)] text-[var(--tf-danger-fg)] hover:opacity-90 transition-opacity duration-150 ease-out tf-press whitespace-nowrap"
             >
-              {t.filters.clearFilters}
+              <X className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t.filters.clearFilters}</span>
             </button>
           )}
         </div>
@@ -216,15 +247,11 @@ export const BoardListView = React.memo(function BoardListView({
               link.scrape_status === 'degraded' &&
               typeof link.http_status === 'number' &&
               link.http_status >= 400;
+            const isRefreshing = refreshingLinkId === link.id;
             const displayTitle = autoTranslateCjk
               ? link.title
               : link.original_title || link.title;
             const safeHref = toHttpUrlOrEmpty(link.url);
-            const favicon = getFaviconCandidates(
-              link.favicon,
-              link.domain,
-              link.url
-            )[0];
             const visibleTags = getVisibleLinkTags(link.tags).slice(0, 4);
             const readingText =
               link.video_duration ||
@@ -264,7 +291,8 @@ export const BoardListView = React.memo(function BoardListView({
                     onClick={(e) =>
                       onToggleSelectLink(link.id, {
                         shiftKey: e.shiftKey,
-                        groupId: link.folder_id ?? '__ungrouped__',
+                        groupId: '__list__',
+                        orderedIds: sortedLinkIds,
                       })
                     }
                     className={`min-w-[44px] min-h-[44px] -ml-2 -my-1.5 md:min-w-6 md:min-h-6 md:w-6 md:h-6 md:ml-0 md:my-0.5 touch:min-w-[44px] touch:min-h-[44px] inline-flex items-center justify-center rounded-[var(--tf-radius-sm)] shrink-0 ${
@@ -286,23 +314,14 @@ export const BoardListView = React.memo(function BoardListView({
                   </button>
 
                   <span className="w-4 h-4 mt-1 shrink-0 flex items-center justify-center">
-                    {favicon ? (
-                      <img
-                        src={favicon}
-                        alt=""
-                        width={16}
-                        height={16}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="w-4 h-4 rounded-[var(--tf-radius-xs)] object-contain"
-                      />
-                    ) : (
-                      <Globe
-                        className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
-                        aria-hidden="true"
-                      />
-                    )}
+                    <LinkFavicon
+                      favicon={link.favicon}
+                      domain={link.domain}
+                      url={link.url}
+                      size={16}
+                      className="w-4 h-4 rounded-[var(--tf-radius-xs)] object-contain"
+                      globeClassName="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
+                    />
                   </span>
 
                   <div className="min-w-0 flex-1 space-y-1">
@@ -362,17 +381,33 @@ export const BoardListView = React.memo(function BoardListView({
                       {isBroken && (
                         <button
                           type="button"
+                          data-testid={`list-broken-badge-${link.id}`}
+                          disabled={isRefreshing}
                           onClick={() => {
-                            void refreshLinkMetadata(link.id, {
-                              bypassCache: true,
-                            });
+                            void handleRefreshMetadata(link.id);
                           }}
+                          aria-label={t.board.retryMetadataAria(displayTitle)}
                           title={t.board.retryMetadataTitle}
-                          className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-[var(--tf-danger-soft)] border border-[var(--tf-danger-border)] text-[var(--tf-danger)] font-semibold"
+                          className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-[var(--tf-danger-soft)] border border-[var(--tf-danger-border)] text-[var(--tf-danger)] font-semibold hover:opacity-90 transition-opacity disabled:opacity-60"
                         >
-                          <AlertCircle className="w-2.5 h-2.5" aria-hidden="true" />
+                          {isRefreshing ? (
+                            <Loader2
+                              className="w-2.5 h-2.5 animate-spin shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <AlertCircle
+                              className="w-2.5 h-2.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
                           <span>{t.board.brokenBadge(link.http_status!)}</span>
-                          <RefreshCw className="w-2.5 h-2.5" aria-hidden="true" />
+                          {!isRefreshing && (
+                            <RefreshCw
+                              className="w-2.5 h-2.5 opacity-80 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
                         </button>
                       )}
                       {dupInfo && (
@@ -419,7 +454,7 @@ export const BoardListView = React.memo(function BoardListView({
                     onEditLink={onEditLink}
                     onCopyUrl={onCopyUrl}
                     onOpenAndArchive={onOpenAndArchive}
-                    isRefreshingMetadata={refreshingLinkId === link.id}
+                    isRefreshingMetadata={isRefreshing}
                     onRefreshMetadata={handleRefreshMetadata}
                   />
                 </div>
@@ -432,7 +467,11 @@ export const BoardListView = React.memo(function BoardListView({
           <div className="pt-2 flex justify-center">
             <button
               type="button"
-              onClick={() => setVisibleLimit((prev) => prev + LIST_WINDOW_STEP)}
+              onClick={() =>
+                setVisibleLimit(
+                  (prev) => Math.max(prev, effectiveLimit) + LIST_WINDOW_STEP
+                )
+              }
               className="min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-4 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] hover:bg-[var(--tf-card-hover)] tf-text-sm font-medium text-[var(--tf-text)] tf-press"
             >
               {t.lane.showMoreTabs(remaining)}

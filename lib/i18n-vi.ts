@@ -107,7 +107,6 @@ export const VI_TRANSLATIONS: Translations = {
     dropToAdd: (name) => `Thả tab hoặc URL để thêm vào ${name}`,
     deleteLinkAria: (title) => `Xóa ${title}`,
     deleteTab: 'Xóa tab',
-    dragLinkAria: (title) => `Kéo để sắp xếp ${title}`,
     bottomNavAria: 'Thanh chọn nhanh nhóm tab',
     scrollLeftAria: 'Cuộn bảng sang trái',
     scrollLeftTitle: 'Cuộn trái',
@@ -173,6 +172,7 @@ export const VI_TRANSLATIONS: Translations = {
     exitFocusAria: 'Quay lại xem tất cả các nhóm',
     hiddenEmptyLanesNotice: (count) => `Đang ẩn ${count} cột trống`,
     showAllLanesBtn: 'Hiện tất cả',
+    hideEmptyLanesBtn: 'Ẩn cột trống',
     openAndArchive: 'Mở & lưu trữ',
     copyUrl: 'Sao chép URL',
     copiedUrl: 'Đã sao chép URL',
@@ -237,7 +237,6 @@ export const VI_TRANSLATIONS: Translations = {
     unread: 'Chưa đọc',
     reading: 'Đang đọc',
     archived: 'Đã lưu trữ',
-    active: 'Đang hoạt động',
     filterAll: 'Tất cả',
     filterUnread: 'Chưa đọc',
     filterReading: 'Đang đọc',
@@ -268,8 +267,6 @@ export const VI_TRANSLATIONS: Translations = {
     unarchiveTab: 'Bỏ lưu trữ',
     archivedBadge: 'Đã lưu trữ',
     readingBadge: 'Đang đọc',
-    statusCycleAria: (title, statusLabel) =>
-      `Trạng thái của "${title}": ${statusLabel}. Bấm để chuyển`,
   },
   lane: {
     collapseLane: 'Thu gọn cột',
@@ -407,10 +404,6 @@ export const VI_TRANSLATIONS: Translations = {
   editModal: {
     dialogTitle: 'Sắp xếp & cài đặt tab',
     closeAria: 'Đóng hộp thoại cài đặt tab',
-    titleLabel: 'Tiêu đề',
-    titlePlaceholder: 'Tiêu đề tự động từ trang web',
-    descriptionLabel: 'Mô tả',
-    descriptionPlaceholder: 'Mô tả tự động từ trang web',
     tagsLabel: 'Thẻ phân loại',
     tagsPlaceholder: 'Thêm thẻ rồi nhấn Enter...',
     addTagBtn: 'Thêm',
@@ -432,7 +425,6 @@ export const VI_TRANSLATIONS: Translations = {
     cancel: 'Hủy',
     save: 'Lưu thay đổi',
     saving: 'Đang lưu...',
-    errEmptyTitle: 'Tiêu đề không được để trống.',
     editLinkAria: (title) => `Sắp xếp ${title}`,
     editLinkTitle: 'Sắp xếp & cài đặt tab',
   },
@@ -448,7 +440,6 @@ export const VI_TRANSLATIONS: Translations = {
     movedNotice: (count, groupName) =>
       `Đã chuyển ${count} tab sang nhóm "${groupName}".`,
     deletedNotice: (count) => `Đã xóa ${count} tab.`,
-    undoDelete: 'Hoàn tác',
     openSelected: (count) => `Mở (${count})`,
     openSelectedAria: (count) => `Mở ${count} tab đã chọn`,
     copyUrls: 'Sao chép URL',
@@ -665,7 +656,6 @@ export const VI_TRANSLATIONS: Translations = {
     applyFilterToBoardDesc: (summary) => `Hiển thị trên bảng: ${summary}`,
     showMoreResults: (remaining) => `Xem thêm ${remaining} kết quả khác`,
     hintOpenArchive: 'mở & lưu trữ',
-    hintCopyUrl: 'sao chép URL',
     operatorsTip:
       'Lọc nhanh: is:unread, is:reading, is:archived, is:pinned, is:stale, is:broken, is:dup, site:, in:, #thẻ',
     actionShortcuts: 'Bảng phím tắt',

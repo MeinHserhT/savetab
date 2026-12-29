@@ -1058,6 +1058,28 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     background-color: color-mix(in srgb, var(--tf-accent) 14%, var(--tf-elevated));
   }
 
+  .tf-btn-danger-soft,
+  [data-has-wallpaper="true"] .tf-filter-chip.tf-btn-danger-soft {
+    background-color: color-mix(in srgb, var(--tf-danger) 13%, var(--tf-card));
+    border-color: var(--tf-danger);
+    color: var(--tf-danger);
+    font-weight: 600;
+  }
+
+  [data-theme="light"] .tf-btn-danger-soft,
+  [data-theme="light"] [data-has-wallpaper="true"] .tf-filter-chip.tf-btn-danger-soft {
+    background-color: color-mix(in srgb, var(--tf-danger) 10%, var(--tf-card));
+  }
+
+  @media (hover: hover) {
+    .tf-btn-danger-soft:not(:disabled):hover,
+    [data-has-wallpaper="true"] .tf-filter-chip.tf-btn-danger-soft:not(:disabled):hover {
+      background-color: var(--tf-danger);
+      border-color: var(--tf-danger);
+      color: var(--tf-danger-fg);
+    }
+  }
+
   .tf-slider-control {
     position: relative;
     display: flex;
@@ -1951,10 +1973,7 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
     animation: none;
   }
 
-  .tf-menu-toggle-bars span,
-  .tf-backdrop:not(.ui-ease),
-  .tf-drawer-panel:not(.ui-ease),
-  .tf-collapsible:not(.ui-ease) {
+  .tf-menu-toggle-bars span {
     transition-delay: 0ms !important;
   }
 

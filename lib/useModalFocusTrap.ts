@@ -40,6 +40,8 @@ export interface UseModalFocusTrapOptions {
   emitExternalModal?: boolean;
 }
 
+const activeTrapStack: symbol[] = [];
+
 export function useModalFocusTrap({
   isOpen,
   dialogRef,
@@ -66,7 +68,10 @@ export function useModalFocusTrap({
 
   useEffect(() => {
     if (!isOpen) return;
+    const trapId = Symbol('modal-focus-trap');
+    activeTrapStack.push(trapId);
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (activeTrapStack[activeTrapStack.length - 1] !== trapId) return;
       if (e.isComposing) return;
       if (e.key === 'Escape' && onCloseRef.current) {
         if (e.defaultPrevented) return;
@@ -96,6 +101,12 @@ export function useModalFocusTrap({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      const idx = activeTrapStack.lastIndexOf(trapId);
+      if (idx !== -1) {
+        activeTrapStack.splice(idx, 1);
+      }
+    };
   }, [isOpen, dialogRef]);
 }

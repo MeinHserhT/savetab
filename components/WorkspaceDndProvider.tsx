@@ -41,8 +41,14 @@ import { Folder, LinkItem } from '@/lib/types';
 import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
 import { rubberBandToWindow } from '@/lib/rubber-band';
 
-// Module scope keeps the modifier array referentially stable across renders.
+// Module scope keeps modifier arrays and static sensor configs referentially stable across renders.
 const OVERLAY_MODIFIERS = [rubberBandToWindow];
+const MOUSE_SENSOR_OPTIONS = {
+  activationConstraint: { distance: 5 },
+};
+const TOUCH_SENSOR_OPTIONS = {
+  activationConstraint: { delay: 150, tolerance: 8 },
+};
 
 const ARROW_KEY_CODES = new Set<string>([
   KeyboardCode.Down,
@@ -62,18 +68,6 @@ interface KeyboardNavTarget {
 interface WorkspaceDndActiveContextValue {
   activeLink: LinkItem | null;
   activeFolder: Folder | null;
-}
-
-interface WorkspaceDndContextValue {
-  activeLink: LinkItem | null;
-  activeFolder: Folder | null;
-  overFolderId: string | null;
-  overNewGroupId: string | null;
-}
-
-interface WorkspaceDndLinkTargetContextValue {
-  overLinkId: string | null;
-  overPosition: 'before' | 'after';
 }
 
 interface WorkspaceDndHoverSnapshot {
@@ -105,19 +99,6 @@ const WorkspaceDndActiveContext = createContext<WorkspaceDndActiveContextValue>(
   activeFolder: null,
 });
 
-const WorkspaceDndContext = createContext<WorkspaceDndContextValue>({
-  activeLink: null,
-  activeFolder: null,
-  overFolderId: null,
-  overNewGroupId: null,
-});
-
-const WorkspaceDndLinkTargetContext =
-  createContext<WorkspaceDndLinkTargetContextValue>({
-    overLinkId: null,
-    overPosition: 'after',
-  });
-
 const WorkspaceDndHoverStoreContext =
   createContext<WorkspaceDndHoverStore>(NOOP_HOVER_STORE);
 
@@ -128,12 +109,10 @@ export function useWorkspaceDndActive(): {
   return useContext(WorkspaceDndActiveContext);
 }
 
-export function useWorkspaceDnd() {
-  return useContext(WorkspaceDndContext);
-}
-
-export function useWorkspaceDndLinkTarget() {
-  return useContext(WorkspaceDndLinkTargetContext);
+/** Non-reactive getter for the currently dragged link ID (causes zero React re-renders). */
+export function useWorkspaceDndGetActiveLinkId(): () => string | null {
+  const store = useContext(WorkspaceDndHoverStoreContext);
+  return useCallback(() => store.getSnapshot().activeLinkId, [store]);
 }
 
 /** Subscribes a single lane to whether an active link drag is currently hovering it. */
@@ -252,11 +231,52 @@ export function WorkspaceDndProvider({
   const [activeLink, setActiveLink] = useState<LinkItem | null>(null);
   const [overlayFaviconStage, setOverlayFaviconStage] = useState(0);
   const [activeFolder, setActiveFolder] = useState<Folder | null>(null);
-  const [overFolderId, setOverFolderId] = useState<string | null>(null);
-  const [overLinkId, setOverLinkId] = useState<string | null>(null);
-  const [overPosition, setOverPosition] = useState<'before' | 'after'>('after');
-  const [overNewGroupId, setOverNewGroupId] = useState<string | null>(null);
   const prefersReducedMotionRef = useRef(false);
+
+  const hoverSnapshotRef = useRef<WorkspaceDndHoverSnapshot>(
+    DEFAULT_HOVER_SNAPSHOT
+  );
+  const hoverListenersRef = useRef<Set<() => void>>(new Set());
+  const [hoverStore] = useState<WorkspaceDndHoverStore>(() => ({
+    getSnapshot: () => hoverSnapshotRef.current,
+    subscribe: (listener) => {
+      hoverListenersRef.current.add(listener);
+      return () => {
+        hoverListenersRef.current.delete(listener);
+      };
+    },
+  }));
+
+  const emitHover = useCallback((patch: Partial<WorkspaceDndHoverSnapshot>) => {
+    const prev = hoverSnapshotRef.current;
+    const nextActiveLinkId =
+      patch.activeLinkId !== undefined ? patch.activeLinkId : prev.activeLinkId;
+    const nextOverFolderId =
+      patch.overFolderId !== undefined ? patch.overFolderId : prev.overFolderId;
+    const nextOverLinkId =
+      patch.overLinkId !== undefined ? patch.overLinkId : prev.overLinkId;
+    const nextOverPosition =
+      patch.overPosition !== undefined ? patch.overPosition : prev.overPosition;
+
+    if (
+      prev.activeLinkId === nextActiveLinkId &&
+      prev.overFolderId === nextOverFolderId &&
+      prev.overLinkId === nextOverLinkId &&
+      prev.overPosition === nextOverPosition
+    ) {
+      return;
+    }
+
+    hoverSnapshotRef.current = {
+      activeLinkId: nextActiveLinkId,
+      overFolderId: nextOverFolderId,
+      overLinkId: nextOverLinkId,
+      overPosition: nextOverPosition,
+    };
+    for (const listener of hoverListenersRef.current) {
+      listener();
+    }
+  }, []);
 
   const activeLinkFaviconCandidates = useMemo(
     () =>
@@ -353,6 +373,13 @@ export function WorkspaceDndProvider({
       includeBottomBar: boolean
     ) => {
       if (collisions.length === 0) return [];
+
+      if (activeType === 'sidebar-folder') {
+        return collisions.filter((collision) => {
+          const container = containerById.get(String(collision.id));
+          return container?.data.current?.type === 'sidebar-folder';
+        });
+      }
 
       // Floating z-20 bottom lane pills sit visually above board cards and columns for pointer drags.
       if (includeBottomBar) {
@@ -808,17 +835,18 @@ export function WorkspaceDndProvider({
     []
   );
 
-  const sensors = useSensors(
-    useSensor(MouseSensor, {
-      activationConstraint: { distance: 5 },
-    }),
-    useSensor(TouchSensor, {
-      activationConstraint: { delay: 150, tolerance: 8 },
-    }),
-    useSensor(KeyboardSensor, {
+  const keyboardSensorOptions = useMemo(
+    () => ({
       coordinateGetter: workspaceKeyboardCoordinates,
-      scrollBehavior: 'auto',
-    })
+      scrollBehavior: 'auto' as const,
+    }),
+    [workspaceKeyboardCoordinates]
+  );
+
+  const sensors = useSensors(
+    useSensor(MouseSensor, MOUSE_SENSOR_OPTIONS),
+    useSensor(TouchSensor, TOUCH_SENSOR_OPTIONS),
+    useSensor(KeyboardSensor, keyboardSensorOptions)
   );
 
   const resetDragState = useCallback(() => {
@@ -827,11 +855,8 @@ export function WorkspaceDndProvider({
     keyboardTargetRef.current = null;
     setActiveLink(null);
     setActiveFolder(null);
-    setOverFolderId(null);
-    setOverLinkId(null);
-    setOverPosition('after');
-    setOverNewGroupId(null);
-  }, [stopTiltAnimation]);
+    emitHover(DEFAULT_HOVER_SNAPSHOT);
+  }, [stopTiltAnimation, emitHover]);
 
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
@@ -842,14 +867,22 @@ export function WorkspaceDndProvider({
       keyboardTargetRef.current = null;
       const data = event.active.data.current;
       if (data?.type === 'link' && data.link) {
-        setActiveLink(data.link as LinkItem);
+        const link = data.link as LinkItem;
+        setActiveLink(link);
         setActiveFolder(null);
+        emitHover({
+          activeLinkId: link.id,
+          overFolderId: null,
+          overLinkId: null,
+          overPosition: 'after',
+        });
       } else if (data?.type === 'sidebar-folder' && data.folder) {
         setActiveFolder(data.folder as Folder);
         setActiveLink(null);
+        emitHover(DEFAULT_HOVER_SNAPSHOT);
       }
     },
-    [stopTiltAnimation]
+    [stopTiltAnimation, emitHover]
   );
 
   const handleDragMove = useCallback(
@@ -885,79 +918,75 @@ export function WorkspaceDndProvider({
               );
         if (nextPos && nextPos !== overPositionRef.current) {
           overPositionRef.current = nextPos;
-          setOverPosition(nextPos);
+          emitHover({ overPosition: nextPos });
         }
       }
     },
-    [scheduleTiltFrame]
+    [scheduleTiltFrame, emitHover]
   );
 
-  const handleDragOver = useCallback((event: DragOverEvent) => {
-    const { active, over } = event;
-    if (!over) {
-      setOverFolderId((prev) => (prev === null ? prev : null));
-      setOverLinkId((prev) => (prev === null ? prev : null));
-      setOverNewGroupId((prev) => (prev === null ? prev : null));
-      return;
-    }
-
-    const overData = over.data.current;
-
-    if (overData?.type === 'new-group') {
-      const nextNewGroupId = String(over.id);
-      setOverNewGroupId((prev) =>
-        prev === nextNewGroupId ? prev : nextNewGroupId
-      );
-      setOverFolderId((prev) => (prev === null ? prev : null));
-      setOverLinkId((prev) => (prev === null ? prev : null));
-      return;
-    }
-
-    setOverNewGroupId((prev) => (prev === null ? prev : null));
-
-    if (
-      (overData?.type === 'folder' || overData?.type === 'sidebar-folder') &&
-      overData.folderId
-    ) {
-      const nextFolderId = String(overData.folderId);
-      setOverFolderId((prev) => (prev === nextFolderId ? prev : nextFolderId));
-      setOverLinkId((prev) => (prev === null ? prev : null));
-      return;
-    }
-
-    if (overData?.type === 'link' && overData.link) {
-      const targetLink = overData.link as LinkItem;
-      const nextFolderId = overData.groupId
-        ? String(overData.groupId)
-        : (targetLink.folder_id ?? '__ungrouped__');
-      setOverLinkId((prev) =>
-        prev === targetLink.id ? prev : targetLink.id
-      );
-      setOverFolderId((prev) =>
-        prev === nextFolderId ? prev : nextFolderId
-      );
-
-      const kbTarget =
-        event.activatorEvent instanceof KeyboardEvent
-          ? keyboardTargetRef.current
-          : null;
-      const nextPos =
-        kbTarget &&
-        kbTarget.activeId === String(active.id) &&
-        (kbTarget.position === 'before' || kbTarget.position === 'after')
-          ? kbTarget.position
-          : computeOverPosition(
-              active,
-              over,
-              event.activatorEvent,
-              event.delta.y
-            );
-      if (nextPos && nextPos !== overPositionRef.current) {
-        overPositionRef.current = nextPos;
-        setOverPosition(nextPos);
+  const handleDragOver = useCallback(
+    (event: DragOverEvent) => {
+      const { active, over } = event;
+      if (!over) {
+        emitHover({ overFolderId: null, overLinkId: null });
+        return;
       }
-    }
-  }, []);
+
+      const overData = over.data.current;
+
+      if (overData?.type === 'new-group') {
+        emitHover({ overFolderId: null, overLinkId: null });
+        return;
+      }
+
+      if (
+        (overData?.type === 'folder' || overData?.type === 'sidebar-folder') &&
+        overData.folderId
+      ) {
+        const nextFolderId = String(overData.folderId);
+        emitHover({ overFolderId: nextFolderId, overLinkId: null });
+        return;
+      }
+
+      if (overData?.type === 'link' && overData.link) {
+        const targetLink = overData.link as LinkItem;
+        const nextFolderId = overData.groupId
+          ? String(overData.groupId)
+          : (targetLink.folder_id ?? '__ungrouped__');
+
+        const kbTarget =
+          event.activatorEvent instanceof KeyboardEvent
+            ? keyboardTargetRef.current
+            : null;
+        const nextPos =
+          kbTarget &&
+          kbTarget.activeId === String(active.id) &&
+          (kbTarget.position === 'before' || kbTarget.position === 'after')
+            ? kbTarget.position
+            : computeOverPosition(
+                active,
+                over,
+                event.activatorEvent,
+                event.delta.y
+              );
+        if (nextPos && nextPos !== overPositionRef.current) {
+          overPositionRef.current = nextPos;
+          emitHover({
+            overFolderId: nextFolderId,
+            overLinkId: targetLink.id,
+            overPosition: nextPos,
+          });
+        } else {
+          emitHover({
+            overFolderId: nextFolderId,
+            overLinkId: targetLink.id,
+          });
+        }
+      }
+    },
+    [emitHover]
+  );
 
   const handleDragEnd = useCallback(
     async (event: DragEndEvent) => {
@@ -979,13 +1008,14 @@ export function WorkspaceDndProvider({
 
       if (activeData?.type === 'sidebar-folder') {
         const sourceFolderId = String(activeData.folderId || '');
+        const isKeyboardTarget =
+          pendingKeyboardTarget?.activeId === String(active.id);
         const targetFolderId = String(
-          (pendingKeyboardTarget?.activeId === String(active.id)
+          (isKeyboardTarget
             ? pendingKeyboardTarget.folderId
-            : '') ||
-            overData?.folderId ||
-            (overData?.type === 'link' ? overData?.groupId : '') ||
-            ''
+            : overData?.type === 'sidebar-folder'
+            ? overData.folderId
+            : '') || ''
         );
         if (
           sourceFolderId &&
@@ -994,17 +1024,19 @@ export function WorkspaceDndProvider({
           sourceFolderId !== '__ungrouped__' &&
           targetFolderId !== '__ungrouped__'
         ) {
-          const currentFolders = storeState.folders;
-          const sourceIdx = currentFolders.findIndex(
+          const sortedFolders = storeState.folders
+            .slice()
+            .sort((a, b) => a.order_index - b.order_index);
+          const sourceIdx = sortedFolders.findIndex(
             (f) => f.id === sourceFolderId
           );
-          const targetIdx = currentFolders.findIndex(
+          const targetIdx = sortedFolders.findIndex(
             (f) => f.id === targetFolderId
           );
           if (sourceIdx === -1 || targetIdx === -1) return;
           if (
-            (currentFolders[sourceIdx].parent_id ?? null) !==
-            (currentFolders[targetIdx].parent_id ?? null)
+            (sortedFolders[sourceIdx].parent_id ?? null) !==
+            (sortedFolders[targetIdx].parent_id ?? null)
           ) {
             return;
           }
@@ -1022,21 +1054,6 @@ export function WorkspaceDndProvider({
         currentLinksSnapshot.find((item) => item.id === activeLinkId) ??
         (activeData.link as LinkItem | undefined);
       if (!draggedLink) return;
-
-      const sourceFolderId =
-        activeData.groupId && activeData.groupId !== '__ungrouped__'
-          ? String(activeData.groupId)
-          : (draggedLink.folder_id ?? null);
-
-      const remainingSourceLinkIds = new Set(
-        currentLinksSnapshot
-          .filter(
-            (item) =>
-              item.id !== draggedLink.id &&
-              (item.folder_id ?? null) === sourceFolderId
-          )
-          .map((item) => item.id)
-      );
 
       const restoreKeyboardFocusIfNeeded = () => {
         if (!isKeyboardDrag) return;
@@ -1059,26 +1076,30 @@ export function WorkspaceDndProvider({
         position: 'before' | 'after'
       ) => {
         await reorderLink(draggedLink.id, targetFolderId, targetLinkId, position);
-
-        // Post-move invariant: remaining source items must keep their original sourceFolderId.
-        if (remainingSourceLinkIds.size > 0) {
-          const latestLinks = useLinkStore.getState().links;
-          const accidentallyShifted = latestLinks.some(
-            (item) =>
-              remainingSourceLinkIds.has(item.id) &&
-              (item.folder_id ?? null) !== sourceFolderId
-          );
-          if (accidentallyShifted) {
-            useLinkStore.setState({
-              links: latestLinks.map((item) =>
-                remainingSourceLinkIds.has(item.id)
-                  ? { ...item, folder_id: sourceFolderId }
-                  : item
-              ),
-            });
-          }
-        }
         restoreKeyboardFocusIfNeeded();
+      };
+
+      const moveDraggedLinkToNewGroup = async () => {
+        const { moveLinkToNewDefaultGroup } = await import(
+          '@/lib/tab-group-drop'
+        );
+        await moveLinkToNewDefaultGroup({
+          linkId: draggedLink.id,
+          defaultGroupName: t.board.defaultNewGroupName,
+          folderCount: storeState.folders.length,
+          createFolder,
+          reorderLink: (_id, targetFolderId, targetLinkId, pos) =>
+            executeIsolatedLinkMove(
+              targetFolderId,
+              targetLinkId ?? null,
+              pos ?? 'after'
+            ),
+          onCreatedGroup: (groupId) =>
+            useLinkStore.setState({
+              activeFolderId: null,
+              newlyCreatedGroupId: groupId,
+            }),
+        });
       };
 
       // Authoritative keyboard drop target: guarantees exact slot order and zero cross-surface leaks.
@@ -1090,26 +1111,7 @@ export function WorkspaceDndProvider({
           return;
         }
         if (pendingKeyboardTarget.folderId === '__new_group__') {
-          const { moveLinkToNewDefaultGroup } = await import(
-            '@/lib/tab-group-drop'
-          );
-          await moveLinkToNewDefaultGroup({
-            linkId: draggedLink.id,
-            defaultGroupName: t.board.defaultNewGroupName,
-            folderCount: storeState.folders.length,
-            createFolder,
-            reorderLink: (id, targetFolderId, targetLinkId, pos) =>
-              executeIsolatedLinkMove(
-                targetFolderId,
-                targetLinkId ?? null,
-                pos ?? 'after'
-              ),
-            onCreatedGroup: (groupId) =>
-              useLinkStore.setState({
-                activeFolderId: null,
-                newlyCreatedGroupId: groupId,
-              }),
-          });
+          await moveDraggedLinkToNewGroup();
           return;
         }
         const resolvedFolderId =
@@ -1134,26 +1136,7 @@ export function WorkspaceDndProvider({
       if (!over) return;
 
       if (overData?.type === 'new-group') {
-        const { moveLinkToNewDefaultGroup } = await import(
-          '@/lib/tab-group-drop'
-        );
-        await moveLinkToNewDefaultGroup({
-          linkId: draggedLink.id,
-          defaultGroupName: t.board.defaultNewGroupName,
-          folderCount: storeState.folders.length,
-          createFolder,
-          reorderLink: (id, targetFolderId, targetLinkId, pos) =>
-            executeIsolatedLinkMove(
-              targetFolderId,
-              targetLinkId ?? null,
-              pos ?? 'after'
-            ),
-          onCreatedGroup: (groupId) =>
-            useLinkStore.setState({
-              activeFolderId: null,
-              newlyCreatedGroupId: groupId,
-            }),
-        });
+        await moveDraggedLinkToNewGroup();
         return;
       }
 
@@ -1321,42 +1304,6 @@ export function WorkspaceDndProvider({
   const resolvedActiveFolderLabel =
     activeLinkFolderName || t.board.ungroupedGroupTitle;
 
-  const hoverSnapshotRef = useRef<WorkspaceDndHoverSnapshot>(
-    DEFAULT_HOVER_SNAPSHOT
-  );
-  const hoverListenersRef = useRef<Set<() => void>>(new Set());
-  const [hoverStore] = useState<WorkspaceDndHoverStore>(() => ({
-    getSnapshot: () => hoverSnapshotRef.current,
-    subscribe: (listener) => {
-      hoverListenersRef.current.add(listener);
-      return () => {
-        hoverListenersRef.current.delete(listener);
-      };
-    },
-  }));
-
-  useEffect(() => {
-    const prev = hoverSnapshotRef.current;
-    const nextActiveLinkId = activeLink?.id ?? null;
-    if (
-      prev.activeLinkId === nextActiveLinkId &&
-      prev.overFolderId === overFolderId &&
-      prev.overLinkId === overLinkId &&
-      prev.overPosition === overPosition
-    ) {
-      return;
-    }
-    hoverSnapshotRef.current = {
-      activeLinkId: nextActiveLinkId,
-      overFolderId,
-      overLinkId,
-      overPosition,
-    };
-    for (const listener of hoverListenersRef.current) {
-      listener();
-    }
-  }, [activeLink?.id, overFolderId, overLinkId, overPosition]);
-
   const activeContextValue = useMemo<WorkspaceDndActiveContextValue>(
     () => ({
       activeLink,
@@ -1365,108 +1312,86 @@ export function WorkspaceDndProvider({
     [activeLink, activeFolder]
   );
 
-  const contextValue = useMemo<WorkspaceDndContextValue>(
-    () => ({
-      activeLink,
-      activeFolder,
-      overFolderId,
-      overNewGroupId,
-    }),
-    [activeLink, activeFolder, overFolderId, overNewGroupId]
-  );
-
-  const linkTargetContextValue = useMemo<WorkspaceDndLinkTargetContextValue>(
-    () => ({
-      overLinkId,
-      overPosition,
-    }),
-    [overLinkId, overPosition]
-  );
-
   return (
     <WorkspaceDndActiveContext.Provider value={activeContextValue}>
       <WorkspaceDndHoverStoreContext.Provider value={hoverStore}>
-        <WorkspaceDndContext.Provider value={contextValue}>
-          <WorkspaceDndLinkTargetContext.Provider value={linkTargetContextValue}>
-            <DndContext
-              sensors={sensors}
-              collisionDetection={customCollisionDetection}
-              accessibility={accessibility}
-              onDragStart={handleDragStart}
-              onDragMove={handleDragMove}
-              onDragOver={handleDragOver}
-              onDragEnd={handleDragEnd}
-              onDragCancel={resetDragState}
-            >
-              {children}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={customCollisionDetection}
+          accessibility={accessibility}
+          onDragStart={handleDragStart}
+          onDragMove={handleDragMove}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+          onDragCancel={resetDragState}
+        >
+          {children}
 
-              <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
-                {activeLink ? (
-                  <div
-                    ref={overlayCardRef}
-                    data-testid="dnd-kit-drag-overlay-card"
-                    className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-2.5 tf-popover pointer-events-none select-none"
-                  >
-                    <div className="flex items-start gap-2">
-                      <GripVertical
-                        className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+          <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
+            {activeLink ? (
+              <div
+                ref={overlayCardRef}
+                data-testid="dnd-kit-drag-overlay-card"
+                className="w-[260px] rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] p-2.5 tf-popover pointer-events-none select-none"
+              >
+                <div className="flex items-start gap-2">
+                  <GripVertical
+                    className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="w-4 h-4 flex items-center justify-center shrink-0">
+                    {activeOverlayFaviconUrl ? (
+                      <img
+                        src={activeOverlayFaviconUrl}
+                        alt=""
+                        width={14}
+                        height={14}
+                        loading="eager"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          setOverlayFaviconStage((prev) =>
+                            prev < activeLinkFaviconCandidates.length
+                              ? prev + 1
+                              : prev
+                          );
+                        }}
+                        className="w-3.5 h-3.5 object-contain"
+                      />
+                    ) : (
+                      <Globe
+                        className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
                         aria-hidden="true"
                       />
-                      <span className="w-4 h-4 flex items-center justify-center shrink-0">
-                        {activeOverlayFaviconUrl ? (
-                          <img
-                            src={activeOverlayFaviconUrl}
-                            alt=""
-                            width={14}
-                            height={14}
-                            loading="eager"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            onError={() => {
-                              setOverlayFaviconStage((prev) =>
-                                prev < activeLinkFaviconCandidates.length
-                                  ? prev + 1
-                                  : prev
-                              );
-                            }}
-                            className="w-3.5 h-3.5 object-contain"
-                          />
-                        ) : (
-                          <Globe
-                            className="w-3.5 h-3.5 text-[var(--tf-text-muted)]"
-                            aria-hidden="true"
-                          />
-                        )}
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="tf-card-title font-medium text-[var(--tf-text)] truncate">
+                      {activeLink.title}
+                    </p>
+                    <p className="flex items-center gap-1 tf-card-meta text-[var(--tf-text-muted)] truncate">
+                      <span className="truncate text-[var(--tf-text-secondary)]">
+                        {activeLink.domain}
                       </span>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <p className="tf-card-title font-medium text-[var(--tf-text)] truncate">
-                          {activeLink.title}
-                        </p>
-                        <p className="flex items-center gap-1 tf-card-meta text-[var(--tf-text-muted)] truncate">
-                          <span className="truncate text-[var(--tf-text-secondary)]">
-                            {activeLink.domain}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate">
-                            {resolvedActiveFolderLabel}
-                          </span>
-                        </p>
-                      </div>
-                    </div>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">
+                        {resolvedActiveFolderLabel}
+                      </span>
+                    </p>
                   </div>
-                ) : activeFolder ? (
-                  <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
-                    <FolderIcon
-                      className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>{activeFolder.name}</span>
-                  </div>
-                ) : null}
-              </DragOverlay>
-            </DndContext>
-          </WorkspaceDndLinkTargetContext.Provider>
-        </WorkspaceDndContext.Provider>
+                </div>
+              </div>
+            ) : activeFolder ? (
+              <div className="px-3.5 py-2.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-accent)] bg-[var(--tf-elevated)] tf-text-sm font-semibold text-[var(--tf-text)] tf-popover inline-flex items-center gap-2 pointer-events-none select-none">
+                <FolderIcon
+                  className="w-4 h-4 text-[var(--tf-accent)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{activeFolder.name}</span>
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
       </WorkspaceDndHoverStoreContext.Provider>
     </WorkspaceDndActiveContext.Provider>
   );

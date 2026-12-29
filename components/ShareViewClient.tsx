@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -24,7 +24,12 @@ import {
   SHARE_IMPORT_STORAGE_KEY,
   ShareGroupPayload,
 } from '@/lib/share-codec';
-import { getFaviconCandidates } from '@/lib/tab-ui-helpers';
+import {
+  copyTextToClipboard,
+  escapeMarkdownLinkText,
+  escapeMarkdownLinkUrl,
+  getFaviconCandidates,
+} from '@/lib/tab-ui-helpers';
 import { TabGroupColor } from '@/lib/types';
 
 function extractHostname(rawUrl: string): string {
@@ -39,12 +44,14 @@ function formatSharePayloadAsMarkdown(payload: ShareGroupPayload): string {
   const lines: string[] = [`# ${payload.n}`, ''];
   for (const entry of payload.t) {
     const [rawTitle, url, tags] = entry;
-    const title = (rawTitle || extractHostname(url)).replace(/[\[\]]/g, '\\$&');
+    const fallbackHost = extractHostname(url);
+    const title = escapeMarkdownLinkText(rawTitle || fallbackHost) || fallbackHost;
+    const escapedUrl = escapeMarkdownLinkUrl(url);
     const tagSuffix =
       Array.isArray(tags) && tags.length > 0
         ? ` ${tags.map((tag) => `\`#${tag}\``).join(' ')}`
         : '';
-    lines.push(`- [${title}](${url})${tagSuffix}`);
+    lines.push(`- [${title}](${escapedUrl})${tagSuffix}`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -61,6 +68,21 @@ export function ShareViewClient() {
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [importing, setImporting] = useState(false);
   const [faviconStages, setFaviconStages] = useState<Record<number, number>>({});
+  const decodeSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      decodeSeqRef.current += 1;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     initTheme();
@@ -69,6 +91,7 @@ export function ShareViewClient() {
 
   const decodeFromWindowHash = useCallback(async () => {
     if (typeof window === 'undefined') return;
+    const seq = ++decodeSeqRef.current;
     const rawHash = window.location.hash || '';
     if (!rawHash || rawHash === '#') {
       setPayload(null);
@@ -77,6 +100,9 @@ export function ShareViewClient() {
     }
     setStatus('loading');
     const decoded = await decodeSharePayload(rawHash);
+    if (!isMountedRef.current || decodeSeqRef.current !== seq) {
+      return;
+    }
     if (!decoded) {
       setPayload(null);
       setStatus('invalid');
@@ -125,28 +151,18 @@ export function ShareViewClient() {
   const handleCopyMarkdown = async () => {
     if (!payload) return;
     const md = formatSharePayloadAsMarkdown(payload);
-    try {
-      await navigator.clipboard.writeText(md);
-      setCopiedMarkdown(true);
-      window.setTimeout(() => setCopiedMarkdown(false), 2200);
-    } catch {
-      // Fallback textarea copy
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = md;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        setCopiedMarkdown(true);
-        window.setTimeout(() => setCopiedMarkdown(false), 2200);
-      } catch {
-        // Ignore clipboard denial
-      }
+    const copied = await copyTextToClipboard(md);
+    if (!copied || !isMountedRef.current) return;
+    setCopiedMarkdown(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
     }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (isMountedRef.current) {
+        setCopiedMarkdown(false);
+      }
+    }, 2200);
   };
 
   const handleImportToTabFlow = () => {
@@ -194,7 +210,7 @@ export function ShareViewClient() {
         {status === 'invalid' && (
           <div
             data-testid="share-invalid-state"
-            className="rounded-[var(--tf-radius-xl)] border border-[var(--tf-border-strong)] bg-[var(--tf-card)] p-6 sm:p-8 text-center space-y-4"
+            className="rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-card)] p-6 sm:p-8 text-center space-y-4"
           >
             <span className="mx-auto w-12 h-12 rounded-full bg-[var(--tf-danger-soft)] text-[var(--tf-danger)] inline-flex items-center justify-center">
               <AlertTriangle className="w-6 h-6" aria-hidden="true" />
@@ -209,7 +225,7 @@ export function ShareViewClient() {
             </div>
             <Link
               href="/"
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] px-4 rounded-[var(--tf-radius-md)] bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] tf-text-sm font-semibold hover:opacity-95 transition-opacity tf-press"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] md:min-h-[var(--tf-ctl-lg)] touch:min-h-[44px] px-4 rounded-[var(--tf-radius-md)] bg-[var(--tf-accent)] text-[var(--tf-accent-fg)] tf-text-sm font-semibold hover:opacity-95 transition-opacity tf-press"
             >
               <span>{t.share.backToAppBtn}</span>
             </Link>
@@ -219,7 +235,7 @@ export function ShareViewClient() {
         {status === 'ready' && payload && (
           <div data-testid="share-valid-view" className="space-y-5">
             {/* Group Header Card */}
-            <section className="rounded-[var(--tf-radius-xl)] border border-[var(--tf-border-strong)] bg-[var(--tf-card)] overflow-hidden">
+            <section className="rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-card)] overflow-hidden">
               <div
                 aria-hidden="true"
                 style={{ backgroundColor: groupStyle.hex }}
@@ -300,7 +316,7 @@ export function ShareViewClient() {
             {/* Shared Tabs List */}
             <section
               aria-label={payload.n}
-              className="rounded-[var(--tf-radius-xl)] border border-[var(--tf-border)] bg-[var(--tf-card)] divide-y divide-[var(--tf-border)] overflow-hidden"
+              className="rounded-[var(--tf-radius-lg)] border border-[var(--tf-border)] bg-[var(--tf-card)] divide-y divide-[var(--tf-border)] overflow-hidden"
             >
               {payload.t.map((entry, idx) => {
                 const [rawTitle, url, tags] = entry;

@@ -1,5 +1,10 @@
 import { Folder, LinkItem } from './types';
 import { sortGroupLinks, toHttpUrlOrEmpty } from './kanban-rules';
+import {
+  escapeMarkdownLinkText,
+  escapeMarkdownLinkUrl,
+  getVisibleLinkTags,
+} from './tab-ui-helpers';
 
 export const WORKSPACE_BACKUP_FORMAT = 'tabflow-workspace-backup' as const;
 export const WORKSPACE_BACKUP_VERSION = 1 as const;
@@ -133,47 +138,7 @@ export function serializeWorkspaceToBookmarksHtml(
     escapeHtml(typeof options.rootTitle === 'string' ? options.rootTitle : '') ||
     'TabFlow Bookmarks';
 
-  const sortedFolders = sortFoldersDeterministically(folders);
-  const folderById = new Map<string, Folder>();
-  for (const folder of sortedFolders) {
-    folderById.set(folder.id, folder);
-  }
-
-  const childrenByParentId = new Map<string, Folder[]>();
-  const rootFolders: Folder[] = [];
-  for (const folder of sortedFolders) {
-    if (folder.parent_id && folderById.has(folder.parent_id) && folder.parent_id !== folder.id) {
-      const list = childrenByParentId.get(folder.parent_id) ?? [];
-      list.push(folder);
-      childrenByParentId.set(folder.parent_id, list);
-    } else {
-      rootFolders.push(folder);
-    }
-  }
-
-  const linksByFolderId = new Map<string, { link: LinkItem; safeUrl: string }[]>();
-  const ungroupedLinks: { link: LinkItem; safeUrl: string }[] = [];
-
-  for (const link of links) {
-    // Allow valid http(s) URLs of any length so legacy guest links >2048 chars are never omitted from export.
-    const safeUrl = toHttpUrlOrEmpty(link.url, Number.POSITIVE_INFINITY);
-    if (!safeUrl) continue;
-    if (link.folder_id && folderById.has(link.folder_id)) {
-      const bucket = linksByFolderId.get(link.folder_id) ?? [];
-      bucket.push({ link, safeUrl });
-      linksByFolderId.set(link.folder_id, bucket);
-    } else {
-      ungroupedLinks.push({ link, safeUrl });
-    }
-  }
-
-  const sortBucket = (entries: { link: LinkItem; safeUrl: string }[]) => {
-    const safeById = new Map(entries.map((e) => [e.link.id, e.safeUrl]));
-    return sortGroupLinks(entries.map((e) => e.link)).map((link) => ({
-      link,
-      safeUrl: safeById.get(link.id)!,
-    }));
-  };
+  const tree = buildOrderedExportTree(folders, links);
 
   const lines: string[] = [
     '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
@@ -204,7 +169,7 @@ export function serializeWorkspaceToBookmarksHtml(
 
     const indent = '    '.repeat(depth);
     const childIndent = '    '.repeat(depth + 1);
-    const directEntries = sortBucket(linksByFolderId.get(folder.id) ?? []);
+    const directEntries = tree.linksByFolderId.get(folder.id) ?? [];
 
     let addDate = fallbackSeconds;
     let lastModified = fallbackSeconds;
@@ -231,7 +196,7 @@ export function serializeWorkspaceToBookmarksHtml(
       emitLinkLine(entry, childIndent);
     }
 
-    const childFolders = childrenByParentId.get(folder.id) ?? [];
+    const childFolders = tree.childrenByParentId.get(folder.id) ?? [];
     for (const child of childFolders) {
       emitFolder(child, depth + 1);
     }
@@ -239,18 +204,18 @@ export function serializeWorkspaceToBookmarksHtml(
     lines.push(`${indent}</DL><p>`);
   };
 
-  for (const root of rootFolders) {
+  for (const root of tree.rootFolders) {
     emitFolder(root, 1);
   }
 
   // Emit any remaining folders disconnected by a parent_id cycle so zero data is lost
-  for (const folder of sortedFolders) {
+  for (const folder of tree.sortedFolders) {
     if (!visited.has(folder.id)) {
       emitFolder(folder, 1);
     }
   }
 
-  for (const entry of sortBucket(ungroupedLinks)) {
+  for (const entry of tree.ungroupedLinks) {
     emitLinkLine(entry, '    ');
   }
 
@@ -355,6 +320,7 @@ function buildOrderedExportTree(
   const rawUngrouped: { link: LinkItem; safeUrl: string }[] = [];
 
   for (const link of links) {
+    // Allow valid http(s) URLs of any length so legacy guest links >2048 chars are never omitted from export.
     const safeUrl = toHttpUrlOrEmpty(link.url, Number.POSITIVE_INFINITY);
     if (!safeUrl) continue;
     if (link.folder_id && folderById.has(link.folder_id)) {
@@ -388,26 +354,31 @@ function buildOrderedExportTree(
   };
 }
 
-function getExportVisibleTags(tags?: readonly string[]): string[] {
-  if (!Array.isArray(tags) || tags.length === 0) return [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of tags) {
-    if (typeof raw !== 'string') continue;
-    const clean = raw.trim().replace(/^#+/, '').trim();
-    const key = clean.toLowerCase();
-    if (!key || key === 'saved-tab' || seen.has(key)) continue;
-    seen.add(key);
-    out.push(clean);
-  }
-  return out;
+function sanitizeMarkdownHeading(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const clean = value
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return clean || fallback;
 }
 
-function escapeMarkdownText(value: string): string {
-  return value
-    .replace(/[\x00-\x1f\x7f]+/g, ' ')
-    .trim()
-    .replace(/([\\[\]])/g, '\\$1');
+function formatMarkdownTagSpan(tag: string): string {
+  const clean = tag.replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').trim();
+  const content = `#${clean}`;
+  let maxBackticks = 0;
+  for (const match of content.matchAll(/`+/g)) {
+    if (match[0].length > maxBackticks) {
+      maxBackticks = match[0].length;
+    }
+  }
+  if (maxBackticks === 0) {
+    return `\`${content}\``;
+  }
+  const fence = '`'.repeat(maxBackticks + 1);
+  return content.endsWith('`')
+    ? `${fence} ${content} ${fence}`
+    : `${fence}${content}${fence}`;
 }
 
 /**
@@ -418,9 +389,7 @@ export function buildMarkdownExport(
   links: readonly LinkItem[],
   options: ExportOptions = {}
 ): string {
-  const rootTitle =
-    (typeof options.rootTitle === 'string' && options.rootTitle.trim()) ||
-    'TabFlow Tabs';
+  const rootTitle = sanitizeMarkdownHeading(options.rootTitle, 'TabFlow Tabs');
   const tree = buildOrderedExportTree(folders, links);
   const lines: string[] = [`# ${rootTitle}`, ''];
   const visited = new Set<string>();
@@ -430,19 +399,19 @@ export function buildMarkdownExport(
       (typeof entry.link.title === 'string' && entry.link.title.trim()) ||
       (typeof entry.link.domain === 'string' && entry.link.domain.trim()) ||
       entry.safeUrl;
-    const safeTitle = escapeMarkdownText(rawTitle) || entry.safeUrl;
-    const tags = getExportVisibleTags(entry.link.tags);
+    const safeTitle = escapeMarkdownLinkText(rawTitle) || entry.safeUrl;
+    const safeUrl = escapeMarkdownLinkUrl(entry.safeUrl);
+    const tags = getVisibleLinkTags(entry.link.tags);
     const tagPart =
-      tags.length > 0 ? ` ${tags.map((tag) => `\`#${tag}\``).join(' ')}` : '';
-    lines.push(`- [${safeTitle}](${entry.safeUrl})${tagPart}`);
+      tags.length > 0 ? ` ${tags.map(formatMarkdownTagSpan).join(' ')}` : '';
+    lines.push(`- [${safeTitle}](${safeUrl})${tagPart}`);
   };
 
   const emitFolder = (folder: Folder, depth: number) => {
     if (visited.has(folder.id)) return;
     visited.add(folder.id);
     const hashes = '#'.repeat(Math.min(6, Math.max(2, depth + 2)));
-    const folderTitle =
-      (typeof folder.name === 'string' && folder.name.trim()) || 'Untitled Group';
+    const folderTitle = sanitizeMarkdownHeading(folder.name, 'Untitled Group');
     lines.push(`${hashes} ${folderTitle}`, '');
 
     const directEntries = tree.linksByFolderId.get(folder.id) ?? [];
@@ -510,7 +479,7 @@ export function buildStandaloneHtmlExport(
       const domain = escapeHtml(
         (typeof link.domain === 'string' ? link.domain : '').replace(/^www\./i, '')
       );
-      const tags = getExportVisibleTags(link.tags);
+      const tags = getVisibleLinkTags(link.tags);
       const tagsHtml =
         tags.length > 0
           ? `<span class="tags">${tags

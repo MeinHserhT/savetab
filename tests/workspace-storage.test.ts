@@ -17,11 +17,12 @@ import {
   parseWorkspaceData,
   recordSeededGuestIds,
   saveWorkspace,
+  saveWorkspaceSyncFallback,
   saveWorkspaceToIndexedDB,
   saveWorkspaceWithFallback,
 } from '../lib/workspace-storage';
 import { hasIndexedDbAuthSession } from '../lib/auth-session';
-import { Folder, LinkItem, LinkStatus } from '../lib/types';
+import { Folder, LinkItem, LinkStatus, MAX_ORDER_INDEX } from '../lib/types';
 
 function createMemoryStorage(): KeyValueStorage & { dump: () => Record<string, string> } {
   const map = new Map<string, string>();
@@ -489,3 +490,106 @@ describe('hasIndexedDbAuthSession IndexedDB databases() fallback', () => {
     assert.equal(throwing.wasOpenCalled(), true);
   });
 });
+
+describe('ls_newer sentinel, saveWorkspaceSyncFallback & hardened salvage (Wave A)', () => {
+  it('prefers newer localStorage fallback over stale IndexedDB snapshot when ls_newer sentinel is set', async () => {
+    const storage = createMemoryStorage();
+    const { factory } = createFakeIndexedDB();
+    const v1 = { folders: [sampleFolder('fld-v1')], links: [sampleLink('lnk-v1', 'fld-v1')] };
+    const v2 = {
+      folders: [sampleFolder('fld-v1')],
+      links: [sampleLink('lnk-v1', 'fld-v1'), sampleLink('lnk-v2', 'fld-v1')],
+    };
+
+    // Initial IDB write succeeds (v1).
+    const firstSave = await saveWorkspaceWithFallback({
+      key: GUEST_WORKSPACE_KEY,
+      data: v1,
+      storage,
+      idb: factory,
+      isGuest: true,
+    });
+    assert.deepEqual(firstSave, { ok: true, target: 'indexeddb' });
+    assert.equal(storage.getItem(`${GUEST_WORKSPACE_KEY}.ls_newer`), null);
+
+    // Later write falls back to localStorage (v2) because IDB was temporarily unavailable.
+    const fallbackSave = await saveWorkspaceWithFallback({
+      key: GUEST_WORKSPACE_KEY,
+      data: v2,
+      storage,
+      idb: null,
+      isGuest: true,
+    });
+    assert.deepEqual(fallbackSave, { ok: true, target: 'localstorage' });
+    assert.equal(storage.getItem(`${GUEST_WORKSPACE_KEY}.ls_newer`), '1');
+
+    // On next boot when IDB is back, loadWorkspaceWithMigration MUST load v2 (not stale IDB v1),
+    // promote v2 into IDB, and clear the ls_newer sentinel.
+    const loaded = await loadWorkspaceWithMigration({
+      key: GUEST_WORKSPACE_KEY,
+      storage,
+      idb: factory,
+      isGuest: true,
+    });
+    assert.equal(loaded.status, 'ok');
+    assert.deepEqual(
+      loaded.data.links.map((l) => l.id),
+      ['lnk-v1', 'lnk-v2']
+    );
+    assert.equal(storage.getItem(`${GUEST_WORKSPACE_KEY}.ls_newer`), null);
+
+    // Verify IDB now contains v2.
+    const idbAfter = await loadWorkspaceFromIndexedDB(GUEST_WORKSPACE_KEY, factory);
+    assert.ok(idbAfter);
+    assert.deepEqual(
+      idbAfter.links.map((l) => l.id),
+      ['lnk-v1', 'lnk-v2']
+    );
+  });
+
+  it('saveWorkspaceSyncFallback persists synchronously and sets ls_newer sentinel for pagehide flushes', () => {
+    const storage = createMemoryStorage();
+    const payload = { folders: [sampleFolder('fld-sync')], links: [sampleLink('lnk-sync', 'fld-sync')] };
+
+    assert.equal(saveWorkspaceSyncFallback(GUEST_WORKSPACE_KEY, payload, storage, { isGuest: true }), true);
+    assert.equal(storage.getItem(`${GUEST_WORKSPACE_KEY}.ls_newer`), '1');
+    assert.notEqual(storage.getItem(GUEST_WORKSPACE_KEY), null);
+  });
+
+  it('hardened salvage rejects non-http(s) URLs, clamps order_index, sanitizes favicon/image_url, and rescues blank folder names', () => {
+    const raw = JSON.stringify({
+      folders: [
+        { id: 'fld-blank', name: '   ', parent_id: null, order_index: MAX_ORDER_INDEX + 500, color: 'blue' },
+      ],
+      links: [
+        {
+          id: 'lnk-xss',
+          folder_id: 'fld-blank',
+          url: 'javascript:alert(1)',
+          title: 'XSS',
+        },
+        {
+          id: 'lnk-good',
+          folder_id: 'fld-blank',
+          url: 'https://example.com/safe',
+          title: 'Safe Tab',
+          favicon: '/\\evil.com/icon.png',
+          image_url: 'javascript:alert(2)',
+          order_index: MAX_ORDER_INDEX + 1000,
+          status: LinkStatus.UNREAD,
+        },
+      ],
+    });
+    const parsed = parseWorkspaceData(raw);
+    assert.ok(parsed);
+    assert.equal(parsed.folders.length, 1);
+    assert.ok(parsed.folders[0].name.trim().length > 0);
+    assert.equal(parsed.folders[0].order_index, MAX_ORDER_INDEX);
+    assert.equal(parsed.links.length, 1);
+    assert.equal(parsed.links[0].id, 'lnk-good');
+    assert.equal(parsed.links[0].favicon, '');
+    assert.equal(parsed.links[0].image_url, null);
+    assert.equal(parsed.links[0].order_index, MAX_ORDER_INDEX);
+  });
+});
+

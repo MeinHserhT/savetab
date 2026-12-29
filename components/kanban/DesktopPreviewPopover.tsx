@@ -88,8 +88,10 @@ export const DesktopPreviewPopover = React.memo(function DesktopPreviewPopover({
     <div
       ref={popoverRef}
       id={previewCardId}
-      role="dialog"
+      role="region"
       aria-label={displayTitle}
+      aria-hidden={isClosing || undefined}
+      inert={isClosing}
       data-testid="chrome-tab-hover-card"
       data-state={dataState}
       onAnimationEnd={onAnimationEnd}
@@ -107,7 +109,9 @@ export const DesktopPreviewPopover = React.memo(function DesktopPreviewPopover({
         width: `${rect.width}px`,
         maxHeight: `${rect.maxHeight}px`,
       }}
-      className={`z-[120] pointer-events-auto flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop overflow-hidden ${
+      className={`z-[120] ${
+        isClosing ? 'pointer-events-none' : 'pointer-events-auto'
+      } flex flex-col rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-strong)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop overflow-hidden ${
         isClosing
           ? rect.placeAbove
             ? 'tf-pop-out origin-bottom'

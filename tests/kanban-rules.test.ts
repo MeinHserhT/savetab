@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   MIN_ORDER_GAP,
   ORDER_INDEX_STEP,
+  buildFolderTreeIndex,
   canSetFolderParent,
   changedOrderLinks,
   clusterGroupLinksBySource,
+  computeReparentTargets,
   computeSparseOrderIndex,
   consolidateLinksAcrossGroups,
   createRandomSuffix,
@@ -17,6 +19,7 @@ import {
   rebalanceSparseOrders,
   sanitizeChannelName,
   sanitizeDisplayName,
+  sanitizeFaviconUrl,
   sanitizeFolderNameInput,
   sanitizeLinkDescription,
   sanitizeLinkPatch,
@@ -717,3 +720,86 @@ describe('moveAndReorderGroupLinks, placeNewLinkInLane & placeRestoredLinkInLane
     );
   });
 });
+
+describe('kanban-rules Wave A security, pin-order & O(F) folder tree regressions', () => {
+  it('enforces backslash root-relative rejection and UTF-8 byte cap in sanitizeFaviconUrl and strips BiDi in sanitizeLinkPatch', () => {
+    assert.equal(sanitizeFaviconUrl('/\\evil.com/icon.png', ''), '');
+    assert.equal(sanitizeFaviconUrl('//evil.com/icon.png', ''), '');
+    assert.equal(sanitizeFaviconUrl('/icons/icon-192.png', ''), '/icons/icon-192.png');
+
+    // Multibyte UTF-8 URL that is < 2048 UTF-16 chars but > MAX_LINK_URL_LENGTH UTF-8 bytes
+    const longUtf8Favicon = `https://example.com/${'あ'.repeat(700)}.png`;
+    assert.ok(longUtf8Favicon.length < MAX_LINK_URL_LENGTH);
+    assert.ok(utf8Bytes(longUtf8Favicon) > MAX_LINK_URL_LENGTH);
+    assert.equal(sanitizeFaviconUrl(longUtf8Favicon, ''), '');
+    assert.equal(validateLinkPatch({ favicon: '/\\evil.com/a.png' }, []), 'invalid-favicon');
+
+    const cleaned = sanitizeLinkPatch({ title: 'Invoice \u202Efdp.exe' });
+    assert.equal(cleaned.title?.includes('\u202E'), false);
+    assert.equal(cleaned.title, 'Invoice fdp.exe');
+  });
+
+  it('clusterGroupLinksBySource preserves pinned-first lane order when preserveOrder is true', () => {
+    const pinnedB = makeLink({
+      id: 'l-pin-b',
+      folder_id: 'f1',
+      url: 'https://beta.com/1',
+      domain: 'beta.com',
+      pinned: true,
+      order_index: 3072,
+    });
+    const unpinnedA = makeLink({
+      id: 'l-a',
+      folder_id: 'f1',
+      url: 'https://alpha.com/1',
+      domain: 'alpha.com',
+      order_index: 1024,
+    });
+    const unpinnedB = makeLink({
+      id: 'l-b2',
+      folder_id: 'f1',
+      url: 'https://beta.com/2',
+      domain: 'beta.com',
+      order_index: 2048,
+    });
+
+    const ordered = [pinnedB, unpinnedA, unpinnedB];
+    const clustered = clusterGroupLinksBySource(ordered, { preserveOrder: true });
+    assert.deepEqual(
+      clustered.items.flatMap((item) =>
+        item.type === 'link' ? [item.link.id] : item.subGroup.links.map((l) => l.id)
+      ),
+      ['l-pin-b', 'l-a', 'l-b2']
+    );
+  });
+
+  it('buildFolderTreeIndex and computeReparentTargets match canSetFolderParent across nested trees and cycles', () => {
+    const folders: Folder[] = [
+      makeFolder({ id: 'r1', name: 'Root 1', parent_id: null, order_index: 1024 }),
+      makeFolder({ id: 'c1', name: 'Child 1', parent_id: 'r1', order_index: 1024 }),
+      makeFolder({ id: 'g1', name: 'Grandchild 1', parent_id: 'c1', order_index: 1024 }),
+      makeFolder({ id: 'r2', name: 'Root 2', parent_id: null, order_index: 2048 }),
+      makeFolder({ id: 'c2', name: 'Child 2', parent_id: 'r2', order_index: 1024 }),
+      makeFolder({ id: 'r3', name: 'Root 3', parent_id: null, order_index: 3072 }),
+    ];
+
+    const tree = buildFolderTreeIndex(folders);
+    for (const target of folders) {
+      const fastTargets = new Set(
+        computeReparentTargets(tree, target).map((entry) => entry.folder.id)
+      );
+      const expectedTargets = new Set(
+        folders
+          .filter(
+            (candidate) =>
+              candidate.id !== target.id &&
+              candidate.id !== (target.parent_id ?? null) &&
+              canSetFolderParent(folders, target.id, candidate.id)
+          )
+          .map((candidate) => candidate.id)
+      );
+      assert.deepEqual(fastTargets, expectedTargets, `reparent mismatch for ${target.id}`);
+    }
+  });
+});
+
