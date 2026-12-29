@@ -16,7 +16,10 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import type { BoardStatusFilter } from '@/lib/tab-ui-helpers';
+import {
+  getVisibleStatusFilters,
+  type BoardStatusFilter,
+} from '@/lib/tab-ui-helpers';
 import type { Folder, WorkspaceViewMode } from '@/lib/types';
 import type { EnrichmentProgress } from '@/store/link-store-enrichment';
 import { useLanguageStore } from '@/store/useLanguageStore';
@@ -99,6 +102,20 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
   const t = useLanguageStore((s) => s.t);
   const isStale30 = activeFacets.has('stale30');
   const isStale90 = activeFacets.has('stale90');
+  const visibleStatusFilters = getVisibleStatusFilters(
+    statusCounts,
+    archivedBadgeCount,
+    statusFilter
+  );
+  const statusFilterMeta: Record<
+    BoardStatusFilter,
+    { label: string; count: number }
+  > = {
+    active: { label: t.filters.filterAll, count: statusCounts.active },
+    unread: { label: t.filters.filterUnread, count: statusCounts.unread },
+    reading: { label: t.filters.filterReading, count: statusCounts.reading },
+    archived: { label: t.filters.filterArchived, count: archivedBadgeCount },
+  };
 
   return (
     <div
@@ -195,39 +212,17 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
       </div>
 
       {/* Status filter pills */}
-      {(
-        [
-          {
-            key: 'active' as const,
-            label: t.filters.filterAll,
-            count: statusCounts.active,
-          },
-          {
-            key: 'unread' as const,
-            label: t.filters.filterUnread,
-            count: statusCounts.unread,
-          },
-          {
-            key: 'reading' as const,
-            label: t.filters.filterReading,
-            count: statusCounts.reading,
-          },
-          {
-            key: 'archived' as const,
-            label: t.filters.filterArchived,
-            count: archivedBadgeCount,
-          },
-        ] as const
-      ).map((item) => {
-        const isActive = statusFilter === item.key;
+      {visibleStatusFilters.map((key) => {
+        const item = statusFilterMeta[key];
+        const isActive = statusFilter === key;
         return (
           <button
-            key={item.key}
+            key={key}
             type="button"
-            data-testid={`filter-status-${item.key}`}
+            data-testid={`filter-status-${key}`}
             data-active={isActive ? 'true' : undefined}
             aria-pressed={isActive}
-            onClick={() => onStatusFilterChange(item.key)}
+            onClick={() => onStatusFilterChange(key)}
             className="tf-filter-chip"
           >
             <span>{item.label}</span>

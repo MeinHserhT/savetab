@@ -12,6 +12,7 @@ import {
   formatLinksAsPlainUrls,
   getFaviconCandidates,
   getVisibleLinkTags,
+  getVisibleStatusFilters,
   matchesBoardFilters,
   pickNextTabGroupColor,
   resolveOriginFaviconUrl,
@@ -212,6 +213,138 @@ describe('reading status & tag filtering helpers', () => {
       ]
     );
     assert.equal(paths.length, folders.length);
+  });
+});
+
+describe('getVisibleStatusFilters', () => {
+  it('shows only active when workspace is empty or has only unread tabs', () => {
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 0, unread: 0, reading: 0, archived: 0 },
+        0,
+        'active'
+      ),
+      ['active']
+    );
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 5, unread: 5, reading: 0, archived: 0 },
+        0,
+        'active'
+      ),
+      ['active']
+    );
+  });
+
+  it('shows reading (without unread) when only reading tabs exist', () => {
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 3, unread: 0, reading: 3, archived: 0 },
+        0,
+        'active'
+      ),
+      ['active', 'reading']
+    );
+  });
+
+  it('shows both unread and reading when both counts are positive', () => {
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 5, unread: 3, reading: 2, archived: 0 },
+        0,
+        'active'
+      ),
+      ['active', 'unread', 'reading']
+    );
+  });
+
+  it('uses archivedBadgeCount for archived chip visibility (including unloaded cloud archives)', () => {
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 0, unread: 0, reading: 0, archived: 0 },
+        4,
+        'active'
+      ),
+      ['active', 'archived']
+    );
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 5, unread: 3, reading: 2, archived: 0 },
+        2,
+        'active'
+      ),
+      ['active', 'unread', 'reading', 'archived']
+    );
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 2, unread: 2, reading: 0, archived: 3 },
+        0,
+        'active'
+      ),
+      ['active']
+    );
+  });
+
+  it('keeps the active status filter visible in canonical order even when count is zero or redundant', () => {
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 5, unread: 5, reading: 0, archived: 0 },
+        0,
+        'unread'
+      ),
+      ['active', 'unread']
+    );
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 0, unread: 0, reading: 0, archived: 0 },
+        0,
+        'unread'
+      ),
+      ['active', 'unread']
+    );
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 2, unread: 0, reading: 2, archived: 0 },
+        1,
+        'unread'
+      ),
+      ['active', 'unread', 'reading', 'archived']
+    );
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 4, unread: 4, reading: 0, archived: 0 },
+        0,
+        'reading'
+      ),
+      ['active', 'reading']
+    );
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 4, unread: 4, reading: 0, archived: 0 },
+        0,
+        'archived'
+      ),
+      ['active', 'archived']
+    );
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: 3, unread: 2, reading: 1, archived: 0 },
+        0,
+        'archived'
+      ),
+      ['active', 'unread', 'reading', 'archived']
+    );
+  });
+
+  it('treats negative or NaN counts as non-positive', () => {
+    assert.deepEqual(
+      getVisibleStatusFilters(
+        { active: -1, unread: -2, reading: Number.NaN, archived: -1 },
+        Number.NaN,
+        'active'
+      ),
+      ['active']
+    );
   });
 });
 

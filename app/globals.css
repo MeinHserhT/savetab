@@ -817,14 +817,18 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     }
   }
 
-  /* Slim ~44px vertical collapsed Kanban lane spine (matching .tf-lane tint, glass, and focus tokens). */
+  /* Slim ~44px tilted vertical collapsed Kanban lane spine (matching .tf-lane tint, glass, and focus tokens). */
   .tf-lane-collapsed {
     --tf-lane-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 11%, var(--tf-surface));
     --tf-lane-border: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 58%, var(--tf-border));
     --tf-lane-border-hover: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 88%, var(--tf-border));
     --tf-lane-header-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 26%, var(--tf-surface));
     --tf-lane-collapsed-hover-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 34%, var(--tf-surface));
+    --tf-lane-tilt: -7.5deg;
+    --tf-spine-rest-rotate: var(--tf-lane-tilt);
+    --tf-spine-rest-translate: 0 0;
     position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -837,10 +841,29 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     color: var(--tf-group-ink, var(--tf-text));
     overflow: hidden;
     user-select: none;
+    transform-origin: 50% 50%;
+    rotate: var(--tf-spine-rest-rotate);
+    translate: var(--tf-spine-rest-translate);
     transition:
+      rotate var(--dur-base) var(--ease-out),
+      translate var(--dur-base) var(--ease-out),
       background-color var(--dur-fast) var(--ease-out),
       border-color var(--dur-fast) var(--ease-out),
-      box-shadow var(--dur-fast) var(--ease-out);
+      box-shadow var(--dur-fast) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out),
+      scale var(--dur-fast) var(--ease-out);
+  }
+
+  /* Automatic 10px boundary clearance so tilted corners never clip board edges or touch upright neighbors while adjacent collapsed spines stay parallel and compact. */
+  .tf-lane-collapsed:first-child,
+  .tf-lane + .tf-lane-collapsed {
+    margin-inline-start: 10px;
+  }
+
+  .tf-lane-collapsed:last-child,
+  .tf-lane-collapsed:has(+ .tf-lane),
+  .tf-lane-collapsed:has(+ [data-testid="drop-new-tab-group-zone"]) {
+    margin-inline-end: 10px;
   }
 
   [data-theme="light"] .tf-lane-collapsed {
@@ -849,13 +872,6 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     --tf-lane-border-hover: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 86%, var(--tf-border));
     --tf-lane-header-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 20%, var(--tf-card));
     --tf-lane-collapsed-hover-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 28%, var(--tf-card));
-  }
-
-  @media (hover: hover) {
-    .tf-lane-collapsed:hover {
-      border-color: var(--tf-lane-border-hover);
-      background-color: var(--tf-lane-collapsed-hover-bg);
-    }
   }
 
   .tf-lane-collapsed[data-focused="true"] {
@@ -881,7 +897,58 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     backdrop-filter: blur(var(--tf-lane-blur, 0px));
   }
 
+  /* Straighten and lift collapsed spines on keyboard focus or active drag/reorder targets. */
+  .tf-lane-collapsed:focus-visible,
+  .tf-lane-collapsed:focus-within,
+  .tf-lane-collapsed[data-drop-target="true"],
+  .tf-lane-collapsed[data-reorder-target="true"] {
+    --tf-spine-rest-rotate: 0deg;
+    --tf-spine-rest-translate: 0 -2px;
+    rotate: 0deg;
+    translate: 0 -2px;
+    z-index: 10;
+    box-shadow: var(--tf-shadow-popover);
+    --tw-shadow: var(--tf-shadow-popover);
+  }
+
+  [data-has-wallpaper="true"] .tf-lane-collapsed:is(
+      :focus-visible,
+      :focus-within,
+      [data-drop-target="true"],
+      [data-reorder-target="true"]
+    ) {
+    box-shadow: var(--tf-shadow-popover);
+    --tw-shadow: var(--tf-shadow-popover);
+  }
+
+  .tf-lane-collapsed[data-focused="true"]:is(:focus-visible, :focus-within),
+  [data-has-wallpaper="true"] .tf-lane-collapsed[data-focused="true"]:is(:focus-visible, :focus-within) {
+    box-shadow: 0 0 0 1px var(--tf-group-color, var(--tf-accent)), var(--tf-shadow-popover);
+  }
+
   @media (hover: hover) {
+    .tf-lane-collapsed:hover {
+      --tf-spine-rest-rotate: 0deg;
+      --tf-spine-rest-translate: 0 -2px;
+      rotate: 0deg;
+      translate: 0 -2px;
+      z-index: 10;
+      border-color: var(--tf-lane-border-hover);
+      background-color: var(--tf-lane-collapsed-hover-bg);
+      box-shadow: var(--tf-shadow-popover);
+      --tw-shadow: var(--tf-shadow-popover);
+    }
+
+    [data-has-wallpaper="true"] .tf-lane-collapsed:hover {
+      box-shadow: var(--tf-shadow-popover);
+      --tw-shadow: var(--tf-shadow-popover);
+    }
+
+    .tf-lane-collapsed[data-focused="true"]:hover,
+    [data-has-wallpaper="true"] .tf-lane-collapsed[data-focused="true"]:hover {
+      box-shadow: 0 0 0 1px var(--tf-group-color, var(--tf-accent)), var(--tf-shadow-popover);
+    }
+
     [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-collapsed:hover {
       background-color: color-mix(
         in srgb,
@@ -889,6 +956,10 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
         transparent
       );
     }
+  }
+
+  .tf-lane[data-collapse-phase="collapsing"] .tf-lane-body {
+    pointer-events: none;
   }
 
   .tf-lane-collapsed-title {
@@ -1433,6 +1504,47 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
   }
 }
 
+@keyframes tf-lane-collapse {
+  from {
+    clip-path: inset(0 0 0% 0 round var(--tf-radius-lg));
+    opacity: 1;
+    translate: 0 0;
+  }
+  to {
+    clip-path: inset(0 0 100% 0 round var(--tf-radius-lg));
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+
+@keyframes tf-lane-expand {
+  from {
+    clip-path: inset(0 0 100% 0 round var(--tf-radius-lg));
+    opacity: 0.2;
+    translate: 0 -8px;
+  }
+  to {
+    clip-path: inset(0 0 0% 0 round var(--tf-radius-lg));
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes tf-lane-spine-enter {
+  from {
+    opacity: 0;
+    rotate: 0deg;
+    translate: 0 -6px;
+    scale: 0.96;
+  }
+  to {
+    opacity: 1;
+    rotate: var(--tf-spine-rest-rotate, -7.5deg);
+    translate: var(--tf-spine-rest-translate, 0 0);
+    scale: 1;
+  }
+}
+
 .tf-popover-pop {
   --tf-pop-from: var(--popover-scale);
 }
@@ -1453,6 +1565,21 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
 
   .tf-pulse {
     animation: tf-pulse var(--dur-base) var(--ease-out);
+  }
+
+  .tf-lane[data-collapse-phase="collapsing"] {
+    animation: tf-lane-collapse 220ms var(--ease-out) forwards;
+    will-change: clip-path, opacity, translate;
+  }
+
+  .tf-lane[data-collapse-phase="expanding"] {
+    animation: tf-lane-expand 250ms var(--ease-out) both;
+    will-change: clip-path, opacity, translate;
+  }
+
+  .tf-lane-collapsed[data-entering="true"] {
+    animation: tf-lane-spine-enter 220ms var(--ease-out) both;
+    will-change: opacity, rotate, translate, scale;
   }
 }
 
@@ -1967,6 +2094,28 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   .tf-pop-out {
     animation: tf-fade-out calc(var(--dur-fast) * 0.85) var(--ease-out) forwards;
     pointer-events: none;
+  }
+
+  .tf-lane[data-collapse-phase="collapsing"],
+  .tf-lane[data-collapse-phase="expanding"],
+  .tf-lane-collapsed[data-entering="true"] {
+    animation: none;
+  }
+
+  .tf-lane-collapsed {
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+
+  .tf-lane-collapsed:hover,
+  .tf-lane-collapsed:focus-visible,
+  .tf-lane-collapsed:focus-within,
+  .tf-lane-collapsed[data-drop-target="true"],
+  .tf-lane-collapsed[data-reorder-target="true"] {
+    --tf-spine-rest-translate: 0 0;
+    translate: 0 0;
   }
 
   .animate-pulse {
