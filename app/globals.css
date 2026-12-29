@@ -817,7 +817,7 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     }
   }
 
-  /* Slim ~44px tilted vertical collapsed Kanban lane spine (matching .tf-lane tint, glass, and focus tokens). */
+  /* Slim ~44px vertical collapsed Kanban lane spine: upright at rest, tilts -7.5deg on hover/focus/drop. */
   .tf-lane-collapsed {
     --tf-lane-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 11%, var(--tf-surface));
     --tf-lane-border: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 58%, var(--tf-border));
@@ -825,7 +825,7 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     --tf-lane-header-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 26%, var(--tf-surface));
     --tf-lane-collapsed-hover-bg: color-mix(in srgb, var(--tf-group-color, var(--tf-border-control)) 34%, var(--tf-surface));
     --tf-lane-tilt: -7.5deg;
-    --tf-spine-rest-rotate: var(--tf-lane-tilt);
+    --tf-spine-rest-rotate: 0deg;
     --tf-spine-rest-translate: 0 0;
     position: relative;
     z-index: 1;
@@ -852,18 +852,6 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
       box-shadow var(--dur-fast) var(--ease-out),
       opacity var(--dur-fast) var(--ease-out),
       scale var(--dur-fast) var(--ease-out);
-  }
-
-  /* Automatic 10px boundary clearance so tilted corners never clip board edges or touch upright neighbors while adjacent collapsed spines stay parallel and compact. */
-  .tf-lane-collapsed:first-child,
-  .tf-lane + .tf-lane-collapsed {
-    margin-inline-start: 10px;
-  }
-
-  .tf-lane-collapsed:last-child,
-  .tf-lane-collapsed:has(+ .tf-lane),
-  .tf-lane-collapsed:has(+ [data-testid="drop-new-tab-group-zone"]) {
-    margin-inline-end: 10px;
   }
 
   [data-theme="light"] .tf-lane-collapsed {
@@ -897,14 +885,13 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     backdrop-filter: blur(var(--tf-lane-blur, 0px));
   }
 
-  /* Straighten and lift collapsed spines on keyboard focus or active drag/reorder targets. */
+  /* Tilt and lift collapsed spines on keyboard focus or active tab drop target. */
   .tf-lane-collapsed:focus-visible,
   .tf-lane-collapsed:focus-within,
-  .tf-lane-collapsed[data-drop-target="true"],
-  .tf-lane-collapsed[data-reorder-target="true"] {
-    --tf-spine-rest-rotate: 0deg;
+  .tf-lane-collapsed[data-drop-target="true"] {
+    --tf-spine-rest-rotate: var(--tf-lane-tilt);
     --tf-spine-rest-translate: 0 -2px;
-    rotate: 0deg;
+    rotate: var(--tf-lane-tilt);
     translate: 0 -2px;
     z-index: 10;
     box-shadow: var(--tf-shadow-popover);
@@ -928,9 +915,9 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
 
   @media (hover: hover) {
     .tf-lane-collapsed:hover {
-      --tf-spine-rest-rotate: 0deg;
+      --tf-spine-rest-rotate: var(--tf-lane-tilt);
       --tf-spine-rest-translate: 0 -2px;
-      rotate: 0deg;
+      rotate: var(--tf-lane-tilt);
       translate: 0 -2px;
       z-index: 10;
       border-color: var(--tf-lane-border-hover);
@@ -956,6 +943,17 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
         transparent
       );
     }
+  }
+
+  /* Keep folder reorder target upright so the vertical insertion indicator aligns cleanly. */
+  .tf-lane-collapsed[data-reorder-target="true"] {
+    --tf-spine-rest-rotate: 0deg;
+    --tf-spine-rest-translate: 0 -2px;
+    rotate: 0deg;
+    translate: 0 -2px;
+    z-index: 10;
+    box-shadow: var(--tf-shadow-popover);
+    --tw-shadow: var(--tf-shadow-popover);
   }
 
   .tf-lane[data-collapse-phase="collapsing"] .tf-lane-body {
@@ -1539,7 +1537,7 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
   }
   to {
     opacity: 1;
-    rotate: var(--tf-spine-rest-rotate, -7.5deg);
+    rotate: var(--tf-spine-rest-rotate, 0deg);
     translate: var(--tf-spine-rest-translate, 0 0);
     scale: 1;
   }
@@ -2114,7 +2112,9 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
   .tf-lane-collapsed:focus-within,
   .tf-lane-collapsed[data-drop-target="true"],
   .tf-lane-collapsed[data-reorder-target="true"] {
+    --tf-spine-rest-rotate: 0deg;
     --tf-spine-rest-translate: 0 0;
+    rotate: 0deg;
     translate: 0 0;
   }
 
