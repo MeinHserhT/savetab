@@ -506,7 +506,6 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     --tf-lane-card-border: transparent;
     --tf-lane-card-hover-border: color-mix(in srgb, var(--tf-group-color) 32%, var(--tf-border-control));
     --tf-lane-subgroup-border: color-mix(in srgb, var(--tf-group-color) 28%, var(--tf-border));
-    --tf-lane-swatch-ring: var(--tf-surface);
     background-color: var(--tf-lane-bg);
     border-color: var(--tf-lane-border);
   }
@@ -521,7 +520,6 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     --tf-lane-card-border: transparent;
     --tf-lane-card-hover-border: color-mix(in srgb, var(--tf-group-color) 28%, var(--tf-border-control));
     --tf-lane-subgroup-border: color-mix(in srgb, var(--tf-group-color) 26%, var(--tf-border));
-    --tf-lane-swatch-ring: var(--tf-card);
   }
 
   @media (hover: hover) {
@@ -565,20 +563,6 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
     .tf-lane-action:hover {
       background-color: var(--tf-lane-action-hover);
       color: var(--tf-text);
-    }
-  }
-
-  .tf-lane-swatch {
-    background-color: var(--tf-group-color);
-    box-shadow:
-      inset 0 0 0 1px var(--tf-swatch-edge),
-      0 0 0 1.5px var(--tf-lane-swatch-ring);
-    transition: transform var(--dur-fast) var(--ease-out);
-  }
-
-  @media (hover: hover) {
-    .tf-lane-action:hover .tf-lane-swatch {
-      transform: scale(1.1);
     }
   }
 
@@ -778,17 +762,6 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
       var(--tf-lane-header-bg) var(--tf-lane-header-alpha, 100%),
       transparent
     );
-  }
-
-  [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-swatch {
-    box-shadow:
-      inset 0 0 0 1px var(--tf-swatch-edge),
-      0 0 0 1.5px
-        color-mix(
-          in srgb,
-          var(--tf-lane-swatch-ring) var(--tf-lane-header-alpha, 100%),
-          transparent
-        );
   }
 
   [data-has-wallpaper="true"][data-lane-translucent="true"] .tf-lane-subgroup {

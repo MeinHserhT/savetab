@@ -697,7 +697,6 @@ export function KanbanBoard({
     groupId: string;
     position: 'before' | 'after';
   } | null>(null);
-  const [openColorPickerId, setOpenColorPickerId] = useState<string | null>(null);
   const [openActionsMenuId, setOpenActionsMenuId] = useState<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [bookmarkDropAssist, setBookmarkDropAssist] = useState<{
@@ -2028,28 +2027,11 @@ export function KanbanBoard({
     setEditingGroupId((prev) => (prev === groupId ? null : prev));
   }, []);
 
-  const handleToggleColorPicker = useCallback((groupId: string) => {
-    if (groupId === '__ungrouped__') return;
-    setOpenActionsMenuId(null);
-    setOpenColorPickerId((prev) => (prev === groupId ? null : groupId));
-  }, []);
-
-  const handleSelectColor = useCallback(
-    (groupId: string, color: TabGroupColor) => {
-      if (groupId === '__ungrouped__') return;
-      void updateFolder(groupId, { color });
-      setOpenColorPickerId(null);
-    },
-    [updateFolder]
-  );
-
   const handleToggleActionsMenu = useCallback((groupId: string) => {
-    setOpenColorPickerId(null);
     setOpenActionsMenuId((prev) => (prev === groupId ? null : groupId));
   }, []);
 
   const handleClosePopovers = useCallback(() => {
-    setOpenColorPickerId(null);
     setOpenActionsMenuId(null);
   }, []);
 
@@ -3482,7 +3464,6 @@ export function KanbanBoard({
                 isDraggingThisGroup={isDraggingThisGroup}
                 reorderPosition={reorderPosition}
                 isEditingName={editingGroupId === group.id}
-                isColorPickerOpen={openColorPickerId === group.id}
                 isActionsMenuOpen={openActionsMenuId === group.id}
                 collapseWaveDelayMs={collapseWave?.delayMs ?? 0}
                 collapseWaveNonce={collapseWave?.nonce ?? 0}
@@ -3508,8 +3489,6 @@ export function KanbanBoard({
                 onCancelEditingGroup={handleCancelEditingGroup}
                 onToggleCollapse={handleToggleCollapseLane}
                 onTogglePinGroup={handleTogglePinGroup}
-                onToggleColorPicker={handleToggleColorPicker}
-                onSelectColor={handleSelectColor}
                 onToggleActionsMenu={handleToggleActionsMenu}
                 onClosePopovers={handleClosePopovers}
                 onOpenAddModal={onOpenAddModal}
