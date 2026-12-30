@@ -26,7 +26,7 @@ export class SafeFetchError extends Error {
 }
 
 export interface SafeFetchOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'HEAD' | 'POST';
   headers?: Record<string, string>;
   body?: string;
   /** One deadline covering DNS, every redirect hop and the body read. */
@@ -468,6 +468,7 @@ const pinnedNodeTransport: NonNullable<SafeFetchDeps['transport']> = (request) =
   });
 
 function matchesContentType(contentType: string, allowed: readonly string[]): boolean {
+  if (allowed.includes('*')) return true;
   const mime = contentType.split(';')[0].trim().toLowerCase();
   return Boolean(mime) && allowed.some((prefix) => mime.startsWith(prefix.toLowerCase()));
 }
@@ -642,7 +643,8 @@ export async function safeFetch(
       MAX_SAFE_FETCH_BYTES
     )
   );
-  const maxRedirects = method === 'GET' ? options.maxRedirects ?? DEFAULT_MAX_REDIRECTS : 0;
+  const isRedirectableMethod = method === 'GET' || method === 'HEAD';
+  const maxRedirects = isRedirectableMethod ? options.maxRedirects ?? DEFAULT_MAX_REDIRECTS : 0;
   const allowedPorts = new Set<number>(options.allowedPorts ?? [80, 443]);
 
   const controller = new AbortController();
@@ -732,7 +734,7 @@ export async function safeFetch(
       if (REDIRECT_STATUSES.has(response.status) && location) {
         response.cancel();
         pending = null;
-        if (method !== 'GET') {
+        if (!isRedirectableMethod) {
           return {
             url: current,
             status: response.status,
@@ -765,6 +767,11 @@ export async function safeFetch(
       }
       if (!matchesContentType(contentType, options.allowedContentTypes)) {
         throw new SafeFetchError('content_type');
+      }
+      if (method === 'HEAD') {
+        response.cancel();
+        pending = null;
+        return { url: current, status: response.status, ok, contentType, body: '', truncated: false };
       }
 
       const chunks: Uint8Array[] = [];

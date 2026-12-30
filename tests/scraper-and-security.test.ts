@@ -486,6 +486,80 @@ describe('safeFetch', () => {
     assert.equal(allowedResult.ok, true);
     assert.equal(allowedResult.body, 'ok');
   });
+
+  it('supports method HEAD with SSRF-checked redirects, wildcard content types, and zero body reads', async () => {
+    const seenMethods: string[] = [];
+    let bodyReadAttempted = false;
+    let bodyCancelled = false;
+
+    const deps: SafeFetchDeps = {
+      lookup: async (hostname) => {
+        if (hostname === 'head.example.com') return [{ address: '93.184.216.34', family: 4 }];
+        if (hostname === 'target.example.com') return [{ address: '1.1.1.1', family: 4 }];
+        if (hostname === 'private.example.com') return [{ address: '10.0.0.5', family: 4 }];
+        return [];
+      },
+      transport: async (req) => {
+        seenMethods.push(req.method);
+        if (req.url.pathname === '/redirect-ok') {
+          return makeTransportResponse(301, { location: 'https://target.example.com/resource.pdf' });
+        }
+        if (req.url.pathname === '/redirect-ssrf') {
+          return makeTransportResponse(302, { location: 'http://private.example.com/internal' });
+        }
+        return {
+          status: 200,
+          headers: {
+            get(name: string) {
+              return name.toLowerCase() === 'content-type' ? 'application/pdf' : null;
+            },
+          },
+          body: {
+            async *[Symbol.asyncIterator]() {
+              bodyReadAttempted = true;
+              yield Buffer.from('should-not-be-read', 'utf8');
+            },
+          },
+          cancel() {
+            bodyCancelled = true;
+          },
+        };
+      },
+    };
+
+    const res = await safeFetch(
+      'https://head.example.com/redirect-ok',
+      {
+        method: 'HEAD',
+        timeoutMs: 2000,
+        allowedContentTypes: ['*'],
+      },
+      deps
+    );
+
+    assert.equal(res.ok, true);
+    assert.equal(res.status, 200);
+    assert.equal(res.url.toString(), 'https://target.example.com/resource.pdf');
+    assert.equal(res.body, '');
+    assert.equal(res.truncated, false);
+    assert.deepEqual(seenMethods, ['HEAD', 'HEAD']);
+    assert.equal(bodyReadAttempted, false);
+    assert.equal(bodyCancelled, true);
+
+    await assert.rejects(
+      () =>
+        safeFetch(
+          'https://head.example.com/redirect-ssrf',
+          {
+            method: 'HEAD',
+            timeoutMs: 2000,
+            allowedContentTypes: ['*'],
+          },
+          deps
+        ),
+      (err: unknown) => err instanceof SafeFetchError && err.code === 'blocked_address'
+    );
+  });
 });
 
 describe('readJsonBody & isAllowedApiOrigin', () => {

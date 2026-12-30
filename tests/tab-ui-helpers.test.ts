@@ -391,49 +391,72 @@ describe('formatLinksAsPlainUrls & formatLinksAsMarkdown', () => {
 });
 
 describe('board URL filter query helpers', () => {
-  it('parses valid status, tag, and group params and falls back safely on invalid values', async () => {
+  it('parses valid status, repeated tag, tagMode, and group params and falls back safely on invalid values', async () => {
     const { parseBoardFiltersFromSearch } = await import('../lib/tab-ui-helpers');
 
     assert.deepEqual(parseBoardFiltersFromSearch(''), {
       status: 'active',
-      tag: null,
+      tags: [],
+      tagMode: 'all',
       folderId: null,
     });
     assert.deepEqual(parseBoardFiltersFromSearch('?status=reading&tag=%23Design&group=grp-1'), {
       status: 'reading',
-      tag: 'Design',
+      tags: ['Design'],
+      tagMode: 'all',
       folderId: 'grp-1',
     });
-    assert.deepEqual(parseBoardFiltersFromSearch('?status=bogus&tag=saved-tab&group=%20%20'), {
+    assert.deepEqual(
+      parseBoardFiltersFromSearch('?tag=React&tag=TypeScript&tag=react&tagMode=any'),
+      {
+        status: 'active',
+        tags: ['React', 'TypeScript'],
+        tagMode: 'any',
+        folderId: null,
+      }
+    );
+    assert.deepEqual(parseBoardFiltersFromSearch('?status=bogus&tag=saved-tab&tagMode=any&group=%20%20'), {
       status: 'active',
-      tag: null,
+      tags: [],
+      tagMode: 'all',
       folderId: null,
     });
     assert.deepEqual(
       parseBoardFiltersFromSearch(`?tag=${'a'.repeat(80)}&group=${'g'.repeat(140)}`),
-      { status: 'active', tag: null, folderId: null }
+      { status: 'active', tags: [], tagMode: 'all', folderId: null }
     );
   });
 
-  it('serializes non-default filters, omits defaults, and preserves unrelated query params', async () => {
+  it('serializes non-default single and multi-tag filters, omits defaults, and preserves unrelated query params', async () => {
     const { buildBoardFilterSearch } = await import('../lib/tab-ui-helpers');
 
     assert.equal(
-      buildBoardFilterSearch('', { status: 'active', tag: null, folderId: null }),
+      buildBoardFilterSearch('', { status: 'active', tags: [], tagMode: 'all', folderId: null }),
       ''
     );
     assert.equal(
       buildBoardFilterSearch('?action=search', {
         status: 'archived',
-        tag: '#React',
+        tags: ['#React'],
+        tagMode: 'any',
         folderId: 'folder-42',
       }),
       '?action=search&status=archived&tag=React&group=folder-42'
     );
     assert.equal(
-      buildBoardFilterSearch('?status=reading&tag=React&group=folder-42&utm=keep', {
+      buildBoardFilterSearch('', {
         status: 'active',
-        tag: 'saved-tab',
+        tags: ['React', 'TypeScript'],
+        tagMode: 'any',
+        folderId: null,
+      }),
+      '?tag=React&tag=TypeScript&tagMode=any'
+    );
+    assert.equal(
+      buildBoardFilterSearch('?status=reading&tag=React&tagMode=any&group=folder-42&utm=keep', {
+        status: 'active',
+        tags: ['saved-tab'],
+        tagMode: 'all',
         folderId: null,
       }),
       '?utm=keep'
@@ -446,5 +469,33 @@ describe('board URL filter query helpers', () => {
       }),
       ''
     );
+  });
+
+  it('matches multi-tag AND/OR filters and toggles/remaps active tag lists cleanly', async () => {
+    const {
+      matchesBoardFilters,
+      toggleTagInFilterList,
+      remapTagFiltersAfterRename,
+      removeTagFromFilterList,
+    } = await import('../lib/tab-ui-helpers');
+
+    const reactTsLink = { status: LinkStatus.UNREAD, tags: ['React', 'TypeScript'] };
+    const reactOnlyLink = { status: LinkStatus.UNREAD, tags: ['React'] };
+
+    assert.equal(matchesBoardFilters(reactTsLink, 'active', ['react', 'typescript'], 'all'), true);
+    assert.equal(matchesBoardFilters(reactOnlyLink, 'active', ['react', 'typescript'], 'all'), false);
+    assert.equal(matchesBoardFilters(reactOnlyLink, 'active', ['react', 'typescript'], 'any'), true);
+
+    assert.deepEqual(toggleTagInFilterList(['React'], 'TypeScript'), ['React', 'TypeScript']);
+    assert.deepEqual(toggleTagInFilterList(['React', 'TypeScript'], 'react'), ['TypeScript']);
+    assert.deepEqual(
+      remapTagFiltersAfterRename(['js', 'React'], 'JS', 'JavaScript'),
+      ['JavaScript', 'React']
+    );
+    assert.deepEqual(
+      remapTagFiltersAfterRename(['js', 'JavaScript'], 'js', 'JavaScript'),
+      ['JavaScript']
+    );
+    assert.deepEqual(removeTagFromFilterList(['React', 'CSS'], 'css'), ['React']);
   });
 });

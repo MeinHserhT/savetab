@@ -55,6 +55,7 @@ import {
 import type { ParsedTabGroupDrop } from '@/lib/tab-group-drop';
 import {
   BoardStatusFilter,
+  type BoardTagFilterMode,
   copyTextToClipboard,
   countLinksByStatus,
   filterLinksByBoardFilters,
@@ -62,11 +63,14 @@ import {
   formatLinksAsPlainUrls,
   getVisibleLinkTags,
   matchesBoardFilters,
-  normalizeTagFilterKey,
+  normalizeTagFilterList,
   pickNextTabGroupColor,
+  removeTagFromFilterList,
   scrollContainerBy,
   scrollToBoardColumn,
+  toggleTagInFilterList,
 } from '@/lib/tab-ui-helpers';
+import { isLinkBroken } from '@/lib/workspace-hygiene';
 import { IconSwap } from '@/components/IconSwap';
 import {
   formatShortcutCopy,
@@ -93,16 +97,20 @@ import {
 } from '@/components/kanban/OpenAllConfirmModal';
 import { snapshotDataTransfer } from '@/components/kanban/board-drop-utils';
 import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
+import type { HygieneStudioTab } from '@/components/HygieneStudioModal';
 
 export interface KanbanBoardProps {
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
   onEditLink?: (link: LinkItem) => void;
   onOpenImportModal?: (prefill?: ImportModalPrefill) => void;
+  onOpenHygieneStudio?: (tab?: HygieneStudioTab) => void;
   isMobileDrawerOpen?: boolean;
   onOpenMobileDrawer?: () => void;
   mobileDrawerTriggerRef?: React.RefObject<HTMLButtonElement | null>;
-  activeTagFilter?: string | null;
-  onActiveTagFilterChange?: (tag: string | null) => void;
+  activeTags?: readonly string[];
+  onActiveTagsChange?: (tags: string[]) => void;
+  tagFilterMode?: BoardTagFilterMode;
+  onTagFilterModeChange?: (mode: BoardTagFilterMode) => void;
   statusFilter?: BoardStatusFilter;
   onStatusFilterChange?: (status: BoardStatusFilter) => void;
   activeFacets?: ReadonlySet<BoardFacetFilter>;
@@ -161,14 +169,6 @@ function isLinkOlderThanDays(link: LinkItem, days: number, nowMs: number): boole
   const parsed = Date.parse(link.created_at || '');
   if (!Number.isFinite(parsed)) return false;
   return nowMs - parsed >= days * DAY_MS;
-}
-
-function isLinkBroken(link: LinkItem): boolean {
-  return (
-    link.scrape_status === 'degraded' &&
-    typeof link.http_status === 'number' &&
-    link.http_status >= 400
-  );
 }
 
 function resolveEventTargetElement(target: EventTarget | null): Element | null {
@@ -460,11 +460,14 @@ export function KanbanBoard({
   onOpenAddModal,
   onEditLink,
   onOpenImportModal,
+  onOpenHygieneStudio,
   isMobileDrawerOpen = false,
   onOpenMobileDrawer,
   mobileDrawerTriggerRef,
-  activeTagFilter: activeTagFilterProp,
-  onActiveTagFilterChange,
+  activeTags: activeTagsProp,
+  onActiveTagsChange,
+  tagFilterMode: tagFilterModeProp,
+  onTagFilterModeChange,
   statusFilter: statusFilterProp,
   onStatusFilterChange,
   activeFacets: activeFacetsProp,
@@ -584,26 +587,46 @@ export function KanbanBoard({
     }
   }, [statusFilter, archivedLoaded, ensureArchivedLinksLoaded]);
 
-  const [uncontrolledTagFilter, setUncontrolledTagFilter] = useState<
-    string | null
-  >(null);
-  const isTagFilterControlled = activeTagFilterProp !== undefined;
-  const activeTagFilter = isTagFilterControlled
-    ? activeTagFilterProp
-    : uncontrolledTagFilter;
+  const [uncontrolledTags, setUncontrolledTags] = useState<string[]>([]);
+  const isTagsControlled = activeTagsProp !== undefined;
+  const activeTags = useMemo(
+    () =>
+      normalizeTagFilterList(
+        isTagsControlled ? activeTagsProp : uncontrolledTags
+      ),
+    [isTagsControlled, activeTagsProp, uncontrolledTags]
+  );
+  const activeTagKeys = useMemo(
+    () => new Set(activeTags.map((tag) => tag.toLowerCase())),
+    [activeTags]
+  );
 
-  const setActiveTagFilter = useCallback(
-    (nextTag: string | null) => {
-      const normalized =
-        typeof nextTag === 'string' && nextTag.trim()
-          ? nextTag.trim().replace(/^#+/, '').trim()
-          : null;
-      if (!isTagFilterControlled) {
-        setUncontrolledTagFilter(normalized);
+  const setActiveTags = useCallback(
+    (nextTags: string[]) => {
+      const normalized = normalizeTagFilterList(nextTags);
+      if (!isTagsControlled) {
+        setUncontrolledTags(normalized);
       }
-      onActiveTagFilterChange?.(normalized);
+      onActiveTagsChange?.(normalized);
     },
-    [isTagFilterControlled, onActiveTagFilterChange]
+    [isTagsControlled, onActiveTagsChange]
+  );
+
+  const [uncontrolledTagMode, setUncontrolledTagMode] =
+    useState<BoardTagFilterMode>('all');
+  const isTagModeControlled = tagFilterModeProp !== undefined;
+  const tagFilterMode: BoardTagFilterMode = isTagModeControlled
+    ? tagFilterModeProp
+    : uncontrolledTagMode;
+
+  const setTagFilterMode = useCallback(
+    (nextMode: BoardTagFilterMode) => {
+      if (!isTagModeControlled) {
+        setUncontrolledTagMode(nextMode);
+      }
+      onTagFilterModeChange?.(nextMode);
+    },
+    [isTagModeControlled, onTagFilterModeChange]
   );
 
   const [uncontrolledFacets, setUncontrolledFacets] = useState<
@@ -666,10 +689,6 @@ export function KanbanBoard({
     null
   );
 
-  const handleClearTagFilter = useCallback(() => {
-    setActiveTagFilter(null);
-  }, [setActiveTagFilter]);
-
   const handleToggleTagExplorer = useCallback(() => {
     setIsTagExplorerOpen((prev) => !prev);
   }, []);
@@ -726,7 +745,8 @@ export function KanbanBoard({
   } | null>(null);
   const groupedClusterMapRef = useRef<Map<string, LaneClusterEntry>>(new Map());
   const statusFilterRef = useRef<BoardStatusFilter>(statusFilter);
-  const activeTagFilterRef = useRef<string | null>(activeTagFilter);
+  const activeTagsRef = useRef<readonly string[]>(activeTags);
+  const tagFilterModeRef = useRef<BoardTagFilterMode>(tagFilterMode);
   const bookmarkDropAssistRef = useRef(bookmarkDropAssist);
 
   useEffect(() => {
@@ -734,12 +754,27 @@ export function KanbanBoard({
   }, [statusFilter]);
 
   useEffect(() => {
-    activeTagFilterRef.current = activeTagFilter;
-  }, [activeTagFilter]);
+    activeTagsRef.current = activeTags;
+  }, [activeTags]);
+
+  useEffect(() => {
+    tagFilterModeRef.current = tagFilterMode;
+  }, [tagFilterMode]);
 
   useEffect(() => {
     bookmarkDropAssistRef.current = bookmarkDropAssist;
   }, [bookmarkDropAssist]);
+
+  const handleRemoveTagFilter = useCallback(
+    (tag: string) => {
+      setActiveTags(removeTagFromFilterList(activeTagsRef.current, tag));
+    },
+    [setActiveTags]
+  );
+
+  const handleToggleTagFilterMode = useCallback(() => {
+    setTagFilterMode(tagFilterModeRef.current === 'any' ? 'all' : 'any');
+  }, [setTagFilterMode]);
 
   // Refs keep drag/edit callbacks referentially stable so React.memo on LaneColumn,
   // TabSubGroup, TabCard, and BottomNavFolderButton holds across drag/hover/edit updates.
@@ -830,11 +865,16 @@ export function KanbanBoard({
 
   const isBoardFiltered =
     statusFilter !== 'active' ||
-    Boolean(normalizeTagFilterKey(activeTagFilter)) ||
+    activeTags.length > 0 ||
     activeFacets.size > 0;
 
   const filteredLinks = useMemo(() => {
-    const base = filterLinksByBoardFilters(links, statusFilter, activeTagFilter);
+    const base = filterLinksByBoardFilters(
+      links,
+      statusFilter,
+      activeTags,
+      tagFilterMode
+    );
     if (activeFacets.size === 0) return base;
     return base.filter((item) => {
       if (activeFacets.has('pinned') && !item.pinned) return false;
@@ -847,7 +887,15 @@ export function KanbanBoard({
         return false;
       return true;
     });
-  }, [links, statusFilter, activeTagFilter, activeFacets, duplicateMap, nowMs]);
+  }, [
+    links,
+    statusFilter,
+    activeTags,
+    tagFilterMode,
+    activeFacets,
+    duplicateMap,
+    nowMs,
+  ]);
 
   const bottomNavFolderCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -1077,22 +1125,31 @@ export function KanbanBoard({
 
     if (targetLink) {
       const currentStatusFilter = statusFilterRef.current;
-      const currentTagFilter = activeTagFilterRef.current;
-      if (!matchesBoardFilters(targetLink, currentStatusFilter, currentTagFilter)) {
+      const currentTags = activeTagsRef.current;
+      const currentTagMode = tagFilterModeRef.current;
+      if (
+        !matchesBoardFilters(
+          targetLink,
+          currentStatusFilter,
+          currentTags,
+          currentTagMode
+        )
+      ) {
         if (targetLink.status === LinkStatus.ARCHIVED) {
           setStatusFilter('archived');
         } else if (currentStatusFilter !== 'active') {
           setStatusFilter('active');
         }
         if (
-          currentTagFilter &&
+          currentTags.length > 0 &&
           !matchesBoardFilters(
             targetLink,
             targetLink.status === LinkStatus.ARCHIVED ? 'archived' : 'active',
-            currentTagFilter
+            currentTags,
+            currentTagMode
           )
         ) {
-          setActiveTagFilter(null);
+          setActiveTags([]);
         }
       }
       const currentFacets = activeFacetsRef.current;
@@ -1158,7 +1215,7 @@ export function KanbanBoard({
     highlightNonce,
     clearHighlightedLinkId,
     setActiveFolderId,
-    setActiveTagFilter,
+    setActiveTags,
     setStatusFilter,
     updateFolder,
     updateFacets,
@@ -2341,23 +2398,18 @@ export function KanbanBoard({
 
   const handleFilterByTag = useCallback(
     (tag: string) => {
-      const nextKey = normalizeTagFilterKey(tag);
-      const currentKey = normalizeTagFilterKey(activeTagFilterRef.current);
-      if (nextKey && nextKey === currentKey) {
-        setActiveTagFilter(null);
-      } else {
-        setActiveTagFilter(tag);
-      }
+      setActiveTags(toggleTagInFilterList(activeTagsRef.current, tag));
     },
-    [setActiveTagFilter]
+    [setActiveTags]
   );
 
   const handleClearFilters = useCallback(() => {
     setStatusFilter('active');
-    setActiveTagFilter(null);
+    setActiveTags([]);
+    setTagFilterMode('all');
     updateFacets(() => new Set());
     setShowEmptyLanesOverride(false);
-  }, [setStatusFilter, setActiveTagFilter, updateFacets]);
+  }, [setStatusFilter, setActiveTags, setTagFilterMode, updateFacets]);
 
   const handleToggleCollapseLane = useCallback(
     (groupId: string) => {
@@ -3093,8 +3145,10 @@ export function KanbanBoard({
           activeFacets={activeFacets}
           onToggleFacet={handleToggleFacet}
           facetCounts={facetCounts}
-          activeTagFilter={activeTagFilter}
-          onClearTagFilter={handleClearTagFilter}
+          activeTags={activeTags}
+          tagFilterMode={tagFilterMode}
+          onRemoveTagFilter={handleRemoveTagFilter}
+          onToggleTagFilterMode={handleToggleTagFilterMode}
           isTagExplorerOpen={isTagExplorerOpen}
           onToggleTagExplorer={handleToggleTagExplorer}
           tagCount={availableWorkspaceTags.length}
@@ -3110,14 +3164,22 @@ export function KanbanBoard({
           onToggleCollapseAll={handleToggleCollapseAll}
           enrichmentProgress={enrichmentProgress}
           onCancelEnrichment={cancelEnrichment}
+          onOpenHygieneStudio={onOpenHygieneStudio}
         />
       )}
 
       {isTagExplorerOpen && availableWorkspaceTags.length > 0 && (
         <TagExplorerBar
           tags={availableWorkspaceTags}
-          activeTagFilter={activeTagFilter}
-          onSelectTag={setActiveTagFilter}
+          activeTags={activeTags}
+          tagFilterMode={tagFilterMode}
+          onToggleTag={handleFilterByTag}
+          onTagFilterModeChange={setTagFilterMode}
+          onOpenTagManager={
+            onOpenHygieneStudio
+              ? () => onOpenHygieneStudio('tags')
+              : undefined
+          }
           onClose={handleCloseTagExplorer}
         />
       )}
@@ -3131,7 +3193,7 @@ export function KanbanBoard({
           highlightedLinkId={highlightedLinkId}
           selectedLinkIds={selectedLinkIds}
           isSelectionMode={isSelectionMode}
-          activeTagFilter={activeTagFilter}
+          activeTagKeys={activeTagKeys}
           onUpdateLinkMeta={updateLink}
           onDeleteLink={handleDeleteLink}
           onToggleSelectLink={handleToggleSelectLink}
@@ -3458,7 +3520,7 @@ export function KanbanBoard({
                 cardDensity={cardDensity}
                 isLoading={isLoading}
                 isFiltered={isBoardFiltered}
-                activeTagFilter={activeTagFilter}
+                activeTagKeys={activeTagKeys}
                 isFocused={activeFolderId === group.id}
                 isDropTarget={isDropTarget}
                 isDraggingThisGroup={isDraggingThisGroup}

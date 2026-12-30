@@ -39,6 +39,8 @@ export interface Translations {
     keepLocalDataBtn: string;
     clearingLocalData: string;
     shortcutsBtn: string;
+    hygieneStudioBtn: string;
+    hygieneStudioDesc: string;
   };
   theme: {
     selectorAria: string;
@@ -222,6 +224,12 @@ export interface Translations {
     unarchiveTab: string;
     archivedBadge: string;
     readingBadge: string;
+    tagModeAria: string;
+    tagModeAll: string;
+    tagModeAny: string;
+    manageTagsBtn: string;
+    hygieneBtn: string;
+    hygieneBtnAria: string;
   };
   lane: {
     collapseLane: string;
@@ -562,6 +570,8 @@ export interface Translations {
     actionShortcuts: string;
     actionShortcutsDesc: string;
     actionToggleView: string;
+    actionHygieneStudio: string;
+    actionHygieneStudioDesc: string;
   };
   exportWorkspace: {
     triggerBtn: string;
@@ -713,5 +723,86 @@ export interface Translations {
     backToAppBtn: string;
     tabCountLabel: (count: number) => string;
     confirmOpenAll: (count: number) => string;
+  };
+  hygiene: {
+    modalTitle: string;
+    modalSubtitle: string;
+    closeAria: string;
+    loadingArchived: string;
+    tabHealth: string;
+    tabDuplicates: string;
+    tabTags: string;
+    // Health Scanner
+    scopeLabel: string;
+    scopeActive: string;
+    scopeAll: string;
+    scopeCurrentFolder: string;
+    scopeBrokenOnly: string;
+    startScanBtn: string;
+    rescanBtn: string;
+    stopScanBtn: string;
+    scanningProgress: (done: number, total: number) => string;
+    scanEmptyHint: string;
+    scanNoTargets: string;
+    scanCompleteSummary: (checked: number, issues: number) => string;
+    scanCachedHint: string;
+    scanErrorNotice: string;
+    filterIssues: string;
+    filterBroken: string;
+    filterUnreachable: string;
+    filterRestricted: string;
+    filterRedirected: string;
+    filterHealthy: string;
+    statusBroken: (code: number) => string;
+    statusRestricted: (code: number) => string;
+    statusRedirected: string;
+    statusUnreachable: string;
+    statusTimeout: string;
+    statusHealthy: (code: number) => string;
+    restrictedHint: string;
+    redirectTargetLabel: (url: string) => string;
+    updateRedirectBtn: string;
+    updatedRedirectNotice: string;
+    updateRedirectDuplicateErr: string;
+    waybackBtn: string;
+    retryOneBtn: string;
+    selectAllIssues: string;
+    deselectAllIssues: string;
+    archiveSelectedBtn: (count: number) => string;
+    deleteSelectedBtn: (count: number) => string;
+    noFilterMatches: string;
+    // Duplicate Merger
+    duplicatesEmptyTitle: string;
+    duplicatesEmptyDesc: string;
+    mergeTagsOption: string;
+    preservePinnedOption: string;
+    preserveActiveOption: string;
+    copiesBadge: (count: number) => string;
+    keepBadge: string;
+    selectToKeepAria: (groupName: string) => string;
+    mergeClusterBtn: string;
+    mergeAllBtn: (extraCount: number) => string;
+    mergingBtn: string;
+    mergedDuplicatesUndoNotice: (clusters: number, removed: number) => string;
+    // Tag Manager
+    tagsSearchPlaceholder: string;
+    tagsEmptyTitle: string;
+    tagsEmptyDesc: string;
+    similarTagsTitle: string;
+    mergeSimilarBtn: (source: string, target: string) => string;
+    tagUsageMeta: (active: number, archived: number) => string;
+    filterBoardBtn: string;
+    renameTagBtn: string;
+    renameInputPlaceholder: string;
+    renameSaveBtn: string;
+    mergeSaveBtn: string;
+    mergePreviewHint: (source: string, target: string, count: number) => string;
+    deleteTagBtn: string;
+    confirmDeleteTagBtn: string;
+    cancelBtn: string;
+    tagInvalidErr: string;
+    tagRenamedUndoNotice: (from: string, to: string, count: number) => string;
+    tagMergedUndoNotice: (from: string, to: string, count: number) => string;
+    tagDeletedUndoNotice: (tag: string, count: number) => string;
   };
 }

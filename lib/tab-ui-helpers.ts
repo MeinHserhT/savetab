@@ -236,9 +236,21 @@ export interface BoardStatusCounts {
 
 const INTERNAL_TAG_KEYS = new Set(['saved-tab']);
 
+export type BoardTagFilterMode = 'all' | 'any';
+export const MAX_ACTIVE_TAG_FILTERS = 10;
+
 export interface BoardUrlFilterState {
   status: BoardStatusFilter;
-  tag: string | null;
+  tags: string[];
+  tagMode: BoardTagFilterMode;
+  folderId: string | null;
+}
+
+export interface BoardUrlFilterInput {
+  status: BoardStatusFilter;
+  tags?: readonly string[];
+  tag?: string | null;
+  tagMode?: BoardTagFilterMode;
   folderId: string | null;
 }
 
@@ -266,6 +278,73 @@ function normalizeUrlTagParam(rawTag: string | null | undefined): string | null 
   return display;
 }
 
+/** Deduplicates and normalizes a tag filter list (accepts single tag or array). */
+export function normalizeTagFilterList(
+  rawTags: string | readonly string[] | null | undefined,
+  maxTags = MAX_ACTIVE_TAG_FILTERS
+): string[] {
+  if (!rawTags) return [];
+  const items = typeof rawTags === 'string' ? [rawTags] : rawTags;
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (result.length >= maxTags) break;
+    const display = normalizeUrlTagParam(item);
+    if (!display) continue;
+    const key = display.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(display);
+  }
+  return result;
+}
+
+/** Toggles a tag inside an active multi-tag filter list (case-insensitive). */
+export function toggleTagInFilterList(
+  currentTags: readonly string[],
+  rawTag: string
+): string[] {
+  const display = normalizeUrlTagParam(rawTag);
+  if (!display) return [...currentTags];
+  const key = display.toLowerCase();
+  const normalizedCurrent = normalizeTagFilterList(currentTags);
+  const exists = normalizedCurrent.some((tag) => tag.toLowerCase() === key);
+  if (exists) {
+    return normalizedCurrent.filter((tag) => tag.toLowerCase() !== key);
+  }
+  if (normalizedCurrent.length >= MAX_ACTIVE_TAG_FILTERS) {
+    return normalizedCurrent;
+  }
+  return [...normalizedCurrent, display];
+}
+
+/** Removes a specific tag from an active multi-tag filter list (case-insensitive). */
+export function removeTagFromFilterList(
+  currentTags: readonly string[],
+  rawTag: string
+): string[] {
+  const key = normalizeTagFilterKey(rawTag);
+  if (!key) return [...currentTags];
+  return normalizeTagFilterList(currentTags).filter(
+    (tag) => tag.toLowerCase() !== key
+  );
+}
+
+/** Remaps active tag filters when a tag is renamed or merged globally in Tag Manager. */
+export function remapTagFiltersAfterRename(
+  currentTags: readonly string[],
+  sourceTag: string,
+  targetTag: string
+): string[] {
+  const sourceKey = normalizeTagFilterKey(sourceTag);
+  const cleanTarget = normalizeUrlTagParam(targetTag);
+  if (!sourceKey || !cleanTarget) return normalizeTagFilterList(currentTags);
+  const mapped = normalizeTagFilterList(currentTags).map((tag) =>
+    tag.toLowerCase() === sourceKey ? cleanTarget : tag
+  );
+  return normalizeTagFilterList(mapped);
+}
+
 function normalizeUrlGroupParam(rawGroup: string | null | undefined): string | null {
   if (typeof rawGroup !== 'string') return null;
   const trimmed = rawGroup.trim();
@@ -275,21 +354,24 @@ function normalizeUrlGroupParam(rawGroup: string | null | undefined): string | n
   return trimmed;
 }
 
-/** Parses `status`, `tag`, and `group` query parameters into normalized board filter state. */
+/** Parses `status`, repeated `tag`, `tagMode`, and `group` query parameters into normalized board filter state. */
 export function parseBoardFiltersFromSearch(search: string): BoardUrlFilterState {
   const params = new URLSearchParams(search);
   const rawStatus = params.get('status')?.trim().toLowerCase() as BoardStatusFilter | undefined;
   const status: BoardStatusFilter =
     rawStatus && NON_DEFAULT_STATUS_FILTERS.has(rawStatus) ? rawStatus : 'active';
-  const tag = normalizeUrlTagParam(params.get('tag'));
+  const tags = normalizeTagFilterList(params.getAll('tag'));
+  const rawTagMode = params.get('tagMode')?.trim().toLowerCase();
+  const tagMode: BoardTagFilterMode =
+    tags.length > 1 && rawTagMode === 'any' ? 'any' : 'all';
   const folderId = normalizeUrlGroupParam(params.get('group'));
-  return { status, tag, folderId };
+  return { status, tags, tagMode, folderId };
 }
 
 /** Builds a query string preserving unrelated params while omitting default/empty filter values. */
 export function buildBoardFilterSearch(
   currentSearch: string,
-  state: BoardUrlFilterState
+  state: BoardUrlFilterInput
 ): string {
   const params = new URLSearchParams(currentSearch);
   if (state.status !== 'active' && NON_DEFAULT_STATUS_FILTERS.has(state.status)) {
@@ -298,11 +380,18 @@ export function buildBoardFilterSearch(
     params.delete('status');
   }
 
-  const normalizedTag = normalizeUrlTagParam(state.tag);
-  if (normalizedTag) {
-    params.set('tag', normalizedTag);
+  const normalizedTags = normalizeTagFilterList(
+    state.tags !== undefined ? state.tags : state.tag
+  );
+  params.delete('tag');
+  for (const tag of normalizedTags) {
+    params.append('tag', tag);
+  }
+
+  if (normalizedTags.length > 1 && state.tagMode === 'any') {
+    params.set('tagMode', 'any');
   } else {
-    params.delete('tag');
+    params.delete('tagMode');
   }
 
   const normalizedGroup = normalizeUrlGroupParam(state.folderId);
@@ -384,7 +473,8 @@ export function getVisibleStatusFilters(
 export function matchesBoardFilters(
   link: Pick<LinkItem, 'status' | 'tags'>,
   statusFilter: BoardStatusFilter,
-  tagFilter?: string | null
+  tagFilter?: string | readonly string[] | null,
+  tagMode: BoardTagFilterMode = 'all'
 ): boolean {
   if (statusFilter === 'active') {
     if (link.status === LinkStatus.ARCHIVED) return false;
@@ -398,11 +488,28 @@ export function matchesBoardFilters(
     if (link.status !== LinkStatus.ARCHIVED) return false;
   }
 
-  const normalizedTag = normalizeTagFilterKey(tagFilter);
-  if (!normalizedTag) return true;
+  const rawItems = !tagFilter
+    ? []
+    : typeof tagFilter === 'string'
+      ? [tagFilter]
+      : tagFilter;
+  const requiredTagKeys: string[] = [];
+  const seenKeys = new Set<string>();
+  for (const raw of rawItems) {
+    const key = normalizeTagFilterKey(raw);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    requiredTagKeys.push(key);
+  }
+  if (requiredTagKeys.length === 0) return true;
 
-  const visibleTags = getVisibleLinkTags(link.tags);
-  return visibleTags.some((tag) => tag.toLowerCase() === normalizedTag);
+  const linkTagKeys = new Set(
+    getVisibleLinkTags(link.tags).map((tag) => tag.toLowerCase())
+  );
+  if (tagMode === 'any') {
+    return requiredTagKeys.some((key) => linkTagKeys.has(key));
+  }
+  return requiredTagKeys.every((key) => linkTagKeys.has(key));
 }
 
 export function filterLinksByBoardFilters<
@@ -410,10 +517,11 @@ export function filterLinksByBoardFilters<
 >(
   links: readonly T[],
   statusFilter: BoardStatusFilter,
-  tagFilter?: string | null
+  tagFilter?: string | readonly string[] | null,
+  tagMode: BoardTagFilterMode = 'all'
 ): T[] {
   return links.filter((link) =>
-    matchesBoardFilters(link, statusFilter, tagFilter)
+    matchesBoardFilters(link, statusFilter, tagFilter, tagMode)
   );
 }
 

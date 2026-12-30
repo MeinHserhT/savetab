@@ -19,10 +19,8 @@ import {
 } from 'lucide-react';
 import type { DuplicateLinkInfo } from '@/lib/duplicate-highlight';
 import { Folder, LinkItem, LinkStatus, TabGroupColor } from '@/lib/types';
-import {
-  getVisibleLinkTags,
-  normalizeTagFilterKey,
-} from '@/lib/tab-ui-helpers';
+import { getVisibleLinkTags } from '@/lib/tab-ui-helpers';
+import { isLinkBroken } from '@/lib/workspace-hygiene';
 import { toHttpUrlOrEmpty } from '@/lib/kanban-rules';
 import { useLanguageStore } from '@/store/useLanguageStore';
 import { useLinkStore } from '@/store/useLinkStore';
@@ -47,7 +45,7 @@ export interface BoardListViewProps {
   highlightedLinkId: string | null;
   selectedLinkIds: ReadonlySet<string>;
   isSelectionMode: boolean;
-  activeTagFilter: string | null;
+  activeTagKeys?: ReadonlySet<string>;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
   onDeleteLink: (linkId: string) => void;
   onToggleSelectLink: (
@@ -78,7 +76,7 @@ export const BoardListView = React.memo(function BoardListView({
   highlightedLinkId,
   selectedLinkIds,
   isSelectionMode,
-  activeTagFilter,
+  activeTagKeys,
   onUpdateLinkMeta,
   onDeleteLink,
   onToggleSelectLink,
@@ -175,7 +173,6 @@ export const BoardListView = React.memo(function BoardListView({
 
   const renderedLinks = sortedLinks.slice(0, effectiveLimit);
   const remaining = Math.max(0, sortedLinks.length - renderedLinks.length);
-  const activeTagKey = normalizeTagFilterKey(activeTagFilter);
 
   if (sortedLinks.length === 0) {
     return (
@@ -219,7 +216,7 @@ export const BoardListView = React.memo(function BoardListView({
               data-testid="list-view-sort-select"
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as ListSortMode)}
-              className="min-h-[40px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2 py-0.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] tf-card-meta font-medium"
+              className="min-h-[44px] md:min-h-[var(--tf-ctl-sm)] touch:min-h-[44px] px-2 py-0.5 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text)] tf-card-meta font-medium"
             >
               <option value="pinned-newest">{t.filters.sortPinnedFirst}</option>
               <option value="newest">{t.filters.sortNewest}</option>
@@ -243,10 +240,7 @@ export const BoardListView = React.memo(function BoardListView({
             const isHighlighted = highlightedLinkId === link.id;
             const isReading = link.status === LinkStatus.READING;
             const isArchived = link.status === LinkStatus.ARCHIVED;
-            const isBroken =
-              link.scrape_status === 'degraded' &&
-              typeof link.http_status === 'number' &&
-              link.http_status >= 400;
+            const isBroken = isLinkBroken(link);
             const isRefreshing = refreshingLinkId === link.id;
             const displayTitle = autoTranslateCjk
               ? link.title
@@ -418,9 +412,9 @@ export const BoardListView = React.memo(function BoardListView({
                         />
                       )}
                       {visibleTags.map((tag) => {
-                        const isTagActive =
-                          Boolean(activeTagKey) &&
-                          tag.toLowerCase() === activeTagKey;
+                        const isTagActive = Boolean(
+                          activeTagKeys?.has(tag.toLowerCase())
+                        );
                         return (
                           <button
                             key={tag}

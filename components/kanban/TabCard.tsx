@@ -26,10 +26,8 @@ import {
   toHttpUrlOrEmpty,
 } from '@/lib/kanban-rules';
 import { LinkItem, LinkStatus } from '@/lib/types';
-import {
-  getVisibleLinkTags,
-  normalizeTagFilterKey,
-} from '@/lib/tab-ui-helpers';
+import { getVisibleLinkTags } from '@/lib/tab-ui-helpers';
+import { isLinkBroken } from '@/lib/workspace-hygiene';
 import {
   queueBatchCJKTranslation,
   shouldTranslateCJKTitle,
@@ -68,7 +66,7 @@ export interface TabCardProps {
   isHighlighted?: boolean;
   isSelected?: boolean;
   isSelectionMode?: boolean;
-  activeTagFilter?: string | null;
+  activeTagKeys?: ReadonlySet<string>;
   duplicateInfo?: DuplicateLinkInfo | null;
   dropPosition: 'before' | 'after' | null;
   onUpdateLinkMeta: (linkId: string, patch: TabCardMetaPatch) => void;
@@ -130,7 +128,7 @@ export const TabCard = React.memo(function TabCard({
   isHighlighted,
   isSelected = false,
   isSelectionMode = false,
-  activeTagFilter = null,
+  activeTagKeys,
   duplicateInfo = null,
   dropPosition,
   onUpdateLinkMeta,
@@ -584,7 +582,6 @@ export const TabCard = React.memo(function TabCard({
   const visibleTags = useMemo(() => getVisibleLinkTags(link.tags), [link.tags]);
   const displayedTags = visibleTags.slice(0, density === 'compact' ? 2 : 3);
   const overflowTagCount = Math.max(0, visibleTags.length - displayedTags.length);
-  const activeTagKey = normalizeTagFilterKey(activeTagFilter);
   const trimmedDescription = (link.description || '').trim();
 
   const rawPrimaryImageUrl =
@@ -605,10 +602,7 @@ export const TabCard = React.memo(function TabCard({
         : 'tf-card-cv'
       : '';
 
-  const isBroken =
-    link.scrape_status === 'degraded' &&
-    typeof link.http_status === 'number' &&
-    link.http_status >= 400;
+  const isBroken = isLinkBroken(link);
 
   const brokenBadge = isBroken ? (
     <button
@@ -1010,9 +1004,9 @@ export const TabCard = React.memo(function TabCard({
                   className="pl-9 md:pl-5 touch:pl-9 flex flex-wrap items-center gap-x-1 gap-y-2 md:gap-y-1 pt-0.5"
                 >
                   {displayedTags.map((tag) => {
-                    const isTagActive =
-                      Boolean(activeTagKey) &&
-                      tag.toLowerCase() === activeTagKey;
+                    const isTagActive = Boolean(
+                      activeTagKeys?.has(tag.toLowerCase())
+                    );
                     return (
                       <button
                         key={tag}
@@ -1057,9 +1051,9 @@ export const TabCard = React.memo(function TabCard({
               <div className="pl-9 md:pl-5 touch:pl-9 pt-0.5 flex flex-wrap items-center gap-1">
                 {duplicateBadge}
                 {displayedTags.map((tag) => {
-                  const isTagActive =
-                    Boolean(activeTagKey) &&
-                    tag.toLowerCase() === activeTagKey;
+                  const isTagActive = Boolean(
+                    activeTagKeys?.has(tag.toLowerCase())
+                  );
                   return (
                     <button
                       key={tag}

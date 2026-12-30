@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Keyboard,
   Loader2,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -27,16 +28,20 @@ interface HeaderToolsMenuProps {
   onOpenImportModal: () => void;
   onOpenBackgroundModal: () => void;
   onOpenShortcutsModal?: () => void;
+  onOpenHygieneStudio?: () => void;
   onPreloadImportModal?: () => void;
   onPreloadBackgroundModal?: () => void;
+  onPreloadHygieneStudio?: () => void;
 }
 
 export function HeaderToolsMenu({
   onOpenImportModal,
   onOpenBackgroundModal,
   onOpenShortcutsModal,
+  onOpenHygieneStudio,
   onPreloadImportModal,
   onPreloadBackgroundModal,
+  onPreloadHygieneStudio,
 }: HeaderToolsMenuProps) {
   const authUser = useLinkStore((s) => s.authUser);
   const cardDensity = useLinkStore((s) => s.cardDensity);
@@ -168,6 +173,7 @@ export function HeaderToolsMenu({
   const handlePreloadMenuModals = () => {
     onPreloadBackgroundModal?.();
     onPreloadImportModal?.();
+    onPreloadHygieneStudio?.();
   };
 
   const handleOpenImport = () => {
@@ -408,6 +414,34 @@ export function HeaderToolsMenu({
               />
               <span className="truncate">{t.header.importTabGroupBtn}</span>
             </button>
+
+            {onOpenHygieneStudio && (
+              <button
+                type="button"
+                data-testid="header-menu-hygiene-btn"
+                onPointerEnter={onPreloadHygieneStudio}
+                onFocus={onPreloadHygieneStudio}
+                onClick={() => {
+                  triggerRef.current?.focus();
+                  setIsOpen(false);
+                  onOpenHygieneStudio();
+                }}
+                title={t.header.hygieneStudioDesc}
+                className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] px-2.5 py-1.5 rounded-[var(--tf-radius-md)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] hover:border-[var(--tf-border-strong)] flex items-center justify-between gap-2 tf-text-sm font-medium transition-colors tf-press"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <Sparkles
+                    className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{t.header.hygieneStudioBtn}</span>
+                </span>
+                <ChevronRight
+                  className="w-3.5 h-3.5 text-[var(--tf-text-muted)] shrink-0"
+                  aria-hidden="true"
+                />
+              </button>
+            )}
 
             {onOpenShortcutsModal && (
               <button

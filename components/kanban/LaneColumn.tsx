@@ -529,7 +529,7 @@ export interface LaneColumnProps {
   cardDensity: 'rich' | 'compact';
   isLoading: boolean;
   isFiltered?: boolean;
-  activeTagFilter?: string | null;
+  activeTagKeys?: ReadonlySet<string>;
   isFocused: boolean;
   isDropTarget: boolean;
   isDraggingThisGroup: boolean;
@@ -604,7 +604,7 @@ export const LaneColumn = React.memo(function LaneColumn({
   cardDensity,
   isLoading,
   isFiltered = false,
-  activeTagFilter = null,
+  activeTagKeys,
   isFocused,
   isDropTarget,
   isDraggingThisGroup,
@@ -1516,7 +1516,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                     highlightedLinkId={subHighlightedLinkId}
                     selectedLinkIds={selectedLinkIds}
                     isSelectionMode={isSelectionMode}
-                    activeTagFilter={activeTagFilter}
+                    activeTagKeys={activeTagKeys}
                     duplicateMap={subDuplicateMap}
                     activeDropLinkId={subHasDrop ? activeGroupDropLinkId : null}
                     activeDropPosition={subHasDrop ? activeGroupDropPosition : null}
@@ -1546,7 +1546,7 @@ export const LaneColumn = React.memo(function LaneColumn({
                   isHighlighted={laneHighlightedLinkId === entry.link.id}
                   isSelected={selectedLinkIds.has(entry.link.id)}
                   isSelectionMode={isSelectionMode}
-                  activeTagFilter={activeTagFilter}
+                  activeTagKeys={activeTagKeys}
                   duplicateInfo={duplicateMap?.get(entry.link.id) ?? null}
                   dropPosition={
                     activeGroupDropLinkId === entry.link.id

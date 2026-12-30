@@ -5,6 +5,7 @@ import {
 } from './kanban-rules';
 import { getDuplicateLinkIds } from './duplicate-highlight';
 import { getVisibleLinkTags } from './tab-ui-helpers';
+import { isLinkBroken } from './workspace-hygiene';
 
 export interface SearchLinkHit {
   kind: 'link';
@@ -810,11 +811,7 @@ export function searchWorkspaceWithIndex(
     }
 
     if (parsed.broken) {
-      const isBroken =
-        entry.link.scrape_status === 'degraded' &&
-        typeof entry.link.http_status === 'number' &&
-        entry.link.http_status >= 400;
-      if (!isBroken) continue;
+      if (!isLinkBroken(entry.link)) continue;
       operatorScore += 20;
     }
 

@@ -57,6 +57,11 @@ import {
   validateUserUrlInput,
 } from '../lib/kanban-rules';
 import type { ParsedTabFlowBackup } from '../lib/tab-group-drop';
+import {
+  type DuplicateMergePlan,
+  planWorkspaceTagDelete,
+  planWorkspaceTagRename,
+} from '../lib/workspace-hygiene';
 import { cleanTrackingUrl } from '../lib/url-cleaner';
 import { isGoogleFaviconProxyUrl } from '../lib/tab-ui-helpers';
 import {
@@ -291,7 +296,10 @@ export interface LinkStoreState {
     linkIds: string[],
     targetFolderId: string
   ) => Promise<number>;
-  bulkDeleteLinks: (linkIds: string[]) => Promise<LinkItem[]>;
+  bulkDeleteLinks: (
+    linkIds: string[],
+    options?: { recordUndo?: boolean }
+  ) => Promise<LinkItem[]>;
   bulkUpdateLinksStatus: (linkIds: string[], status: LinkStatus) => Promise<void>;
   bulkAddTagToLinks: (linkIds: string[], tag: string) => Promise<void>;
   bulkRemoveTagFromLinks: (linkIds: string[], tag: string) => Promise<void>;
@@ -304,10 +312,36 @@ export interface LinkStoreState {
     entries: ReadonlyArray<{
       id: string;
       patch: Partial<
-        Pick<LinkItem, 'status' | 'folder_id' | 'order_index' | 'pinned'>
+        Pick<
+          LinkItem,
+          | 'status'
+          | 'folder_id'
+          | 'order_index'
+          | 'pinned'
+          | 'tags'
+          | 'scrape_status'
+          | 'http_status'
+          | 'url'
+          | 'domain'
+        >
       >;
     }>
   ) => Promise<boolean>;
+  applyLinkHealthResults: (
+    entries: ReadonlyArray<{
+      id: string;
+      scrape_status: 'ok' | 'degraded';
+      http_status: number | null;
+    }>
+  ) => Promise<number>;
+  mergeDuplicateGroups: (
+    plans: ReadonlyArray<DuplicateMergePlan>
+  ) => Promise<{ mergedClusters: number; deletedCount: number }>;
+  renameWorkspaceTag: (
+    sourceTag: string,
+    targetTag: string
+  ) => Promise<{ updatedCount: number; merged: boolean }>;
+  deleteWorkspaceTag: (tag: string) => Promise<number>;
   refreshLinkMetadata: (
     linkId: string,
     options?: { bypassCache?: boolean }
@@ -3004,7 +3038,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       return movableLinks.length;
     },
 
-    bulkDeleteLinks: async (linkIds) => {
+    bulkDeleteLinks: async (linkIds, options) => {
       if (!Array.isArray(linkIds) || linkIds.length === 0) {
         return [];
       }
@@ -3101,26 +3135,28 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         }
       }
 
-      let activeLinks = deletedLinks.slice();
-      useUndoStore.getState().pushCommand({
-        label: useLanguageStore
-          .getState()
-          .t.bulk.deletedNotice(activeLinks.length),
-        undo: async () => {
-          const restored = await get().restoreDeletedLinks(activeLinks);
-          if (restored.length === 0) return false;
-          activeLinks = restored;
-          return true;
-        },
-        redo: async () => {
-          const deleted = await get().bulkDeleteLinks(
-            activeLinks.map((l) => l.id)
-          );
-          if (deleted.length === 0) return false;
-          activeLinks = deleted;
-          return true;
-        },
-      });
+      if (options?.recordUndo !== false) {
+        let activeLinks = deletedLinks.slice();
+        useUndoStore.getState().pushCommand({
+          label: useLanguageStore
+            .getState()
+            .t.bulk.deletedNotice(activeLinks.length),
+          undo: async () => {
+            const restored = await get().restoreDeletedLinks(activeLinks);
+            if (restored.length === 0) return false;
+            activeLinks = restored;
+            return true;
+          },
+          redo: async () => {
+            const deleted = await get().bulkDeleteLinks(
+              activeLinks.map((l) => l.id)
+            );
+            if (deleted.length === 0) return false;
+            activeLinks = deleted;
+            return true;
+          },
+        });
+      }
 
       return deletedLinks;
     },
@@ -4908,7 +4944,18 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       const patchById = new Map<
         string,
         Partial<
-          Pick<LinkItem, 'status' | 'folder_id' | 'order_index' | 'pinned'>
+          Pick<
+            LinkItem,
+            | 'status'
+            | 'folder_id'
+            | 'order_index'
+            | 'pinned'
+            | 'tags'
+            | 'scrape_status'
+            | 'http_status'
+            | 'url'
+            | 'domain'
+          >
         >
       >();
       const movedIds = new Set<string>();
@@ -4917,7 +4964,82 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
       for (const entry of entries) {
         const existing = linkById.get(entry.id);
         if (!existing) continue;
-        const nextPatch = { ...entry.patch };
+        const nextPatch: Partial<
+          Pick<
+            LinkItem,
+            | 'status'
+            | 'folder_id'
+            | 'order_index'
+            | 'pinned'
+            | 'tags'
+            | 'scrape_status'
+            | 'http_status'
+            | 'url'
+            | 'domain'
+          >
+        > = { ...entry.patch };
+
+        if (nextPatch.tags !== undefined) {
+          nextPatch.tags = sanitizeLinkTags(nextPatch.tags);
+        }
+        if (nextPatch.http_status !== undefined) {
+          nextPatch.http_status = clampHttpStatus(nextPatch.http_status);
+        }
+        if (
+          nextPatch.scrape_status !== undefined &&
+          nextPatch.scrape_status !== 'ok' &&
+          nextPatch.scrape_status !== 'degraded' &&
+          nextPatch.scrape_status !== 'manual'
+        ) {
+          delete nextPatch.scrape_status;
+        }
+        if (nextPatch.url !== undefined) {
+          const urlCheck = validateUserUrlInput(nextPatch.url);
+          if (!urlCheck.ok) {
+            delete nextPatch.url;
+            delete nextPatch.domain;
+          } else {
+            const effectiveFolder =
+              nextPatch.folder_id !== undefined
+                ? nextPatch.folder_id
+                : existing.folder_id;
+            const duplicateInFolder = findDuplicateLinkInFolder(
+              urlCheck.url,
+              effectiveFolder,
+              currentLinks,
+              currentFolders,
+              existing.id
+            );
+            if (duplicateInFolder) {
+              continue;
+            }
+            nextPatch.url = urlCheck.url;
+            if (nextPatch.domain === undefined) {
+              try {
+                const parsed = parseHttpUrl(urlCheck.url);
+                nextPatch.domain =
+                  truncateUtf8(
+                    parsed.hostname.replace(/^www\./i, ''),
+                    MAX_LINK_DOMAIN_LENGTH
+                  ).trim() || existing.domain;
+              } catch {
+                // Keep existing domain if re-parse fails
+              }
+            }
+          }
+        }
+        if (nextPatch.domain !== undefined) {
+          const safeDomain = truncateUtf8(
+            nextPatch.domain.trim(),
+            MAX_LINK_DOMAIN_LENGTH
+          ).trim();
+          if (safeDomain) {
+            nextPatch.domain = safeDomain;
+          } else {
+            delete nextPatch.domain;
+          }
+        }
+
         if (nextPatch.folder_id !== undefined) {
           if (authUser && nextPatch.folder_id === null) {
             continue;
@@ -4930,15 +5052,16 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             continue;
           }
           if (nextPatch.folder_id !== existing.folder_id) {
+            const candidateUrl = nextPatch.url ?? existing.url;
             const duplicate = findDuplicateLinkInFolder(
-              existing.url,
+              candidateUrl,
               nextPatch.folder_id,
               currentLinks,
               currentFolders,
               existing.id
             );
             const urlKey =
-              normalizeLinkUrlKey(existing.url) || existing.url.trim();
+              normalizeLinkUrlKey(candidateUrl) || candidateUrl.trim();
             const laneKey = `${nextPatch.folder_id ?? '__ungrouped__'}::${urlKey}`;
             if (duplicate || (urlKey && batchTargetLaneUrlKeys.has(laneKey))) {
               continue;
@@ -5001,7 +5124,7 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
             }))
           );
         } catch (error) {
-          console.warn('Cloud undo/redo batch patch failed:', error);
+          console.warn('Cloud batch patch failed:', error);
           for (const item of changed) {
             sessionState.pendingReorderOverrides.delete(item.id);
           }
@@ -5021,6 +5144,15 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
                     ? { order_index: prev.order_index }
                     : {}),
                   ...(patch.pinned !== undefined ? { pinned: prev.pinned } : {}),
+                  ...(patch.tags !== undefined ? { tags: prev.tags } : {}),
+                  ...(patch.scrape_status !== undefined
+                    ? { scrape_status: prev.scrape_status }
+                    : {}),
+                  ...(patch.http_status !== undefined
+                    ? { http_status: prev.http_status }
+                    : {}),
+                  ...(patch.url !== undefined ? { url: prev.url } : {}),
+                  ...(patch.domain !== undefined ? { domain: prev.domain } : {}),
                   updated_at: prev.updated_at,
                 };
               }),
@@ -5041,6 +5173,231 @@ export const useLinkStore = create<LinkStoreState>((set, get) => {
         }
       }
       return true;
+    },
+
+    applyLinkHealthResults: async (entries) => {
+      if (!Array.isArray(entries) || entries.length === 0) return 0;
+      const linkById = new Map(get().links.map((l) => [l.id, l]));
+      const patches: Array<{
+        id: string;
+        patch: { scrape_status: 'ok' | 'degraded'; http_status: number | null };
+      }> = [];
+      const seen = new Set<string>();
+
+      for (const entry of entries) {
+        if (!entry?.id || seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        const existing = linkById.get(entry.id);
+        if (!existing) continue;
+        const clampedStatus = clampHttpStatus(entry.http_status);
+        if (
+          existing.scrape_status === entry.scrape_status &&
+          (existing.http_status ?? null) === clampedStatus
+        ) {
+          continue;
+        }
+        patches.push({
+          id: entry.id,
+          patch: {
+            scrape_status: entry.scrape_status,
+            http_status: clampedStatus,
+          },
+        });
+      }
+
+      if (patches.length === 0) return 0;
+      const ok = await get().applyLinkPatchesBatch(patches);
+      return ok ? patches.length : 0;
+    },
+
+    mergeDuplicateGroups: async (plans) => {
+      if (plans.length === 0) {
+        return { mergedClusters: 0, deletedCount: 0 };
+      }
+
+      const linkById = new Map(get().links.map((l) => [l.id, l]));
+      const survivorIdSet = new Set<string>();
+      const beforeEntries: Array<{
+        id: string;
+        patch: Partial<Pick<LinkItem, 'tags' | 'pinned' | 'status'>>;
+      }> = [];
+      const afterEntries: Array<{
+        id: string;
+        patch: Partial<Pick<LinkItem, 'tags' | 'pinned' | 'status'>>;
+      }> = [];
+      const deleteIdSet = new Set<string>();
+      let mergedClusters = 0;
+
+      for (const plan of plans) {
+        const survivor = linkById.get(plan.keepLinkId);
+        if (!survivor) continue;
+        const validDeletes = plan.deleteLinkIds.filter(
+          (id: string) => id !== survivor.id && linkById.has(id)
+        );
+        if (validDeletes.length === 0) continue;
+
+        survivorIdSet.add(survivor.id);
+        mergedClusters += 1;
+        for (const id of validDeletes) {
+          deleteIdSet.add(id);
+        }
+
+        if (Object.keys(plan.keepPatch).length > 0) {
+          const beforePatch: Partial<Pick<LinkItem, 'tags' | 'pinned' | 'status'>> =
+            {};
+          if (plan.keepPatch.tags !== undefined) {
+            beforePatch.tags = Array.isArray(survivor.tags)
+              ? [...survivor.tags]
+              : [];
+          }
+          if (plan.keepPatch.pinned !== undefined) {
+            beforePatch.pinned = Boolean(survivor.pinned);
+          }
+          if (plan.keepPatch.status !== undefined) {
+            beforePatch.status = survivor.status;
+          }
+          beforeEntries.push({ id: survivor.id, patch: beforePatch });
+          afterEntries.push({ id: survivor.id, patch: { ...plan.keepPatch } });
+        }
+      }
+
+      // Guard against any survivor also appearing in deleteIdSet across plans.
+      for (const survivorId of survivorIdSet) {
+        deleteIdSet.delete(survivorId);
+      }
+
+      const deleteIds = Array.from(deleteIdSet);
+      if (deleteIds.length === 0) {
+        return { mergedClusters: 0, deletedCount: 0 };
+      }
+
+      if (afterEntries.length > 0) {
+        const patched = await get().applyLinkPatchesBatch(afterEntries);
+        if (!patched) {
+          return { mergedClusters: 0, deletedCount: 0 };
+        }
+      }
+
+      const deletedLinks = await get().bulkDeleteLinks(deleteIds, {
+        recordUndo: false,
+      });
+      if (deletedLinks.length === 0) {
+        if (beforeEntries.length > 0) {
+          await get().applyLinkPatchesBatch(beforeEntries);
+        }
+        return { mergedClusters: 0, deletedCount: 0 };
+      }
+
+      let activeDeleted = deletedLinks.slice();
+      const clusterCount = mergedClusters;
+      const removedCount = deletedLinks.length;
+      useUndoStore.getState().pushCommand({
+        label: useLanguageStore
+          .getState()
+          .t.hygiene.mergedDuplicatesUndoNotice(clusterCount, removedCount),
+        undo: async () => {
+          const restored = await get().restoreDeletedLinks(activeDeleted);
+          if (restored.length === 0) return false;
+          activeDeleted = restored;
+          if (beforeEntries.length > 0) {
+            await get().applyLinkPatchesBatch(beforeEntries);
+          }
+          return true;
+        },
+        redo: async () => {
+          if (afterEntries.length > 0) {
+            const patched = await get().applyLinkPatchesBatch(afterEntries);
+            if (!patched) return false;
+          }
+          const deleted = await get().bulkDeleteLinks(
+            activeDeleted.map((l) => l.id),
+            { recordUndo: false }
+          );
+          if (deleted.length === 0) {
+            if (beforeEntries.length > 0) {
+              await get().applyLinkPatchesBatch(beforeEntries);
+            }
+            return false;
+          }
+          activeDeleted = deleted;
+          return true;
+        },
+      });
+
+      return { mergedClusters, deletedCount: deletedLinks.length };
+    },
+
+    renameWorkspaceTag: async (sourceTag, targetTag) => {
+      const plan = planWorkspaceTagRename(get().links, sourceTag, targetTag);
+      if (!plan || !plan.targetTag || plan.entries.length === 0) {
+        return { updatedCount: 0, merged: false };
+      }
+
+      const beforeEntries = plan.entries.map((entry) => ({
+        id: entry.id,
+        patch: { tags: entry.beforeTags },
+      }));
+      const afterEntries = plan.entries.map((entry) => ({
+        id: entry.id,
+        patch: { tags: entry.afterTags },
+      }));
+
+      const ok = await get().applyLinkPatchesBatch(afterEntries);
+      if (!ok) {
+        return { updatedCount: 0, merged: plan.merged };
+      }
+
+      const t = useLanguageStore.getState().t;
+      const label = plan.merged
+        ? t.hygiene.tagMergedUndoNotice(
+            plan.sourceTag,
+            plan.targetTag,
+            plan.entries.length
+          )
+        : t.hygiene.tagRenamedUndoNotice(
+            plan.sourceTag,
+            plan.targetTag,
+            plan.entries.length
+          );
+
+      useUndoStore.getState().pushCommand({
+        label,
+        undo: () => get().applyLinkPatchesBatch(beforeEntries),
+        redo: () => get().applyLinkPatchesBatch(afterEntries),
+      });
+
+      return { updatedCount: plan.entries.length, merged: plan.merged };
+    },
+
+    deleteWorkspaceTag: async (tag) => {
+      const plan = planWorkspaceTagDelete(get().links, tag);
+      if (!plan || plan.entries.length === 0) {
+        return 0;
+      }
+
+      const beforeEntries = plan.entries.map((entry) => ({
+        id: entry.id,
+        patch: { tags: entry.beforeTags },
+      }));
+      const afterEntries = plan.entries.map((entry) => ({
+        id: entry.id,
+        patch: { tags: entry.afterTags },
+      }));
+
+      const ok = await get().applyLinkPatchesBatch(afterEntries);
+      if (!ok) {
+        return 0;
+      }
+
+      useUndoStore.getState().pushCommand({
+        label: useLanguageStore
+          .getState()
+          .t.hygiene.tagDeletedUndoNotice(plan.sourceTag, plan.entries.length),
+        undo: () => get().applyLinkPatchesBatch(beforeEntries),
+        redo: () => get().applyLinkPatchesBatch(afterEntries),
+      });
+
+      return plan.entries.length;
     },
   };
 });
