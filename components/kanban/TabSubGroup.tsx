@@ -22,7 +22,7 @@ export interface TabSubGroupProps {
   highlightedLinkId?: string | null;
   selectedLinkIds?: ReadonlySet<string>;
   isSelectionMode?: boolean;
-  activeTagFilter?: string | null;
+  activeTagKeys?: ReadonlySet<string>;
   duplicateMap?: ReadonlyMap<string, DuplicateLinkInfo>;
   activeDropLinkId: string | null;
   activeDropPosition: 'before' | 'after' | null;
@@ -59,7 +59,7 @@ export const TabSubGroup = React.memo(function TabSubGroup({
   highlightedLinkId,
   selectedLinkIds,
   isSelectionMode = false,
-  activeTagFilter = null,
+  activeTagKeys,
   duplicateMap,
   activeDropLinkId,
   activeDropPosition,
@@ -203,7 +203,7 @@ export const TabSubGroup = React.memo(function TabSubGroup({
               isHighlighted={highlightedLinkId === link.id}
               isSelected={Boolean(selectedLinkIds?.has(link.id))}
               isSelectionMode={isSelectionMode}
-              activeTagFilter={activeTagFilter}
+              activeTagKeys={activeTagKeys}
               duplicateInfo={duplicateMap?.get(link.id) ?? null}
               dropPosition={
                 activeDropLinkId === link.id ? activeDropPosition : null

@@ -25,6 +25,7 @@ import {
   Plus,
   PlusCircle,
   Search,
+  Sparkles,
   Sun,
   Upload,
   X,
@@ -48,6 +49,7 @@ import {
   pickNextTabGroupColor,
   scrollToBoardColumn,
 } from '@/lib/tab-ui-helpers';
+import { isLinkBroken } from '@/lib/workspace-hygiene';
 import { switchThemeInstant } from '@/lib/theme-dom';
 import { LinkStatus } from '@/lib/types';
 import {
@@ -64,7 +66,7 @@ import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 
 export interface ApplyBoardFilterPayload {
   status?: BoardStatusFilter;
-  tag?: string | null;
+  tags?: string[];
   facets?: Set<BoardFacetFilter>;
   folderId?: string | null;
 }
@@ -76,6 +78,7 @@ export interface CommandPaletteProps {
   onOpenAddModal?: () => void;
   onOpenImportModal?: () => void;
   onOpenShortcutsModal?: () => void;
+  onOpenHygieneStudio?: () => void;
   onFilterByTag?: (tag: string) => void;
   onApplyBoardFilter?: (filter: ApplyBoardFilterPayload) => void;
 }
@@ -105,6 +108,7 @@ type PaletteActionId =
   | 'add-tab'
   | 'create-group'
   | 'import-tabs'
+  | 'open-hygiene-studio'
   | 'toggle-view'
   | 'open-shortcuts'
   | 'customize-background'
@@ -201,6 +205,7 @@ function CommandPaletteBody({
   onOpenAddModal,
   onOpenImportModal,
   onOpenShortcutsModal,
+  onOpenHygieneStudio,
   onFilterByTag,
   onApplyBoardFilter,
 }: CommandPaletteBodyProps) {
@@ -324,7 +329,7 @@ function CommandPaletteBody({
     const facets = new Set<BoardFacetFilter>();
     const parts: string[] = [];
     let status: BoardStatusFilter | undefined;
-    let tag: string | null | undefined;
+    let tags: string[] | undefined;
     let folderId: string | null | undefined;
 
     if (parsedQuery.status) {
@@ -351,8 +356,10 @@ function CommandPaletteBody({
       parts.push('is:dup');
     }
     if (parsedQuery.rawTags.length > 0) {
-      tag = parsedQuery.rawTags[0];
-      parts.push(`#${tag}`);
+      tags = [...parsedQuery.rawTags];
+      for (const rawTag of parsedQuery.rawTags) {
+        parts.push(`#${rawTag}`);
+      }
     }
     if (parsedQuery.folders.length > 0) {
       const needle = parsedQuery.folders[0];
@@ -373,7 +380,7 @@ function CommandPaletteBody({
       summary: parts.join(' '),
       payload: {
         status: status ?? 'active',
-        tag: tag ?? null,
+        tags: tags ?? [],
         facets,
         ...(folderId !== undefined ? { folderId } : {}),
       },
@@ -494,6 +501,18 @@ function CommandPaletteBody({
         description: t.commandPalette.actionImportTabsDesc,
         keywords: normalizeSearchText(
           `import tabs bookmarks html json backup chrome nhap nhom dau trang ${t.commandPalette.actionImportTabs} ${t.commandPalette.actionImportTabsDesc}`
+        ),
+      });
+    }
+
+    if (onOpenHygieneStudio) {
+      actions.push({
+        kind: 'action',
+        id: 'open-hygiene-studio',
+        label: t.commandPalette.actionHygieneStudio,
+        description: t.commandPalette.actionHygieneStudioDesc,
+        keywords: normalizeSearchText(
+          `hygiene cleanup clean scan health broken dead links duplicate duplicates merge tags tag manager don dep kiem tra link chet loi trung lap gop quan ly the ${t.commandPalette.actionHygieneStudio} ${t.commandPalette.actionHygieneStudioDesc}`
         ),
       });
     }
@@ -629,6 +648,7 @@ function CommandPaletteBody({
     hasWorkspaceData,
     onOpenAddModal,
     onOpenImportModal,
+    onOpenHygieneStudio,
     onOpenShortcutsModal,
     onOpenBackgroundModal,
     viewMode,
@@ -913,6 +933,10 @@ function CommandPaletteBody({
           closeWithoutRestore();
           onOpenImportModal?.();
           return;
+        case 'open-hygiene-studio':
+          closeWithoutRestore();
+          onOpenHygieneStudio?.();
+          return;
         case 'toggle-view':
           toggleViewMode();
           closeAndRestoreFocus();
@@ -967,6 +991,7 @@ function CommandPaletteBody({
       onFilterByTag,
       onOpenAddModal,
       onOpenBackgroundModal,
+      onOpenHygieneStudio,
       onOpenImportModal,
       onOpenShortcutsModal,
       runExport,
@@ -1070,6 +1095,13 @@ function CommandPaletteBody({
         return <FolderPlus className={cls} aria-hidden="true" />;
       case 'import-tabs':
         return <Upload className={cls} aria-hidden="true" />;
+      case 'open-hygiene-studio':
+        return (
+          <Sparkles
+            className="w-4 h-4 shrink-0 text-[var(--tf-accent-text)]"
+            aria-hidden="true"
+          />
+        );
       case 'toggle-view':
         return <Columns3 className={cls} aria-hidden="true" />;
       case 'open-shortcuts':
@@ -1622,10 +1654,7 @@ function CommandPaletteBody({
                         const dupInfo = duplicateMap.get(hit.link.id);
                         const isReading = hit.link.status === LinkStatus.READING;
                         const isArchived = hit.link.status === LinkStatus.ARCHIVED;
-                        const isBroken =
-                          hit.link.scrape_status === 'degraded' &&
-                          typeof hit.link.http_status === 'number' &&
-                          hit.link.http_status >= 400;
+                        const isBroken = isLinkBroken(hit.link);
 
                         return (
                           <div

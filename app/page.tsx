@@ -25,9 +25,13 @@ import {
 } from '@/lib/url-cleaner';
 import {
   type BoardStatusFilter,
+  type BoardTagFilterMode,
   buildBoardFilterSearch,
   parseBoardFiltersFromSearch,
   pickNextTabGroupColor,
+  remapTagFiltersAfterRename,
+  removeTagFromFilterList,
+  toggleTagInFilterList,
 } from '@/lib/tab-ui-helpers';
 import {
   SHARE_IMPORT_STORAGE_KEY,
@@ -38,6 +42,7 @@ import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
 import type { QuickSavePayload } from '@/components/QuickSaveSheet';
 import type { BoardFacetFilter } from '@/components/kanban/BoardFilterBar';
 import type { ApplyBoardFilterPayload } from '@/components/CommandPalette';
+import type { HygieneStudioTab } from '@/components/HygieneStudioModal';
 import {
   formatShortcutCopy,
   getModKey,
@@ -131,6 +136,13 @@ const KeyboardShortcutsModal = createRetryableModal(
   }),
   { variant: 'modal' }
 );
+const HygieneStudioModal = createRetryableModal(
+  async () => ({
+    default: (await import('@/components/HygieneStudioModal'))
+      .HygieneStudioModal,
+  }),
+  { variant: 'modal' }
+);
 
 function usePageModal(
   fallbackReturnFocusRef?: React.RefObject<HTMLElement | null>
@@ -194,6 +206,7 @@ export default function HomePage() {
   const importModal = usePageModal(commandPalette.returnFocusRef);
   const backgroundModal = usePageModal(commandPalette.returnFocusRef);
   const shortcutsModal = usePageModal(commandPalette.returnFocusRef);
+  const hygieneModal = usePageModal(commandPalette.returnFocusRef);
   const quickSaveModal = usePageModal();
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [externalModalCount, setExternalModalCount] = useState(0);
@@ -208,8 +221,11 @@ export default function HomePage() {
     useState<ImportModalPrefill | null>(null);
   const [quickSavePayload, setQuickSavePayload] =
     useState<QuickSavePayload | null>(null);
+  const [hygieneInitialTab, setHygieneInitialTab] =
+    useState<HygieneStudioTab>('health');
   const [statusFilter, setStatusFilter] = useState<BoardStatusFilter>('active');
-  const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
+  const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [tagFilterMode, setTagFilterMode] = useState<BoardTagFilterMode>('all');
   const [activeFacets, setActiveFacets] = useState<Set<BoardFacetFilter>>(
     () => new Set()
   );
@@ -236,11 +252,20 @@ export default function HomePage() {
   } = importModal;
   const { open: openEditModal } = editModal;
   const { open: openShortcutsModal } = shortcutsModal;
+  const { open: openHygieneModalRaw } = hygieneModal;
   const {
     open: openQuickSaveRaw,
     close: closeQuickSaveRaw,
     abort: abortQuickSaveRaw,
   } = quickSaveModal;
+
+  const handleOpenHygieneStudio = useCallback(
+    (tab: HygieneStudioTab = 'health') => {
+      setHygieneInitialTab(tab);
+      openHygieneModalRaw();
+    },
+    [openHygieneModalRaw]
+  );
 
   const handleCloseQuickSave = useCallback(
     (restoreFocus = true) => {
@@ -294,6 +319,10 @@ export default function HomePage() {
 
   const preloadBackgroundModal = useCallback(() => {
     void BackgroundModal.preload();
+  }, []);
+
+  const preloadHygieneStudio = useCallback(() => {
+    void HygieneStudioModal.preload();
   }, []);
 
   const handleOpenMobileDrawer = useCallback(() => {
@@ -423,7 +452,8 @@ export default function HomePage() {
     const applyFiltersFromUrl = (isInitial: boolean) => {
       const parsed = parseBoardFiltersFromSearch(window.location.search);
       setStatusFilter(parsed.status);
-      setActiveTagFilter(parsed.tag);
+      setActiveTags(parsed.tags);
+      setTagFilterMode(parsed.tagMode);
       if (isInitial) {
         pendingUrlFolderIdRef.current = parsed.folderId;
         if (parsed.folderId === null) {
@@ -475,7 +505,8 @@ export default function HomePage() {
 
     const nextSearch = buildBoardFilterSearch(window.location.search, {
       status: statusFilter,
-      tag: activeTagFilter,
+      tags: activeTags,
+      tagMode: tagFilterMode,
       folderId: activeFolderId,
     });
     if (nextSearch === window.location.search) return;
@@ -491,7 +522,8 @@ export default function HomePage() {
     hasHydratedUrlFilters,
     cloudSyncStatus,
     statusFilter,
-    activeTagFilter,
+    activeTags,
+    tagFilterMode,
     activeFolderId,
     setActiveFolderId,
   ]);
@@ -533,7 +565,20 @@ export default function HomePage() {
   );
 
   const handleFilterByTag = useCallback((tag: string) => {
-    setActiveTagFilter(tag);
+    setActiveTags((prev) => toggleTagInFilterList(prev, tag));
+  }, []);
+
+  const handleTagRenamed = useCallback(
+    (sourceTag: string, targetTag: string) => {
+      setActiveTags((prev) =>
+        remapTagFiltersAfterRename(prev, sourceTag, targetTag)
+      );
+    },
+    []
+  );
+
+  const handleTagDeleted = useCallback((tag: string) => {
+    setActiveTags((prev) => removeTagFromFilterList(prev, tag));
   }, []);
 
   const handleApplyBoardFilter = useCallback(
@@ -544,8 +589,8 @@ export default function HomePage() {
         }
         setStatusFilter(filter.status);
       }
-      if (filter.tag !== undefined) {
-        setActiveTagFilter(filter.tag);
+      if (filter.tags !== undefined) {
+        setActiveTags(filter.tags);
       }
       if (filter.facets !== undefined) {
         setActiveFacets(new Set(filter.facets));
@@ -853,6 +898,7 @@ export default function HomePage() {
     commandPalette.isOpen ||
     backgroundModal.isOpen ||
     shortcutsModal.isOpen ||
+    hygieneModal.isOpen ||
     quickSaveModal.isOpen;
   const isAnyModalOpen = isPageModalOpen || externalModalCount > 0;
 
@@ -917,8 +963,10 @@ export default function HomePage() {
             onOpenImportModal={() => handleOpenImportModal()}
             onOpenBackgroundModal={backgroundModal.open}
             onOpenShortcutsModal={shortcutsModal.open}
+            onOpenHygieneStudio={() => handleOpenHygieneStudio('health')}
             onPreloadImportModal={preloadImportModal}
             onPreloadBackgroundModal={preloadBackgroundModal}
+            onPreloadHygieneStudio={preloadHygieneStudio}
           />
         </div>
 
@@ -959,11 +1007,14 @@ export default function HomePage() {
             onOpenAddModal={handleOpenAddModal}
             onEditLink={handleOpenEditModal}
             onOpenImportModal={handleOpenImportModal}
+            onOpenHygieneStudio={handleOpenHygieneStudio}
             isMobileDrawerOpen={isMobileDrawerOpen}
             onOpenMobileDrawer={handleOpenMobileDrawer}
             mobileDrawerTriggerRef={mobileDrawerTriggerRef}
-            activeTagFilter={activeTagFilter}
-            onActiveTagFilterChange={setActiveTagFilter}
+            activeTags={activeTags}
+            onActiveTagsChange={setActiveTags}
+            tagFilterMode={tagFilterMode}
+            onTagFilterModeChange={setTagFilterMode}
             statusFilter={statusFilter}
             onStatusFilterChange={setStatusFilter}
             activeFacets={activeFacets}
@@ -1040,6 +1091,7 @@ export default function HomePage() {
             onOpenAddModal={handleOpenAddModalFromPalette}
             onOpenImportModal={() => handleOpenImportModal()}
             onOpenShortcutsModal={shortcutsModal.open}
+            onOpenHygieneStudio={() => handleOpenHygieneStudio('health')}
             onFilterByTag={handleFilterByTag}
             onApplyBoardFilter={handleApplyBoardFilter}
           />
@@ -1060,6 +1112,19 @@ export default function HomePage() {
           <KeyboardShortcutsModal
             isOpen={shortcutsModal.isOpen}
             onClose={shortcutsModal.close}
+          />
+        </ModalErrorBoundary>
+      )}
+
+      {hygieneModal.hasOpened && (
+        <ModalErrorBoundary onClose={hygieneModal.abort}>
+          <HygieneStudioModal
+            isOpen={hygieneModal.isOpen}
+            initialTab={hygieneInitialTab}
+            onClose={hygieneModal.close}
+            onFilterByTag={handleFilterByTag}
+            onTagRenamed={handleTagRenamed}
+            onTagDeleted={handleTagDeleted}
           />
         </ModalErrorBoundary>
       )}

@@ -13,15 +13,18 @@ import {
   List,
   Loader2,
   Pin,
+  Sparkles,
   Tag,
   X,
 } from 'lucide-react';
 import {
   getVisibleStatusFilters,
   type BoardStatusFilter,
+  type BoardTagFilterMode,
 } from '@/lib/tab-ui-helpers';
 import type { Folder, WorkspaceViewMode } from '@/lib/types';
 import type { EnrichmentProgress } from '@/store/link-store-enrichment';
+import type { HygieneStudioTab } from '@/components/HygieneStudioModal';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
 export type BoardFacetFilter =
@@ -52,8 +55,10 @@ export interface BoardFilterBarProps {
     broken: number;
     duplicates: number;
   };
-  activeTagFilter: string | null;
-  onClearTagFilter: () => void;
+  activeTags: readonly string[];
+  tagFilterMode: BoardTagFilterMode;
+  onRemoveTagFilter: (tag: string) => void;
+  onToggleTagFilterMode: () => void;
   isTagExplorerOpen: boolean;
   onToggleTagExplorer: () => void;
   tagCount: number;
@@ -69,6 +74,7 @@ export interface BoardFilterBarProps {
   onToggleCollapseAll: () => void;
   enrichmentProgress: EnrichmentProgress | null;
   onCancelEnrichment: () => void;
+  onOpenHygieneStudio?: (tab?: HygieneStudioTab) => void;
 }
 
 export const BoardFilterBar = React.memo(function BoardFilterBar({
@@ -81,8 +87,10 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
   activeFacets,
   onToggleFacet,
   facetCounts,
-  activeTagFilter,
-  onClearTagFilter,
+  activeTags,
+  tagFilterMode,
+  onRemoveTagFilter,
+  onToggleTagFilterMode,
   isTagExplorerOpen,
   onToggleTagExplorer,
   tagCount,
@@ -98,6 +106,7 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
   onToggleCollapseAll,
   enrichmentProgress,
   onCancelEnrichment,
+  onOpenHygieneStudio,
 }: BoardFilterBarProps) {
   const t = useLanguageStore((s) => s.t);
   const isStale30 = activeFacets.has('stale30');
@@ -322,23 +331,41 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
         </button>
       )}
 
-      {activeTagFilter && (
+      {activeTags.length > 1 && (
         <button
           type="button"
-          data-testid="active-tag-filter-chip"
+          data-testid="board-tag-mode-toggle"
+          onClick={onToggleTagFilterMode}
+          aria-label={t.filters.tagModeAria}
+          title={t.filters.tagModeAria}
+          className="tf-filter-chip"
+        >
+          <span>
+            {tagFilterMode === 'any'
+              ? t.filters.tagModeAny
+              : t.filters.tagModeAll}
+          </span>
+        </button>
+      )}
+
+      {activeTags.map((tag) => (
+        <button
+          key={tag.toLowerCase()}
+          type="button"
+          data-testid={`active-tag-filter-chip-${tag.toLowerCase()}`}
           data-active="true"
-          aria-label={t.filters.removeTagFilterAria(activeTagFilter)}
-          title={t.filters.removeTagFilterAria(activeTagFilter)}
-          onClick={onClearTagFilter}
+          aria-label={t.filters.removeTagFilterAria(tag)}
+          title={t.filters.removeTagFilterAria(tag)}
+          onClick={() => onRemoveTagFilter(tag)}
           className="tf-filter-chip"
         >
           <Tag className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span className="max-w-[140px] truncate">
-            {t.filters.activeTagFilter(activeTagFilter)}
+            {t.filters.activeTagFilter(tag)}
           </span>
           <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         </button>
-      )}
+      ))}
 
       {isAnyFilterActive && (
         <button
@@ -352,8 +379,40 @@ export const BoardFilterBar = React.memo(function BoardFilterBar({
         </button>
       )}
 
-      {/* Right-aligned utilities: Hidden empty lanes toggle, Collapse/Expand All, Enrichment progress */}
+      {/* Right-aligned utilities: Hygiene Studio, Hidden empty lanes toggle, Collapse/Expand All, Enrichment progress */}
       <div className="ml-auto flex items-center gap-1.5 shrink-0">
+        {onOpenHygieneStudio && (
+          <button
+            type="button"
+            data-testid="board-hygiene-studio-btn"
+            onClick={() =>
+              onOpenHygieneStudio(
+                activeFacets.has('duplicates')
+                  ? 'duplicates'
+                  : activeFacets.has('broken')
+                  ? 'health'
+                  : facetCounts.duplicates > 0 && facetCounts.broken === 0
+                  ? 'duplicates'
+                  : 'health'
+              )
+            }
+            aria-label={t.filters.hygieneBtnAria}
+            title={t.filters.hygieneBtnAria}
+            className="inline-flex items-center justify-center gap-1 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] px-2 py-1 rounded-[var(--tf-radius-sm)] border border-[var(--tf-border-control)] bg-[var(--tf-card)] text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] tf-card-meta font-medium transition-colors tf-press whitespace-nowrap"
+          >
+            <Sparkles
+              className="w-3.5 h-3.5 text-[var(--tf-accent-text)] shrink-0"
+              aria-hidden="true"
+            />
+            <span className="hidden lg:inline">{t.filters.hygieneBtn}</span>
+            {facetCounts.broken + facetCounts.duplicates > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[var(--tf-accent-soft)] text-[var(--tf-accent-text)] tf-tabular font-semibold">
+                {facetCounts.broken + facetCounts.duplicates}
+              </span>
+            )}
+          </button>
+        )}
+
         {viewMode === 'kanban' && hiddenEmptyLaneCount > 0 && (
           <button
             type="button"
