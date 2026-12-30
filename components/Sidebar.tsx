@@ -53,7 +53,6 @@ import {
 } from '@/lib/kanban-rules';
 import type { ParsedTabGroupDrop } from '@/lib/tab-group-drop';
 import {
-  getPreferredScrollBehavior,
   pickNextTabGroupColor,
   scrollToBoardColumn,
 } from '@/lib/tab-ui-helpers';
@@ -1145,7 +1144,7 @@ export function Sidebar({
         requestAnimationFrame(() => {
           const el = document.getElementById(`sidebar-folder-${created.id}`);
           el?.scrollIntoView({
-            behavior: getPreferredScrollBehavior(),
+            behavior: 'smooth',
             block: 'nearest',
           });
         });
@@ -1231,7 +1230,7 @@ export function Sidebar({
       requestAnimationFrame(() => {
         const rowEl = document.getElementById(`sidebar-folder-${folderId}`);
         rowEl?.scrollIntoView({
-          behavior: getPreferredScrollBehavior(),
+          behavior: 'smooth',
           block: 'nearest',
         });
         const triggerBtn = rowEl?.querySelector<HTMLButtonElement>(
@@ -1255,7 +1254,7 @@ export function Sidebar({
       requestAnimationFrame(() => {
         const rowEl = document.getElementById(`sidebar-folder-${folderId}`);
         rowEl?.scrollIntoView({
-          behavior: getPreferredScrollBehavior(),
+          behavior: 'smooth',
           block: 'nearest',
         });
         const triggerBtn = rowEl?.querySelector<HTMLButtonElement>(

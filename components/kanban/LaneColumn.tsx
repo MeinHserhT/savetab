@@ -78,13 +78,6 @@ const LANE_COLLAPSE_MS = 220;
 const LANE_EXPAND_MS = 250;
 const LANE_SPINE_ENTER_MS = 220;
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
 interface LaneActionsMenuBodyProps {
   group: Folder;
   isVirtualUngrouped: boolean;
@@ -729,12 +722,6 @@ export const LaneColumn = React.memo(function LaneColumn({
       phaseRef.current = next;
       setCollapsePhase(next);
     };
-
-    if (prefersReducedMotion()) {
-      setIsSpineEntering(false);
-      setPhase(isCollapsed ? 'collapsed' : 'expanded');
-      return;
-    }
 
     if (isCollapsed) {
       if (phaseRef.current === 'collapsed') {

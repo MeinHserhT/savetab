@@ -242,8 +242,7 @@ Motion sits at `MOTION 2`: purposeful GPU-composited feedback (`opacity`, `trans
 
 - **Core curves:** `--ease-out` (`cubic-bezier(0.22, 1, 0.36, 1)`) for entrances, exits, and tactile presses; `--ease-in-out` (`cubic-bezier(0.65, 0, 0.35, 1)`) for symmetrical swaps and the sun/moon theme switch.
 - **Scale & feedback bounds:** Press compression uses `--press-scale: 0.97` (`.tf-press:active`); popovers/modals enter from `--popover-scale: 0.95` or `0.97` (`tf-pop-in` at 180ms, `tf-pop-out` at 150ms); fade overlays enter at 150ms and exit at 128ms (`calc(150ms * 0.85)`).
-- **Theme transitions:** Pointer toggles with View Transitions API support expand radially from the toggle center at `240ms`; keyboard/Command Palette toggles and `prefers-reduced-motion` fall back to `switchThemeInstant` (`html[data-theme-switching="instant"]` freezes per-element transitions for one frame).
-- **Reduced motion:** `@media (prefers-reduced-motion: reduce)` suppresses keyframe animations, active press scales, icon transforms, and view-transition pseudo-elements while preserving calm `.ui-ease` state transitions and pausing looping wallpaper media.
+- **Theme transitions:** Pointer toggles with View Transitions API support expand radially from the toggle center at `240ms`; keyboard/Command Palette toggles and browsers without View Transitions support fall back to `switchThemeInstant` (`html[data-theme-switching="instant"]` freezes per-element transitions for one frame).
 
 ```yaml
 motion:

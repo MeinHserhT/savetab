@@ -52,13 +52,10 @@ export function ThemeSwitcher() {
   const { mode, setMode } = useThemeStore();
   const { t } = useLanguageStore();
 
-  // Grow the new theme from the clicked toggle; fall back to a single-frame swap when unsupported or reduced motion is preferred.
+  // Grow the new theme from the clicked toggle; fall back to a single-frame swap when unsupported.
   const handleToggle = (triggerEl: HTMLElement) => {
     const nextMode: ThemeMode = mode === 'dark' ? 'light' : 'dark';
     const root = document.documentElement;
-    const reduceMotion = window.matchMedia(
-      '(prefers-reduced-motion: reduce)'
-    ).matches;
     const runInstantSwap = () => {
       activeTransition = null;
       switchThemeInstant(() => {
@@ -68,7 +65,7 @@ export function ThemeSwitcher() {
       });
     };
 
-    if (reduceMotion || typeof document.startViewTransition !== 'function') {
+    if (typeof document.startViewTransition !== 'function') {
       runInstantSwap();
       return;
     }

@@ -1547,38 +1547,36 @@ html[lang="en"] .tf-segmented-thumb.lang-indicator {
   --tf-pop-from: var(--popover-scale);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .tf-pop-in {
-    animation: tf-pop-in calc(var(--dur-base) * 0.75) var(--ease-out);
-  }
+.tf-pop-in {
+  animation: tf-pop-in calc(var(--dur-base) * 0.75) var(--ease-out);
+}
 
-  .tf-pop-out {
-    animation: tf-pop-out var(--dur-fast) var(--ease-out) forwards;
-    pointer-events: none;
-  }
+.tf-pop-out {
+  animation: tf-pop-out var(--dur-fast) var(--ease-out) forwards;
+  pointer-events: none;
+}
 
-  .tf-shake {
-    animation: tf-shake var(--dur-base) var(--ease-in-out);
-  }
+.tf-shake {
+  animation: tf-shake var(--dur-base) var(--ease-in-out);
+}
 
-  .tf-pulse {
-    animation: tf-pulse var(--dur-base) var(--ease-out);
-  }
+.tf-pulse {
+  animation: tf-pulse var(--dur-base) var(--ease-out);
+}
 
-  .tf-lane[data-collapse-phase="collapsing"] {
-    animation: tf-lane-collapse 220ms var(--ease-out) forwards;
-    will-change: clip-path, opacity, translate;
-  }
+.tf-lane[data-collapse-phase="collapsing"] {
+  animation: tf-lane-collapse 220ms var(--ease-out) forwards;
+  will-change: clip-path, opacity, translate;
+}
 
-  .tf-lane[data-collapse-phase="expanding"] {
-    animation: tf-lane-expand 250ms var(--ease-out) both;
-    will-change: clip-path, opacity, translate;
-  }
+.tf-lane[data-collapse-phase="expanding"] {
+  animation: tf-lane-expand 250ms var(--ease-out) both;
+  will-change: clip-path, opacity, translate;
+}
 
-  .tf-lane-collapsed[data-entering="true"] {
-    animation: tf-lane-spine-enter 220ms var(--ease-out) both;
-    will-change: opacity, rotate, translate, scale;
-  }
+.tf-lane-collapsed[data-entering="true"] {
+  animation: tf-lane-spine-enter 220ms var(--ease-out) both;
+  will-change: opacity, rotate, translate, scale;
 }
 
 .tf-fade-in {
@@ -1813,10 +1811,8 @@ html[lang="en"] .lang-indicator {
     scale var(--dur-fast) var(--ease-out);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  html[data-theme-switching="reveal"] .tf-theme-toggle::before {
-    animation: tf-knob-stretch var(--tf-toggle-dur) var(--ease-in-out);
-  }
+html[data-theme-switching="reveal"] .tf-theme-toggle::before {
+  animation: tf-knob-stretch var(--tf-toggle-dur) var(--ease-in-out);
 }
 
 .tf-theme-toggle-icon,
@@ -2047,88 +2043,4 @@ html[data-theme-switching="reveal"]::view-transition-new(root) {
 .tf-menu-toggle[data-open="true"] .tf-menu-toggle-bars span:nth-child(3) {
   transform: translate(2.64px, 6.36px) rotate(-45deg) scaleX(1);
   transition-delay: calc(var(--stagger) * 2), 0ms;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto !important;
-  }
-
-  .tf-press:not(:disabled):active,
-  .tf-filter-chip:not(:disabled):active,
-  .tf-theme-toggle:not(:disabled):active,
-  .tf-theme-toggle:not(:disabled):active::before,
-  .tf-theme-toggle:not(:disabled):hover::before,
-  .tf-theme-toggle:not(:disabled):hover .tf-theme-toggle-icon,
-  .tf-segmented:has(.tf-segmented-item:not(:disabled):active) .tf-segmented-thumb,
-  .tf-slider-field[data-disabled="false"] .tf-slider-control:hover .tf-slider-thumb,
-  .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb,
-  .tf-slider-field[data-scrubbing="true"] .tf-slider-thumb::after {
-    scale: none;
-  }
-
-  .tf-lane-action:hover .tf-lane-swatch,
-  .tf-color-swatch-btn:hover .tf-color-swatch-dot,
-  .tf-color-swatch-dot[data-selected="true"],
-  .tf-color-swatch-btn:hover .tf-color-swatch-dot[data-selected="true"],
-  .tf-wordmark:hover .tf-wordmark-flow,
-  :is(a, button):hover > .tf-wordmark .tf-wordmark-flow {
-    transform: none;
-  }
-
-  .tf-icon-swap-layer,
-  .tf-icon-swap-layer[data-visible="true"] {
-    transform: none;
-  }
-
-  .tf-icon-swap-layer {
-    transition: opacity var(--dur-fast) var(--ease-out);
-  }
-
-  .tf-pop-in {
-    animation: tf-fade-in var(--dur-fast) var(--ease-out);
-  }
-
-  .tf-pop-out {
-    animation: tf-fade-out calc(var(--dur-fast) * 0.85) var(--ease-out) forwards;
-    pointer-events: none;
-  }
-
-  .tf-lane[data-collapse-phase="collapsing"],
-  .tf-lane[data-collapse-phase="expanding"],
-  .tf-lane-collapsed[data-entering="true"] {
-    animation: none;
-  }
-
-  .tf-lane-collapsed {
-    transition:
-      background-color var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out),
-      box-shadow var(--dur-fast) var(--ease-out);
-  }
-
-  .tf-lane-collapsed:hover,
-  .tf-lane-collapsed:focus-visible,
-  .tf-lane-collapsed:focus-within,
-  .tf-lane-collapsed[data-drop-target="true"],
-  .tf-lane-collapsed[data-reorder-target="true"] {
-    --tf-spine-rest-rotate: 0deg;
-    --tf-spine-rest-translate: 0 0;
-    rotate: 0deg;
-    translate: 0 0;
-  }
-
-  .animate-pulse {
-    animation: none;
-  }
-
-  .tf-menu-toggle-bars span {
-    transition-delay: 0ms !important;
-  }
-
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
 }
