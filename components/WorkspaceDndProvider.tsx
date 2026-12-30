@@ -43,6 +43,10 @@ import { rubberBandToWindow } from '@/lib/rubber-band';
 
 // Module scope keeps modifier arrays and static sensor configs referentially stable across renders.
 const OVERLAY_MODIFIERS = [rubberBandToWindow];
+const DROP_ANIMATION: DropAnimation = {
+  duration: 180,
+  easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+};
 const MOUSE_SENSOR_OPTIONS = {
   activationConstraint: { distance: 5 },
 };
@@ -231,7 +235,6 @@ export function WorkspaceDndProvider({
   const [activeLink, setActiveLink] = useState<LinkItem | null>(null);
   const [overlayFaviconStage, setOverlayFaviconStage] = useState(0);
   const [activeFolder, setActiveFolder] = useState<Folder | null>(null);
-  const prefersReducedMotionRef = useRef(false);
 
   const hoverSnapshotRef = useRef<WorkspaceDndHoverSnapshot>(
     DEFAULT_HOVER_SNAPSHOT
@@ -889,7 +892,7 @@ export function WorkspaceDndProvider({
     (event: DragMoveEvent) => {
       // Keyboard drags move in discrete slot jumps, which would read as velocity spikes.
       const isKeyboardDrag = event.activatorEvent instanceof KeyboardEvent;
-      if (!prefersReducedMotionRef.current && !isKeyboardDrag) {
+      if (!isKeyboardDrag) {
         const now = performance.now();
         const state = tiltStateRef.current;
         const dt = Math.max(now - state.lastTime, 8);
@@ -1276,31 +1279,6 @@ export function WorkspaceDndProvider({
     [t, describeDndItem]
   );
 
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    prefersReducedMotionRef.current = mq.matches;
-    setPrefersReducedMotion(mq.matches);
-    const onChange = (event: MediaQueryListEvent) => {
-      prefersReducedMotionRef.current = event.matches;
-      setPrefersReducedMotion(event.matches);
-    };
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-
-  const dropAnimation = useMemo<DropAnimation | null>(() => {
-    if (prefersReducedMotion) return null;
-    return {
-      duration: 180,
-      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-    };
-  }, [prefersReducedMotion]);
-
   const resolvedActiveFolderLabel =
     activeLinkFolderName || t.board.ungroupedGroupTitle;
 
@@ -1327,7 +1305,7 @@ export function WorkspaceDndProvider({
         >
           {children}
 
-          <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
+          <DragOverlay dropAnimation={DROP_ANIMATION} modifiers={OVERLAY_MODIFIERS}>
             {activeLink ? (
               <div
                 ref={overlayCardRef}

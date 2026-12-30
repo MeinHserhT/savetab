@@ -379,7 +379,6 @@ function BackgroundModalBody({
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
@@ -393,8 +392,6 @@ function BackgroundModalBody({
   const isOpenRef = useRef(isOpen);
   const showPreviewWallpaperRef = useRef(false);
   const pendingUploadUrlRef = useRef<string | null>(null);
-
-  const shouldPauseMotion = draftMotionPaused || prefersReducedMotion;
 
   const revokePendingUploadUrl = useCallback(() => {
     if (pendingUploadUrlRef.current && typeof URL !== 'undefined') {
@@ -618,19 +615,6 @@ function BackgroundModalBody({
   ]);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const syncPreference = () => setPrefersReducedMotion(query.matches);
-    syncPreference();
-    query.addEventListener?.('change', syncPreference);
-    return () => {
-      query.removeEventListener?.('change', syncPreference);
-    };
-  }, []);
-
-  useEffect(() => {
     isOpenRef.current = isOpen;
     if (!isOpen) {
       urlRequestIdRef.current += 1;
@@ -666,7 +650,7 @@ function BackgroundModalBody({
     if (!isOpen) return;
 
     const syncVideoPlayback = () => {
-      const paused = document.hidden || shouldPauseMotion;
+      const paused = document.hidden || draftMotionPaused;
       const videos = [previewVideoRef.current, uploadThumbVideoRef.current];
       for (const video of videos) {
         if (!video) continue;
@@ -686,7 +670,7 @@ function BackgroundModalBody({
     };
   }, [
     isOpen,
-    shouldPauseMotion,
+    draftMotionPaused,
     draftConfig.kind,
     draftConfig.mediaType,
     draftConfig.customUrl,
@@ -880,7 +864,7 @@ function BackgroundModalBody({
             data-testid="background-live-preview"
             data-has-wallpaper={showPreviewWallpaper ? 'true' : 'false'}
             data-lane-translucent={isPreviewTranslucent ? 'true' : 'false'}
-            data-motion-paused={shouldPauseMotion ? 'true' : 'false'}
+            data-motion-paused={draftMotionPaused ? 'true' : 'false'}
             style={previewTransparencyVars as React.CSSProperties | undefined}
             className="relative w-full h-[156px] sm:h-[204px] rounded-[var(--tf-radius-md)] border border-[var(--tf-border-strong)] bg-[var(--tf-canvas)] overflow-hidden select-none"
           >
@@ -893,7 +877,7 @@ function BackgroundModalBody({
                     src={activeSrc}
                     width={1024}
                     height={573}
-                    autoPlay={!shouldPauseMotion}
+                    autoPlay={!draftMotionPaused}
                     loop
                     muted
                     playsInline
@@ -901,12 +885,12 @@ function BackgroundModalBody({
                     disableRemotePlayback
                     tabIndex={-1}
                     onLoadedData={(e) => {
-                      if (shouldPauseMotion || document.hidden) {
+                      if (draftMotionPaused || document.hidden) {
                         e.currentTarget.pause();
                       }
                     }}
                     onPlay={(e) => {
-                      if (shouldPauseMotion || document.hidden) {
+                      if (draftMotionPaused || document.hidden) {
                         e.currentTarget.pause();
                       }
                     }}
@@ -927,7 +911,7 @@ function BackgroundModalBody({
                     src={activeSrc}
                     width={1024}
                     height={573}
-                    freeze={shouldPauseMotion}
+                    freeze={draftMotionPaused}
                     referrerPolicy="no-referrer"
                     canvasTestId="bg-preview-frozen-canvas"
                     style={
@@ -1360,19 +1344,19 @@ function BackgroundModalBody({
                         height={27}
                         muted
                         loop
-                        autoPlay={!shouldPauseMotion}
+                        autoPlay={!draftMotionPaused}
                         playsInline
                         disablePictureInPicture
                         disableRemotePlayback
                         tabIndex={-1}
                         aria-hidden="true"
                         onLoadedData={(e) => {
-                          if (shouldPauseMotion || document.hidden) {
+                          if (draftMotionPaused || document.hidden) {
                             e.currentTarget.pause();
                           }
                         }}
                         onPlay={(e) => {
-                          if (shouldPauseMotion || document.hidden) {
+                          if (draftMotionPaused || document.hidden) {
                             e.currentTarget.pause();
                           }
                         }}
@@ -1384,7 +1368,7 @@ function BackgroundModalBody({
                         width={48}
                         height={27}
                         maxCanvasEdge={192}
-                        freeze={shouldPauseMotion}
+                        freeze={draftMotionPaused}
                         canvasTestId="bg-upload-thumb-frozen-canvas"
                         className="w-12 h-[27px] rounded-[var(--tf-radius-sm)] object-cover border border-[var(--tf-border)] shrink-0"
                       />

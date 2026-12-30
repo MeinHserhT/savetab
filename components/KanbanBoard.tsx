@@ -2957,7 +2957,7 @@ export function KanbanBoard({
       style={laneTransparencyVars as React.CSSProperties | undefined}
       className={`relative flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[var(--tf-canvas)] transition-[background-color,scale] duration-[180ms] ease-out origin-center ${
         isExternalBoardDragOver
-          ? 'drag-over scale-[0.994] motion-reduce:scale-100'
+          ? 'drag-over scale-[0.994]'
           : ''
       }`}
     >

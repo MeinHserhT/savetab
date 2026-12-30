@@ -3,27 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 
-export interface UseAnimatedPresenceOptions {
-  /**
-   * When true (default), unmounts immediately on close if `prefers-reduced-motion: reduce`
-   * is enabled. Pass `false` for `.ui-ease` disclosure controls (such as drawers/backdrops)
-   * that keep smooth transitions under reduced motion.
-   */
-  respectReducedMotion?: boolean;
-}
-
 export interface AnimatedPresenceState {
   shouldRender: boolean;
   isClosing: boolean;
   dataState: 'open' | 'closing';
   handleAnimationEnd: (e: React.AnimationEvent) => void;
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 /**
@@ -33,10 +17,8 @@ function prefersReducedMotion(): boolean {
  */
 export function useAnimatedPresence(
   isOpen: boolean,
-  exitMs = 150,
-  options?: UseAnimatedPresenceOptions
+  exitMs = 150
 ): AnimatedPresenceState {
-  const respectReducedMotion = options?.respectReducedMotion ?? true;
   const [mounted, setMounted] = useState(isOpen);
   const timerRef = useRef<number | null>(null);
 
@@ -61,7 +43,7 @@ export function useAnimatedPresence(
       return;
     }
 
-    if (exitMs <= 0 || (respectReducedMotion && prefersReducedMotion())) {
+    if (exitMs <= 0) {
       setMounted(false);
       return;
     }
@@ -72,7 +54,7 @@ export function useAnimatedPresence(
     }, exitMs + 50);
 
     return clearExitTimer;
-  }, [isOpen, mounted, exitMs, respectReducedMotion, clearExitTimer]);
+  }, [isOpen, mounted, exitMs, clearExitTimer]);
 
   const handleAnimationEnd = useCallback(
     (e: React.AnimationEvent) => {

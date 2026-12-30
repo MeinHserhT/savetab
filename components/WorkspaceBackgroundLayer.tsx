@@ -25,7 +25,6 @@ export function WorkspaceBackgroundLayer() {
   const initBackground = useBackgroundStore((s) => s.initBackground);
   const setImageLoadError = useBackgroundStore((s) => s.setImageLoadError);
 
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [frozenSrc, setFrozenSrc] = useState<string | null>(null);
   const [freezeFailedSrc, setFreezeFailedSrc] = useState<string | null>(null);
 
@@ -37,28 +36,14 @@ export function WorkspaceBackgroundLayer() {
     void initBackground();
   }, [initBackground]);
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const syncPreference = () => setPrefersReducedMotion(query.matches);
-    syncPreference();
-    query.addEventListener?.('change', syncPreference);
-    return () => {
-      query.removeEventListener?.('change', syncPreference);
-    };
-  }, []);
-
   const activeSrc = resolveActiveBackgroundSrc(
     { kind, customUrl },
     uploadedObjectUrl
   );
   const showMedia = Boolean(activeSrc) && !imageLoadError;
   const isVideo = showMedia && mediaType === 'video';
-  const shouldPauseMotion = motionPaused || prefersReducedMotion;
   const canBeAnimatedImage = showMedia && !isVideo;
-  const shouldFreezeImage = canBeAnimatedImage && shouldPauseMotion;
+  const shouldFreezeImage = canBeAnimatedImage && motionPaused;
 
   const drawFirstFrameToCanvas = useCallback(
     (img: HTMLImageElement, src: string) => {
@@ -86,7 +71,7 @@ export function WorkspaceBackgroundLayer() {
 
     const syncPlayback = () => {
       video.muted = true;
-      if (document.hidden || shouldPauseMotion) {
+      if (document.hidden || motionPaused) {
         video.pause();
       } else {
         void video.play().catch(() => {});
@@ -98,7 +83,7 @@ export function WorkspaceBackgroundLayer() {
     return () => {
       document.removeEventListener('visibilitychange', syncPlayback);
     };
-  }, [isVideo, activeSrc, shouldPauseMotion]);
+  }, [isVideo, activeSrc, motionPaused]);
 
   useEffect(() => {
     if (!shouldFreezeImage || !activeSrc) {
@@ -136,7 +121,7 @@ export function WorkspaceBackgroundLayer() {
       data-testid="workspace-background-layer"
       data-bg-kind={kind}
       data-bg-media={mediaType}
-      data-motion-paused={shouldPauseMotion ? 'true' : 'false'}
+      data-motion-paused={motionPaused ? 'true' : 'false'}
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none bg-[var(--tf-canvas)]"
     >
       {isVideo ? (
@@ -146,7 +131,7 @@ export function WorkspaceBackgroundLayer() {
           src={activeSrc}
           width={1024}
           height={573}
-          autoPlay={!shouldPauseMotion}
+          autoPlay={!motionPaused}
           loop
           muted
           playsInline
@@ -156,12 +141,12 @@ export function WorkspaceBackgroundLayer() {
           tabIndex={-1}
           onLoadedData={(e) => {
             setImageLoadError(false);
-            if (shouldPauseMotion || document.hidden) {
+            if (motionPaused || document.hidden) {
               e.currentTarget.pause();
             }
           }}
           onPlay={(e) => {
-            if (shouldPauseMotion || document.hidden) {
+            if (motionPaused || document.hidden) {
               e.currentTarget.pause();
             }
           }}

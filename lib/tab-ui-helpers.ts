@@ -82,19 +82,11 @@ export function pickNextTabGroupColor(existingCount: number): TabGroupColor {
   );
 }
 
-export function getPreferredScrollBehavior(): ScrollBehavior {
-  const prefersReducedMotion =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  return prefersReducedMotion ? 'auto' : 'smooth';
-}
-
 export function scrollContainerBy(
   el: HTMLElement | null,
   deltaX: number
 ): void {
-  el?.scrollBy({ left: deltaX, behavior: getPreferredScrollBehavior() });
+  el?.scrollBy({ left: deltaX, behavior: 'smooth' });
 }
 
 export function scrollToBoardColumn(
@@ -102,7 +94,6 @@ export function scrollToBoardColumn(
   cardId?: string | null
 ): void {
   if (typeof document === 'undefined' || !folderId) return;
-  const behavior = getPreferredScrollBehavior();
 
   if (cardId) {
     const cardEl = document.getElementById(
@@ -110,7 +101,7 @@ export function scrollToBoardColumn(
     ) as HTMLElement | null;
     if (cardEl) {
       cardEl.scrollIntoView({
-        behavior,
+        behavior: 'smooth',
         block: 'center',
         inline: 'center',
       });
@@ -121,7 +112,7 @@ export function scrollToBoardColumn(
 
   const colEl = document.getElementById(`tab-group-col-${folderId}`);
   colEl?.scrollIntoView({
-    behavior,
+    behavior: 'smooth',
     inline: 'center',
     block: 'nearest',
   });

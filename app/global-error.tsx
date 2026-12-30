@@ -141,11 +141,6 @@ html, body {
   background-color: var(--tf-card-hover);
   border-color: var(--tf-border-strong);
 }
-@media (prefers-reduced-motion: reduce) {
-  .tf-ge-btn:active {
-    scale: none;
-  }
-}
 `;
 
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
