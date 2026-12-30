@@ -55,7 +55,6 @@ import {
   TabGroupColor,
 } from '@/lib/types';
 import { useAnimatedPresence } from '@/lib/usePresence';
-import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
 import { EmptyLaneState } from '@/components/EmptyLaneState';
 import type { ImportModalPrefill } from '@/components/ChromeTabGroupModal';
 import {
@@ -536,7 +535,6 @@ export interface LaneColumnProps {
   isDraggingThisGroup: boolean;
   reorderPosition: 'before' | 'after' | null;
   isEditingName: boolean;
-  isColorPickerOpen: boolean;
   isActionsMenuOpen: boolean;
   collapseWaveDelayMs?: number;
   collapseWaveNonce?: number;
@@ -558,8 +556,6 @@ export interface LaneColumnProps {
   onCancelEditingGroup: (groupId: string) => void;
   onToggleCollapse?: (groupId: string) => void;
   onTogglePinGroup?: (groupId: string) => void;
-  onToggleColorPicker: (groupId: string) => void;
-  onSelectColor: (groupId: string, color: TabGroupColor) => void;
   onToggleActionsMenu: (groupId: string) => void;
   onClosePopovers: () => void;
   onOpenAddModal: (defaultStatus?: LinkStatus, defaultFolderId?: string) => void;
@@ -614,7 +610,6 @@ export const LaneColumn = React.memo(function LaneColumn({
   isDraggingThisGroup,
   reorderPosition,
   isEditingName,
-  isColorPickerOpen,
   isActionsMenuOpen,
   collapseWaveDelayMs = 0,
   collapseWaveNonce = 0,
@@ -636,8 +631,6 @@ export const LaneColumn = React.memo(function LaneColumn({
   onCancelEditingGroup,
   onToggleCollapse,
   onTogglePinGroup,
-  onToggleColorPicker,
-  onSelectColor,
   onToggleActionsMenu,
   onClosePopovers,
   onOpenAddModal,
@@ -782,9 +775,7 @@ export const LaneColumn = React.memo(function LaneColumn({
   ]);
 
   const isShowingCollapsedView = collapsePhase === 'collapsed';
-  const showColorPicker = isColorPickerOpen && !isVirtualUngrouped && !isCollapsed;
   const showActionsMenu = isActionsMenuOpen && !isCollapsed;
-  const colorPopoverPresence = useAnimatedPresence(showColorPicker, 140);
   const actionsPopoverPresence = useAnimatedPresence(showActionsMenu, 140);
 
   // Local rename draft keeps typing strictly inside this lane (zero board/sibling re-renders).
@@ -795,13 +786,8 @@ export const LaneColumn = React.memo(function LaneColumn({
   const titleButtonRef = useRef<HTMLButtonElement | null>(null);
   const [reparentMeasureNonce, setReparentMeasureNonce] = useState(0);
 
-  const colorTriggerRef = useRef<HTMLButtonElement | null>(null);
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const colorPopoverRef = useRef<HTMLDivElement | null>(null);
   const actionsPopoverRef = useRef<HTMLDivElement | null>(null);
-  const [colorPopoverPos, setColorPopoverPos] = useState<PopoverPosition | null>(
-    null
-  );
   const [actionsPopoverPos, setActionsPopoverPos] =
     useState<PopoverPosition | null>(null);
 
@@ -911,42 +897,6 @@ export const LaneColumn = React.memo(function LaneColumn({
     wasEditingRef.current = isEditingName;
   }, [isEditingName, group.name]);
 
-  // Measure and clamp portaled ColorPicker position against viewport edges.
-  useLayoutEffect(() => {
-    if (!showColorPicker || !colorTriggerRef.current) {
-      return;
-    }
-    const isDesktop = window.innerWidth >= 768;
-    const initial = computePopoverPosition(
-      colorTriggerRef.current,
-      isDesktop ? 256 : 312,
-      isDesktop ? 196 : 248
-    );
-    setColorPopoverPos(initial);
-
-    const frame = requestAnimationFrame(() => {
-      if (colorTriggerRef.current && colorPopoverRef.current) {
-        const popRect = colorPopoverRef.current.getBoundingClientRect();
-        if (popRect.width > 0 && popRect.height > 0) {
-          setColorPopoverPos(
-            computePopoverPosition(
-              colorTriggerRef.current,
-              popRect.width,
-              popRect.height
-            )
-          );
-        }
-      }
-      const activeSwatch =
-        colorPopoverRef.current?.querySelector<HTMLButtonElement>(
-          'button[aria-pressed="true"]'
-        ) ??
-        colorPopoverRef.current?.querySelector<HTMLButtonElement>('button');
-      activeSwatch?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [showColorPicker]);
-
   // Measure and clamp portaled ActionsMenu position against viewport edges.
   useLayoutEffect(() => {
     if (!showActionsMenu || !actionsTriggerRef.current) {
@@ -989,19 +939,15 @@ export const LaneColumn = React.memo(function LaneColumn({
 
   // Close open lane popover on outside click, Escape (when no modal dialog is open), Ctrl+K, scroll, resize, or modal open.
   useEffect(() => {
-    if (!showColorPicker && !showActionsMenu) return;
+    if (!showActionsMenu) return;
 
-    const activeTrigger = showColorPicker
-      ? colorTriggerRef.current
-      : actionsTriggerRef.current;
+    const activeTrigger = actionsTriggerRef.current;
 
     const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
       if (
-        colorPopoverRef.current?.contains(target) ||
         actionsPopoverRef.current?.contains(target) ||
-        colorTriggerRef.current?.contains(target) ||
         actionsTriggerRef.current?.contains(target)
       ) {
         return;
@@ -1025,18 +971,14 @@ export const LaneColumn = React.memo(function LaneColumn({
             activeTrigger.focus();
           }
         });
-      } else if (e.key === 'Tab' && showActionsMenu) {
+      } else if (e.key === 'Tab') {
         onClosePopovers();
       }
     };
 
     const handleScroll = (e: Event) => {
       const target = e.target as Node | null;
-      if (
-        target &&
-        (colorPopoverRef.current?.contains(target) ||
-          actionsPopoverRef.current?.contains(target))
-      ) {
+      if (target && actionsPopoverRef.current?.contains(target)) {
         return;
       }
       onClosePopovers();
@@ -1065,7 +1007,7 @@ export const LaneColumn = React.memo(function LaneColumn({
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('tabflow:external-modal', handleExternalModal);
     };
-  }, [showColorPicker, showActionsMenu, onClosePopovers]);
+  }, [showActionsMenu, onClosePopovers]);
 
   const handleAddViaModal = useCallback(
     (folderId: string) => {
@@ -1081,10 +1023,8 @@ export const LaneColumn = React.memo(function LaneColumn({
     setReparentMeasureNonce((prev) => prev + 1);
   }, []);
 
-  const colorKey: TabGroupColor = group.color ?? 'blue';
   const isGroupReorderTarget = reorderPosition !== null;
   const laneAriaName = parentPath ? `${parentPath} / ${group.name}` : group.name;
-  const colorPopoverId = `lane-color-picker-${group.id}`;
 
   if (isShowingCollapsedView) {
     return (
@@ -1356,74 +1296,6 @@ export const LaneColumn = React.memo(function LaneColumn({
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0 relative">
-            {!isVirtualUngrouped && (
-              <button
-                ref={colorTriggerRef}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleColorPicker(group.id);
-                }}
-                aria-expanded={showColorPicker}
-                aria-controls={showColorPicker ? colorPopoverId : undefined}
-                aria-label={t.board.changeColorAria(group.name)}
-                title={t.board.changeColorTitle}
-                className="tf-lane-action min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-[var(--tf-ctl-sm)] md:h-[var(--tf-ctl-sm)] touch:min-w-[44px] touch:min-h-[44px] touch:w-11 touch:h-11 rounded-[var(--tf-radius-sm)] inline-flex items-center justify-center transition-colors duration-150 ease-out tf-press"
-              >
-                <span
-                  aria-hidden="true"
-                  className="tf-lane-swatch w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 rounded-full"
-                />
-              </button>
-            )}
-
-            {colorPopoverPresence.shouldRender &&
-              colorPopoverPos &&
-              typeof document !== 'undefined' &&
-              createPortal(
-                <div
-                  ref={colorPopoverRef}
-                  id={colorPopoverId}
-                  aria-hidden={colorPopoverPresence.isClosing || undefined}
-                  inert={colorPopoverPresence.isClosing}
-                  data-state={colorPopoverPresence.dataState}
-                  onAnimationEnd={colorPopoverPresence.handleAnimationEnd}
-                  onClick={(e) => e.stopPropagation()}
-                  style={{
-                    position: 'fixed',
-                    left: `${colorPopoverPos.left}px`,
-                    ...(colorPopoverPos.placeAbove
-                      ? { bottom: `${colorPopoverPos.bottom}px` }
-                      : { top: `${colorPopoverPos.top}px` }),
-                    maxHeight: `${colorPopoverPos.maxHeight}px`,
-                  }}
-                  className={`z-40 overflow-y-auto p-3 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] tf-popover tf-popover-pop w-max max-w-[calc(100vw-1rem)] ${
-                    colorPopoverPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
-                  } ${
-                    colorPopoverPos.placeAbove
-                      ? 'origin-bottom-right'
-                      : 'origin-top-right'
-                  }`}
-                >
-                  <ColorSwatchPicker
-                    selectedColor={colorKey}
-                    onSelect={(cKey) => {
-                      onSelectColor(group.id, cKey);
-                      requestAnimationFrame(() => {
-                        if (colorTriggerRef.current?.isConnected) {
-                          colorTriggerRef.current.focus();
-                        }
-                      });
-                    }}
-                    getColorLabel={(cKey) => t.board.colors[cKey]}
-                    groupAriaLabel={t.chromeImport.colorLabel}
-                    headerLabel={t.board.changeColorTitle}
-                    surfaceBgVar="var(--tf-elevated)"
-                  />
-                </div>,
-                document.body
-              )}
-
             {!isVirtualUngrouped && onToggleCollapse && (
               <button
                 type="button"

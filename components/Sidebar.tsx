@@ -1,6 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
@@ -17,6 +24,7 @@ import {
   FolderInput,
   FolderPlus,
   Globe,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -34,6 +42,10 @@ import { useLanguageStore } from '@/store/useLanguageStore';
 import { useWorkspaceDndActive } from '@/components/WorkspaceDndProvider';
 import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
 import { snapshotDataTransfer } from '@/components/kanban/board-drop-utils';
+import {
+  computePopoverPosition,
+  type PopoverPosition,
+} from '@/components/kanban/popover-utils';
 import { getTabGroupStyles } from '@/components/kanban/tab-group-styles';
 import { SidebarFolderRow } from '@/components/sidebar/SidebarFolderRow';
 import { DeleteGroupConfirmModal } from '@/components/sidebar/DeleteGroupConfirmModal';
@@ -422,6 +434,18 @@ export function Sidebar({
   const [openRowMenuFolderId, setOpenRowMenuFolderId] = useState<string | null>(
     null
   );
+  const [openColorPickerFolderId, setOpenColorPickerFolderId] = useState<
+    string | null
+  >(null);
+  const [colorPickerSnapshot, setColorPickerSnapshot] = useState<Folder | null>(
+    null
+  );
+  const [colorPickerPos, setColorPickerPos] = useState<PopoverPosition | null>(
+    null
+  );
+  const [colorPickerAlign, setColorPickerAlign] = useState<'left' | 'right'>(
+    'left'
+  );
   const [isReparentSubmenuOpen, setIsReparentSubmenuOpen] = useState(false);
   const [rowMenuSnapshot, setRowMenuSnapshot] = useState<{
     folder: Folder;
@@ -460,9 +484,14 @@ export function Sidebar({
   const deleteModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   const rowMenuTriggerElRef = useRef<HTMLButtonElement | null>(null);
+  const colorPickerPopoverRef = useRef<HTMLDivElement | null>(null);
+  const colorPickerTriggerElRef = useRef<HTMLButtonElement | null>(null);
   const reparentToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const reparentListRef = useRef<HTMLDivElement | null>(null);
   const openRowMenuFolderIdRef = useRef<string | null>(openRowMenuFolderId);
+  const openColorPickerFolderIdRef = useRef<string | null>(
+    openColorPickerFolderId
+  );
   const prevWindowWidthRef = useRef<number | null>(null);
   const isMobileDrawerOpenRef = useRef(isMobileDrawerOpen);
   const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -519,6 +548,10 @@ export function Sidebar({
   useEffect(() => {
     openRowMenuFolderIdRef.current = openRowMenuFolderId;
   }, [openRowMenuFolderId]);
+
+  useEffect(() => {
+    openColorPickerFolderIdRef.current = openColorPickerFolderId;
+  }, [openColorPickerFolderId]);
 
   const clearDrawerCloseTimer = useCallback(() => {
     if (drawerCloseTimerRef.current !== null && typeof window !== 'undefined') {
@@ -650,9 +683,85 @@ export function Sidebar({
     }
   }, []);
 
+  const closeColorPicker = useCallback((restoreFocus = false) => {
+    const targetFolderId = openColorPickerFolderIdRef.current ?? undefined;
+    openColorPickerFolderIdRef.current = null;
+    setOpenColorPickerFolderId(null);
+    if (restoreFocus) {
+      const trigger = colorPickerTriggerElRef.current;
+      requestAnimationFrame(() => {
+        if (trigger?.isConnected) {
+          trigger.focus();
+          return;
+        }
+        if (targetFolderId) {
+          const remountedTrigger = document
+            .getElementById(`sidebar-folder-${targetFolderId}`)
+            ?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+          if (remountedTrigger?.isConnected) {
+            remountedTrigger.focus();
+          }
+        }
+      });
+    }
+  }, []);
+
+  const openColorPickerForFolder = useCallback(
+    (folderId: string, triggerEl: HTMLButtonElement | null) => {
+      if (typeof window === 'undefined') return;
+      const folder = useLinkStore
+        .getState()
+        .folders.find((f) => f.id === folderId);
+      if (!folder) return;
+
+      const resolvedTrigger =
+        triggerEl && triggerEl.isConnected
+          ? triggerEl
+          : document
+              .getElementById(`sidebar-folder-${folderId}`)
+              ?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') ??
+            null;
+      if (!resolvedTrigger) return;
+
+      setIsExportMenuOpen(false);
+      openRowMenuFolderIdRef.current = null;
+      setOpenRowMenuFolderId(null);
+      setIsReparentSubmenuOpen(false);
+
+      const isDesktop = window.innerWidth >= 768;
+      const align: 'left' | 'right' = isDesktop ? 'left' : 'right';
+      colorPickerTriggerElRef.current = resolvedTrigger;
+      setColorPickerAlign(align);
+      setColorPickerPos(
+        computePopoverPosition(
+          resolvedTrigger,
+          isDesktop ? 256 : 312,
+          isDesktop ? 196 : 248,
+          { align }
+        )
+      );
+      setColorPickerSnapshot(folder);
+      openColorPickerFolderIdRef.current = folderId;
+      setOpenColorPickerFolderId(folderId);
+    },
+    []
+  );
+
+  const handleSelectFolderColor = useCallback(
+    (folderId: string, color: TabGroupColor) => {
+      setColorPickerSnapshot((prev) =>
+        prev && prev.id === folderId ? { ...prev, color } : prev
+      );
+      void updateFolder(folderId, { color });
+      closeColorPicker(true);
+    },
+    [updateFolder, closeColorPicker]
+  );
+
   const handleToggleRowMenu = useCallback(
     (folderId: string, triggerEl: HTMLButtonElement) => {
       setIsExportMenuOpen(false);
+      closeColorPicker(false);
       if (openRowMenuFolderIdRef.current === folderId) {
         openRowMenuFolderIdRef.current = null;
         setOpenRowMenuFolderId(null);
@@ -668,7 +777,7 @@ export function Sidebar({
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const menuWidth = Math.min(248, Math.max(200, vw - 16));
-      const approxHeight = vw < 768 ? 320 : 268;
+      const approxHeight = vw < 768 ? 364 : 302;
       const left = Math.max(
         8,
         Math.min(rect.right - menuWidth, vw - menuWidth - 8)
@@ -690,7 +799,7 @@ export function Sidebar({
       openRowMenuFolderIdRef.current = folderId;
       setOpenRowMenuFolderId(folderId);
     },
-    []
+    [closeColorPicker]
   );
 
   const requestDeleteFolder = useCallback((folderId: string) => {
@@ -740,6 +849,7 @@ export function Sidebar({
 
   const toggleExportMenu = useCallback(() => {
     setOpenRowMenuFolderId(null);
+    closeColorPicker(false);
     if (isExportMenuOpen) {
       setIsExportMenuOpen(false);
       return;
@@ -750,7 +860,7 @@ export function Sidebar({
       setExportMenuPos(pos);
       setIsExportMenuOpen(true);
     }
-  }, [isExportMenuOpen, computeExportMenuPosition]);
+  }, [isExportMenuOpen, computeExportMenuPosition, closeColorPicker]);
 
   const handleExportWorkspace = useCallback(
     async (kind: 'bookmarks' | 'json' | 'markdown' | 'html') => {
@@ -837,6 +947,7 @@ export function Sidebar({
   useEffect(() => {
     setIsExportMenuOpen(false);
     setOpenRowMenuFolderId(null);
+    setOpenColorPickerFolderId(null);
     setIsReparentSubmenuOpen(false);
   }, [isCollapsed, isMobileDrawerOpen]);
 
@@ -910,11 +1021,24 @@ export function Sidebar({
     }
   }, [rowMenuMeta]);
 
+  const colorPickerFolder = openColorPickerFolderId
+    ? folders.find((f) => f.id === openColorPickerFolderId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (colorPickerFolder) {
+      setColorPickerSnapshot(colorPickerFolder);
+    }
+  }, [colorPickerFolder]);
+
   const isRowMenuOpenAny = Boolean(rowMenuFolder);
+  const isColorPickerOpenAny = Boolean(colorPickerFolder);
   const rowMenuPresence = useAnimatedPresence(isRowMenuOpenAny, 140);
+  const colorPickerPresence = useAnimatedPresence(isColorPickerOpenAny, 140);
   const exportMenuPresence = useAnimatedPresence(isExportMenuOpen, 140);
   const displayedRowMenuFolder =
     rowMenuFolder ?? rowMenuSnapshot?.folder ?? null;
+  const displayedColorPickerFolder = colorPickerFolder ?? colorPickerSnapshot;
   const displayedRowMenuCanAddSubgroup = rowMenuMeta
     ? rowMenuMeta.canAddSubgroup
     : rowMenuSnapshot?.canAddSubgroup ?? false;
@@ -933,6 +1057,12 @@ export function Sidebar({
       setOpenRowMenuFolderId(null);
     }
   }, [openRowMenuFolderId, rowMenuFolder]);
+
+  useEffect(() => {
+    if (openColorPickerFolderId && !colorPickerFolder) {
+      setOpenColorPickerFolderId(null);
+    }
+  }, [openColorPickerFolderId, colorPickerFolder]);
 
   useEffect(() => {
     if (!isRowMenuOpenAny) {
@@ -954,6 +1084,143 @@ export function Sidebar({
     rowMenuTriggerElRef,
     closeRowMenu
   );
+
+  useLayoutEffect(() => {
+    if (!isColorPickerOpenAny || !colorPickerTriggerElRef.current) {
+      return;
+    }
+    const triggerEl = colorPickerTriggerElRef.current;
+    const isDesktop = window.innerWidth >= 768;
+    const align: 'left' | 'right' = isDesktop ? 'left' : 'right';
+    setColorPickerAlign(align);
+    setColorPickerPos(
+      computePopoverPosition(
+        triggerEl,
+        isDesktop ? 256 : 312,
+        isDesktop ? 196 : 248,
+        { align }
+      )
+    );
+
+    const frame = requestAnimationFrame(() => {
+      if (triggerEl.isConnected && colorPickerPopoverRef.current) {
+        const popRect = colorPickerPopoverRef.current.getBoundingClientRect();
+        if (popRect.width > 0 && popRect.height > 0) {
+          setColorPickerPos(
+            computePopoverPosition(triggerEl, popRect.width, popRect.height, {
+              align,
+            })
+          );
+        }
+      }
+      const activeSwatch =
+        colorPickerPopoverRef.current?.querySelector<HTMLButtonElement>(
+          'button[aria-pressed="true"]'
+        ) ??
+        colorPickerPopoverRef.current?.querySelector<HTMLButtonElement>(
+          'button[data-swatch-color]'
+        );
+      activeSwatch?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isColorPickerOpenAny, openColorPickerFolderId]);
+
+  useEffect(() => {
+    if (!isColorPickerOpenAny) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        colorPickerPopoverRef.current?.contains(target) ||
+        colorPickerTriggerElRef.current?.contains(target)
+      ) {
+        return;
+      }
+      closeColorPicker(false);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        closeColorPicker(false);
+        return;
+      }
+      if (document.querySelector('[role="dialog"]:not(#sidebar-drawer)')) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeColorPicker(true);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const buttons = Array.from(
+          colorPickerPopoverRef.current?.querySelectorAll<HTMLButtonElement>(
+            'button[data-swatch-color]:not(:disabled)'
+          ) ?? []
+        );
+        if (buttons.length > 0) {
+          const active = document.activeElement;
+          const atFirst = active === buttons[0];
+          const atLast = active === buttons[buttons.length - 1];
+          if ((!e.shiftKey && atLast) || (e.shiftKey && atFirst)) {
+            e.preventDefault();
+            closeColorPicker(true);
+          }
+        }
+      }
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (colorPickerPopoverRef.current?.contains(target) ||
+          colorPickerTriggerElRef.current?.contains(target))
+      ) {
+        return;
+      }
+      closeColorPicker(false);
+    };
+
+    const handleViewportChange = (e: Event) => {
+      if (e.type === 'scroll') {
+        if (
+          !(e.target instanceof Node) ||
+          colorPickerPopoverRef.current?.contains(e.target) ||
+          !colorPickerTriggerElRef.current ||
+          !e.target.contains(colorPickerTriggerElRef.current)
+        ) {
+          return;
+        }
+      }
+      closeColorPicker(false);
+    };
+
+    const handleExternalModal = (e: Event) => {
+      const delta = (e as CustomEvent<{ delta?: number }>).detail?.delta;
+      if (typeof delta === 'number' && delta > 0) {
+        closeColorPicker(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('focusin', handleFocusIn);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('tabflow:external-modal', handleExternalModal);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('focusin', handleFocusIn);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+      window.removeEventListener('tabflow:external-modal', handleExternalModal);
+    };
+  }, [isColorPickerOpenAny, closeColorPicker]);
 
   const folderPendingDelete =
     folders.find((f) => f.id === confirmDeleteFolderId) ?? null;
@@ -1093,7 +1360,8 @@ export function Sidebar({
       isMobileDrawerOpen &&
       !isDeleteModalOpen &&
       !isExportMenuOpen &&
-      !isRowMenuOpenAny,
+      !isRowMenuOpenAny &&
+      !isColorPickerOpenAny,
     dialogRef: drawerContainerRef,
     onClose: editingFolderId ? undefined : handleDrawerEscape,
   });
@@ -2168,6 +2436,66 @@ export function Sidebar({
             <button
               type="button"
               role="menuitem"
+              data-testid={`sidebar-folder-change-color-${displayedRowMenuFolder.id}`}
+              onClick={() => {
+                if (rowMenuPresence.isClosing) return;
+                openColorPickerForFolder(
+                  displayedRowMenuFolder.id,
+                  rowMenuTriggerElRef.current
+                );
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight') {
+                  if (rowMenuPresence.isClosing) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openColorPickerForFolder(
+                    displayedRowMenuFolder.id,
+                    rowMenuTriggerElRef.current
+                  );
+                }
+              }}
+              className="w-full min-h-[44px] md:min-h-[var(--tf-ctl-md)] touch:min-h-[44px] flex items-center justify-between gap-2 px-2.5 py-2 md:py-1.5 touch:py-2 text-left tf-text-sm font-medium text-[var(--tf-text-secondary)] hover:text-[var(--tf-text)] hover:bg-[var(--tf-card-hover)] rounded-[var(--tf-radius-md)] transition-colors duration-150 tf-press whitespace-nowrap"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Palette
+                  className="w-4 h-4 md:w-3.5 md:h-3.5 touch:w-4 touch:h-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{t.board.changeColorTitle}</span>
+                <span className="sr-only">
+                  ({t.board.colors[displayedRowMenuFolder.color ?? 'blue']})
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 shrink-0">
+                <span
+                  aria-hidden="true"
+                  style={
+                    {
+                      '--tf-swatch-color': (
+                        groupStyles[displayedRowMenuFolder.color ?? 'blue'] ??
+                        groupStyles.blue
+                      ).hex,
+                      '--tf-swatch-offset': 'var(--tf-elevated)',
+                    } as React.CSSProperties
+                  }
+                  className={`tf-color-swatch-dot w-3 h-3 rounded-full shrink-0 ${
+                    (
+                      groupStyles[displayedRowMenuFolder.color ?? 'blue'] ??
+                      groupStyles.blue
+                    ).dot
+                  }`}
+                />
+                <ChevronRight
+                  className="w-3.5 h-3.5 shrink-0 text-[var(--tf-text-muted)]"
+                  aria-hidden="true"
+                />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
               disabled={!displayedRowMenuCanAddSubgroup}
               title={
                 displayedRowMenuCanAddSubgroup
@@ -2390,6 +2718,58 @@ export function Sidebar({
               />
               <span>{t.sidebar.deleteGroupTitle}</span>
             </button>
+          </div>,
+          document.body
+        )}
+
+      {colorPickerPresence.shouldRender &&
+        displayedColorPickerFolder &&
+        colorPickerPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={colorPickerPopoverRef}
+            id={`sidebar-color-picker-${displayedColorPickerFolder.id}`}
+            data-testid={`sidebar-color-picker-${displayedColorPickerFolder.id}`}
+            aria-hidden={colorPickerPresence.isClosing || undefined}
+            inert={colorPickerPresence.isClosing}
+            data-state={colorPickerPresence.dataState}
+            onAnimationEnd={colorPickerPresence.handleAnimationEnd}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: `${colorPickerPos.left}px`,
+              ...(colorPickerPos.placeAbove
+                ? { bottom: `${colorPickerPos.bottom}px` }
+                : { top: `${colorPickerPos.top}px` }),
+              maxHeight: `${colorPickerPos.maxHeight}px`,
+            }}
+            className={`z-50 overflow-y-auto p-2.5 sm:p-3 rounded-[var(--tf-radius-lg)] border border-[var(--tf-border-control)] bg-[var(--tf-elevated)] text-[var(--tf-text)] tf-popover tf-popover-pop w-max max-w-[calc(100vw-1rem)] ${
+              colorPickerPresence.isClosing ? 'tf-pop-out' : 'tf-pop-in'
+            } ${
+              colorPickerPos.placeAbove
+                ? colorPickerAlign === 'left'
+                  ? 'origin-bottom-left'
+                  : 'origin-bottom-right'
+                : colorPickerAlign === 'left'
+                ? 'origin-top-left'
+                : 'origin-top-right'
+            }`}
+          >
+            <ColorSwatchPicker
+              selectedColor={displayedColorPickerFolder.color ?? 'blue'}
+              onSelect={(cKey) => {
+                if (colorPickerPresence.isClosing) return;
+                handleSelectFolderColor(displayedColorPickerFolder.id, cKey);
+              }}
+              getColorLabel={(cKey) => t.board.colors[cKey]}
+              groupAriaLabel={t.board.changeColorAria(
+                displayedColorPickerFolder.name
+              )}
+              headerLabel={t.board.changeColorTitle}
+              surfaceBgVar="var(--tf-elevated)"
+              columnsClass="grid-cols-6 gap-0.5 sm:gap-1 md:gap-1.5 justify-items-center"
+            />
           </div>,
           document.body
         )}
